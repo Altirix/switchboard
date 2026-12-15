@@ -7,6 +7,10 @@ This page lists what a change needs before review.
 - Read [docs/design.md](docs/design.md). It holds the decisions that the code follows.
 - For a large change, open an issue first, so that we can agree on the approach.
 
+## Branches and pull requests
+
+Every change goes to `main` through a pull request. Make a branch, push it, and open a pull request with the template. When CI passes, merge it with "Squash and merge". The pull request title becomes the commit title on `main`.
+
 ## Checks
 
 Run `make fast` while you work. Run `make check` before you open a pull request. CI runs the same targets.
