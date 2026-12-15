@@ -3,7 +3,7 @@
 Notes for running `make` targets inside a Claude cloud session. Not linked from the human docs.
 
 - `make fast` and `make check` work. The first `go tool` run builds the pinned tools: about 30 seconds.
-- Go 1.24 is installed. `go.mod` names `toolchain go1.27.4`, so Go downloads it from the module proxy.
+- Go 1.24 is installed. `go.mod` names `toolchain go1.27.5`, so Go downloads it from the module proxy.
 - `make vuln` fails here: the session's network refuses `vuln.go.dev`. CI runs it on GitHub's runners.
 - `nix flake lock` cannot fetch `github:nixos/nixpkgs` (HTTP 403 for repositories not attached). To move nixpkgs,
   copy the locked node from another repository's lock. Its source must already be in the store.
