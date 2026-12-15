@@ -1,4 +1,4 @@
-# session-gateway
+# switchboard
 
 An MCP gateway that gives each agent session its own process, workspace and git branch, with a web portal to manage
 sessions, projects, samples and views.
@@ -32,7 +32,7 @@ Status: design. There is no code yet.
 
 | Path | Content |
 |---|---|
-| `cmd/session-gateway` | The one binary: `gateway`, `runner` and `relay` sub-commands |
+| `cmd/switchboard` | The one binary: `gateway`, `runner` and `relay` sub-commands |
 | `internal/` | Core, capabilities (`internal/cap/<name>`), adapters with code |
 | `nix/` | Package, NixOS module, checks |
 | `docs/` | Design records |

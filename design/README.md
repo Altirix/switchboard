@@ -1,6 +1,6 @@
 # Design map
 
-The portal's look comes from the design canvas "Session gateway portal mockup". This folder ties the portal to it.
+The portal's look comes from the design canvas "Switchboard portal mockup". This folder ties the portal to it.
 The method is the same as in Balance's `design/` folder.
 
 | File | What it holds |

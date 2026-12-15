@@ -1,8 +1,8 @@
-# Session gateway and portal: design
+# Switchboard: design
 
 Status: proposal. No code exists. This document is the design only.
 
-The session gateway lets several AI agents work on one project at the same time. It gives each MCP session its own
+Switchboard lets several AI agents work on one project at the same time. It gives each MCP session its own
 process, its own checkout on its own git branch, and a claim on one unit of work. The portal lets the owner manage
 samples and sessions in a browser. The first two adapters are REA (reverse engineering) and KiCad (PCB design).
 
@@ -25,7 +25,7 @@ Examples use `example.com` and `192.0.2.0/24`. Lab wiring belongs in the repo th
 | G7 | A work unit model: a session claims a unit (a board, a sample, a region). The gateway enforces the claim. Shared state between units has an explicit owner and a change process. |
 | G8 | One gateway, one portal, one git design, one store layout and one resource model for both types. Type-specific parts are small adapters. |
 | G9 | The portal lists and ends sessions, shows branches and evidence, shows resource use, and breaks claims. It sits behind the edge sign-in. |
-| G10 | The generic code (Go, NixOS module, tests) lives in this repo, Altirix/session-gateway. MCP server packages stay in nix-packages. Lab wiring lives in nix-config. |
+| G10 | The generic code (Go, NixOS module, tests) lives in this repo, Altirix/switchboard. MCP server packages stay in nix-packages. Lab wiring lives in nix-config. |
 | G11 | Setup is declared, user data is not. Everything a deploy sets up is in Nix. Everything the owner makes while using it (projects and their files) is data in the state folder. The portal never changes setup. |
 
 ### Non-goals
@@ -160,7 +160,7 @@ flowchart LR
   ag -->|"tunnel, router rule<br/>MCP listener"| gw
   nginx -->|"tunnel, router rule<br/>X-Forwarded-User"| portal
   subgraph vm["Project VM (one gateway per VM)"]
-    gw["session gateway<br/>MCP listener"] --> mgr["session manager<br/>claims, leases, units"]
+    gw["gateway<br/>MCP listener"] --> mgr["session manager<br/>claims, leases, units"]
     portal["portal<br/>web UI and API listener"] --> mgr
     mgr -->|"spawn(project, id, claim)"| runner["session runner (root, tiny)<br/>transient systemd units"]
     runner --> s1["session A<br/>clone on branch A<br/>server process"]
@@ -185,10 +185,10 @@ flowchart LR
 
 | Component | Runs as | Job |
 |-----------|---------|-----|
-| `session-gateway` | Own unprivileged user | MCP front end (Streamable HTTP), session table, tool injection, idle timers. |
+| `switchboard-gateway` | Own unprivileged user | MCP front end (Streamable HTTP), session table, tool injection, idle timers. |
 | session manager | Same process | Units, claims, leases, admission control, state in SQLite. |
-| `session-portal` | Same process, second listener | Web UI and JSON API for the owner. |
-| `session-runner` | root, no network | Creates the transient units for sessions. Takes only validated requests. |
+| `switchboard-portal` | Same process, second listener | Web UI and JSON API for the owner. |
+| `switchboard-runner` | root, no network | Creates the transient units for sessions. Takes only validated requests. |
 | git relay | The sync user (key holder) | Moves refs between the project's cache, the push gate and GitHub. |
 | adapters | Compiled in | REA and KiCad specifics (section 3). |
 
@@ -405,7 +405,7 @@ root. So a second tiny process does that:
 | Option | Properties from | Dynamic mounts (claim read-only mounts) | Verdict |
 |--------|-----------------|------------------------------------------|---------|
 | Template units plus a narrow polkit rule | Unit file only. Instance name gives `%i`. | No | Good for phase 1 (REA, no mount per claim). |
-| `session-runner` (root) over a unix socket | NixOS config for the project type, plus validated parameters | Yes | Recommended from phase 2. |
+| `switchboard-runner` (root) over a unix socket | NixOS config for the project type, plus validated parameters | Yes | Recommended from phase 2. |
 | Gateway as root | Anything | Yes | Rejected. A bug in JSON parsing would give root. |
 
 The runner:
@@ -1102,9 +1102,9 @@ In this repo (generic, no lab values), exported by its `flake.nix`:
 Module options sketch (values are examples):
 
 ```nix
-services.session-gateway = {
+services.switchboard = {
   enable = true;
-  stateDir = "/var/lib/session-gateway";
+  stateDir = "/var/lib/switchboard";
   mcpListen = "127.0.0.1:8101";
   portalListen = "127.0.0.1:8102";
   trustedProxies = [ "192.0.2.1" ];
@@ -1132,7 +1132,7 @@ services.session-gateway = {
 
 In nix-config (lab wiring): the kinds, ports, router rules, edge sites (`mcp` stays token-checked; a new `sso`
 site for the portal), key secrets, the REA VM volume, the snapshot reset steps. `modules/services/mcp/servers/rea.nix`
-and `kicad.nix` become thin wrappers that set `services.session-gateway.projects.*` and keep the VM-specific
+and `kicad.nix` become thin wrappers that set `services.switchboard.projects.*` and keep the VM-specific
 hardening and nftables. The existing option names under `homelab.mcp.rea` and `homelab.mcp.kicad` can stay as the lab's
 interface.
 
@@ -1212,7 +1212,7 @@ is a few lines of Nix and no Go code, unless it needs a reducer (section 3, rule
 2. Declare the kind on the VM that should run it:
 
 ```nix
-services.session-gateway.kinds.example-cad = {
+services.switchboard.kinds.example-cad = {
   capabilities = [ "workspace" "sidecars" "view" ];
   workspace = "scratch";                 # or "git", or "none"
   server = {
@@ -1275,7 +1275,7 @@ server.
 A kind uses one:
 
 ```nix
-services.session-gateway.kinds.ghidra-mcp = cfg.presets.reverseEngineering {
+services.switchboard.kinds.ghidra-mcp = cfg.presets.reverseEngineering {
   server.command = lib.getExe pkgs.ghidra-mcp;
   server.args = [ "--project" "{workspace}/.ghidra" "--binary" "{sample.path}" ];
   # Which tool arguments a claim must cover.
@@ -1367,7 +1367,7 @@ projects, the 8 GiB KiCad VM will need a size review (phase 2).
 
 Delivers:
 
-1. `session-gateway` with the MCP proxy, stdio bridge, injected tools (`workspace_*`, `samples_list`), idle and end path.
+1. The gateway (`switchboard gateway`) with the MCP proxy, stdio bridge, injected tools (`workspace_*`, `samples_list`), idle and end path.
 2. REA adapter: per-session clone, branch default and `workspace_checkout`, evidence and notes in git.
 3. Sample store, upload API, hardlinked views, minimal portal (samples and sessions).
 4. Pull relay and gate checks (branch, protected, size).

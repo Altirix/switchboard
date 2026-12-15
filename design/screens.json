@@ -1,5 +1,5 @@
 {
-  "$comment": "Pairs every portal route with its board on the design canvas \"Session gateway portal mockup\". See design/README.md.",
+  "$comment": "Pairs every portal route with its board on the design canvas \"Switchboard portal mockup\". See design/README.md.",
   "screens": [
     {
       "id": "overview",

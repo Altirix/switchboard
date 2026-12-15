@@ -1,6 +1,6 @@
-# Session gateway portal: page design
+# Switchboard portal: page design
 
-This document designs the session gateway's manager page (the portal). It follows the design record
+This document designs the manager page of Switchboard (the portal). It follows the design record
 [design.md](design.md): section 12 gives the portal's functions and API, section 3 the capabilities.
 This document says what each screen shows, how the owner uses it, and how we check that the build matches.
 
@@ -183,7 +183,7 @@ The wireframes are first sketches. The boards (section 8) win where they differ.
 ### a. Overview (PF01)
 
 ```
-┌ Session gateway ─────────────── [All hosts ▾]  ● live ─── owner ▾ ┐
+┌ Switchboard ─────────────────── [All hosts ▾]  ● live ─── owner ▾ ┐
 │ Overview  │  Needs you                                    (3)   │
 │ Sessions  │  ① ⚠ sm2262: session parked, push failed   [Open]   │
 │ Projects  │  ② ⇄ ig5236: 2 conflicts in fw.bin         [Open]   │
@@ -496,7 +496,7 @@ A project left at "Waiting" for 7 days is removed, with its key, and the audit s
   │               shared store cache                                  │
   │ ghidra-shell  workspace                    /rea/ghidra-shell   0  │
   └──────────────────────────────────────────────────────────────────┘
-  To add a kind: services.session-gateway.kinds.<name> (design.md 14c)
+  To add a kind: services.switchboard.kinds.<name> (design.md 14c)
 ```
 
 Read-only (PD20). Each row shows its preset (design.md 14d), for example `reverseEngineering`. Each row opens a details panel: the claim and record maps, the server command, sidecars, caps, workspace kind, the profile the
@@ -738,7 +738,7 @@ end without push." No codes alone. The full error is in a "Details" fold.
 
 | ID | Question | Recommendation |
 |---|---|---|
-| PO1 | Draw the boards as a design canvas (like Balance) or as HTML mockups in the repo? | Decided: a canvas, "Session gateway portal mockup". |
+| PO1 | Draw the boards as a design canvas (like Balance) or as HTML mockups in the repo? | Decided: a canvas, "Switchboard portal mockup". |
 | PO2 | Do the Endpoints page and the browser views live on the portal site, replacing the browsers site, or is the browsers site kept as a fallback? | Replace it, keep its address as a redirect. |
 | PO3 | How does the portal know a browser shows a challenge? Options: the agent calls an injected `request_owner` tool, or the portal watches the page title. | `request_owner` tool, which also names the window. Needs the gateway in the playwright path, or a small tool on the edge. |
 | PO4 | Retention after which an `agent/*` branch shows as "Old"? | 14 days. |

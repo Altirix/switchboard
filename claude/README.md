@@ -6,5 +6,5 @@ Not linked from the human docs.
   sign-in group names. Those belong in the owner's nix-config.
 - Docs are in simplified English (ASD-STE100 style): short active sentences, tables, numbered steps, no em dashes.
 - UI work follows `design/README.md`: board first, owner approval, then code.
-- The design canvas is a claude.ai artifact named "Session gateway portal mockup". Do not put its link, or any
+- The design canvas is a claude.ai artifact named "Switchboard portal mockup". Do not put its link, or any
   claude.ai session link, in the repo.
