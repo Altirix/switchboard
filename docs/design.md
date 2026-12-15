@@ -26,6 +26,7 @@ Examples use `example.com` and `192.0.2.0/24`. Lab wiring belongs in the repo th
 | G8 | One gateway, one portal, one git design, one store layout and one resource model for both types. Type-specific parts are small adapters. |
 | G9 | The portal lists and ends sessions, shows branches and evidence, shows resource use, and breaks claims. It sits behind the edge sign-in. |
 | G10 | The generic code (Go, NixOS module, tests) lives in this repo, Altirix/session-gateway. MCP server packages stay in nix-packages. Lab wiring lives in nix-config. |
+| G11 | Setup is declared, user data is not. Everything a deploy sets up is in Nix. Everything the owner makes while using it (projects and their files) is data in the state folder. The portal never changes setup. |
 
 ### Non-goals
 
@@ -133,7 +134,7 @@ Rules for the modules:
    table above.
 3. An adapter is mostly data, set in Nix: the server command and env templates (`{workspace}`, `{session}`,
    `{sidecar.<name>.socket}`), sidecar commands, unit discovery globs, and claim checks as declarative rules (tool
-   name, argument path, kind: `path` or `range`). Go code is only for family logic that data cannot say: the records reducer (14c),
+   name, argument path, kind: `path` or `range`). Go code is only for family logic that data cannot say: the records reducer (14d),
    or a unit discovery that must parse files.
 4. A new user of the gateway needs no Go change if the declarative adapter is enough. Example: a stdio MCP server that
    holds global state gets `transport` and `workspace = scratch`, and nothing else.
@@ -1056,7 +1057,7 @@ In this repo (generic, no lab values), exported by its `flake.nix`:
 | Package | `nix/package.nix` (`buildGoModule`, one binary) |
 | NixOS module | `nix/module.nix`, exported as `nixosModules.default` |
 | Capabilities | `internal/cap/<name>` (`workspace`, `sidecars`, `relay`, `units`, `shared`, `store`, `cache`), one Go package each |
-| Presets | `nix/presets/<family>.nix`: `reverseEngineering`, `eda`, `browser`, `tool` (14c) |
+| Presets | `nix/presets/<family>.nix`: `reverseEngineering`, `eda`, `browser`, `tool` (14d) |
 | Adapters | Declarative in the module options. Go only for family logic that data cannot say: the records reducer, `internal/reduce/records` |
 | README | `README.md` (usage). `docs/design.md` stays the design record. |
 | Checks | `nix/checks.nix`: unit tests, a VM test with a local "GitHub" bare repo |
@@ -1077,14 +1078,14 @@ services.session-gateway = {
     server = { command = lib.getExe pkgs.rea; env.GHIDRA_HEADLESS_MAXMEM = "1G"; };
     caps = { maxSessions = 3; idleTimeout = "30m"; };
   };
-  # A plain single-tenant server: one process per session, a scratch dir, nothing else (14b).
+  # A plain single-tenant server: one process per session, a scratch dir, nothing else (14c).
   kinds.example-tool = {
     capabilities = [ "workspace" ];
     workspace = "scratch";
     server = { command = "/path/to/server"; args = [ "--data" "{workspace}" ]; };
   };
-  # No projects here: they are added in the portal and kept in the gateway's state (14a).
-  git.relay = { mode = "pull"; remote = "http://192.0.2.12:8103"; };  # deploy keys: relay state (14a)
+  # No projects here: they are added in the portal and kept in the gateway's state (14b).
+  git.relay = { mode = "pull"; remote = "http://192.0.2.12:8103"; };  # deploy keys: relay state (14b)
   slice.memoryMax = "75%";
   samples = { maxUploadSize = "1G"; quotaPerProject = "50G"; };
 };
@@ -1096,7 +1097,31 @@ and `kicad.nix` become thin wrappers that set `services.session-gateway.projects
 hardening and nftables. The existing option names under `homelab.mcp.rea` and `homelab.mcp.kicad` can stay as the lab's
 interface.
 
-## 14a. Projects as data: add a project from the portal (decided direction)
+## 14a. Setup and user data (decided by the owner)
+
+The rule: **setup is all Nix, so the deployment is fully declared. User files, like project files, are not.** The line
+between them:
+
+| Declared in Nix (setup) | User data in the state folder |
+|---|---|
+| The gateway, its ports, listeners and trusted proxies | Projects: name, kind, repo, base branch, caps within the kind's limits |
+| Kinds and presets, server commands, sidecars, claim and record maps | Deploy keys the relay makes for projects |
+| Caps limits per kind, slice size, eviction rules, timeouts | Samples, tags, notes, analysis caches |
+| Edge sites, token clients and profiles, router rules | Session clones, WIP branches, evidence, claims, leases, the lead role |
+| The relay's mode and remote, backup paths | Change requests, conflicts and their outcomes, the audit log |
+| Metrics and dashboard URLs for the portal | The owner's portal choices (filters, reservations) |
+
+Tests for the line:
+
+1. If a fresh deploy of the same config must have it, it is setup and lives in Nix.
+2. If losing it loses the owner's work, it is user data and must be in the backup.
+3. The portal writes only user data. It shows setup read-only, with the Nix option path (portal PD20).
+4. A user-data value may never widen setup: project caps stay under the kind's limits, a project can only use a kind
+   that Nix declares, a deploy key only opens its own repo.
+
+Restore is therefore: deploy the config (setup), then restore the state folder or import `projects.json` (user data).
+
+## 14b. Projects as data: add a project from the portal (decided direction)
 
 Today each new REA or KiCad project needs a nix-config change: a port, an edge route, a deploy key in sops, and a
 deploy. The owner wants to add projects without that. So projects become data in the gateway, and Nix keeps only what
@@ -1137,7 +1162,7 @@ Option, not default: a fine-grained GitHub token on the relay, so the relay can 
 itself (one click). This puts a token with repo admin rights on the key VM, so it is off unless the owner turns it on
 (open question 23).
 
-## 14b. Add a multi-session endpoint
+## 14c. Add a multi-session endpoint
 
 Any MCP server that needs a process or a workspace per session can sit behind the gateway. It is a new **kind**. A kind
 is a few lines of Nix and no Go code, unless it needs a reducer (section 3, rule 3).
@@ -1160,7 +1185,7 @@ services.session-gateway.kinds.example-cad = {
   view = { kind = "render"; command = [ "example-cad" "export" "--svg" "{workspace}" ]; };
   caps = { maxSessions = 4; memoryPerSession = "1G"; idleTimeout = "30m"; };
   # One endpoint with no projects: clients connect to /<vm>/example-cad/mcp.
-  # Set projects = true to have projects of this kind, added from the portal (14a).
+  # Set projects = true to have projects of this kind, added from the portal (14b).
   projects = false;
 };
 ```
@@ -1171,7 +1196,7 @@ services.session-gateway.kinds.example-cad = {
 
 | Part | From |
 |------|------|
-| MCP address `/<vm>/<kind>/mcp`, or `/<vm>/<project>/mcp` for projects | Gateway routing (14a). The edge already forwards the VM prefix. |
+| MCP address `/<vm>/<kind>/mcp`, or `/<vm>/<project>/mcp` for projects | Gateway routing (14b). The edge already forwards the VM prefix. |
 | One process and workspace per session, idle end, caps, eviction | `transport`, `workspace` |
 | Session table, details, tool calls, end and restart | Portal Sessions pages |
 | Endpoint row, probe, metrics | The probe and the Endpoints page read every route, so the kind shows without a change |
@@ -1192,7 +1217,7 @@ gateway. It stays a plain endpoint.
 A module test template (`checks.<system>.kind-isolation`) starts two sessions of a kind and checks that they do not see
 each other's workspace. A new kind adds one line to run it.
 
-## 14c. Add a variant of a kind that exists
+## 14d. Add a variant of a kind that exists
 
 Most new servers will work like one we already have: another reverse engineering tool like REA, another EDA tool like
 KiCad, another browser like the playwrights, or a plain tool. Such a variant must reuse everything but the parts that
@@ -1252,9 +1277,9 @@ and a render command.
 1. Package the server in nix-packages.
 2. Pick the preset and write the kind: command, args, `claims`, `records` or file globs.
 3. Add the family test line.
-4. Deploy once. Projects of the new kind are then added in the portal (14a).
+4. Deploy once. Projects of the new kind are then added in the portal (14b).
 
-If no preset fits, use the capabilities directly (14b). If two kinds start to share more than a preset gives, that is
+If no preset fits, use the capabilities directly (14c). If two kinds start to share more than a preset gives, that is
 the sign to make a new preset, not to copy the kind.
 
 ## 15. REA and KiCad changes, mapped to files

@@ -15,8 +15,8 @@ IDs: decisions PD01 to PD20, features PF01 to PF14, open questions PO1 to PO10.
 |---|---|
 | Owner | The one person who runs the lab. The only user of the portal. Signs in through the edge's SSO. |
 | VM | One gateway instance (for example the REA VM or the KiCad VM). The portal shows one at a time. |
-| Kind | A server type behind the gateway, declared in Nix: its command and capabilities (design.md 14b). |
-| Project | One repo and its settings in one gateway, of one kind. Added and archived only in the portal (design.md 14a). |
+| Kind | A server type behind the gateway, declared in Nix: its command and capabilities (design.md 14c). |
+| Project | One repo and its settings in one gateway, of one kind. Added and archived only in the portal (design.md 14b). |
 | Session | One MCP client's process, workspace and branch. |
 | State | A session's state: `starting`, `active`, `idle`, `ending`, `parked`. |
 | Unit | A claimable part of a project: a board, a sheet, a sample, a region. |
@@ -49,7 +49,7 @@ IDs: decisions PD01 to PD20, features PF01 to PF14, open questions PO1 to PO10.
 | PD17 | Card titles sit above their cards, as small uppercase headings. The card holds only content. | Owner feedback on the first boards. |
 | PD18 | Notes, legends and explanations sit outside the boards, as canvas notes. A board shows only what the page shows. | Owner feedback. Boards stay true pictures of the page. |
 | PD19 | No sign-in, password or token screens. The edge's SSO signs the owner in. The owner menu shows the SSO name and a "Sign out" link to the edge's sign-out address. | The portal is only reachable behind SSO (design.md 12.3). |
-| PD20 | Projects belong to the gateway alone, never to Nix. Kinds and VM settings belong to Nix and show read-only, tagged "Managed by Nix", with the option path. | One source of truth per setting. The portal never writes Nix. |
+| PD20 | Setup is Nix, user data is the portal's (design.md 14a). Projects belong to the gateway alone, never to Nix. Kinds and VM settings belong to Nix and show read-only, tagged "Managed by Nix", with the option path. | One source of truth per setting. The portal never writes Nix. |
 | PD16 | Boards first: no screen is built until its board is drawn and the owner agrees (as in Balance's UI rules). | No guessing of layout. |
 
 ## 3. Features
@@ -68,7 +68,7 @@ IDs: decisions PD01 to PD20, features PF01 to PF14, open questions PO1 to PO10.
 | PF10 | Samples and evidence | `store`, `cache` | Must for REA |
 | PF11 | Resources | `transport` | Should |
 | PF12 | Audit | `transport` | Must |
-| PF13 | New project and archive (design.md 14a) | `transport`, `relay` | Must |
+| PF13 | New project and archive (design.md 14b) | `transport`, `relay` | Must |
 | PF14 | Kinds: what can run behind the gateway, read-only | `transport` | Should |
 
 A page shows only when a project on the VM has its capability (design.md section 3, rule 5).
@@ -454,10 +454,10 @@ A project left at "Waiting" for 7 days is removed, with its key, and the audit s
   │               shared store cache                                  │
   │ ghidra-shell  workspace                    /rea/ghidra-shell   0  │
   └──────────────────────────────────────────────────────────────────┘
-  To add a kind: services.session-gateway.kinds.<name> (design.md 14b)
+  To add a kind: services.session-gateway.kinds.<name> (design.md 14c)
 ```
 
-Read-only (PD20). Each row shows its preset (design.md 14c), for example `reverseEngineering`. Each row opens a details panel: the claim and record maps, the server command, sidecars, caps, workspace kind, the profile the
+Read-only (PD20). Each row shows its preset (design.md 14d), for example `reverseEngineering`. Each row opens a details panel: the claim and record maps, the server command, sidecars, caps, workspace kind, the profile the
 edge gives it, and the last start error if the kind's process failed to start.
 
 ## 7. Flows
