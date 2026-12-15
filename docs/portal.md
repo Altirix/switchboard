@@ -607,7 +607,7 @@ The same method as Balance (its `design/README.md`), in `design/` at the root of
 | File | What it holds |
 |---|---|
 | `screens.json` | Every route of section 5, with its boards and states, or listed under `gaps` with the board it needs. Each screen lists `elements` by `role` and `name`, or `text`. |
-| `boards/` | One picture per board, light and dark, desktop (1440 by 900) and phone (390 by 902). |
+| `boards/` | One picture per board, at the board's own size: desktop boards are 1440 wide, phone boards 390 wide. Dark is a board of its own. |
 
 | Check | Where it runs | Fails when |
 |---|---|---|
@@ -616,8 +616,8 @@ The same method as Balance (its `design/README.md`), in `design/` at the root of
 | Colour tokens and contrast | Go test over the CSS | A token has no dark value, or text is below 4.5:1 in a theme. |
 | Accessibility | VM test with axe-core | Any serious or critical finding. |
 
-Today every route is a gap. Per PD16, the boards are drawn first, from the wireframes of section 6, and the owner
-agrees before any template is written.
+Per PD16, the boards were drawn first, from the wireframes of section 6. The owner approved them on 2026-12-15.
+Templates follow the boards. A change to a page starts with a change to its board, and the owner approves it again.
 
 States each board set needs: normal, empty, loading (live indicator reconnecting), error (API or metrics down), and
 narrow (phone). With several hosts also: host down (PD21). Lists that can grow also need "many" (paged, long names).
