@@ -6,7 +6,7 @@ The method is the same as in Balance's `design/` folder.
 | File | What it holds |
 |---|---|
 | `screens.json` | Every route of the portal ([docs/portal.md](../docs/portal.md), section 5), paired with its boards, or listed under `gaps` with the board it needs. |
-| `boards/` | A picture of each approved board, exported from the canvas at its own size. The file name is the board's title in lower case, with spaces as `-` and no `:` or `,`. For example, "Sessions, 140 rows" is `sessions-140-rows.png`. |
+| `boards/` | A picture of each approved board, exported from the canvas at its own size. The file name is the board's title in lower case, with spaces as `-` and no `:` or `,`. For example, "Sessions, 140 sessions" is `sessions-140-sessions.png`. |
 
 ## Rules
 

@@ -17,7 +17,7 @@
       "route": "/hosts",
       "boards": {
         "desktop": "Hosts",
-        "host down": "Hosts, host down"
+        "host down": "Hosts, one host down"
       }
     },
     {
@@ -35,7 +35,7 @@
         "desktop": "Sessions",
         "dark": "Sessions, dark",
         "empty": "Sessions, empty",
-        "many": "Sessions, 140 rows"
+        "many": "Sessions, 140 sessions"
       }
     },
     {
@@ -167,18 +167,18 @@
   "parts": {
     "$comment": "Shared parts (portal.md PD24). Each is a board in the canvas row 'Shared parts' and maps to one Go template.",
     "boards": [
-      "Part: app header",
-      "Part: side nav",
-      "Part: page head",
-      "Part: data table",
-      "Part: stat tiles",
-      "Part: banner",
-      "Part: empty state",
-      "Part: key and value list",
-      "Part: diff",
-      "Part: buttons",
-      "Part: section head",
-      "Part: form field"
+      "App header",
+      "Side nav",
+      "Page head",
+      "Data table",
+      "Stat tiles",
+      "Banner",
+      "Empty state",
+      "Key and value list",
+      "Diff view",
+      "Buttons",
+      "Section head",
+      "Form field"
     ]
   }
 }
