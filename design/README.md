@@ -14,6 +14,12 @@ The method is the same as in Balance's `design/` folder.
 2. A screen or state with no board is a gap. Draw its board first and get the owner's approval. Do not guess.
 3. Notes and legends sit outside the boards, as notes on the canvas. A board shows only what the page shows.
 4. Card titles sit above their cards, not inside them.
+5. One accent colour marks what can be acted on and where you are. Status colours mark state only (portal.md PD22).
+6. Boards are built from the shared parts in the "Shared parts" row of the canvas, fed by data (PD24). A page adds its
+   own layout only where no part fits. The parts map one to one to Go templates.
+7. A state (empty, many, error, host down, dark, phone) is a prop of its page board, and its board on the canvas only
+   sets that prop (PD25). Fix the page board, and every state follows.
+8. All colours come from one theme file with light and dark values (portal.md section 9).
 
 ## Checks (planned)
 

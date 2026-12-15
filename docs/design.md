@@ -988,6 +988,43 @@ No live desktop for REA or KiCad:
 `view` is a capability like the others in section 3. A project or endpoint names its kind. The Endpoints page shows a
 view link where one exists.
 
+### 12.7 Several hosts: the hub
+
+There is not one MCP server for all endpoints. Each host (VM) runs its own gateway and runner: today `rea`, `kicad` and
+`tools` (the browsers). The owner still wants one portal and one "what needs me" list. So one gateway also serves the
+portal for all hosts. It is the hub. The others are its peers.
+
+1. The hub is a role, set in Nix on one host: `portal.peers = { rea = { url = "http://192.0.2.14:8102"; tokenFile = ...; }; ... }`.
+   A gateway without `peers` serves only itself, as before.
+2. The hub reads each peer's JSON API (the same `/api/v1/` the pages use, PD05) and joins their event streams into one
+   stream for the browser. It writes nothing of its own about a peer: a peer's data stays on the peer.
+3. Peer trust: each peer lists the hub's address in `trustedProxies` and needs the hub's token (sops, one per peer). The
+   hub forwards the owner's name from the edge, so the peer's audit log names the owner, not the hub.
+4. Owner actions on a peer (end a session, drain) go to that peer's API. The peer checks and audits them as if the owner
+   called it.
+5. A peer that does not answer: the hub keeps its last answer with a time, shows it as last known, and turns that peer's
+   actions off. It retries with backoff. Sessions on the peer go on running; only the view is lost.
+6. Versions: each peer reports its version and capabilities (`GET /api/v1/version`). The hub hides pages and actions a peer
+   cannot serve. Hosts with an older gateway are flagged on the Hosts page.
+7. Placement: the hub must be able to reach its peers, and it holds a token for each. In the lab it runs on `kicad`: `rea`
+   has no egress, and `tools` runs untrusted web pages. The edge routes the portal site to the hub only.
+8. MCP traffic does not go through the hub. Each project keeps its own MCP address on its own host.
+
+### 12.8 Size limits
+
+Agents can make very large changes. The gateway and portal set limits so that a large change is shown, not hidden:
+
+| Limit | Default | Where | When over |
+|---|---|---|---|
+| Inline diff of a change request | 300 files or 20,000 changed lines | Portal | Totals, paged file list, patch download, compare link |
+| Lines open per file | 400, for the first 20 files | Portal | File folded with "Show anyway" |
+| Rows per page | 50 | Portal and API (`?page=`) | Pager |
+| Blob size on push | 1 MiB | Push gate (8.3) | Push refused, listed on the change |
+| Files per change request | 2,000 | Gateway (`request_change`) | Refused with a notice: split the change |
+
+All are module options (`portal.limits`, `gate.maxBlobSize`, `changes.maxFiles`). A large change request also needs the
+owner to check "I reviewed all N files" before Accept, and the audit records it.
+
 ## 13. Security
 
 ### 13.1 Isolation
@@ -1071,6 +1108,8 @@ services.session-gateway = {
   mcpListen = "127.0.0.1:8101";
   portalListen = "127.0.0.1:8102";
   trustedProxies = [ "192.0.2.1" ];
+  # Only on the hub (12.7): the other gateways it shows in the portal.
+  portal.peers.rea = { url = "http://192.0.2.14:8102"; tokenFile = "/run/secrets/portal-peer-rea"; };
   kinds.rea = {
     capabilities = [ "workspace" "relay" "units" "shared" "store" "cache" ];
     workspace = "git";
@@ -1389,7 +1428,7 @@ Tests: browser-free API tests, a check that every mutating route has CSRF defenc
 | 13 | Sample limits: maximum file size, quota per project, retention for trash? | 1 GiB, 50 GiB, 14 days. |
 | 14 | Are some samples too sensitive to leave the VM even as portal downloads? | Add a `no-download` tag. |
 | 15 | Blob policy size limit in the gate (1 MiB)? Does any legitimate commit exceed it (for example a large KiCad board or a render)? | Raise per project if needed. |
-| 16 | One portal site for both VMs (paths `/rea/` and `/kicad/`) or one site per VM? | One site. Edge routes by path. |
+| 16 | One portal site for all hosts, or one site per host? | One site, served by the hub (12.7). The edge routes the portal site to the hub only. |
 | 17 | Per-client caps (by token name), not only per project? | Add in phase 3. |
 | 18 | Language? | Decided: Go, in its own repo. |
 | 19 | Memory sizing: the REA VM has room for about a dozen Ghidra sessions at a 1G heap. Is a default cap of 3 per project right, with a global limit by memory? | Yes. |

@@ -7,14 +7,15 @@ This document says what each screen shows, how the owner uses it, and how we che
 The format follows Balance's design docs: decisions, features with acceptance criteria, personas, a screen map,
 flows, wireframes with numbered elements, UX rules, and a design map that e2e tests check.
 
-IDs: decisions PD01 to PD20, features PF01 to PF14, open questions PO1 to PO10.
+IDs: decisions PD01 to PD25, features PF01 to PF15, open questions PO1 to PO12.
 
 ## 1. Glossary
 
 | Term | Meaning |
 |---|---|
 | Owner | The one person who runs the lab. The only user of the portal. Signs in through the edge's SSO. |
-| VM | One gateway instance (for example the REA VM or the KiCad VM). The portal shows one at a time. |
+| Host | One machine (a VM) that runs one gateway and its runner, for example `rea`, `kicad` or `tools`. |
+| Hub | The gateway that serves the portal for all hosts. It reads the other gateways (its peers) over their API (design.md 12.7). |
 | Kind | A server type behind the gateway, declared in Nix: its command and capabilities (design.md 14c). |
 | Project | One repo and its settings in one gateway, of one kind. Added and archived only in the portal (design.md 14b). |
 | Session | One MCP client's process, workspace and branch. |
@@ -25,7 +26,7 @@ IDs: decisions PD01 to PD20, features PF01 to PF14, open questions PO1 to PO10.
 | Change request | A request to change shared state that another unit owns (KiCad interfaces, REA regions). |
 | Endpoint | Any MCP endpoint at the edge, whether the gateway runs it or not. |
 | View | A live display (`vnc`) or images per commit (`render`). |
-| Drain | Stop new sessions on a VM and end live ones with a WIP push, before a reset. |
+| Drain | Stop new sessions on a host and end live ones with a WIP push, before a reset. |
 
 ## 2. Decisions
 
@@ -34,7 +35,7 @@ IDs: decisions PD01 to PD20, features PF01 to PF14, open questions PO1 to PO10.
 | PD01 | Desktop first, usable on a phone. Tables become cards below 720 px. | The owner manages sessions at a desk. A browser challenge can come while away from it. |
 | PD02 | Server-rendered HTML (Go `html/template`). Small plain JavaScript for live updates, dialogs and filters. No framework, no build step. | One Go binary. Works without JavaScript, only less live. |
 | PD03 | Live updates by server-sent events (`GET /api/v1/events`). A changed row updates in place. No page reload. | The tables change every few seconds. |
-| PD04 | One VM at a time. A VM switcher in the header. The path carries the VM: `/rea/...`, `/kicad/...`. | Each VM is its own gateway. Links stay stable. |
+| PD04 | Lab pages (Overview, Hosts, Endpoints, and Sessions for all hosts) show every host. Other pages show one host. A host switcher in the header has "All hosts" and each host. The path carries the host: `/rea/...`, `/kicad/...`. | Each host is its own gateway, but the owner asks "what needs me" once, not per host. Links stay stable. |
 | PD05 | Every page is also a JSON resource under `/api/v1/`. The UI uses only that API. | Scripts and agents of the owner can do what the UI does. |
 | PD06 | Destructive actions need a confirm dialog that names the target. Drain and delete need the name typed. | Most actions lose work or samples. |
 | PD07 | The safe action is the default and the first button: "End with WIP push", never "End without push". | Avoid lost work by a wrong click. |
@@ -49,7 +50,12 @@ IDs: decisions PD01 to PD20, features PF01 to PF14, open questions PO1 to PO10.
 | PD17 | Card titles sit above their cards, as small uppercase headings. The card holds only content. | Owner feedback on the first boards. |
 | PD18 | Notes, legends and explanations sit outside the boards, as canvas notes. A board shows only what the page shows. | Owner feedback. Boards stay true pictures of the page. |
 | PD19 | No sign-in, password or token screens. The edge's SSO signs the owner in. The owner menu shows the SSO name and a "Sign out" link to the edge's sign-out address. | The portal is only reachable behind SSO (design.md 12.3). |
-| PD20 | Setup is Nix, user data is the portal's (design.md 14a). Projects belong to the gateway alone, never to Nix. Kinds and VM settings belong to Nix and show read-only, tagged "Managed by Nix", with the option path. | One source of truth per setting. The portal never writes Nix. |
+| PD20 | Setup is Nix, user data is the portal's (design.md 14a). Projects belong to the gateway alone, never to Nix. Kinds, hosts and other settings belong to Nix and show read-only, tagged "Managed by Nix", with the option path. | One source of truth per setting. The portal never writes Nix. |
+| PD21 | One portal for all hosts, served by the hub. A host that does not answer keeps its last known values, in muted text with "last known" and an "Unreachable" badge. Its actions are off, with the reason on hover. | A down host must not hide what was on it, and must not look live. |
+| PD22 | One accent colour (indigo) marks what the owner can act on and where they are: links, primary buttons, the current nav item, focus, and meters. Status colours (ok, warn, danger, conflict) mark state only, in badges and status text, never on links or buttons, except the destructive button of a confirm dialog. | Owner feedback: the first boards used colour without a rule. |
+| PD23 | Large content has limits, and the page says so: diffs, file lists and tables page or fold past a limit (section 10, "Size limits"). The page shows the totals first and offers the full data as a download or a link. | A change request of 300 files must not freeze the page or hide what is in it. |
+| PD24 | Pages are built from a small set of shared parts (header, side nav, page head, table, stat tiles, banner, empty state, key and value list, diff, buttons) fed by data. A page adds its own layout only where no part fits: the browser view, the render view and the Resources chart. | The same parts give the same behaviour everywhere, and the Go templates map one to one. |
+| PD25 | Each page state (normal, empty, many rows, error, host down, dark, phone) is a state of one board, not a copy. | A fix to a page fixes all its states. |
 | PD16 | Boards first: no screen is built until its board is drawn and the owner agrees (as in Balance's UI rules). | No guessing of layout. |
 
 ## 3. Features
@@ -70,8 +76,9 @@ IDs: decisions PD01 to PD20, features PF01 to PF14, open questions PO1 to PO10.
 | PF12 | Audit | `transport` | Must |
 | PF13 | New project and archive (design.md 14b) | `transport`, `relay` | Must |
 | PF14 | Kinds: what can run behind the gateway, read-only | `transport` | Should |
+| PF15 | Hosts: every gateway, its state, version and load | none (hub) | Must |
 
-A page shows only when a project on the VM has its capability (design.md section 3, rule 5).
+A page shows only when a project on the host has its capability (design.md section 3, rule 5).
 
 ### Acceptance criteria
 
@@ -80,16 +87,17 @@ A page shows only when a project on the VM has its capability (design.md section
 | PF01 | The overview lists every item that waits for the owner: parked sessions, open change requests, conflicts, endpoints down, sessions near a cap, a browser that shows a challenge (PO3). Each item links to where it is fixed. With nothing waiting it says "Nothing needs you." |
 | PF02 | A new session shows in the table within 2 s without a reload. "End with WIP push" ends it and the table shows `ending`, then the row leaves, and the branch shows the WIP commit. |
 | PF03 | The last 50 tool calls show with name, time, duration and result size. Arguments are hidden until "Show arguments". |
-| PF04 | Drain needs the VM name typed. After drain no new session starts on that VM, and every live session ends with a push or shows as parked. |
+| PF04 | Drain needs the host name typed. After drain no new session starts on that host, and every live session ends with a push or shows as parked. |
 | PF05 | An endpoint whose probe fails shows "Down" with the time since. The list comes from the metrics, so a new endpoint shows without a portal change. |
 | PF06 | The browser view loads in the page and takes keyboard and mouse. On a phone it scales to the width. A KiCad session shows its board render at the last commit. |
 | PF07 | Breaking a claim first pushes the holder's work (WIP) and then frees the unit. The holder's next call gets a notice. |
-| PF08 | Resolving a change request updates the interface file on its owner's branch and marks dependents stale. |
+| PF08 | Resolving a change request updates the interface file on its owner's branch and marks dependents stale. A change request over the inline limit (300 files or 20,000 changed lines) shows its totals, a paged file list and download and compare links, and Accept stays off until "I reviewed all N files" is checked. |
 | PF09 | Each `agent/*` branch shows ahead and behind counts and a compare link, or the PR state if one exists. |
 | PF10 | Upload of a 1 GiB sample works through the edge. The sample shows its sha256. Delete needs the name typed and moves to trash. |
 | PF11 | Memory and CPU per project and for the slice, with 24 h of history. |
-| PF13 | "New project" with a kind, name and repo URL shows a public deploy key. After the key is added on GitHub, "Check access" passes and an agent can connect to `/<vm>/<project>/mcp` with no deploy. "Export" downloads every project as JSON, and "Import" of that file on an empty gateway recreates them. |
+| PF13 | "New project" with a kind, name and repo URL shows a public deploy key. After the key is added on GitHub, "Check access" passes and an agent can connect to `/<host>/<project>/mcp` with no deploy. "Export" downloads every project as JSON, and "Import" of that file on an empty gateway recreates them. |
 | PF14 | Every kind declared in Nix shows with its capabilities, caps, address and live session count. A kind added in Nix shows after the deploy with no portal change. The page has no edit actions. |
+| PF15 | Every host in `portal.peers` shows with its address, kinds, sessions, memory, CPU, gateway version, last contact and state. A host that stops answering shows "Unreachable" within 30 s, and its rows elsewhere show last known values. A peer with an older gateway shows "Older gateway", and pages it cannot serve are hidden for it. |
 | PF12 | Every owner action shows in the audit with who, what, target and result. Filter by project, actor and action. |
 
 ## 4. Personas and situations
@@ -99,7 +107,9 @@ A page shows only when a project on the VM has its capability (design.md section
 | Planning a KiCad job | Desktop | Split the project into board units, start agents, see who holds what | Units, Sessions, Branches |
 | Watching an REA run | Desktop | See progress, conflicts, resource use, end stuck sessions | Overview, Sessions, Changes, Resources |
 | A browser challenge | Phone or desktop | Open the right browser view fast, find the agent's window, solve it | Overview, Views |
-| Before a VM reset | Desktop | Drain, check that all work is pushed | Projects, Branches |
+| Before a VM reset | Desktop | Drain, check that all work is pushed | Hosts, Projects, Branches |
+| A host goes quiet | Phone or desktop | See which host, since when, what was on it | Overview, Hosts |
+| A huge change request | Desktop | See its size and risk first, review it in pages or on GitHub | Changes |
 | Something is down | Phone or desktop | See which endpoint, since when, and go to its dashboard | Overview, Endpoints |
 | New samples | Desktop | Upload, tag, start the cache build | Samples |
 
@@ -107,7 +117,8 @@ A page shows only when a project on the VM has its capability (design.md section
 
 ```mermaid
 flowchart TD
-  O["Overview"] --> S["Sessions"]
+  O["Overview"] --> H["Hosts"]
+  O --> S["Sessions"]
   O --> E["Endpoints"]
   O --> C["Changes"]
   O --> V["Views"]
@@ -133,34 +144,37 @@ flowchart TD
 
 | Part | Desktop (at least 720 px) | Phone |
 |---|---|---|
-| Header | Product name, VM switcher, live indicator, owner menu | Same, with a menu button |
-| Navigation | Left rail: Overview, Sessions, Projects, Kinds, Units, Changes, Branches, Samples, Views, Endpoints, Resources, Audit | Drawer from the menu button |
-| Content | Tables with a filter bar | Cards, one per row, same fields |
+| Header | Product name, host switcher (All hosts, then each host), live indicator, owner menu | Menu button, product name, host switcher, live indicator |
+| Navigation | Left rail in two groups. Lab: Overview, Hosts, Endpoints. Host: Sessions, Projects, Kinds, Units, Changes, Branches, Samples, Views, Resources, Audit | Drawer from the menu button |
+| Content | Tables with a filter bar | The same tables, scrolled sideways inside their card |
 | Dialogs | Centred, 480 px | Full screen sheet |
 
 ### Routes
 
-All paths start with the VM: `/<vm>`. The API path is the same under `/api/v1/<vm>`.
+Lab pages have no host in the path. Host pages start with the host: `/<host>`. The API path is the same under
+`/api/v1/`. The hub answers host paths of its peers by calling the peer's API (design.md 12.7).
 
 | Route | Screen |
 |---|---|
-| `/<vm>/` | Overview |
-| `/<vm>/sessions` | Sessions |
-| `/<vm>/sessions/<id>` | Session details |
-| `/<vm>/projects` | Projects |
-| `/<vm>/projects/<p>` | Project details (caps, capabilities, health) |
-| `/<vm>/projects/new` | New project |
-| `/<vm>/kinds` | Kinds |
-| `/<vm>/units?project=<p>` | Units |
-| `/<vm>/changes` | Changes and conflicts |
-| `/<vm>/branches?project=<p>` | Branches |
-| `/<vm>/samples?project=<p>` | Samples |
-| `/<vm>/samples/<sha256>` | Sample details |
-| `/<vm>/evidence?project=<p>&sample=<sha256>` | Evidence |
-| `/<vm>/views` and `/<vm>/views/<name>` | Views |
-| `/endpoints` | Endpoints (all VMs, not per VM) |
-| `/<vm>/resources` | Resources |
-| `/<vm>/audit` | Audit |
+| `/` | Overview (all hosts) |
+| `/hosts` | Hosts |
+| `/sessions` | Sessions on all hosts |
+| `/<host>/sessions` | Sessions on one host |
+| `/<host>/sessions/<id>` | Session details |
+| `/<host>/projects` | Projects |
+| `/<host>/projects/<p>` | Project details (caps, capabilities, health) |
+| `/<host>/projects/new` | New project |
+| `/<host>/kinds` | Kinds |
+| `/<host>/units?project=<p>` | Units |
+| `/<host>/changes` | Changes and conflicts |
+| `/<host>/branches?project=<p>` | Branches |
+| `/<host>/samples?project=<p>` | Samples |
+| `/<host>/samples/<sha256>` | Sample details |
+| `/<host>/evidence?project=<p>&sample=<sha256>` | Evidence |
+| `/<host>/views` and `/<host>/views/<name>` | Views |
+| `/endpoints` | Endpoints (all hosts) |
+| `/<host>/resources` | Resources |
+| `/<host>/audit` | Audit |
 
 ## 6. Screens
 
@@ -169,7 +183,7 @@ The wireframes are first sketches. The boards (section 8) win where they differ.
 ### a. Overview (PF01)
 
 ```
-┌ Session gateway ──────────────── [REA VM ▾]  ● live ─── owner ▾ ┐
+┌ Session gateway ─────────────── [All hosts ▾]  ● live ─── owner ▾ ┐
 │ Overview  │  Needs you                                    (3)   │
 │ Sessions  │  ① ⚠ sm2262: session parked, push failed   [Open]   │
 │ Projects  │  ② ⇄ ig5236: 2 conflicts in fw.bin         [Open]   │
@@ -188,11 +202,12 @@ The wireframes are first sketches. The boards (section 8) win where they differ.
 | # | Element | Purpose |
 |---|---|---|
 | 1 to 3 | Needs-you items | One line per waiting item, most urgent first, with the action that fixes it. |
-| 4 | VM summary | Sessions against the VM cap, slice memory and CPU. |
+| 4 | Summary | Sessions on all hosts against their caps, hosts up, endpoints up, open changes. |
+| 4a | Hosts | One row per host: kinds, sessions, memory, gateway version, state. A host that does not answer shows "Unreachable" and its rows show last known values (PD21). |
 | 5 | Project rows | Session count against the cap, units held, health of cache and relay. A row opens the project. |
 | 6 | Recent activity | The last 5 audit events. "More" opens Audit. |
 
-Order of the needs-you list: endpoint down, parked session, browser challenge, conflict, change request, near cap.
+Order of the needs-you list: host down, endpoint down, parked session, browser challenge, conflict, change request, near cap.
 
 ### b. Sessions (PF02)
 
@@ -253,7 +268,7 @@ States and their marks:
 ### d. Projects (PF04, PF13)
 
 ```
-  Projects                ① [New project] [Export] [Import…] [Drain VM…]
+  Projects                ① [New project] [Export] [Import…] [Drain host…]
   ┌──────────────────────────────────────────────────────────────────────┐
   │ ② Project   Kind  Added      Sessions  Cache      Relay     Fetched   │
   │   ig5236    rea   12 Nov     2 of 3    ✔ 3 built  ✔ OK      18:03   [⋯]│
@@ -266,19 +281,19 @@ States and their marks:
 
 | # | Element | Purpose |
 |---|---|---|
-| 1 | Page actions | New project (screen m). Export and Import of the project list (JSON). Drain VM (dialog, flow 7d). |
+| 1 | Page actions | New project (screen m). Export and Import of the project list (JSON). Drain host (dialog, flow 7d). |
 | 2 | Project rows | Name, kind, added date or Archived, sessions against cap, cache state, relay state, last fetch from GitHub. Archived rows show days of retention left. |
 | 3 | Row menu | Start (allow new sessions), Stop (refuse new sessions, keep live ones), Details, Archive (dialog, name typed). |
-| 4 | Drain dialog | Lists the live sessions that will end with a push. Needs the VM name typed. Shows progress per session, then "All pushed" or the parked ones. |
+| 4 | Drain dialog | Lists the live sessions that will end with a push. Needs the host name typed. Shows progress per session, then "All pushed" or the parked ones. |
 
-Project details (`/<vm>/projects/<p>`): kind and its capabilities, repo URL, base branch, caps (editable up to the
+Project details (`/<host>/projects/<p>`): kind and its capabilities, repo URL, base branch, caps (editable up to the
 kind's limits), the deploy key's fingerprint and "Check access", the MCP address with a copy button,
 samples quota, and the last 10 audit events of the project.
 
 ### e. Endpoints (PF05)
 
 ```
-┌ Endpoints (all VMs)                                 [Dashboard ↗] ┐
+┌ Endpoints (all hosts)                               [Dashboard ↗] ┐
 │ ① [Filter /] Profile [all ▾] State [all ▾]                         │
 │ ② Target               State   Tools  Probe  Calls/h  Errors  Profile│
 │   fetch                ✔ Up    1      0.2s   42       0       web   │
@@ -348,6 +363,33 @@ On a phone the display scales to the width. A "Keyboard" button opens the phone 
 
 Accept writes the change on the owner unit's branch and marks the units under "Affects" stale. Reject asks for a
 reason, which the requester gets as a notice. The safe default is neither: no button is pre-focused.
+
+A large change request (over 300 files or 20,000 changed lines, PD23):
+
+```
+  Changes · palmremote
+  ① ⚠ Too large to show inline: 312 files, 27,522 changed lines.   [Download patch] [Compare on GitHub]
+  ② Files 312 │ Lines +18,420 −9,102 │ Binary 14 │ Generated 22 │ Outside claim 3
+  ③ File                         Change        Type       Claim
+    boards/remote/remote.kicad_pcb  +3,214 −880  text       ✔ in claim
+    lib/J1.kicad_sym                +12 −4       text       ✖ outside claim
+    ...                                         Showing 1 to 50 of 312  [Previous] [Next]
+  ④ ┌ boards/remote/remote.kicad_pcb  +3,214 −880 ──────── [Show anyway] ┐
+    │ Large diff, 3,214 lines. Show anyway or download the patch.        │
+    └────────────────────────────────────────────────────────────────────┘
+  ⑤ ☐ I reviewed all 312 files                         [Reject…] [Accept]
+```
+
+| # | Element | Purpose |
+|---|---|---|
+| 1 | Size banner | Says why the diff is not inline, with the limit. Download the patch, or compare on GitHub. |
+| 2 | Totals | Files, lines added and removed, binary and generated files, files outside the requester's claim (danger). |
+| 3 | File list | 50 per page, paths clipped from the left with the full path on hover. Sorted: outside claim first, then by size. |
+| 4 | Diff per file | Open for the first 20 files of up to 400 lines each. Larger or later files are folded with a reason. Binary and generated files are always folded. |
+| 5 | Review gate | Accept is off until the box is checked. The audit records the check with the counts. |
+
+The push gate still applies: blobs over 1 MiB and known sample hashes are refused on push (design.md 8.3), and the
+page lists them.
 
 ### i. Branches (PF09)
 
@@ -434,7 +476,7 @@ by 100. Export as JSON lines.
 
 | # | Element | Purpose |
 |---|---|---|
-| 1 | Kind | The kinds on this VM that have `projects = true`. One kind: preselected. |
+| 1 | Kind | The kinds on all hosts that have `projects = true`. One kind: preselected. |
 | 2 | Name | Checked as typed: free, lower case, letters, digits and `-`. It becomes the address path. |
 | 3 | Repository | An SSH URL. Checked for form only until "Check access". |
 | 4 | Caps | Defaults from the kind. Can be lower than the kind's limits, never higher. |
@@ -447,7 +489,7 @@ A project left at "Waiting" for 7 days is removed, with its key, and the audit s
 ### n. Kinds (PF14)
 
 ```
-  Kinds · REA VM                                   Managed by Nix
+  Kinds · rea                                      Managed by Nix
   ┌──────────────────────────────────────────────────────────────────┐
   │ Kind          Capabilities                 Address           Live │
   │ rea           workspace relay units        /rea/<project>/mcp  5  │
@@ -459,6 +501,23 @@ A project left at "Waiting" for 7 days is removed, with its key, and the audit s
 
 Read-only (PD20). Each row shows its preset (design.md 14d), for example `reverseEngineering`. Each row opens a details panel: the claim and record maps, the server command, sidecars, caps, workspace kind, the profile the
 edge gives it, and the last start error if the kind's process failed to start.
+
+### o. Hosts (PF15)
+
+```
+  Hosts                                     Managed by Nix
+  Hosts come from portal.peers in the Nix config.
+  ① Host   Address            Kinds              Sessions  Memory  CPU  Gateway  Last contact  State
+    rea    192.0.2.14:8102     rea, ghidra-shell  5 of 12   41%     18%  0.3.0    2 s           ● Up              [Drain…]
+    kicad  192.0.2.15:8102     kicad              2 of 6    22%     9%   0.3.0    hub           ● Up              [Drain…]
+    tools  192.0.2.16:8102     playwright-*       2 of 8    30%     12%  0.2.9    3 s           ⚠ Older gateway   [Drain…]
+  ② This portal: kicad (hub) · peers polled every 15 s · event streams joined · token per peer from sops
+```
+
+| # | Element | Purpose |
+|---|---|---|
+| 1 | Host rows | One per peer and the hub itself. A host that does not answer shows "Unreachable N min", its values as last known, and Drain off. An older gateway shows a warning with what is hidden for it. |
+| 2 | Hub facts | Where the portal runs and how it reads its peers. Read-only (PD20). |
 
 ## 7. Flows
 
@@ -501,12 +560,12 @@ flowchart TD
   E --> F["Agents claim free units on first touch"]
 ```
 
-### d. Drain before a VM reset (PF04)
+### d. Drain before a host reset (PF04)
 
 ```mermaid
 flowchart TD
-  A["Projects: Drain"] --> B["Dialog lists live sessions"]
-  B --> C["Owner types the VM name"]
+  A["Hosts or Projects: Drain"] --> B["Dialog lists live sessions"]
+  B --> C["Owner types the host name"]
   C --> D["New sessions refused, live ones end with push"]
   D --> E{"All pushed?"}
   E -->|"Yes"| F["Says: Safe to reset"]
@@ -561,11 +620,36 @@ Today every route is a gap. Per PD16, the boards are drawn first, from the wiref
 agrees before any template is written.
 
 States each board set needs: normal, empty, loading (live indicator reconnecting), error (API or metrics down), and
-narrow (phone).
+narrow (phone). With several hosts also: host down (PD21). Lists that can grow also need "many" (paged, long names).
+
+### Shared parts
+
+The boards are built from these parts (PD24). Each is a board of its own on the canvas, and each maps to one Go
+template. A page passes them data and adds no colours of its own.
+
+| Part | Takes | Notes |
+|---|---|---|
+| App header | Host, live state, host states | Host switcher lists "All hosts" and each host, with "(down)" after a host that does not answer. Phone: menu button. |
+| Side nav | Current page, host | Two groups: Lab and the host. Pages a host cannot serve are left out. |
+| Page head | Title, back link, badge, tag, actions | One `h1`. "Managed by Nix" is a tag, not a button. |
+| Data table | Title, columns with widths, rows of cells, footer with pager, empty text | A cell is text, a link, a badge, or a button, with an optional second line. Long text is clipped with the full text on hover. Rows can be `dim` (last known) or `warn`. |
+| Stat tiles | Label, value, meter, note | Meters use the accent. A status tile may use a status colour for its value. |
+| Banner | Tone, title, text, actions, details | One line of what happened and what to do. The details fold holds the raw error. |
+| Empty state | Title, text, codes to copy, actions | Codes are the MCP addresses where they help. |
+| Key and value list | Title, items | For details pages. |
+| Diff | File, counts, lines, or a fold reason | Removed and added lines carry a screen reader word, not only a colour. |
+| Buttons | Label, kind (default, primary, danger, quiet), link or action, disabled | At most one primary per group. |
+
+States are props of one board (PD25): a dark board or a state board on the canvas only shows the page board with a
+prop set. The canvas therefore has no copies to keep in step.
 
 ## 9. Visual tokens
 
-From the first boards. The CSS defines these as custom properties. `style-check` fails on a colour outside them.
+From the boards. The CSS defines these as custom properties in one file (`theme.css` on the canvas), light on
+`:root` and dark on `.t-dark`. `style-check` fails on a colour outside them.
+
+One accent (PD22): indigo marks action and place. Green, amber, red and magenta mark state only. Conflict moved from
+violet to magenta so that it is not read as the accent.
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
@@ -575,19 +659,22 @@ From the first boards. The CSS defines these as custom properties. `style-check`
 | `--rule` | #EEF0F3 | #20252D | Row separators |
 | `--text` | #14171C | #E8EBEF | Body text |
 | `--muted` | #5B6472 | #9AA3B0 | Labels, card titles, times |
-| `--accent` | #2457D6 | #7EA2FF | Links, primary buttons, active nav |
-| `--accent-soft` | #E7EDFB | #1E2A47 | Active nav background, info badges |
+| `--accent` | #4338CA | #A5B4FC | Links, primary buttons, current nav item, focus ring, meters |
+| `--accent-soft` | #ECEBFF | #262553 | Current nav item background |
 | `--ok` | #1F7A4D | #5CC491 | Up, active, OK |
 | `--warn` | #B54708 | #F2A45C | Parked, stale, failed push |
 | `--danger` | #B42318 | #FF8A80 | Down, refused, destructive buttons |
-| `--conflict` | #5B2A9E | #C3A2F5 | Conflicts |
+| `--conflict` | #A11A8E | #F29AE0 | Conflicts |
 | `--danger-soft` | #FDE7E5 | #3A1E1D | Badge background for danger |
 | `--warn-soft` | #FDEBD8 | #3A2A17 | Badge background for warnings, parked rows |
-| `--conflict-soft` | #EFE7FB | #2C2142 | Badge background for conflicts |
+| `--conflict-soft` | #FBE8F7 | #3A1C35 | Badge background for conflicts |
 | `--control` | #CBD1D9 | #3B4350 | Input and button borders (non-text, no contrast minimum) |
-| `--accent-hover` | #1A3FA0 | #A9C1FF | Link hover |
+| `--accent-hover` | #3127A8 | #C7D2FE | Link hover |
 | `--on-accent` | #FFFFFF | #0F1216 | Text on primary and destructive buttons (white fails on the light dark-theme accent) |
 | `--ok-soft` | #E3F3EA | #16301F | Added lines in diffs, OK badge background |
+| `--neutral-soft` | #EEF0F3 | #20252D | Badge background for neutral states (challenge, archived, text type) |
+| `--diff-add` | #14532D | #8FDDB4 | Text of added diff lines |
+| `--diff-del` | #8A1C12 | #FF8A80 | Text of removed diff lines |
 
 | Scale | Value |
 |---|---|
@@ -596,8 +683,9 @@ From the first boards. The CSS defines these as custom properties. `style-check`
 | Radius | Cards 10, buttons and inputs 6, badges full. |
 | Targets | Buttons at least 36 px high on desktop, 44 px on a phone. |
 
-The dark values were checked on the dark boards (Overview, Sessions, Changes, New project): every text pair is at least
-4.5:1, the lowest 5.2:1. Diff text: removed #FF8A80 on #3A1E1D 6.7:1, added #8FDDB4 on #16301F 8.9:1. The other screens get no dark board each. They use the same tokens, and the token and contrast
+Contrast of the accent: 7.9:1 on white, 7.4:1 on `--bg`, 9.4:1 dark on `--bg`. Every badge pair (status on its soft
+background) is at least 4.6:1 in both themes. The dark values were checked on the dark boards (Overview, Sessions,
+Changes, New project): every text pair is at least 4.5:1, the lowest 5.2:1. Diff text: removed #FF8A80 on #3A1E1D 6.7:1, added #8FDDB4 on #16301F 8.9:1. The other screens get no dark board each. They use the same tokens, and the token and contrast
 checks of section 8 cover them (PO9).
 
 ## 10. UX rules
@@ -619,6 +707,19 @@ checks of section 8 cover them (PO9).
 | Units | "No units yet. Plan units, or agents claim on first touch." |
 | Changes | "No open change requests or conflicts." |
 | Samples | "No samples. Upload one to start." |
+
+### Size limits and edge cases
+
+| Case | Rule |
+|---|---|
+| Long names (branches, paths, sample files) | Clip at the cell width with an ellipsis; the full text is in the title and in details. Paths clip from the left so the file name shows. Never wrap a hash. |
+| Many rows | 50 rows a page, with "Showing 1 to 50 of 140" and Previous and Next. Filters and the page number are in the URL (PD14). |
+| Large numbers | Group digits (18,420). Sizes in KiB, MiB, GiB with one decimal. Counts over 9,999 in a badge show as "10k+". |
+| Large diffs | Inline only up to 300 files and 20,000 changed lines. Per file: open up to 400 lines, for the first 20 files. Past a limit: totals, a paged file list, Download patch, Compare on GitHub (screen h). |
+| Many change requests | Grouped by target unit, oldest first, 20 a page. A "needs you" item counts them, not one item per request. |
+| A host that does not answer | Last known values, muted, with "last known"; an "Unreachable N min" badge; its actions off with the reason (PD21). Lab totals say "2 of 3 up". |
+| A host with an older gateway | "Older gateway" warning on Hosts. Pages and actions it cannot serve are hidden for that host, not shown broken. |
+| Empty data on a lab page | Say which hosts were asked: "No sessions on rea, kicad or tools." |
 
 ### Errors
 
@@ -643,7 +744,9 @@ end without push." No codes alone. The full error is in a "Details" fold.
 | PO4 | Retention after which an `agent/*` branch shows as "Old"? | 14 days. |
 | PO5 | Push notifications to the phone for needs-you items, or only the monitoring alerts? | Monitoring alerts only, at first. |
 | PO6 | Should the owner be able to send a message to a session (a notice) from Session details? | Yes, queued as a notice for its next call. |
-| PO7 | One portal for both VMs at one address with the VM switcher, or one per VM? | One (design.md question 16). |
+| PO7 | One portal for all hosts at one address, or one per host? | One, served by the hub, which reads its peers' API (design.md 12.7). |
 | PO8 | Show tool arguments at all, given the agentgateway logs already hold them? | Yes, behind the toggle, for the last 50 calls only. |
 | PO9 | Are the dark tokens of section 9 right? | Checked on four dark boards. Other screens are covered by the token checks, not boards. |
+| PO11 | Which host runs the hub? | kicad: it may reach the other hosts, and rea has no egress. A host with untrusted pages (tools) should not hold the peer tokens. |
+| PO12 | Are the size limits right (300 files or 20,000 lines inline, 400 lines per file, 20 open files, 50 rows a page)? | Start with these. They are module options, so they can change without a code change. |
 | PO10 | Should "New project" also offer to create the repo, if the relay has a GitHub token (design.md question 23)? | Only when that token is turned on. The form then gets a "Create the repository" box. |
