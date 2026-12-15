@@ -10,6 +10,7 @@
 //	slow     sends a progress notification when the call has a progress token, then waits for its cancellation
 //	ask      sends roots/list to the client and answers with the client's response
 //	exit     the server exits with code 3
+//	write    writes the file "path", relative to the working directory, with "content"
 package testmcp
 
 import (
@@ -19,6 +20,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -231,7 +233,7 @@ func (s *Server) request(m jsonrpc.Message) {
 }
 
 func toolList() []map[string]any {
-	names := []string{"whoami", "echo", "notify", "slow", "ask", "exit"}
+	names := []string{"whoami", "echo", "notify", "slow", "ask", "exit", "write"}
 	tools := make([]map[string]any, 0, len(names))
 	for _, n := range names {
 		tools = append(tools, map[string]any{"name": n, "inputSchema": map[string]any{"type": "object"}})
@@ -290,9 +292,33 @@ func (s *Server) call(m jsonrpc.Message) {
 		s.ask(m.ID)
 	case "exit":
 		s.Exit(3)
+	case "write":
+		s.write(m.ID, p.Arguments)
 	default:
 		s.send(jsonrpc.NewError(m.ID, jsonrpc.CodeInvalidParams, "no tool "+p.Name))
 	}
+}
+
+func (s *Server) write(id, args json.RawMessage) {
+	var a struct {
+		Path    string `json:"path"`
+		Content string `json:"content"`
+	}
+	dir, err := s.Getwd()
+	if err == nil {
+		err = json.Unmarshal(args, &a)
+	}
+	if err == nil {
+		path := filepath.Join(dir, a.Path)
+		if err = os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
+			err = os.WriteFile(path, []byte(a.Content), 0o600)
+		}
+	}
+	if err != nil {
+		s.send(jsonrpc.NewError(id, jsonrpc.CodeInternalError, err.Error()))
+		return
+	}
+	s.reply(id, text("written"))
 }
 
 // Whoami is what the whoami tool returns, as JSON.

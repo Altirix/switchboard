@@ -149,3 +149,18 @@ func assertReason(t *testing.T, got *Refusal, want Reason) {
 		t.Fatalf("Check refused with %q (%s), want %q", got.Reason, got.Detail, want)
 	}
 }
+
+func TestValidBranch(t *testing.T) {
+	t.Parallel()
+	for b, want := range map[string]bool{
+		"main": true, "agent/x": true, "a.b": true, "a@b": true, "agent/shared+abc": true, strings.Repeat("x", 200): true,
+		"": false, strings.Repeat("x", 201): false, "-x": false, "/x": false, "x/": false, "x.": false, "x.lock": false,
+		"a..b": false, "a//b": false, "a@{b": false, "@": false, "a b": false, "a\x7f": false, "a\tb": false,
+		"a~b": false, "a^b": false, "a:b": false, "a?b": false, "a*b": false, "a[b": false, "a\\b": false,
+		"a/.b": false, ".a": false, "a!b": true,
+	} {
+		if got := ValidBranch(b); got != want {
+			t.Errorf("ValidBranch(%q) = %v, want %v", b, got, want)
+		}
+	}
+}

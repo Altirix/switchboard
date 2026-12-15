@@ -56,12 +56,28 @@ func testConfig(t *testing.T, mode string) Config {
 	t.Helper()
 	c, err := ParseConfig([]byte(`{"listen":"127.0.0.1:0","stateDir":` + quote(t.TempDir()) + `,
 		"allowedOrigins":["https://portal.example"],
-		"projects":[{"name":"p","command":[` + quote(os.Args[0]) + `],
-			"env":{"` + testmcp.EnvVar + `":"` + mode + `","SWITCHBOARD_EXTRA":"x"},"stopGrace":"5s"}]}`))
+		"kinds":{"p":{"server":{"command":[` + quote(os.Args[0]) + `],
+			"env":{"` + testmcp.EnvVar + `":"` + mode + `","SWITCHBOARD_EXTRA":"x"}},"stopGrace":"5s"}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return c
+}
+
+// editKind changes the test kind "p" of a config.
+func editKind(c *Config, f func(k *Kind)) {
+	k := c.Kinds["p"]
+	f(&k)
+	c.Kinds["p"] = k
+}
+
+func mustNew(tb testing.TB, cfg Config, opt Options) *Server {
+	tb.Helper()
+	s, err := New(cfg, opt)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return s
 }
 
 func quote(s string) string {
@@ -84,7 +100,7 @@ func newEnv(t *testing.T, change func(*Config, *Options)) *env {
 	if change != nil {
 		change(&cfg, &opt)
 	}
-	srv := New(cfg, opt)
+	srv := mustNew(t, cfg, opt)
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	if err := srv.Probe(ctx); err != nil {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/child"
@@ -22,37 +23,48 @@ type probeResult struct {
 	Tools        []json.RawMessage
 }
 
-// Probe starts each project's server once, reads its capabilities and tools, and stops it (docs/design.md, section
+// Probe starts each kind's server once, reads its capabilities and tools, and stops it (docs/design.md, section
 // 5.1, step 1). The gateway answers initialize and the first tools/list from this.
 func (s *Server) Probe(ctx context.Context) error {
-	for _, p := range s.projects {
-		r, err := s.probeOne(ctx, p)
+	for _, name := range s.cfg.KindNames() {
+		k := s.kinds[name]
+		r, err := s.probeKind(ctx, k)
 		if err != nil {
-			return fmt.Errorf("probe %s: %w", p.Name, err)
+			return fmt.Errorf("probe %s: %w", name, err)
 		}
-		p.probe = r
-		s.opt.Log.Info("probe", "project", p.Name, "tools", len(r.Tools))
+		k.probe = r
+		s.opt.Log.Info("probe", "kind", name, "tools", len(r.Tools))
 	}
 	return nil
 }
 
-func (s *Server) probeOne(ctx context.Context, p *project) (probeResult, error) {
-	dir := filepath.Join(s.cfg.StateDir, "probe", p.Name)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return probeResult{}, fmt.Errorf("probe directory: %w", err)
+// probeKind runs the server in a folder of its own. The templates point into it, so the server finds the folders
+// that it expects.
+func (s *Server) probeKind(ctx context.Context, k *kindState) (probeResult, error) {
+	dir := filepath.Join(s.cfg.StateDir, "probe", k.name)
+	work, home := filepath.Join(dir, "work"), filepath.Join(dir, "home")
+	for _, d := range []string{work, home} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return probeResult{}, fmt.Errorf("probe directory: %w", err)
+		}
 	}
-	env := []string{"SWITCHBOARD_PROJECT=" + p.Name, "SWITCHBOARD_PROBE=1", "SWITCHBOARD_WORKDIR=" + dir}
-	for k, v := range p.Env {
-		env = append(env, k+"="+v)
+	expand := strings.NewReplacer("{session}", "probe", "{project}", k.name, "{workspace}", work, "{home}", home).Replace
+	env := []string{"SWITCHBOARD_PROJECT=" + k.name, "SWITCHBOARD_PROBE=1", "SWITCHBOARD_WORKDIR=" + work, "SWITCHBOARD_HOME=" + home}
+	for key, v := range k.Server.Env {
+		env = append(env, key+"="+expand(v))
+	}
+	args := make([]string, 0, len(k.Server.Command))
+	for _, a := range k.Server.Command[1:] {
+		args = append(args, expand(a))
 	}
 	proc, err := child.Start(child.Spec{
-		Path: p.Command[0], Args: p.Command[1:], Dir: dir, Env: env,
-		Stderr: &logWriter{log: s.opt.Log, session: "probe-" + p.Name},
+		Path: k.Server.Command[0], Args: args, Dir: work, Env: env,
+		Stderr: &logWriter{log: s.opt.Log, session: "probe-" + k.name},
 	})
 	if err != nil {
 		return probeResult{}, err
 	}
-	defer proc.Stop(time.Duration(p.StopGrace))
+	defer proc.Stop(time.Duration(k.StopGrace))
 	return probeCalls(ctx, proc)
 }
 

@@ -7,10 +7,14 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -45,25 +49,44 @@ type Options struct {
 	NewID func() string
 	// Heartbeat is the time between comment lines on an idle GET stream. Zero means 25 seconds.
 	Heartbeat time.Duration
+	// Capabilities make the capabilities that kinds name. A kind that names one without a factory is an error.
+	Capabilities map[string]Factory
 }
 
 // Server is the gateway. It implements http.Handler.
 type Server struct {
-	cfg      Config
-	opt      Options
-	projects map[string]*project
+	cfg   Config
+	opt   Options
+	kinds map[string]*kindState
+
+	events *eventLog
+	// base is the context of work that no request owns, such as the end steps of a session.
+	base context.Context
 
 	mu       sync.Mutex
+	projects map[string]*project
 	sessions map[string]*Session
+}
+
+// kindState is a kind with what the gateway made for it: the probe result, its capabilities and its tools.
+type kindState struct {
+	Kind
+	name     string
+	probe    probeResult
+	caps     []Capability
+	tools    map[string]Tool
+	toolDefs []json.RawMessage
 }
 
 type project struct {
 	Project
-	probe probeResult
+	kind *kindState
 }
 
-// New makes a server. Call Probe before it serves.
-func New(cfg Config, opt Options) *Server {
+func (p *project) dir(stateDir string) string { return filepath.Join(stateDir, "projects", p.Name) }
+
+// New makes a server: it builds each kind's capabilities and reads projects.json. Call Probe before it serves.
+func New(cfg Config, opt Options) (*Server, error) {
 	if opt.Log == nil {
 		opt.Log = slog.New(slog.DiscardHandler)
 	}
@@ -76,11 +99,143 @@ func New(cfg Config, opt Options) *Server {
 	if opt.Heartbeat <= 0 {
 		opt.Heartbeat = 25 * time.Second
 	}
-	s := &Server{cfg: cfg, opt: opt, projects: map[string]*project{}, sessions: map[string]*Session{}}
-	for _, p := range cfg.Projects {
-		s.projects[p.Name] = &project{Project: p}
+	s := &Server{cfg: cfg, opt: opt, kinds: map[string]*kindState{}, events: newEventLog(10000), base: context.Background(), projects: map[string]*project{}, sessions: map[string]*Session{}}
+	for _, name := range cfg.KindNames() {
+		k, err := s.newKind(name, cfg.Kinds[name])
+		if err != nil {
+			return nil, err
+		}
+		s.kinds[name] = k
+		if !k.Projects {
+			s.projects[name] = &project{Project: Project{Name: name, Kind: name, MaxSessions: k.MaxSessions}, kind: k}
+		}
 	}
-	return s
+	stored, err := loadProjects(cfg.StateDir)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range stored {
+		if err := s.addProject(p); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+func (s *Server) newKind(name string, k Kind) (*kindState, error) {
+	ks := &kindState{Kind: k, name: name, tools: map[string]Tool{}}
+	tools := coreTools()
+	for _, c := range k.Capabilities {
+		f := s.opt.Capabilities[c]
+		if f == nil {
+			return nil, fmt.Errorf("kind %s: capability %s is not built into this gateway", name, c)
+		}
+		capability, err := f(CapabilityEnv{KindName: name, Kind: k, Config: &s.cfg, Log: s.opt.Log.With("kind", name, "capability", c)})
+		if err != nil {
+			return nil, fmt.Errorf("kind %s: capability %s: %w", name, c, err)
+		}
+		ks.caps = append(ks.caps, capability)
+		if tp, ok := capability.(ToolProvider); ok {
+			tools = append(tools, tp.Tools()...)
+		}
+	}
+	for _, t := range tools {
+		if _, dup := ks.tools[t.Name()]; dup || t.Name() == "" {
+			return nil, fmt.Errorf("kind %s: tool %q is given twice or has no name", name, t.Name())
+		}
+		ks.tools[t.Name()] = t
+		ks.toolDefs = append(ks.toolDefs, t.Definition)
+	}
+	return ks, nil
+}
+
+// addProject checks a project and adds it to the table, without saving.
+func (s *Server) addProject(p Project) error {
+	if err := p.complete(&s.cfg); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.projects[p.Name]; ok {
+		return fmt.Errorf("project %s: %w", p.Name, ErrProjectExists)
+	}
+	s.projects[p.Name] = &project{Project: p, kind: s.kinds[p.Kind]}
+	return nil
+}
+
+// AddProject adds a project and saves projects.json. The project is live at once (docs/design.md, section 14b).
+func (s *Server) AddProject(p Project) (Project, error) {
+	if err := s.addProject(p); err != nil {
+		return Project{}, err
+	}
+	if err := s.saveProjects(); err != nil {
+		s.mu.Lock()
+		delete(s.projects, p.Name)
+		s.mu.Unlock()
+		return Project{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.projects[p.Name].Project, nil
+}
+
+// ErrProjectBusy is returned when a project to remove has sessions.
+var ErrProjectBusy = errors.New("the project has sessions: end them first")
+
+// RemoveProject removes a project of a kind with projects. Its folder stays in the state folder.
+func (s *Server) RemoveProject(name string) error {
+	s.mu.Lock()
+	p := s.projects[name]
+	if p == nil || !p.kind.Projects {
+		s.mu.Unlock()
+		return fmt.Errorf("project %s: not found", name)
+	}
+	for _, sess := range s.sessions {
+		if sess.project == p {
+			s.mu.Unlock()
+			return fmt.Errorf("project %s: %w", name, ErrProjectBusy)
+		}
+	}
+	delete(s.projects, name)
+	s.mu.Unlock()
+	if err := s.saveProjects(); err != nil {
+		s.mu.Lock()
+		s.projects[name] = p
+		s.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+// Projects gives every project, sorted by name.
+func (s *Server) Projects() []Project {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Project, 0, len(s.projects))
+	for _, p := range s.projects {
+		out = append(out, p.Project)
+	}
+	slices.SortFunc(out, byName)
+	return out
+}
+
+func (s *Server) saveProjects() error {
+	var stored []Project
+	for _, p := range s.Projects() {
+		if s.kinds[p.Kind].Projects {
+			stored = append(stored, p)
+		}
+	}
+	if err := os.MkdirAll(s.cfg.StateDir, 0o700); err != nil {
+		return fmt.Errorf("projects: %w", err)
+	}
+	return saveProjects(s.cfg.StateDir, stored)
+}
+
+func (s *Server) project(name string) *project {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.projects[name]
 }
 
 // newSessionID gives 128 random bits in base32: visible ASCII, as the transport asks.
@@ -91,7 +246,7 @@ func newSessionID() string {
 // ServeHTTP routes /<project>/mcp.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	name, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/"), "/mcp")
-	p := s.projects[name]
+	p := s.project(name)
 	if !ok || p == nil {
 		http.NotFound(w, r)
 		return
@@ -143,7 +298,7 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request, p *project) {
 			badRequest(w, "initialize must be a single message without "+HeaderSession)
 			return
 		}
-		s.initialize(w, p, msgs[0])
+		s.initialize(w, r, p, msgs[0])
 		return
 	}
 	sess, status := s.lookup(sid, p)
@@ -193,7 +348,7 @@ func writeMessages(w http.ResponseWriter, status int, msgs []jsonrpc.Message, ba
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_, _ = w.Write(b)
+	_, _ = w.Write(b) //nolint:gosec // G705: the body is JSON, sent as application/json, not HTML.
 }
 
 type initializeParams struct {
@@ -212,7 +367,7 @@ func negotiate(v string) string {
 }
 
 // initialize answers initialize without the server process (docs/design.md, section 5.1, step 1).
-func (s *Server) initialize(w http.ResponseWriter, p *project, m jsonrpc.Message) {
+func (s *Server) initialize(w http.ResponseWriter, r *http.Request, p *project, m jsonrpc.Message) {
 	var params initializeParams
 	if m.Kind() != jsonrpc.Request || json.Unmarshal(m.Params, &params) != nil {
 		badRequest(w, "initialize must be a request with params")
@@ -235,11 +390,17 @@ func (s *Server) initialize(w http.ResponseWriter, p *project, m jsonrpc.Message
 	sess := newSession(s, p, s.opt.NewID(), params.ClientInfo.Name, version, m.Params)
 	s.sessions[sess.id] = sess
 	s.mu.Unlock()
+	if err := s.open(sess, r.URL.Query()); err != nil {
+		writeMessages(w, http.StatusBadRequest, []jsonrpc.Message{jsonrpc.NewError(m.ID, jsonrpc.CodeInvalidParams, err.Error())}, false)
+		return
+	}
 	s.opt.Log.Info("session start", "session", sess.id, "project", p.Name, "client", sess.client, "version", version)
+	sess.Emit(Event{Type: EventSessionStart, Detail: sess.client})
 
-	result := map[string]any{"protocolVersion": version, "capabilities": p.probe.Capabilities, "serverInfo": p.probe.ServerInfo}
-	if p.probe.Instructions != "" {
-		result["instructions"] = p.probe.Instructions
+	probe := p.kind.probe
+	result := map[string]any{"protocolVersion": version, "capabilities": probe.Capabilities, "serverInfo": probe.ServerInfo}
+	if probe.Instructions != "" {
+		result["instructions"] = probe.Instructions
 	}
 	reply, err := jsonrpc.NewResult(m.ID, result)
 	if err != nil {
@@ -248,6 +409,22 @@ func (s *Server) initialize(w http.ResponseWriter, p *project, m jsonrpc.Message
 	}
 	w.Header().Set(HeaderSession, sess.id)
 	writeMessages(w, http.StatusOK, []jsonrpc.Message{reply}, false)
+}
+
+// open runs the Open hooks of a new session. When one refuses, the session is gone.
+func (s *Server) open(sess *Session, query url.Values) error {
+	for _, c := range sess.project.kind.caps {
+		o, ok := c.(Opener)
+		if !ok {
+			continue
+		}
+		if err := o.Open(sess, query); err != nil {
+			s.remove(sess.id)
+			sess.release()
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request, p *project) {
@@ -282,7 +459,7 @@ func (s *Server) Reap() {
 	now := s.opt.Now()
 	var wg sync.WaitGroup
 	for _, sess := range s.all() {
-		if sess.idleFor(now) > time.Duration(sess.project.IdleTimeout) {
+		if sess.idleFor(now) > time.Duration(sess.project.kind.IdleTimeout) {
 			wg.Go(func() { sess.end("idle") })
 		}
 	}

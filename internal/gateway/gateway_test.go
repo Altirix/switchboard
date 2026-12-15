@@ -68,7 +68,7 @@ func TestToolsListBeforeBindUsesTheProbe(t *testing.T) {
 	e := newEnv(t, nil)
 	sid := e.open()
 	got := toolNames(t, e.call(sid, "tools/list", `{}`))
-	want := []string{"whoami", "echo", "notify", "slow", "ask", "exit", "workspace_status", "workspace_restart"}
+	want := []string{"whoami", "echo", "notify", "slow", "ask", "exit", "write", "workspace_status", "workspace_restart"}
 	if !slices.Equal(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
 	}
@@ -82,9 +82,9 @@ func TestToolsListBeforeBindUsesTheProbe(t *testing.T) {
 
 func TestProbeReadsEveryPage(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, func(c *Config, _ *Options) { c.Projects[0].Env[testmcp.EnvVar] = testmcp.ModePaged })
-	if n := len(e.srv.projects["p"].probe.Tools); n != 6 {
-		t.Fatalf("probe found %d tools, want 6", n)
+	e := newEnv(t, func(c *Config, _ *Options) { c.Kinds["p"].Server.Env[testmcp.EnvVar] = testmcp.ModePaged })
+	if n := len(e.srv.kinds["p"].probe.Tools); n != 7 {
+		t.Fatalf("probe found %d tools, want 7", n)
 	}
 	sid := e.open()
 	e.tool(sid, "whoami")
@@ -101,9 +101,11 @@ func TestProbeReadsEveryPage(t *testing.T) {
 func TestProbeFails(t *testing.T) {
 	t.Parallel()
 	for name, change := range map[string]func(*Config){
-		"bad initialize": func(c *Config) { c.Projects[0].Env[testmcp.EnvVar] = testmcp.ModeBadInit },
-		"no binary":      func(c *Config) { c.Projects[0].Command = []string{"/nonexistent/switchboard-no-such-binary"} },
-		"state dir":      func(c *Config) { c.StateDir = "/proc/switchboard-cannot-write" },
+		"bad initialize": func(c *Config) { c.Kinds["p"].Server.Env[testmcp.EnvVar] = testmcp.ModeBadInit },
+		"no binary": func(c *Config) {
+			editKind(c, func(k *Kind) { k.Server.Command = []string{"/nonexistent/switchboard-no-such-binary"} })
+		},
+		"state dir": func(c *Config) { c.StateDir = "/proc/switchboard-cannot-write" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -111,7 +113,7 @@ func TestProbeFails(t *testing.T) {
 			change(&cfg)
 			ctx, cancel := context.WithTimeout(context.Background(), wait)
 			defer cancel()
-			if err := New(cfg, Options{}).Probe(ctx); err == nil {
+			if err := mustNew(t, cfg, Options{}).Probe(ctx); err == nil {
 				t.Fatal("Probe must fail")
 			}
 		})
@@ -126,13 +128,14 @@ func TestFirstCallBindsWithTheSessionsDirectoryAndEnvironment(t *testing.T) {
 	if err := json.Unmarshal([]byte(text(t, e.tool(sid, "whoami"))), &w); err != nil {
 		t.Fatal(err)
 	}
-	work := filepath.Join(e.cfg.StateDir, "sessions", sid, "work")
+	dir := filepath.Join(e.cfg.StateDir, "projects", "p", "sessions", sid)
+	work := filepath.Join(dir, "work")
 	if w.Dir != work {
 		t.Errorf("dir = %q, want %q", w.Dir, work)
 	}
 	want := map[string]string{
 		"SWITCHBOARD_SESSION": sid, "SWITCHBOARD_PROJECT": "p", "SWITCHBOARD_CLIENT": "tester",
-		"SWITCHBOARD_WORKDIR": work, "SWITCHBOARD_EXTRA": "x",
+		"SWITCHBOARD_WORKDIR": work, "SWITCHBOARD_HOME": filepath.Join(dir, "home"), "SWITCHBOARD_EXTRA": "x",
 	}
 	if len(w.Env) != len(want) {
 		t.Errorf("env = %v, want %v", w.Env, want)
@@ -151,7 +154,7 @@ func TestFirstCallBindsWithTheSessionsDirectoryAndEnvironment(t *testing.T) {
 	if got := text(t, e.call(sid, "tools/call", `{"name":"echo","arguments":{"a":"<&>"}}`)); got != `{"a":"<&>"}` {
 		t.Errorf("echo = %q", got)
 	}
-	if got := toolNames(t, e.call(sid, "tools/list", `{}`)); len(got) != 8 {
+	if got := toolNames(t, e.call(sid, "tools/list", `{}`)); len(got) != 9 {
 		t.Errorf("bound tools/list = %v", got)
 	}
 	if m := e.call(sid, "nothing/here", `{}`); m.Error == nil || m.Error.Code != jsonrpc.CodeMethodNotFound {
@@ -261,9 +264,7 @@ func TestHTTPErrors(t *testing.T) {
 func TestSessionOfAnotherProject(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *Config, _ *Options) {
-		q := c.Projects[0]
-		q.Name = "q"
-		c.Projects = append(c.Projects, q)
+		c.Kinds["q"] = c.Kinds["p"]
 	})
 	sid := e.open()
 	q := *e
@@ -290,7 +291,7 @@ func TestInitializeTwice(t *testing.T) {
 
 func TestSessionLimit(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, func(c *Config, _ *Options) { c.Projects[0].MaxSessions = 1 })
+	e := newEnv(t, func(c *Config, _ *Options) { editKind(c, func(k *Kind) { k.MaxSessions = 1 }) })
 	e.open()
 	r := e.do(http.MethodPost, "", initBody)
 	if r.status != http.StatusServiceUnavailable || r.msgs[0].Error.Code != CodeSessionLimit || string(r.msgs[0].ID) != "0" {

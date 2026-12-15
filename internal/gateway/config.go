@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"sort"
 	"time"
 )
 
@@ -20,31 +22,47 @@ const (
 	DefaultMaxSessions = 3
 )
 
-// Config is the gateway's config file, written by the NixOS module (docs/gateway.md).
+// Config is the gateway's config file, written by the NixOS module (docs/gateway.md). It holds setup only.
+// Projects are user data in the state folder (docs/design.md, section 14a).
 type Config struct {
 	// Listen is the address of the MCP listener, such as "127.0.0.1:8411".
 	Listen string `json:"listen"`
-	// StateDir holds the session directories. It must survive a reboot (docs/design.md, section 5.7).
+	// StateDir holds projects, sessions and the store. It must survive a reboot (docs/design.md, section 5.7).
 	StateDir string `json:"stateDir"`
 	// AllowedOrigins lists the browser origins that may call the gateway. A request without an Origin header is
 	// always allowed: agents send none.
 	AllowedOrigins []string `json:"allowedOrigins,omitempty"`
 	// MaxBody is the largest request body in bytes.
-	MaxBody  int64     `json:"maxBody,omitempty"`
-	Projects []Project `json:"projects"`
+	MaxBody int64 `json:"maxBody,omitempty"`
+	// Git is the git executable. Empty means "git" from PATH.
+	Git string `json:"git,omitempty"`
+	// Kinds are the kinds of server that this gateway runs, by name.
+	Kinds map[string]Kind `json:"kinds"`
 }
 
-// Project is one project and the MCP server that its sessions run.
-type Project struct {
-	Name string `json:"name"`
+// Kind is one kind of server and the capabilities it uses (docs/design.md, sections 3 and 14c).
+type Kind struct {
+	Capabilities []string `json:"capabilities,omitempty"`
+	// Workspace is "scratch" or "git". It needs the workspace capability.
+	Workspace string `json:"workspace,omitempty"`
+	// Projects is true when projects of this kind are added as data. When false, the kind is one endpoint, at
+	// /<kind>/mcp.
+	Projects bool          `json:"projects,omitempty"`
+	Server   ServerCommand `json:"server"`
+	// Limits are the defaults and the upper limits for each project of the kind.
+	IdleTimeout Duration `json:"idleTimeout,omitempty"`
+	CallTimeout Duration `json:"callTimeout,omitempty"`
+	StopGrace   Duration `json:"stopGrace,omitempty"`
+	MaxSessions int      `json:"maxSessions,omitempty"`
+}
+
+// ServerCommand is how to start a kind's server. Command, its arguments and env values may hold the templates {session},
+// {project}, {workspace} and {home}.
+type ServerCommand struct {
 	// Command is the server's absolute path, then its arguments.
 	Command []string `json:"command"`
 	// Env is the whole environment of the server. The gateway adds the SWITCHBOARD_ variables.
-	Env         map[string]string `json:"env,omitempty"`
-	IdleTimeout Duration          `json:"idleTimeout,omitempty"`
-	CallTimeout Duration          `json:"callTimeout,omitempty"`
-	StopGrace   Duration          `json:"stopGrace,omitempty"`
-	MaxSessions int               `json:"maxSessions,omitempty"`
+	Env map[string]string `json:"env,omitempty"`
 }
 
 // Duration is a time.Duration that reads and writes as a Go duration string, such as "30m".
@@ -69,7 +87,19 @@ func (d Duration) MarshalJSON() ([]byte, error) {
 	return json.Marshal(time.Duration(d).String())
 }
 
-var projectName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+var nameRule = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
+// ValidName reports whether s may name a kind or a project: 1 to 63 of a-z, 0-9 and -, not starting with -.
+func ValidName(s string) bool { return nameRule.MatchString(s) }
+
+// capabilityNeeds lists what each capability needs (docs/design.md, section 3). The ones that this version does
+// not have are not in the list.
+var capabilityNeeds = map[string][]string{
+	"workspace": nil,
+	"relay":     {"workspace"},
+	"units":     {"workspace"},
+	"store":     nil,
+}
 
 // LoadConfig reads, checks and completes a config file.
 func LoadConfig(path string) (Config, error) {
@@ -104,38 +134,86 @@ func (c *Config) complete() error {
 	if c.MaxBody <= 0 {
 		c.MaxBody = DefaultMaxBody
 	}
-	if len(c.Projects) == 0 {
-		return errors.New("no projects")
+	if c.Git == "" {
+		c.Git = "git"
 	}
-	seen := map[string]bool{}
-	for i := range c.Projects {
-		p := &c.Projects[i]
-		if err := p.complete(); err != nil {
-			return fmt.Errorf("project %d: %w", i, err)
+	if len(c.Kinds) == 0 {
+		return errors.New("no kinds")
+	}
+	for _, name := range c.KindNames() {
+		k := c.Kinds[name]
+		if err := k.complete(name); err != nil {
+			return fmt.Errorf("kind %s: %w", name, err)
 		}
-		if seen[p.Name] {
-			return fmt.Errorf("project %q is given twice", p.Name)
-		}
-		seen[p.Name] = true
+		c.Kinds[name] = k
 	}
 	return nil
 }
 
-func (p *Project) complete() error {
-	if !projectName.MatchString(p.Name) {
-		return fmt.Errorf("name %q: use 1 to 63 of a-z, 0-9 and -, starting with a letter or digit", p.Name)
+// KindNames gives the kind names in order.
+func (c *Config) KindNames() []string {
+	names := make([]string, 0, len(c.Kinds))
+	for n := range c.Kinds {
+		names = append(names, n)
 	}
-	if len(p.Command) == 0 || !filepath.IsAbs(p.Command[0]) {
-		return fmt.Errorf("%s: command must start with an absolute path", p.Name)
+	sort.Strings(names)
+	return names
+}
+
+func (k *Kind) complete(name string) error {
+	if !ValidName(name) {
+		return fmt.Errorf("name %q: use 1 to 63 of a-z, 0-9 and -, starting with a letter or digit", name)
 	}
-	setDefault(&p.IdleTimeout, DefaultIdleTimeout)
-	setDefault(&p.CallTimeout, DefaultCallTimeout)
-	setDefault(&p.StopGrace, DefaultStopGrace)
-	if p.MaxSessions <= 0 {
-		p.MaxSessions = DefaultMaxSessions
+	if len(k.Server.Command) == 0 || !filepath.IsAbs(k.Server.Command[0]) {
+		return errors.New("server.command must start with an absolute path")
+	}
+	if err := k.checkCapabilities(); err != nil {
+		return err
+	}
+	setDefault(&k.IdleTimeout, DefaultIdleTimeout)
+	setDefault(&k.CallTimeout, DefaultCallTimeout)
+	setDefault(&k.StopGrace, DefaultStopGrace)
+	if k.MaxSessions <= 0 {
+		k.MaxSessions = DefaultMaxSessions
 	}
 	return nil
 }
+
+// checkCapabilities checks what each capability needs, and sets the default workspace.
+func (k *Kind) checkCapabilities() error {
+	for _, c := range k.Capabilities {
+		needs, ok := capabilityNeeds[c]
+		if !ok {
+			return fmt.Errorf("capability %q is not known to this version", c)
+		}
+		for _, n := range needs {
+			if !slices.Contains(k.Capabilities, n) {
+				return fmt.Errorf("capability %q needs %q", c, n)
+			}
+		}
+	}
+	hasWorkspace := slices.Contains(k.Capabilities, "workspace")
+	switch {
+	case hasWorkspace && k.Workspace == "":
+		k.Workspace = "scratch"
+	case hasWorkspace && k.Workspace != "scratch" && k.Workspace != "git":
+		return fmt.Errorf("workspace %q: use scratch or git", k.Workspace)
+	case !hasWorkspace && k.Workspace != "":
+		return errors.New("workspace is set, but the workspace capability is not")
+	}
+	for _, c := range []string{"relay", "units"} {
+		if slices.Contains(k.Capabilities, c) && k.Workspace != "git" {
+			return fmt.Errorf("capability %q needs workspace git", c)
+		}
+	}
+	if k.Workspace == "git" && !k.Projects {
+		return errors.New("workspace git needs projects: a repository belongs to a project")
+	}
+	return nil
+}
+
+// Has reports whether the kind uses a capability.
+func (k *Kind) Has(capability string) bool { return slices.Contains(k.Capabilities, capability) }
 
 func setDefault(d *Duration, v time.Duration) {
 	if *d <= 0 {

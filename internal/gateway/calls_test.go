@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -49,7 +50,9 @@ func TestClientCancelEndsTheCall(t *testing.T) {
 
 func TestCallTimeout(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, func(c *Config, _ *Options) { c.Projects[0].CallTimeout = Duration(50 * time.Millisecond) })
+	e := newEnv(t, func(c *Config, _ *Options) {
+		editKind(c, func(k *Kind) { k.CallTimeout = Duration(50 * time.Millisecond) })
+	})
 	sid := e.open()
 	e.tool(sid, "whoami")
 	m := e.tool(sid, "slow")
@@ -60,7 +63,7 @@ func TestCallTimeout(t *testing.T) {
 
 func TestBindTimeout(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, func(c *Config, _ *Options) { c.Projects[0].CallTimeout = Duration(time.Nanosecond) })
+	e := newEnv(t, func(c *Config, _ *Options) { editKind(c, func(k *Kind) { k.CallTimeout = Duration(time.Nanosecond) }) })
 	sid := e.open()
 	m := e.tool(sid, "whoami")
 	if m.Error == nil || m.Error.Code != CodeServerStart {
@@ -77,25 +80,25 @@ func TestBindFailures(t *testing.T) {
 	sid := e.open()
 	s := e.session(sid)
 	// The server cannot start: the project's command is gone.
-	e.srv.projects["p"].Command = []string{"/nonexistent/switchboard-no-such-binary"}
+	e.srv.kinds["p"].Server.Command = []string{"/nonexistent/switchboard-no-such-binary"}
 	if m := e.tool(sid, "whoami"); m.Error == nil || m.Error.Code != CodeServerStart {
 		t.Errorf("missing binary: %+v", m)
 	}
 	// The server answers initialize with an error.
-	e.srv.projects["p"].Command = []string{e.cfg.Projects[0].Command[0]}
-	e.srv.projects["p"].Env = map[string]string{testmcp.EnvVar: testmcp.ModeBadInit}
+	e.srv.kinds["p"].Server.Command = []string{e.cfg.Kinds["p"].Server.Command[0]}
+	e.srv.kinds["p"].Server.Env = map[string]string{testmcp.EnvVar: testmcp.ModeBadInit}
 	if m := e.tool(sid, "whoami"); m.Error == nil || !strings.Contains(m.Error.Message, "cannot start") {
 		t.Errorf("bad initialize: %+v", m)
 	}
 	// The client's initialize params cannot be replayed.
-	e.srv.projects["p"].Env = map[string]string{testmcp.EnvVar: testmcp.ModeServe}
+	e.srv.kinds["p"].Server.Env = map[string]string{testmcp.EnvVar: testmcp.ModeServe}
 	s.init = json.RawMessage(`[]`)
 	if m := e.tool(sid, "whoami"); m.Error == nil || m.Error.Code != CodeServerStart {
 		t.Errorf("bad params: %+v", m)
 	}
 	// The work directory cannot be made.
 	s.init = json.RawMessage(`{}`)
-	s.srv = New(Config{StateDir: "/proc/switchboard-cannot-write"}, Options{})
+	s.srv = mustNew(t, Config{StateDir: "/proc/switchboard-cannot-write"}, Options{})
 	if m := e.tool(sid, "whoami"); m.Error == nil || m.Error.Code != CodeServerStart {
 		t.Errorf("no work directory: %+v", m)
 	}
@@ -184,10 +187,10 @@ func TestWorkspaceStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Status{
-		Session: sid, Project: "p", Client: "tester", State: StateNew, ProtocolVersion: "2025-06-18",
+		Session: sid, Project: "p", Kind: "p", Client: "tester", State: StateNew, ProtocolVersion: "2025-06-18",
 		Created: e.clock.Now(), LastActive: e.clock.Now(), IdleTimeout: "30m0s",
 	}
-	if st != want {
+	if !reflect.DeepEqual(st, want) {
 		t.Errorf("status = %+v, want %+v", st, want)
 	}
 	if e.session(sid).currentState() != StateNew {
@@ -285,7 +288,7 @@ func TestStreamEndsWhenTheClientLeaves(t *testing.T) {
 
 func TestLogWriterAndTruncate(t *testing.T) {
 	t.Parallel()
-	w := &logWriter{log: New(Config{}, Options{}).opt.Log, session: "s"}
+	w := &logWriter{log: mustNew(t, Config{}, Options{}).opt.Log, session: "s"}
 	if n, err := w.Write([]byte("a\nb\n")); n != 4 || err != nil {
 		t.Errorf("Write = %d, %v", n, err)
 	}
@@ -337,7 +340,7 @@ func TestInstructionsPassThrough(t *testing.T) {
 	if strings.Contains(string(r.msgs[0].Result), "instructions") {
 		t.Errorf("no instructions from the server must give none: %s", r.msgs[0].Result)
 	}
-	e.srv.projects["p"].probe.Instructions = "Use the tools."
+	e.srv.kinds["p"].probe.Instructions = "Use the tools."
 	r = e.do(http.MethodPost, "", initBody)
 	if !strings.Contains(string(r.msgs[0].Result), `"instructions":"Use the tools."`) {
 		t.Errorf("result = %s", r.msgs[0].Result)
