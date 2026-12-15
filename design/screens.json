@@ -3,76 +3,66 @@
   "screens": [
     {
       "id": "overview",
-      "route": "/<vm>/",
+      "route": "/",
       "boards": {
         "desktop": "Overview",
         "phone": "Overview, phone",
-        "dark": "Overview, dark"
+        "dark": "Overview, dark",
+        "reconnecting": "Overview, reconnecting",
+        "host down": "Overview, host down"
       }
     },
     {
-      "id": "sessions",
-      "route": "/<vm>/sessions",
+      "id": "hosts",
+      "route": "/hosts",
       "boards": {
-        "desktop": "Sessions",
-        "dark": "Sessions, dark"
-      }
-    },
-    {
-      "id": "session-details",
-      "route": "/<vm>/sessions/<id>",
-      "boards": {
-        "desktop": "Session details"
+        "desktop": "Hosts",
+        "host down": "Hosts, host down"
       }
     },
     {
       "id": "endpoints",
       "route": "/endpoints",
       "boards": {
-        "desktop": "Endpoints"
+        "desktop": "Endpoints",
+        "error": "Endpoints, metrics down"
       }
     },
     {
-      "id": "units",
-      "route": "/<vm>/units",
+      "id": "sessions",
+      "route": "/sessions and /<host>/sessions",
       "boards": {
-        "desktop": "Units"
+        "desktop": "Sessions",
+        "dark": "Sessions, dark",
+        "empty": "Sessions, empty",
+        "many": "Sessions, 140 rows"
       }
     },
     {
-      "id": "samples",
-      "route": "/<vm>/samples",
+      "id": "session-details",
+      "route": "/<host>/sessions/<id>",
       "boards": {
-        "desktop": "Samples"
-      }
-    },
-    {
-      "id": "view-display",
-      "route": "/<vm>/views/<name>",
-      "boards": {
-        "desktop": "Browser view",
-        "phone": "Browser view, phone"
-      }
-    },
-    {
-      "id": "projects-drain",
-      "route": "/<vm>/projects",
-      "state": "drain dialog open",
-      "boards": {
-        "desktop": "Drain dialog"
+        "desktop": "Session details"
       }
     },
     {
       "id": "projects",
-      "route": "/<vm>/projects",
+      "route": "/<host>/projects",
       "boards": {
-        "desktop": "Projects"
-      },
-      "state": "list"
+        "desktop": "Projects",
+        "drain": "Drain dialog"
+      }
+    },
+    {
+      "id": "project-details",
+      "route": "/<host>/projects/<p>",
+      "boards": {
+        "desktop": "Project details"
+      }
     },
     {
       "id": "new-project",
-      "route": "/<vm>/projects/new",
+      "route": "/<host>/projects/new",
       "boards": {
         "desktop": "New project",
         "dark": "New project, dark"
@@ -80,115 +70,115 @@
     },
     {
       "id": "kinds",
-      "route": "/<vm>/kinds",
+      "route": "/<host>/kinds",
       "boards": {
         "desktop": "Kinds"
       }
     },
     {
+      "id": "units",
+      "route": "/<host>/units",
+      "boards": {
+        "desktop": "Units"
+      }
+    },
+    {
       "id": "changes",
-      "route": "/<vm>/changes",
+      "route": "/<host>/changes",
       "boards": {
         "desktop": "Changes",
-        "dark": "Changes, dark"
+        "dark": "Changes, dark",
+        "large": "Changes, large request",
+        "conflicts": "Changes, REA conflicts"
       }
     },
     {
       "id": "branches",
-      "route": "/<vm>/branches",
+      "route": "/<host>/branches",
       "boards": {
         "desktop": "Branches"
       }
     },
     {
-      "id": "resources",
-      "route": "/<vm>/resources",
+      "id": "samples",
+      "route": "/<host>/samples",
       "boards": {
-        "desktop": "Resources"
-      }
-    },
-    {
-      "id": "audit",
-      "route": "/<vm>/audit",
-      "boards": {
-        "desktop": "Audit"
-      }
-    },
-    {
-      "id": "project-details",
-      "route": "/<vm>/projects/<p>",
-      "boards": {
-        "desktop": "Project details"
+        "desktop": "Samples"
       }
     },
     {
       "id": "sample-details",
-      "route": "/<vm>/samples/<sha256>",
+      "route": "/<host>/samples/<sha256>",
       "boards": {
         "desktop": "Sample details"
       }
     },
     {
       "id": "evidence",
-      "route": "/<vm>/evidence",
+      "route": "/<host>/evidence",
       "boards": {
         "desktop": "Evidence"
       }
     },
     {
-      "id": "changes-conflicts",
-      "route": "/<vm>/changes",
-      "boards": {
-        "desktop": "Changes, REA conflicts"
-      },
-      "state": "REA conflicts"
-    },
-    {
       "id": "views",
-      "route": "/<vm>/views",
+      "route": "/<host>/views",
       "boards": {
         "desktop": "Views"
-      },
-      "state": "list"
+      }
     },
     {
-      "id": "view-render",
-      "route": "/<vm>/views/<name>",
+      "id": "browser-view",
+      "route": "/<host>/views/<name> (vnc)",
+      "boards": {
+        "desktop": "Browser view",
+        "phone": "Browser view, phone"
+      }
+    },
+    {
+      "id": "render-view",
+      "route": "/<host>/views/<name> (render)",
       "boards": {
         "desktop": "Render view"
-      },
-      "state": "render view"
+      }
     },
     {
-      "id": "sessions-empty",
-      "route": "/<vm>/sessions",
+      "id": "resources",
+      "route": "/<host>/resources",
       "boards": {
-        "desktop": "Sessions, empty"
-      },
-      "state": "empty"
+        "desktop": "Resources"
+      }
     },
     {
-      "id": "overview-reconnecting",
-      "route": "/<vm>/",
+      "id": "audit",
+      "route": "/<host>/audit",
       "boards": {
-        "desktop": "Overview, reconnecting"
-      },
-      "state": "reconnecting"
-    },
-    {
-      "id": "endpoints-error",
-      "route": "/endpoints",
-      "boards": {
-        "desktop": "Endpoints, metrics down"
-      },
-      "state": "metrics store down"
+        "desktop": "Audit"
+      }
     }
   ],
   "gaps": [
     {
       "route": "all",
-      "state": "empty, loading, error for the other screens",
-      "needs": "Covered by the UX rules in docs/portal.md section 10; draw a board only when a screen's state differs from those rules"
+      "state": "empty, loading, error for the screens without a state board",
+      "needs": "Covered by the UX rules in docs/portal.md section 10 and by the shared parts (empty state, banner); draw a board only when a screen's state differs from those rules"
     }
-  ]
+  ],
+  "parts": {
+    "$comment": "Shared parts (portal.md PD24). Each is a board in the canvas row 'Shared parts' and maps to one Go template.",
+    "boards": [
+      "Part: app header",
+      "Part: side nav",
+      "Part: page head",
+      "Part: data table",
+      "Part: stat tiles",
+      "Part: banner",
+      "Part: empty state",
+      "Part: key and value list",
+      "Part: diff",
+      "Part: buttons",
+      "Part: section head",
+      "Part: form field"
+    ]
+  }
 }
