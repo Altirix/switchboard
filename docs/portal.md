@@ -581,6 +581,11 @@ From the first boards. The CSS defines these as custom properties. `style-check`
 | `--warn` | #B54708 | #F2A45C | Parked, stale, failed push |
 | `--danger` | #B42318 | #FF8A80 | Down, refused, destructive buttons |
 | `--conflict` | #5B2A9E | #C3A2F5 | Conflicts |
+| `--danger-soft` | #FDE7E5 | #3A1E1D | Badge background for danger |
+| `--warn-soft` | #FDEBD8 | #3A2A17 | Badge background for warnings, parked rows |
+| `--conflict-soft` | #EFE7FB | #2C2142 | Badge background for conflicts |
+| `--control` | #CBD1D9 | #3B4350 | Input and button borders (non-text, no contrast minimum) |
+| `--accent-hover` | #1A3FA0 | #A9C1FF | Link hover |
 
 | Scale | Value |
 |---|---|
@@ -589,7 +594,9 @@ From the first boards. The CSS defines these as custom properties. `style-check`
 | Radius | Cards 10, buttons and inputs 6, badges full. |
 | Targets | Buttons at least 36 px high on desktop, 44 px on a phone. |
 
-The dark values are a first pick. They need dark boards and a contrast check before they are final (PO9).
+The dark values were checked on the dark boards (Overview, Sessions, Changes, New project): every text pair is at least
+4.5:1, the lowest 5.2:1. The other screens get no dark board each. They use the same tokens, and the token and contrast
+checks of section 8 cover them (PO9).
 
 ## 10. UX rules
 
@@ -636,5 +643,5 @@ end without push." No codes alone. The full error is in a "Details" fold.
 | PO6 | Should the owner be able to send a message to a session (a notice) from Session details? | Yes, queued as a notice for its next call. |
 | PO7 | One portal for both VMs at one address with the VM switcher, or one per VM? | One (design.md question 16). |
 | PO8 | Show tool arguments at all, given the agentgateway logs already hold them? | Yes, behind the toggle, for the last 50 calls only. |
-| PO9 | Are the dark tokens of section 9 right? | Draw dark boards for Overview and Sessions first, then decide. |
+| PO9 | Are the dark tokens of section 9 right? | Checked on four dark boards. Other screens are covered by the token checks, not boards. |
 | PO10 | Should "New project" also offer to create the repo, if the relay has a GitHub token (design.md question 23)? | Only when that token is turned on. The form then gets a "Create the repository" box. |
