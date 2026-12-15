@@ -1,0 +1,422 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/Altirix/switchboard/internal/child"
+	"github.com/Altirix/switchboard/internal/jsonrpc"
+)
+
+// State is where a session is in its life (docs/design.md, section 5).
+type State string
+
+// The states of a session.
+const (
+	// StateNew has no server process yet. The first call that needs one binds the session.
+	StateNew State = "new"
+	// StateBound has a running server process.
+	StateBound State = "bound"
+	// StateBroken lost its server process. workspace_restart starts a new one.
+	StateBroken State = "broken"
+	// StateEnding runs the end path and refuses calls.
+	StateEnding State = "ending"
+	// StateEnded is gone.
+	StateEnded State = "ended"
+)
+
+var errClientCancelled = errors.New("the client cancelled the request")
+
+// Session is one MCP session and, once bound, its server process.
+type Session struct {
+	srv      *Server
+	project  *project
+	id       string
+	client   string
+	version  string
+	init     json.RawMessage
+	created  time.Time
+	bindLock sync.Mutex
+
+	mu         sync.Mutex
+	state      State
+	proc       *child.Process
+	lastActive time.Time
+	running    int
+	inflight   map[string]context.CancelCauseFunc
+	stream     chan []byte
+}
+
+func newSession(srv *Server, p *project, id, client, version string, init json.RawMessage) *Session {
+	now := srv.opt.Now()
+	return &Session{
+		srv: srv, project: p, id: id, client: client, version: version, init: init, created: now,
+		state: StateNew, lastActive: now, inflight: map[string]context.CancelCauseFunc{},
+	}
+}
+
+func (s *Session) dir() string { return filepath.Join(s.srv.cfg.StateDir, "sessions", s.id) }
+
+func (s *Session) grace() time.Duration { return time.Duration(s.project.StopGrace) }
+
+// idleFor is how long the session has had no message and no running call.
+func (s *Session) idleFor(now time.Time) time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.running > 0 {
+		return 0
+	}
+	return now.Sub(s.lastActive)
+}
+
+func (s *Session) begin() {
+	s.mu.Lock()
+	s.running++
+	s.lastActive = s.srv.opt.Now()
+	s.mu.Unlock()
+}
+
+func (s *Session) finish() {
+	s.mu.Lock()
+	s.running--
+	s.lastActive = s.srv.opt.Now()
+	s.mu.Unlock()
+}
+
+func (s *Session) currentState() State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state
+}
+
+// handleAll handles the messages of one POST in order and returns the responses to its requests.
+func (s *Session) handleAll(ctx context.Context, msgs []jsonrpc.Message) []jsonrpc.Message {
+	s.begin()
+	defer s.finish()
+	var replies []jsonrpc.Message
+	for _, m := range msgs {
+		switch m.Kind() {
+		case jsonrpc.Request:
+			replies = append(replies, s.request(ctx, m))
+		case jsonrpc.Notification:
+			s.notification(m)
+		case jsonrpc.Response:
+			s.toChild(m)
+		default:
+			replies = append(replies, jsonrpc.NewError(nil, jsonrpc.CodeInvalidRequest, "not a valid JSON-RPC 2.0 message"))
+		}
+	}
+	return replies
+}
+
+func (s *Session) request(ctx context.Context, m jsonrpc.Message) jsonrpc.Message {
+	if st := s.currentState(); st == StateEnding || st == StateEnded {
+		return jsonrpc.NewError(m.ID, CodeSessionEnding, "the session is ending; initialize a new one")
+	}
+	switch m.Method {
+	case "ping":
+		return result(m.ID, map[string]any{})
+	case "initialize":
+		return jsonrpc.NewError(m.ID, jsonrpc.CodeInvalidRequest, "the session is already initialized")
+	case "tools/list":
+		return s.toolsList(ctx, m)
+	case "tools/call":
+		if reply, ok := s.injectedCall(ctx, m); ok {
+			return reply
+		}
+	}
+	return s.forward(ctx, m)
+}
+
+func (s *Session) notification(m jsonrpc.Message) {
+	switch m.Method {
+	case "notifications/initialized":
+		// The gateway sends its own to the server when it binds.
+		return
+	case "notifications/cancelled":
+		var p struct {
+			RequestID json.RawMessage `json:"requestId"`
+		}
+		if json.Unmarshal(m.Params, &p) != nil {
+			return
+		}
+		s.mu.Lock()
+		cancel := s.inflight[jsonrpc.IDKey(p.RequestID)]
+		s.mu.Unlock()
+		if cancel != nil {
+			cancel(errClientCancelled)
+		}
+		return
+	}
+	s.toChild(m)
+}
+
+// toChild passes a message to the server when there is one, and drops it when there is none.
+func (s *Session) toChild(m jsonrpc.Message) {
+	s.mu.Lock()
+	proc := s.proc
+	s.mu.Unlock()
+	if proc != nil {
+		_ = proc.Send(m)
+	}
+}
+
+// forward sends a request to the server, binding the session first when needed, and gives the response the
+// client's id.
+func (s *Session) forward(ctx context.Context, m jsonrpc.Message) jsonrpc.Message {
+	ctx, stop := context.WithTimeout(ctx, time.Duration(s.project.CallTimeout))
+	defer stop()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	proc, err := s.bind(ctx)
+	if err != nil {
+		var re *jsonrpc.Error
+		if errors.As(err, &re) {
+			return jsonrpc.NewError(m.ID, re.Code, re.Message)
+		}
+		return jsonrpc.NewError(m.ID, CodeServerStart, "the server did not start: "+err.Error())
+	}
+	childID, ch, err := proc.Begin(m.Method, m.Params)
+	if err != nil {
+		return stopped(m.ID)
+	}
+	key := jsonrpc.IDKey(m.ID)
+	s.mu.Lock()
+	s.inflight[key] = cancel
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.inflight, key)
+		s.mu.Unlock()
+	}()
+	select {
+	case resp, ok := <-ch:
+		if !ok {
+			return stopped(m.ID)
+		}
+		resp.ID = m.ID
+		return resp
+	case <-ctx.Done():
+		cause := context.Cause(ctx)
+		_ = proc.Abandon(childID, cause.Error())
+		if errors.Is(cause, context.DeadlineExceeded) {
+			return jsonrpc.NewError(m.ID, CodeCallTimeout, fmt.Sprintf("the call took longer than %s and was cancelled", time.Duration(s.project.CallTimeout)))
+		}
+		return jsonrpc.NewError(m.ID, jsonrpc.CodeInternalError, "the call was cancelled: "+cause.Error())
+	}
+}
+
+func stopped(id json.RawMessage) jsonrpc.Message {
+	return jsonrpc.NewError(id, CodeServerStopped, "the server process stopped; call workspace_restart to start a new one")
+}
+
+func result(id json.RawMessage, v any) jsonrpc.Message {
+	m, err := jsonrpc.NewResult(id, v)
+	if err != nil {
+		return jsonrpc.NewError(id, jsonrpc.CodeInternalError, err.Error())
+	}
+	return m
+}
+
+// bind gives the session's server process, and starts it when the session is new (docs/design.md, section 5.1,
+// step 4).
+func (s *Session) bind(ctx context.Context) (*child.Process, error) {
+	s.bindLock.Lock()
+	defer s.bindLock.Unlock()
+	s.mu.Lock()
+	st, proc := s.state, s.proc
+	s.mu.Unlock()
+	switch st {
+	case StateBound:
+		return proc, nil
+	case StateBroken:
+		return nil, &jsonrpc.Error{Code: CodeServerStopped, Message: "the server process stopped; call workspace_restart to start a new one"}
+	case StateNew:
+	default:
+		return nil, &jsonrpc.Error{Code: CodeSessionEnding, Message: "the session is ending; initialize a new one"}
+	}
+	proc, err := s.start(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	if s.state != StateNew {
+		s.mu.Unlock()
+		proc.Stop(s.grace())
+		return nil, &jsonrpc.Error{Code: CodeSessionEnding, Message: "the session is ending; initialize a new one"}
+	}
+	s.state, s.proc = StateBound, proc
+	s.mu.Unlock()
+	go s.watch(proc)
+	s.srv.opt.Log.Info("session bind", "session", s.id, "project", s.project.Name)
+	return proc, nil
+}
+
+// start runs the server process in the session's work directory and replays the client's initialize to it.
+func (s *Session) start(ctx context.Context) (*child.Process, error) {
+	work := filepath.Join(s.dir(), "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		return nil, fmt.Errorf("work directory: %w", err)
+	}
+	proc, err := child.Start(child.Spec{
+		Path:      s.project.Command[0],
+		Args:      s.project.Command[1:],
+		Dir:       work,
+		Env:       s.env(work),
+		Stderr:    &logWriter{log: s.srv.opt.Log, session: s.id},
+		OnMessage: s.fromChild,
+		OnBadLine: func(line []byte) {
+			s.srv.opt.Log.Warn("server wrote a line that is not JSON-RPC", "session", s.id, "line", truncate(line))
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	params, err := replayParams(s.init, s.version)
+	if err == nil {
+		var resp jsonrpc.Message
+		resp, err = proc.Call(ctx, "initialize", params)
+		if err == nil && resp.Error != nil {
+			err = resp.Error
+		}
+	}
+	if err == nil {
+		err = proc.Send(jsonrpc.NewNotification("notifications/initialized", nil))
+	}
+	if err != nil {
+		proc.Stop(s.grace())
+		return nil, fmt.Errorf("initialize: %w", err)
+	}
+	return proc, nil
+}
+
+// replayParams are the client's initialize params with the version that the gateway agreed with the client.
+func replayParams(init json.RawMessage, version string) (json.RawMessage, error) {
+	var p map[string]json.RawMessage
+	if err := json.Unmarshal(init, &p); err != nil {
+		return nil, fmt.Errorf("client params: %w", err)
+	}
+	v, err := json.Marshal(version)
+	if err != nil {
+		return nil, fmt.Errorf("client params: %w", err)
+	}
+	p["protocolVersion"] = v
+	b, err := json.Marshal(p)
+	if err != nil {
+		return nil, fmt.Errorf("client params: %w", err)
+	}
+	return b, nil
+}
+
+// env is the project's environment and the session's variables, sorted so the order does not change.
+func (s *Session) env(work string) []string {
+	vars := map[string]string{}
+	for k, v := range s.project.Env {
+		vars[k] = v
+	}
+	vars["SWITCHBOARD_SESSION"] = s.id
+	vars["SWITCHBOARD_PROJECT"] = s.project.Name
+	vars["SWITCHBOARD_CLIENT"] = s.client
+	vars["SWITCHBOARD_WORKDIR"] = work
+	out := make([]string, 0, len(vars))
+	for k, v := range vars {
+		out = append(out, k+"="+v)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// watch marks the session broken when its server process exits by itself (docs/design.md, section 5.6, step 4).
+func (s *Session) watch(proc *child.Process) {
+	<-proc.Done()
+	s.mu.Lock()
+	broke := s.proc == proc && s.state == StateBound
+	if broke {
+		s.state, s.proc = StateBroken, nil
+	}
+	s.mu.Unlock()
+	if broke {
+		s.srv.opt.Log.Warn("server process stopped", "session", s.id, "error", fmt.Sprint(proc.Err()))
+	}
+}
+
+// fromChild passes a notification or a request from the server to the client's GET stream. A request that cannot
+// reach the client gets an error at once, so the server does not wait for ever.
+func (s *Session) fromChild(m jsonrpc.Message) {
+	b, err := jsonrpc.Encode([]jsonrpc.Message{m}, false)
+	if err != nil {
+		// A message that the read loop parsed always encodes.
+		return
+	}
+	s.mu.Lock()
+	sent := false
+	if s.stream != nil {
+		select {
+		case s.stream <- b:
+			sent = true
+		default:
+		}
+	}
+	proc := s.proc
+	s.mu.Unlock()
+	if !sent && m.Kind() == jsonrpc.Request && proc != nil {
+		_ = proc.Send(jsonrpc.NewError(m.ID, jsonrpc.CodeMethodNotFound, "the client has no open stream for server requests"))
+	}
+}
+
+// restart stops the server process. The next call that needs one starts a new one on the same work directory.
+func (s *Session) restart() error {
+	s.bindLock.Lock()
+	defer s.bindLock.Unlock()
+	s.mu.Lock()
+	if s.state != StateBound && s.state != StateBroken {
+		st := s.state
+		s.mu.Unlock()
+		return fmt.Errorf("cannot restart a session that is %s", st)
+	}
+	proc := s.proc
+	s.state, s.proc = StateNew, nil
+	s.mu.Unlock()
+	if proc != nil {
+		proc.Stop(s.grace())
+	}
+	s.srv.opt.Log.Info("session restart", "session", s.id)
+	return nil
+}
+
+// end runs the end path (docs/design.md, section 5.5). The WIP commit and push come with the git relay.
+func (s *Session) end(reason string) {
+	s.mu.Lock()
+	if s.state == StateEnding || s.state == StateEnded {
+		s.mu.Unlock()
+		return
+	}
+	s.state = StateEnding
+	proc, stream := s.proc, s.stream
+	s.proc, s.stream = nil, nil
+	for _, cancel := range s.inflight {
+		cancel(errors.New("the session is ending: " + reason))
+	}
+	s.mu.Unlock()
+	if stream != nil {
+		close(stream)
+	}
+	if proc != nil {
+		proc.Stop(s.grace())
+	}
+	if err := os.RemoveAll(s.dir()); err != nil {
+		s.srv.opt.Log.Error("cannot remove the session directory", "session", s.id, "error", err.Error())
+	}
+	s.mu.Lock()
+	s.state = StateEnded
+	s.mu.Unlock()
+	s.srv.remove(s.id)
+	s.srv.opt.Log.Info("session end", "session", s.id, "project", s.project.Name, "reason", reason)
+}

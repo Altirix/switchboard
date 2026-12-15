@@ -1,0 +1,359 @@
+// Package testmcp is a small fake MCP server for tests. It speaks JSON-RPC over stdio, one message a line.
+//
+// Tests start it as a child process by running their own test binary with EnvVar set: see MainIfChild.
+//
+// Tools:
+//
+//	whoami   the working directory, the SWITCHBOARD_ environment and the initialize count, as JSON text
+//	echo     the arguments, as JSON text
+//	notify   sends notifications/message, then answers
+//	slow     sends a progress notification when the call has a progress token, then waits for its cancellation
+//	ask      sends roots/list to the client and answers with the client's response
+//	exit     the server exits with code 3
+package testmcp
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+
+	"github.com/Altirix/switchboard/internal/jsonrpc"
+)
+
+// EnvVar makes a test binary run the fake server instead of its tests.
+const EnvVar = "SWITCHBOARD_TEST_MCP"
+
+// Mode values for EnvVar. ModeNoise writes a line that is not JSON before it starts. ModeHuge answers whoami with a
+// line of 2 MiB. ModeStubborn ignores SIGTERM and does not exit when its input ends. ModePaged gives tools/list in
+// pages of two tools. ModeBadInit answers initialize with an error.
+const (
+	ModeServe    = "serve"
+	ModeNoise    = "noise"
+	ModeHuge     = "huge"
+	ModeStubborn = "stubborn"
+	ModePaged    = "paged"
+	ModeBadInit  = "badinit"
+)
+
+// MainIfChild runs the fake server and exits when EnvVar is set. Call it first in TestMain.
+//
+// A test binary that a test binary started, without EnvVar, exits at once. Without this guard, a bug or a mutant
+// that drops the child's environment makes each child run every test again: a fork bomb.
+func MainIfChild() {
+	mode := os.Getenv(EnvVar)
+	if mode == "" {
+		if startedBySelf() {
+			_, _ = fmt.Fprintln(os.Stderr, "testmcp: a test binary started itself without "+EnvVar+": stopping, to prevent recursion")
+			os.Exit(97)
+		}
+		return
+	}
+	if mode == ModeNoise {
+		_, _ = fmt.Fprintln(os.Stdout, "starting up, not JSON")
+	}
+	term := make(chan os.Signal, 1)
+	if mode == ModeStubborn {
+		signal.Notify(term, syscall.SIGTERM)
+	}
+	s := &Server{
+		Out: os.Stdout, Getwd: os.Getwd, Environ: os.Environ, Exit: os.Exit,
+		Huge: mode == ModeHuge, Paged: mode == ModePaged, BadInit: mode == ModeBadInit,
+	}
+	s.Serve(os.Stdin)
+	if mode == ModeStubborn {
+		// Wait for ever: only SIGKILL ends a stubborn server.
+		for range term {
+		}
+	}
+	os.Exit(0)
+}
+
+// startedBySelf reports whether the parent process runs the same executable as this process.
+func startedBySelf() bool {
+	// The fuzzer runs its workers as children of the test binary. They are not recursion.
+	if slices.ContainsFunc(os.Args, func(a string) bool { return strings.HasPrefix(a, "-test.fuzzworker") }) {
+		return false
+	}
+	self, err := os.Readlink("/proc/self/exe")
+	if err != nil {
+		return false
+	}
+	parent, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", os.Getppid()))
+	return err == nil && parent == self
+}
+
+// Server is the fake. Its fields are the outside world, so a test can run it in the same process.
+type Server struct {
+	Out     io.Writer
+	Getwd   func() (string, error)
+	Environ func() []string
+	Exit    func(code int)
+	Huge    bool
+	Paged   bool
+	BadInit bool
+
+	writeMu sync.Mutex
+	mu      sync.Mutex
+	inits   int
+	nextID  int64
+	slow    map[string]chan struct{}
+	asked   map[string]chan jsonrpc.Message
+}
+
+// Serve reads messages until in ends.
+func (s *Server) Serve(in io.Reader) {
+	s.slow = map[string]chan struct{}{}
+	s.asked = map[string]chan jsonrpc.Message{}
+	sc := bufio.NewScanner(in)
+	sc.Buffer(make([]byte, 64<<10), 16<<20)
+	var wg sync.WaitGroup
+	for sc.Scan() {
+		msgs, _, err := jsonrpc.Parse(sc.Bytes())
+		if err != nil {
+			continue
+		}
+		for _, m := range msgs {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				s.handle(m)
+			}()
+		}
+	}
+	s.mu.Lock()
+	for _, ch := range s.slow {
+		close(ch)
+	}
+	s.slow = map[string]chan struct{}{}
+	for _, ch := range s.asked {
+		deliver(ch, jsonrpc.Message{})
+	}
+	s.mu.Unlock()
+	wg.Wait()
+}
+
+func (s *Server) send(m jsonrpc.Message) {
+	b, err := jsonrpc.Encode([]jsonrpc.Message{m}, false)
+	if err != nil {
+		panic(err)
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, _ = s.Out.Write(append(b, '\n'))
+}
+
+func (s *Server) reply(id json.RawMessage, result any) {
+	m, err := jsonrpc.NewResult(id, result)
+	if err != nil {
+		panic(err)
+	}
+	s.send(m)
+}
+
+func (s *Server) handle(m jsonrpc.Message) {
+	switch m.Kind() {
+	case jsonrpc.Response:
+		s.mu.Lock()
+		ch := s.asked[jsonrpc.IDKey(m.ID)]
+		s.mu.Unlock()
+		if ch != nil {
+			deliver(ch, m)
+		}
+	case jsonrpc.Notification:
+		s.notification(m)
+	case jsonrpc.Request:
+		s.request(m)
+	default:
+	}
+}
+
+// deliver puts m in a channel of size one, or drops it when the channel is full.
+func deliver(ch chan jsonrpc.Message, m jsonrpc.Message) {
+	select {
+	case ch <- m:
+	default:
+	}
+}
+
+func (s *Server) notification(m jsonrpc.Message) {
+	if m.Method != "notifications/cancelled" {
+		return
+	}
+	var p struct {
+		RequestID json.RawMessage `json:"requestId"`
+	}
+	if json.Unmarshal(m.Params, &p) != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ch, ok := s.slow[jsonrpc.IDKey(p.RequestID)]; ok {
+		close(ch)
+		delete(s.slow, jsonrpc.IDKey(p.RequestID))
+	}
+}
+
+func (s *Server) request(m jsonrpc.Message) {
+	switch m.Method {
+	case "initialize":
+		if s.BadInit {
+			s.send(jsonrpc.NewError(m.ID, jsonrpc.CodeInternalError, "cannot start"))
+			return
+		}
+		s.mu.Lock()
+		s.inits++
+		s.mu.Unlock()
+		var p struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		_ = json.Unmarshal(m.Params, &p)
+		s.reply(m.ID, map[string]any{
+			"protocolVersion": p.ProtocolVersion,
+			"capabilities":    map[string]any{"tools": map[string]any{}, "logging": map[string]any{}},
+			"serverInfo":      map[string]any{"name": "testmcp", "version": "1"},
+		})
+	case "ping":
+		s.reply(m.ID, map[string]any{})
+	case "tools/list":
+		s.reply(m.ID, s.toolsPage(m.Params))
+	case "tools/call":
+		s.call(m)
+	default:
+		s.send(jsonrpc.NewError(m.ID, jsonrpc.CodeMethodNotFound, "no method "+m.Method))
+	}
+}
+
+func toolList() []map[string]any {
+	names := []string{"whoami", "echo", "notify", "slow", "ask", "exit"}
+	tools := make([]map[string]any, 0, len(names))
+	for _, n := range names {
+		tools = append(tools, map[string]any{"name": n, "inputSchema": map[string]any{"type": "object"}})
+	}
+	return tools
+}
+
+// toolsPage gives all tools, or in ModePaged the page that the cursor names: "" for the first, then "2", "4".
+func (s *Server) toolsPage(params json.RawMessage) map[string]any {
+	tools := toolList()
+	if !s.Paged {
+		return map[string]any{"tools": tools}
+	}
+	var p struct {
+		Cursor string `json:"cursor"`
+	}
+	_ = json.Unmarshal(params, &p)
+	start := 0
+	_, _ = fmt.Sscan(p.Cursor, &start)
+	end := min(start+2, len(tools))
+	page := map[string]any{"tools": tools[start:end]}
+	if end < len(tools) {
+		page["nextCursor"] = fmt.Sprint(end)
+	}
+	return page
+}
+
+// text makes the result of a tool call that returns one text block.
+func text(text string) map[string]any {
+	return map[string]any{"content": []map[string]any{{"type": "text", "text": text}}}
+}
+
+func (s *Server) call(m jsonrpc.Message) {
+	var p struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+		Meta      struct {
+			ProgressToken json.RawMessage `json:"progressToken"`
+		} `json:"_meta"`
+	}
+	if json.Unmarshal(m.Params, &p) != nil {
+		s.send(jsonrpc.NewError(m.ID, jsonrpc.CodeInvalidParams, "bad params"))
+		return
+	}
+	switch p.Name {
+	case "whoami":
+		s.reply(m.ID, text(s.whoami()))
+	case "echo":
+		s.reply(m.ID, text(string(p.Arguments)))
+	case "notify":
+		s.send(jsonrpc.NewNotification("notifications/message", json.RawMessage(`{"level":"info","data":"hello"}`)))
+		s.reply(m.ID, text("notified"))
+	case "slow":
+		s.slowCall(m.ID, p.Meta.ProgressToken)
+	case "ask":
+		s.ask(m.ID)
+	case "exit":
+		s.Exit(3)
+	default:
+		s.send(jsonrpc.NewError(m.ID, jsonrpc.CodeInvalidParams, "no tool "+p.Name))
+	}
+}
+
+// Whoami is what the whoami tool returns, as JSON.
+type Whoami struct {
+	Dir   string            `json:"dir"`
+	Env   map[string]string `json:"env"`
+	Inits int               `json:"inits"`
+}
+
+func (s *Server) whoami() string {
+	dir, err := s.Getwd()
+	if err != nil {
+		dir = "error: " + err.Error()
+	}
+	env := map[string]string{}
+	for _, kv := range s.Environ() {
+		k, v, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(k, "SWITCHBOARD_") && k != EnvVar {
+			env[k] = v
+		}
+	}
+	s.mu.Lock()
+	w := Whoami{Dir: dir, Env: env, Inits: s.inits}
+	s.mu.Unlock()
+	if s.Huge {
+		w.Dir = strings.Repeat("x", 2<<20)
+	}
+	b, err := json.Marshal(w)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+func (s *Server) slowCall(id, token json.RawMessage) {
+	ch := make(chan struct{})
+	s.mu.Lock()
+	s.slow[jsonrpc.IDKey(id)] = ch
+	s.mu.Unlock()
+	if len(token) > 0 {
+		params, err := json.Marshal(map[string]any{"progressToken": token, "progress": 1, "total": 2})
+		if err != nil {
+			panic(err)
+		}
+		s.send(jsonrpc.NewNotification("notifications/progress", params))
+	}
+	<-ch
+}
+
+func (s *Server) ask(id json.RawMessage) {
+	s.mu.Lock()
+	s.nextID++
+	req := jsonrpc.NewRequest(1000+s.nextID, "roots/list", nil)
+	ch := make(chan jsonrpc.Message, 1)
+	s.asked[jsonrpc.IDKey(req.ID)] = ch
+	s.mu.Unlock()
+	s.send(req)
+	resp := <-ch
+	b, err := json.Marshal(resp)
+	if err != nil {
+		panic(err)
+	}
+	s.reply(id, text(string(b)))
+}

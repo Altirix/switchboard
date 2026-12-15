@@ -4,3 +4,6 @@ unleash:
   threshold:
     efficacy: 90
     mutant-coverage: 90
+  # Test support code: a mutant there tests the tests, not the product.
+  exclude-files:
+    - internal/testmcp/

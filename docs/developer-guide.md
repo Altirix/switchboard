@@ -18,7 +18,8 @@ The other tools are pinned in `tools/go.mod`: golangci-lint, gremlins, deadcode 
 | Path | Content |
 |---|---|
 | `cmd/switchboard` | The one binary |
-| `internal/` | The product code. `internal/gate` holds the push gate rules. |
+| `internal/` | The product code. `gateway` is the MCP front end, `child` the stdio bridge, `jsonrpc` the messages, `gate` the push gate rules. |
+| `internal/testmcp` | A fake MCP server for tests. A test binary runs it as a child when `SWITCHBOARD_TEST_MCP` is set. |
 | `ci/` | The check programs that CI runs, with their configs and tests |
 | `tools/go.mod` | The pinned versions of the check tools |
 | `nix/` | The Nix package |
