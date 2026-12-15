@@ -1,0 +1,27 @@
+# Weekly update pull requests. Nothing is merged on its own: each one passes CI and a review first.
+# Actions are pinned by commit SHA. Dependabot keeps the SHA and its version comment current.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories: ['/', '/.github/actions/*']
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
+
+  # The module. A change to go.sum also needs a new vendorHash in nix/package.nix.
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+
+  # The pinned tools: lint, mutation, dead code and vulnerability checks.
+  - package-ecosystem: gomod
+    directory: /tools
+    schedule:
+      interval: weekly
+    groups:
+      tools:
+        patterns: ['*']

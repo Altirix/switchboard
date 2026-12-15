@@ -5,7 +5,7 @@ The method is the same as in Balance's `design/` folder.
 
 | File | What it holds |
 |---|---|
-| `screens.json` | Every route of the portal ([docs/portal.md](../docs/portal.md), section 5), paired with its boards, or listed under `gaps` with the board it needs. |
+| `screens.json` | Every route of the portal ([docs/portal.md](../docs/portal.md), section 5) with its boards. A route with no board is under `gaps`, with the board it needs. |
 | `boards/` | A picture of each approved board, exported from the canvas at its own size. The file name is the board's title in lower case, with spaces as `-` and no `:` or `,`. For example, "Sessions, 140 sessions" is `sessions-140-sessions.png`. |
 
 ## Rules
@@ -17,8 +17,8 @@ The method is the same as in Balance's `design/` folder.
 5. One accent colour marks what can be acted on and where you are. Status colours mark state only (portal.md PD22).
 6. Boards are built from the shared parts in the "Shared parts" row of the canvas, fed by data (PD24). A page adds its
    own layout only where no part fits. The parts map one to one to Go templates.
-7. A state (empty, many, error, host down, dark, phone) is a prop of its page board, and its board on the canvas only
-   sets that prop (PD25). Fix the page board, and every state follows.
+7. A state (empty, many, error, host down, dark, phone) is a prop of its page board (PD25). Its board on the canvas
+   only sets that prop. Fix the page board, and every state follows.
 8. All colours come from one theme file with light and dark values (portal.md section 9).
 
 ## Checks (planned)

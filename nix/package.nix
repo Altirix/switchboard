@@ -1,0 +1,37 @@
+# The switchboard binary. Its check phase runs the Go tests of the product code (cmd and internal).
+{
+  lib,
+  buildGoModule,
+  version,
+}:
+
+buildGoModule {
+  pname = "switchboard";
+  inherit version;
+
+  src = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.unions [
+      ../go.mod
+      ../go.sum
+      ../cmd
+      ../internal
+    ];
+  };
+
+  # Update when go.mod or go.sum changes: set lib.fakeHash, build, and copy the hash that Nix prints.
+  vendorHash = "sha256-mhBMPVqK+SmoekIYPVVMcsUPI8ceA/ztjlwE2Ej0OnE=";
+
+  env.CGO_ENABLED = 0;
+  ldflags = [
+    "-s"
+    "-w"
+    "-X main.version=${version}"
+  ];
+
+  meta = {
+    description = "One MCP gateway that gives each agent session its own workspace";
+    mainProgram = "switchboard";
+    platforms = lib.platforms.linux;
+  };
+}

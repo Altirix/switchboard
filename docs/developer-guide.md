@@ -1,0 +1,137 @@
+# Developer guide
+
+This guide tells you how to build, test and release Switchboard. It names each check, how to run it, and when it fails.
+
+## 1. Set up
+
+You need Go and make. The `go.mod` file names the Go version. Go downloads that version when your Go is older.
+
+| Way | Command |
+|---|---|
+| Go from your system | `make fast` |
+| Go from Nix | `nix develop`, then `make fast` |
+
+The other tools are pinned in `tools/go.mod`: golangci-lint, gremlins, deadcode and govulncheck. Make runs them with `go tool`. The first run builds them, so it is slow. Later runs use the Go build cache.
+
+## 2. Repository layout
+
+| Path | Content |
+|---|---|
+| `cmd/switchboard` | The one binary |
+| `internal/` | The product code. `internal/gate` holds the push gate rules. |
+| `ci/` | The check programs that CI runs, with their configs and tests |
+| `tools/go.mod` | The pinned versions of the check tools |
+| `nix/` | The Nix package |
+| `docs/` | Design records and this guide |
+| `design/` | The design map of the portal |
+
+## 3. The two loops
+
+Use the fast loop while you work. CI runs the full check on each pull request. The release runs the deep checks.
+
+| Loop | Command | Time | What it runs |
+|---|---|---|---|
+| Fast | `make fast` | Seconds | Build, vet, tests in short mode |
+| Pull request | `make check` | A few minutes | Format, lint, all tests with the race detector, coverage, dead code, vulnerabilities, docs, design map |
+| Pull request, compared with the base | `make diff-cover mutation-changed BASE=origin/main` | Minutes | Coverage and mutation testing of the changed lines |
+| Release | `make release-check` | Hours | All of the above, then full mutation testing, fuzzing, stress runs, deep property tests and the Nix build |
+
+`make help` lists every target. Each CI step runs one target, so you can run a failed step on your machine.
+
+A slow test can return early when `testing.Short()` is true. The fast loop then stays fast, and the full check runs it all.
+
+## 4. Lint rules
+
+`.golangci.yml` holds the rules. Run `make lint`, and `make fmt` to format.
+
+| Rule | Limit |
+|---|---|
+| `gocognit` | Cognitive complexity of 20 a function |
+| `funlen` | 120 lines a function, without comments |
+| `nestif` | Nested `if` complexity of 5 |
+| `exhaustive` | A `switch` on an enum names each value, or has a `default` |
+| `errorlint`, `errcheck`, `nilerr` | Every error is checked and wrapped with `%w` |
+| `gosec` | No known insecure pattern. A `nolint` comment must give the reason. |
+| `depguard` | Pure packages import no I/O, clock, randomness or network |
+| `forbidigo` | No `t.Skip` and no `time.Sleep` |
+| `paralleltest`, `tparallel` | Tests call `t.Parallel()` |
+| `nolintlint` | Each `nolint` names its linter and gives a reason |
+| `gofumpt`, `goimports` | Formatting |
+
+A pure package gets its data from the caller and returns a result. It does no I/O. List each new pure package in the `pure` rule of `.golangci.yml`. Pure code is fast to test, and mutation testing works well on it.
+
+## 5. Coverage
+
+`ci/coverage.json` holds the rules. `ci/cmd/covercheck` applies them.
+
+| Check | Command | Fails when |
+|---|---|---|
+| Floor | `make cover` | Statement coverage of all packages is under `floorPercent` |
+| Changed lines | `make test diff-cover BASE=origin/main` | Under 80% of the code lines that the change adds run in a test |
+
+The floor is just under today's coverage. When coverage goes up, raise the floor in the same change. Lines that are not code do not count: comments, blank lines and declarations.
+
+## 6. Deep checks
+
+| Check | Command | Fails when |
+|---|---|---|
+| Mutation testing | `make mutation` | The scores fall under the thresholds of `.gremlins.yaml` |
+| Mutation testing of changed lines | `make mutation-changed BASE=origin/main` | The same, for the mutants on changed lines only |
+| Fuzzing | `make fuzz FUZZTIME=10m` | A fuzz target finds an input that fails |
+| Stress | `make stress STRESS=50` | A test fails in one of many runs in random order |
+| Property tests | `make props RAPID=200000` | A property fails on any of many generated cases |
+
+Mutation testing changes the product code one small edit at a time. Then it runs the tests. A change that no test notices is a "lived" mutant: a test is missing or too weak. Write the test that kills it. Do not change the thresholds to pass.
+
+A fuzz failure saves its input in the package's `testdata/fuzz` folder. Commit that file. It then runs as a test in every loop.
+
+Property tests use `pgregory.net/rapid`. In the fast loop each property gets 100 cases. The release gives each 200,000.
+
+A flaky test is a bug in the test or in the code. Fix it. Do not add retries.
+
+## 7. Docs
+
+`ci/docs-lint.json` holds the writing rules. Run `make docs`.
+
+| Rule | Fails when |
+|---|---|
+| Sentence length | A sentence has more than 20 words. Code is not counted. |
+| Banned characters | An em dash or an en dash appears outside code |
+| Links | A relative link points to a file that does not exist |
+
+`ci/docs-lint-baseline.json` lists the findings from before the rules. It may only shrink. A new finding fails, and so does a baseline entry that you fixed. After you fix one, remove its entry. Never add to the list by hand.
+
+## 8. CI
+
+`.github/workflows/ci.yml` runs on each pull request and each push to `main`.
+
+| Job | What it runs |
+|---|---|
+| `static` | `make fmt-check tidy-check lint deadcode vuln docs design` |
+| `test` | `make test floor`, and on a pull request `make diff-cover` |
+| `mutation-changed` | On a pull request: `make mutation-changed` |
+| `nix` | `nix flake check`: the package builds and its tests pass in the Nix sandbox |
+
+`.github/workflows/codeql.yml` scans the Go code and the workflows for security problems. It runs once the repository is public.
+
+Actions are pinned by commit SHA. Dependabot opens weekly update pull requests for actions, the module and the tools.
+
+A change to `go.mod` or `go.sum` changes the vendor hash of the Nix package. Set `vendorHash` to `lib.fakeHash` in `nix/package.nix`. Run `nix build`, then copy the hash that Nix prints.
+
+## 9. Make a release
+
+A release is a run of the Release workflow. Open Actions, then Release, then Run workflow. Give a version such as `0.1.0`.
+
+| Job | What it does |
+|---|---|
+| `version` | Checks the version format and that its tag does not exist |
+| `ci` | Runs every job of the CI workflow |
+| `mutation` | Mutation testing of all product code |
+| `fuzz` | Each fuzz target for `fuzz_time` |
+| `stress` | `make stress STRESS=50` and `make props RAPID=200000` |
+| `nix` | The flake checks, then a second build that must give the same bytes |
+| `draft` | Opens a draft GitHub release with notes from the merged pull requests |
+
+Read the draft notes, then publish the draft. Publishing creates the tag `v<version>` on the commit that was checked. Tick "Run the checks only" to run every check with no draft.
+
+The mutation job can run on your own machine. Add a self-hosted runner with a label such as `switchboard-release`. Then set the repository variable `RELEASE_RUNNER_LABELS` to `["self-hosted", "switchboard-release"]`.

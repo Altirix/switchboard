@@ -1,0 +1,135 @@
+name: Release
+
+# Run by hand: Actions, Release, Run workflow. It runs every CI check, then the slow and deep checks that are too long
+# for each pull request, and opens a draft GitHub release. Publishing the draft creates the tag.
+# Steps, and what to do when a check fails: docs/developer-guide.md, section 9.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version, such as 0.1.0 or 0.1.0-rc.1 (no leading v)'
+        required: true
+        type: string
+      checks_only:
+        description: 'Run the checks only, with no draft release'
+        type: boolean
+        default: false
+      fuzz_time:
+        description: 'Time for each fuzz target'
+        type: string
+        default: '10m'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - name: Check the version and that it is new
+        id: check
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "Version '$VERSION' is not like 0.1.0 or 0.1.0-rc.1." >&2
+            exit 1
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" > /dev/null 2>&1; then
+            echo "Tag v$VERSION already exists." >&2
+            exit 1
+          fi
+          case "$VERSION" in *-*) echo prerelease=true ;; *) echo prerelease=false ;; esac >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  # Mutation testing of all product code, against the thresholds of .gremlins.yaml.
+  # Runs on GitHub's runners unless the repository variable RELEASE_RUNNER_LABELS names a self-hosted runner, as a
+  # JSON list such as ["self-hosted", "switchboard-release"]. Only people with write access can start this workflow,
+  # so no pull request code reaches that machine.
+  mutation:
+    needs: version
+    runs-on: ${{ vars.RELEASE_RUNNER_LABELS && fromJSON(vars.RELEASE_RUNNER_LABELS) || 'ubuntu-24.04' }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: Mutation testing
+        run: make mutation
+
+  # Every fuzz target for fuzz_time. A failing input is uploaded: add it to the package's testdata/fuzz folder.
+  fuzz:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: Fuzz
+        run: make fuzz FUZZTIME=${{ inputs.fuzz_time }}
+      - name: Upload failing inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-failures
+          path: '**/testdata/fuzz/**'
+          retention-days: 30
+          if-no-files-found: ignore
+
+  # Every test many times in random order with the race detector, and the property tests with many more cases.
+  stress:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: Repeated tests
+        run: make stress STRESS=50
+      - name: Deep property tests
+        run: make props RAPID=200000
+
+  # The Nix package and its checks, then a second build that must give the same bytes.
+  nix:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Flake checks and a reproducible build
+        run: make nix
+
+  draft:
+    needs: [version, ci, mutation, fuzz, stress, nix]
+    if: ${{ !inputs.checks_only }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Open a draft release with generated notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="v$VERSION" \
+            -f target_commitish="$GITHUB_SHA" \
+            -f name="v$VERSION" \
+            -F draft=true \
+            -F prerelease="$PRERELEASE" \
+            -F generate_release_notes=true \
+            --jq '"Draft release: " + .html_url' >> "$GITHUB_STEP_SUMMARY"

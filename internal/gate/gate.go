@@ -1,0 +1,182 @@
+// Package gate decides whether one ref update may pass the push gate (docs/design.md, section 8.3).
+//
+// The package is pure: no I/O, no clock, no randomness. The caller reads the refs, the changed paths and the
+// blobs from git, and gives them to Check.
+package gate
+
+import (
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+)
+
+// DefaultMaxBlobSize is the blob size limit when a Policy sets none: 1 MiB (docs/design.md, section 12.8).
+const DefaultMaxBlobSize int64 = 1 << 20
+
+// AgentPrefix is the only branch prefix that sessions may push (docs/design.md, section 8.5).
+const AgentPrefix = "agent/"
+
+const branchRefPrefix = "refs/heads/"
+
+// Reason names the rule that refused an update.
+type Reason string
+
+// The reasons, in the order that Check tests them.
+const (
+	NotBranch      Reason = "not-branch"
+	Protected      Reason = "protected"
+	Delete         Reason = "delete"
+	NonFastForward Reason = "non-fast-forward"
+	WrongBranch    Reason = "wrong-branch"
+	BadPath        Reason = "bad-path"
+	PathNotAllowed Reason = "path-not-allowed"
+	BlobTooLarge   Reason = "blob-too-large"
+	BlobIsSample   Reason = "blob-is-sample"
+)
+
+// Policy holds what one session may push.
+type Policy struct {
+	// Protected lists branch names, without "refs/heads/", that nobody may push through the gate.
+	Protected []string
+	// AllowedBranch is the one branch this session may push, without "refs/heads/".
+	AllowedBranch string
+	// AllowedPaths lists the paths this session may change. An entry that ends in "/" allows the folder and
+	// everything below it. Any other entry allows that one file.
+	AllowedPaths []string
+	// MaxBlobSize is the largest blob in bytes. Zero or less means DefaultMaxBlobSize.
+	MaxBlobSize int64
+	// SampleHashes lists the sha256 sums, in hex, of the registered samples. A blob with one of these sums is refused.
+	SampleHashes []string
+}
+
+// Update is one ref update of a push, with what git says about it.
+type Update struct {
+	// Ref is the full ref name, such as "refs/heads/agent/cloud-3f9a".
+	Ref string
+	// Old and New are object ids. An id of only zeros means that the ref does not exist on that side.
+	Old, New string
+	// FastForward is true when New descends from Old. The caller asks git. It is not read when Old is zero.
+	FastForward bool
+	// Paths lists every path that changed between Old and New.
+	Paths []string
+	// Blobs lists every new blob that the push brings.
+	Blobs []Blob
+}
+
+// Blob is one blob that a push brings.
+type Blob struct {
+	Path   string
+	Size   int64
+	SHA256 string
+}
+
+// Refusal says why the gate refused an update.
+type Refusal struct {
+	Reason Reason
+	Detail string
+}
+
+func (r *Refusal) String() string {
+	return fmt.Sprintf("push refused (%s): %s", r.Reason, r.Detail)
+}
+
+// Validate reports a policy that the gateway must never give a session.
+func (p Policy) Validate() error {
+	if !strings.HasPrefix(p.AllowedBranch, AgentPrefix) || len(p.AllowedBranch) == len(AgentPrefix) {
+		return fmt.Errorf("allowed branch %q is not under %q", p.AllowedBranch, AgentPrefix)
+	}
+	if slices.Contains(p.Protected, p.AllowedBranch) {
+		return fmt.Errorf("allowed branch %q is protected", p.AllowedBranch)
+	}
+	for _, entry := range p.AllowedPaths {
+		if !validPath(strings.TrimSuffix(entry, "/")) {
+			return fmt.Errorf("allowed path %q is not a clean relative path", entry)
+		}
+	}
+	return nil
+}
+
+// Check applies the gate rules to one update, in the order of docs/design.md, section 8.3.
+// It returns nil when the update may pass, or the first rule that refuses it.
+func Check(p Policy, u Update) *Refusal {
+	if r := checkRef(p, u); r != nil {
+		return r
+	}
+	if r := checkPaths(p, u.Paths); r != nil {
+		return r
+	}
+	return checkBlobs(p, u.Blobs)
+}
+
+func checkRef(p Policy, u Update) *Refusal {
+	branch, ok := strings.CutPrefix(u.Ref, branchRefPrefix)
+	if !ok || branch == "" {
+		return &Refusal{NotBranch, fmt.Sprintf("%q is not a branch", u.Ref)}
+	}
+	if slices.Contains(p.Protected, branch) {
+		return &Refusal{Protected, fmt.Sprintf("branch %q is protected", branch)}
+	}
+	if isZeroID(u.New) {
+		return &Refusal{Delete, fmt.Sprintf("branch %q may not be deleted", branch)}
+	}
+	if !isZeroID(u.Old) && !u.FastForward {
+		return &Refusal{NonFastForward, fmt.Sprintf("branch %q may only move forward", branch)}
+	}
+	if branch != p.AllowedBranch {
+		return &Refusal{WrongBranch, fmt.Sprintf("this session may push %q, not %q", p.AllowedBranch, branch)}
+	}
+	return nil
+}
+
+func checkPaths(p Policy, paths []string) *Refusal {
+	for _, changed := range paths {
+		if !validPath(changed) {
+			return &Refusal{BadPath, fmt.Sprintf("%q is not a clean relative path", changed)}
+		}
+		if !pathAllowed(p.AllowedPaths, changed) {
+			return &Refusal{PathNotAllowed, fmt.Sprintf("%q is outside this session's claim", changed)}
+		}
+	}
+	return nil
+}
+
+func checkBlobs(p Policy, blobs []Blob) *Refusal {
+	limit := p.MaxBlobSize
+	if limit <= 0 {
+		limit = DefaultMaxBlobSize
+	}
+	for _, b := range blobs {
+		if b.Size > limit {
+			return &Refusal{BlobTooLarge, fmt.Sprintf("%q is %d bytes, the limit is %d", b.Path, b.Size, limit)}
+		}
+		if slices.ContainsFunc(p.SampleHashes, func(h string) bool { return strings.EqualFold(h, b.SHA256) }) {
+			return &Refusal{BlobIsSample, fmt.Sprintf("%q is a registered sample", b.Path)}
+		}
+	}
+	return nil
+}
+
+func pathAllowed(allowed []string, changed string) bool {
+	for _, entry := range allowed {
+		if folder, ok := strings.CutSuffix(entry, "/"); ok {
+			if strings.HasPrefix(changed, folder+"/") {
+				return true
+			}
+		} else if changed == entry {
+			return true
+		}
+	}
+	return false
+}
+
+// validPath accepts a path as git writes it: relative, with no empty, "." or ".." part.
+func validPath(p string) bool {
+	return p != "" && p != "." && !strings.HasPrefix(p, "/") && path.Clean(p) == p && p != ".." &&
+		!strings.HasPrefix(p, "../")
+}
+
+// isZeroID reports an object id of only zeros, which git uses for a ref that does not exist.
+func isZeroID(id string) bool {
+	return id != "" && strings.Trim(id, "0") == ""
+}

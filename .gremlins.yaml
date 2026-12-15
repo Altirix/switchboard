@@ -1,0 +1,6 @@
+# Mutation testing (docs/developer-guide.md, section 6). Run: make mutation, or make mutation-changed.
+# The thresholds are a floor just under today's scores. Raise them when the scores go up.
+unleash:
+  threshold:
+    efficacy: 90
+    mutant-coverage: 90

@@ -1,0 +1,98 @@
+name: CI
+
+# Every check of a pull request (docs/developer-guide.md, section 8). Each job runs one make target, so a failure can
+# be run again locally with the same command.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  # The release workflow runs this whole file first (.github/workflows/release.yml).
+  workflow_call:
+
+permissions:
+  contents: read
+
+# bash with pipefail, so that a step that pipes into tee still fails.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  # Format, tidy, lint, dead code, known vulnerabilities, docs and the design map.
+  static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: Format
+        run: make fmt-check
+      - name: go.mod files are tidy
+        run: make tidy-check
+      - name: Lint
+        run: make lint
+      - name: Dead code
+        run: make deadcode
+      - name: Known vulnerabilities
+        run: make vuln
+      - name: Docs
+        run: make docs
+      - name: Design map
+        run: make design
+
+  # Tests with the race detector, the coverage floor, and on a pull request the coverage of the changed lines.
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request checks out its merge commit: HEAD^1 is the base it is compared with.
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+      - name: Tests
+        run: make test
+      - name: Coverage floor
+        run: make floor | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Changed-line coverage
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        run: make diff-cover BASE=HEAD^1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload coverage
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: coverage/cover.out
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # Mutation testing of the product code lines that this pull request changes. The whole runs before a release.
+  mutation-changed:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+      - name: Mutation testing of the changed lines
+        run: make mutation-changed BASE=HEAD^1
+
+  # The Nix package, which builds the binary and runs the Go tests in the Nix sandbox.
+  nix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Flake checks
+        run: nix flake check -L

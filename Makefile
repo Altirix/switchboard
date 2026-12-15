@@ -1,0 +1,86 @@
+# The checks of Switchboard (docs/developer-guide.md). `make help` lists the targets.
+#
+#   make fast             the inner loop: build and short tests, a few seconds
+#   make check            every check that a pull request runs, except the two that compare with BASE
+#   make release-check    check, then the slow and deep checks of a release
+
+GO       ?= go
+TOOL     := $(GO) tool -modfile=tools/go.mod
+BASE     ?= origin/main
+COVER    := coverage/cover.out
+MUTATE   := ./internal/... ./cmd/...
+FUZZTIME ?= 5m
+STRESS   ?= 30
+RAPID    ?= 100000
+
+.DEFAULT_GOAL := fast
+.PHONY: help fast fmt fmt-check tidy-check lint test floor cover deadcode vuln docs design check \
+	diff-cover mutation-changed mutation fuzz stress props nix release-check
+
+help: ## List the targets.
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
+
+fast: ## Inner loop: build, vet and short tests.
+	$(GO) build ./...
+	$(GO) test -short ./...
+
+fmt: ## Format the code.
+	$(TOOL) golangci-lint fmt
+
+fmt-check: ## Fail when the code is not formatted.
+	$(TOOL) golangci-lint fmt --diff
+
+tidy-check: ## Fail when go.mod or tools/go.mod is not tidy.
+	$(GO) mod tidy -diff
+	cd tools && $(GO) mod tidy -diff
+
+lint: ## Lint rules of .golangci.yml.
+	$(TOOL) golangci-lint run
+
+test: ## All tests, with the race detector, in random order, with coverage.
+	@mkdir -p coverage
+	$(GO) test -race -shuffle=on -covermode=atomic -coverpkg=./... -coverprofile=$(COVER) ./...
+
+floor: ## Coverage floor of ci/coverage.json. Run after make test.
+	@$(GO) run ./ci/cmd/covercheck floor -profile $(COVER)
+
+cover: test floor ## Tests, then the coverage floor.
+
+deadcode: ## Fail on functions that nothing reaches, tests included.
+	@out="$$($(TOOL) deadcode -test ./...)"; if [ -n "$$out" ]; then echo "$$out"; exit 1; fi
+
+vuln: ## Known vulnerabilities in the code paths that run.
+	$(TOOL) govulncheck ./...
+
+docs: ## Writing rules of ci/docs-lint.json.
+	$(GO) run ./ci/cmd/docslint
+
+design: ## Every board in design/screens.json has its picture.
+	$(GO) run ./ci/cmd/designmap
+
+check: fmt-check tidy-check lint cover deadcode vuln docs design ## Every pull request check, except the BASE ones.
+
+diff-cover: ## Coverage of the lines changed since BASE. Run after make test.
+	@$(GO) run ./ci/cmd/covercheck diff -profile $(COVER) -base $(BASE)
+
+mutation-changed: ## Mutation testing of the lines changed since BASE.
+	$(TOOL) gremlins unleash --diff $(BASE) $(MUTATE)
+
+mutation: ## Mutation testing of all product code.
+	$(TOOL) gremlins unleash $(MUTATE)
+
+fuzz: ## Every fuzz target for FUZZTIME.
+	GO="$(GO)" FUZZTIME=$(FUZZTIME) ci/fuzz.sh
+
+stress: ## All tests STRESS times, with the race detector, in random order, to find flaky tests.
+	$(GO) test -race -shuffle=on -count=$(STRESS) ./...
+
+props: ## Property tests of the packages that use rapid, with RAPID cases each.
+	$(GO) test -count=1 $$($(GO) list -f '{{range .TestImports}}{{if eq . "pgregory.net/rapid"}}{{$$.ImportPath}}{{end}}{{end}}' ./...) \
+		-args -rapid.checks=$(RAPID)
+
+nix: ## The Nix package and its checks, then a second build that must give the same bytes.
+	nix flake check -L
+	nix build -L .#switchboard --rebuild
+
+release-check: check mutation fuzz stress props nix ## Everything a release runs.

@@ -1,0 +1,5 @@
+/coverage/
+/result
+/result-*
+# Rapid saves a failing case here. Mutation testing makes many on purpose.
+**/testdata/rapid/

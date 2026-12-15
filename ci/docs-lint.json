@@ -1,0 +1,10 @@
+{
+  "_doc": "Writing rules for the human docs (docs/developer-guide.md, section 7). Read by ci/cmd/docslint. Keys that start with an underscore are comments.",
+  "files": ["README.md", "CONTRIBUTING.md", "docs/*.md", "design/README.md", "claude/*.md"],
+  "maxSentenceWords": 20,
+  "_maxSentenceWordsDoc": "Counted in paragraphs, list items and table cells. Code is not counted. A code span counts as one word.",
+  "banned": [
+    {"text": "—", "reason": "no em dashes: use a colon, a comma or two sentences"},
+    {"text": "–", "reason": "no en dashes: write 'to' for a range"}
+  ]
+}
