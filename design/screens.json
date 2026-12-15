@@ -1,0 +1,28 @@
+{
+  "$comment": "Pairs every portal route with its board on the design canvas \"Session gateway portal mockup\". See design/README.md.",
+  "screens": [
+    { "id": "overview", "route": "/<vm>/", "boards": { "desktop": "Overview", "phone": "Overview, phone" } },
+    { "id": "sessions", "route": "/<vm>/sessions", "boards": { "desktop": "Sessions" } },
+    { "id": "session-details", "route": "/<vm>/sessions/<id>", "boards": { "desktop": "Session details" } },
+    { "id": "endpoints", "route": "/endpoints", "boards": { "desktop": "Endpoints" } },
+    { "id": "units", "route": "/<vm>/units", "boards": { "desktop": "Units" } },
+    { "id": "samples", "route": "/<vm>/samples", "boards": { "desktop": "Samples" } },
+    { "id": "view-display", "route": "/<vm>/views/<name>", "boards": { "desktop": "Browser view", "phone": "Browser view, phone" } },
+    { "id": "projects-drain", "route": "/<vm>/projects", "state": "drain dialog open", "boards": { "desktop": "Drain dialog" } }
+  ],
+  "gaps": [
+    { "route": "/<vm>/projects", "state": "list", "needs": "Projects" },
+    { "route": "/<vm>/projects/<p>", "needs": "Project details" },
+    { "route": "/<vm>/projects/new", "needs": "New project" },
+    { "route": "/<vm>/changes", "needs": "Changes" },
+    { "route": "/<vm>/branches", "needs": "Branches" },
+    { "route": "/<vm>/samples/<sha256>", "needs": "Sample details" },
+    { "route": "/<vm>/evidence", "needs": "Evidence" },
+    { "route": "/<vm>/views", "state": "list", "needs": "Views" },
+    { "route": "/<vm>/views/<name>", "state": "render view", "needs": "Render view" },
+    { "route": "/<vm>/resources", "needs": "Resources" },
+    { "route": "/<vm>/audit", "needs": "Audit" },
+    { "route": "all", "state": "dark theme", "needs": "Dark boards for every screen" },
+    { "route": "all", "state": "empty, loading, error", "needs": "State boards" }
+  ]
+}

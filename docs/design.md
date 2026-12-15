@@ -1,0 +1,1305 @@
+# Session gateway and portal: design
+
+Status: proposal. No code exists. This document is the design only.
+
+The session gateway lets several AI agents work on one project at the same time. It gives each MCP session its own
+process, its own checkout on its own git branch, and a claim on one unit of work. The portal lets the owner manage
+samples and sessions in a browser. The first two adapters are REA (reverse engineering) and KiCad (PCB design).
+
+All values of a real lab (names, domains, addresses) stay out of this file and out of the package.
+Examples use `example.com` and `192.0.2.0/24`. Lab wiring belongs in the repo that deploys the package
+(nix-config in the current setup).
+
+## 1. Goals and non-goals
+
+### Goals
+
+| # | Goal |
+|---|------|
+| G1 | Several agents work on one project at once, in REA and in KiCad. |
+| G2 | Each MCP session has its own server process and its own workspace on its own git branch (or joins an existing branch). |
+| G3 | Work lives on GitHub branches. Pushes go through the existing push gate: no main, no force, no delete. Main changes by pull request. |
+| G4 | On idle timeout the gateway makes a WIP commit, pushes it, and cleans up. |
+| G5 | Samples (firmware, binaries, maybe proprietary or large) never go to GitHub. The owner manages them in a portal. Sessions read them, never write them. |
+| G6 | A read-only analysis cache, keyed by sample hash, so only the first session pays for Ghidra analysis. |
+| G7 | A work unit model: a session claims a unit (a board, a sample, a region). The gateway enforces the claim. Shared state between units has an explicit owner and a change process. |
+| G8 | One gateway, one portal, one git design, one store layout and one resource model for both types. Type-specific parts are small adapters. |
+| G9 | The portal lists and ends sessions, shows branches and evidence, shows resource use, and breaks claims. It sits behind the edge sign-in. |
+| G10 | The generic code (Go, NixOS module, tests) lives in this repo, Altirix/session-gateway. MCP server packages stay in nix-packages. Lab wiring lives in nix-config. |
+
+### Non-goals
+
+- No new MCP server for REA or KiCad. The gateway wraps the existing ones.
+- No live co-editing of one file by two sessions. Two sessions never hold the same PCB file.
+- No CI, no merge bot and no code review. Pull requests are merged by the owner on GitHub.
+- No multi-tenant hosting. One owner, a few clients, one lab.
+- No Git LFS. Large files are samples or assets and stay outside git.
+- No replacement for the edge token check. The gateway trusts only what the edge and the router let in.
+
+## 2. What exists today
+
+The design builds on the current code. Paths are in nix-config unless marked.
+
+| Area | Today | File |
+|------|-------|------|
+| REA sessions | supergateway starts one REA stdio process per MCP session. Idle sessions end after 30 min. | `modules/services/mcp/servers/rea.nix`, `config/rea-gateway.json` |
+| REA per-project config | One gateway per project, static `cwd` and `env`. One `-cli` server beside it. | `config/rea-gateway-project.json` |
+| REA files | `samples/` (nginx uploads), `shared/evidence/<branch>__<agent>.json`, `scratch/<agent>`, `home/`. | `servers/rea.nix`, `config/rea-nginx.conf` |
+| REA isolation | One user per project (`rea-<project>`). `TemporaryFileSystem` hides other projects. One `rea.slice` with `MemoryMax` 75% of the VM. No session cap. | `servers/rea.nix` |
+| REA VM | No egress, no secrets. Router drops everything it opens. Root is reset from a snapshot. `/var/lib/rea` is a separate volume. | `hosts/virtual/rea/default.nix`, `modules/services/mcp/README.md` |
+| REA analysis | Snapshots hold evidence records, not a Ghidra database. Each session pays about 90 s of analysis. | `modules/services/mcp/README.md` (Projects and sharing) |
+| REA protocol quirk | The bundled SDK also speaks the stateless 2026-07-28 protocol. supergateway then gives no session. A package patch turns it off. | `rea/rea.nix` (nix-packages, `postInstall`) |
+| KiCad servers | One KiCad MCP Pro and one headless `kicad-cli api-server` per project, shared by all agents. One selected board per project. | `servers/kicad.nix`, `kicad/kicad-mcp-pro-headless.patch` (nix-packages) |
+| KiCad git | The server's git has no key. Two sockets (upload-pack, receive-pack) run git as the project's sync user with the deploy key. | `servers/kicad.nix` |
+| Push gate | A bare repo. `pre-receive` refuses protected branches, non-branch refs and deletes, and pushes on to GitHub inside the same push. | `scripts/kicad-push-gate.sh` |
+| KiCad steps | After each call the server commits the repo state to `refs/kicad-mcp/steps` through its own index. Never pushed. | `modules/services/mcp/README.md` (KiCad) |
+| KiCad shell | `shell_run`, `file_write` and `file_edit` reach the whole repo as the project user, with internet egress. | `kicad/kicad-mcp-pro-workspace.patch` |
+| Edge | `mcp` site: bearer token per client, access log names the client, agentgateway audits tool calls and denies listed tools. | nix-config edge host `services.nix` (`mcp` site), `modules/services/web` |
+| Edge sign-in | `sso` sites: OIDC sign-in through oauth2-proxy. The upstream gets `X-Forwarded-User`. | `modules/services/sso/README.md` |
+| Header trust | Paperless, InvenTree and Open WebUI accept `X-Forwarded-User` only from `trustedProxies`. | `modules/services/paperless/default.nix` |
+| Packaging | agentgateway (binary), supergateway (npm), REA (npm), KiCad MCP Pro (patches), delegate-mcp and fdfdb (Python with the `mcp` SDK). Balance has a generic NixOS module and a VM test. | `web/agentgateway.nix`, `mcp/supergateway.nix`, `rea/rea.nix`, `kicad/`, `balance/` (nix-packages) |
+| Tests | NixOS VM tests for REA and the MCP VMs. | `tests/rea.nix`, `tests/mcp.nix`, `tests/mcp-call.py` |
+
+Limits this design removes:
+
+1. KiCad: one selected board and one headless KiCad per project, shared by every agent.
+2. REA: `cwd` and `env` are static per project, so a session cannot get its own checkout.
+3. REA: evidence is a flat shared directory. Names and annotations die with the session unless an agent exports them.
+4. REA: samples are uploaded through nginx with the same token as the agents. Any token holder can delete them.
+5. Both: no session cap, no view of who runs what, no way to end one session.
+
+## 3. What is unified and what is not
+
+### Unified (one implementation)
+
+| Part | One design for both types |
+|------|---------------------------|
+| Gateway | One MCP front end: sessions, routing, injected tools, idle handling. |
+| Portal | One web UI and one API. |
+| Git | One bare cache per project, one clone per session, one push gate, one branch naming scheme. |
+| Store | One layout for samples and assets, one cache layout. |
+| Resources | One admission model: reservations against a slice, caps per project, eviction rules. |
+| Units | One claim model: units, leases, dependencies, shared-state owners, change requests. |
+| Injected tools | `workspace_*`, `list_units`, `claim_unit`, and so on, the same for both types. |
+
+### Type adapters (small, per type)
+
+An adapter is a Go package behind one interface. It answers six questions.
+
+| Adapter question | REA | KiCad |
+|------------------|-----|-------|
+| Server command and env for a session | `rea mcp`, `HOME` and `cwd` in the session dir, Ghidra heap. | `kicad-mcp-pro` plus a per-session `kicad-cli api-server` and its socket. |
+| Unit discovery (default units) | One unit per sample. | One unit per board (`.kicad_pcb` with its project and root schematic). |
+| Finer units | Address range or function set inside one sample. | One schematic sheet. |
+| What a claim covers on disk | `notes/<sample>/` of the claimed region, `evidence/<session>.json`. | The claimed board files, plus the interface and library files the unit owns. |
+| Shared state and reducer | Names, types and annotations per sample. A reducer merges records. | Interface files, libraries, design rules. No automatic merge: owner and change requests. |
+| Claim checks on tool arguments | `set_addresses_names`, `annotate_native_function`: address inside the claim. | `kicad_set_project`, `sch_*`, `file_write`, `file_edit`: path inside the claim. |
+
+### Not unifiable
+
+| Difference | Why it stays separate |
+|------------|----------------------|
+| Trust and VM | REA runs the samples it analyses. Its VM has no egress, no keys, and a reset root. KiCad's VM holds deploy keys and has egress to known APIs. So there are two gateway instances, one per VM, and two git shapes (section 8). |
+| Process model | REA is one stdio JVM-based process per session. KiCad needs two processes per session (MCP Pro and a headless KiCad on a socket). |
+| Merge semantics | REA evidence is JSON records. A reducer can merge them. KiCad files are s-expressions with coordinates and UUIDs. Automatic merge breaks boards, so the answer is exclusive ownership. |
+| Claim granularity | KiCad claims are file paths. REA claims are address ranges inside a file that never changes. |
+| Analysis cache | Only REA has one. KiCad has nothing equivalent (libraries are already read-only store paths). |
+| Asset need | REA needs samples. KiCad needs samples only for optional assets (datasheets, STEP files) that do not belong in git. |
+| Tool arguments | The claim check reads different tool names and argument shapes. |
+
+### Modular core: capabilities, not types (decided by the owner)
+
+The gateway must be reusable for any MCP server that needs one process or one workspace per session, not only REA and
+KiCad. So the core is a set of capabilities. A project turns on only the ones it needs. REA and KiCad are the first
+two users, not special cases.
+
+| Capability | What it gives | Needs | REA | KiCad | Plain single-tenant server |
+|------------|---------------|-------|-----|-------|----------------------------|
+| `transport` (always on) | MCP front end, a session id per client, one process per session started at first call, idle end, caps and eviction | Nothing | Yes | Yes | Yes |
+| `workspace` | A directory per session: `none`, `scratch` (empty, deleted at end) or `git` (clone with alternates, 5.3) | `transport` | `git` | `git` | `scratch` or `none` |
+| `sidecars` | More processes per session, started before the server, with a socket or port passed in its env | `transport` | No | Yes (headless KiCad) | Optional |
+| `relay` | Branch push through the gate, WIP push on idle, pull relay (8.4) | `workspace = git` | Yes | Yes | No |
+| `units` | Units, claims, leases, lead role, injected `list_units`, `claim_unit`, `release_unit` | `workspace = git` | Yes | Yes | No |
+| `shared` | Shared-state owners, `request_change`, stale marks, an optional reducer | `units` | Reducer | Owners only | No |
+| `store` | Content-addressed samples and assets, read-only views per project | `transport` | Yes | Optional (datasheets, STEP) | Optional |
+| `cache` | Results keyed by input hash, shared between sessions | `store` | Yes (Ghidra) | No | No |
+| `view` | A view in the portal: `vnc` (embed a display) or `render` (images per commit, 12.6) | `transport`, `relay` for `render` | No | `render` | `vnc` for a display |
+
+Rules for the modules:
+
+1. Each capability is its own Go package with its own tests. The core imports none of them. Each one registers its
+   injected tools, its portal pages and its database tables.
+2. A project names its capabilities in Nix. The module refuses a project whose capabilities lack a dependency in the
+   table above.
+3. An adapter is mostly data, set in Nix: the server command and env templates (`{workspace}`, `{session}`,
+   `{sidecar.<name>.socket}`), sidecar commands, unit discovery globs, and claim checks as declarative rules (tool
+   name, argument path, kind: `path` or `range`). Go code in an adapter is only for what data cannot say: a reducer,
+   or a unit discovery that must parse files.
+4. A new user of the gateway needs no Go change if the declarative adapter is enough. Example: a stdio MCP server that
+   holds global state gets `transport` and `workspace = scratch`, and nothing else.
+5. The portal shows only the pages of the capabilities a project uses.
+
+Where it can be reused in this lab (candidates, none planned yet):
+
+| Server | Today | Fit |
+|--------|-------|-----|
+| playwright (both browsers) | One browser, a fresh context per client (`--isolated`) | Not needed. It already isolates sessions. Use `transport` only if a session ever needs its own browser process or a kept profile. |
+| memory | One file per namespace (separate work) | Not needed while namespaces are fixed. `transport` with `workspace = scratch` would give per-session graphs if wanted. |
+| Any single-tenant stdio server added later | Shared by all clients | `transport`, plus `workspace` if it writes files. |
+
+## 4. Architecture
+
+```mermaid
+flowchart LR
+  agent["Agents (several)"] -->|"HTTPS, Bearer token<br/>Mcp-Session-Id"| edge
+  owner["Owner (browser)"] -->|"HTTPS, SSO sign-in"| edge
+  subgraph edge["The edge"]
+    nginx["nginx<br/>token check or sso check"] --> ag["agentgateway<br/>audit, tool deny"]
+  end
+  ag -->|"tunnel, router rule<br/>MCP listener"| gw
+  nginx -->|"tunnel, router rule<br/>X-Forwarded-User"| portal
+  subgraph vm["Project VM (one gateway per VM)"]
+    gw["session gateway<br/>MCP listener"] --> mgr["session manager<br/>claims, leases, units"]
+    portal["portal<br/>web UI and API listener"] --> mgr
+    mgr -->|"spawn(project, id, claim)"| runner["session runner (root, tiny)<br/>transient systemd units"]
+    runner --> s1["session A<br/>clone on branch A<br/>server process"]
+    runner --> s2["session B<br/>clone on branch B<br/>server process"]
+    cache[("bare cache per project")] -.->|"alternates, read-only"| s1
+    cache -.-> s2
+    store[("sample store<br/>sha256, read-only to sessions")] -.->|"ro bind mount"| s1
+    store -.-> s2
+    acache[("analysis cache<br/>per sample hash")] -.->|"ro"| s1
+    mgr --> db[("state: sqlite, audit log")]
+    portal --> store
+  end
+  subgraph keyvm["Key-holding VM (sync user, deploy keys)"]
+    relay["git relay"] --> gate["push gate<br/>no main, no force, no delete"]
+  end
+  mgr <-->|"relay pulls over the API"| relay
+  gate -->|"ssh, deploy key"| gh["GitHub: project repo<br/>branches, pull requests"]
+  gh -->|"fetch main"| relay
+```
+
+### Components
+
+| Component | Runs as | Job |
+|-----------|---------|-----|
+| `session-gateway` | Own unprivileged user | MCP front end (Streamable HTTP), session table, tool injection, idle timers. |
+| session manager | Same process | Units, claims, leases, admission control, state in SQLite. |
+| `session-portal` | Same process, second listener | Web UI and JSON API for the owner. |
+| `session-runner` | root, no network | Creates the transient units for sessions. Takes only validated requests. |
+| git relay | The sync user (key holder) | Moves refs between the project's cache, the push gate and GitHub. |
+| adapters | Compiled in | REA and KiCad specifics (section 3). |
+
+One binary, three roles (`gateway`, `runner`, `relay`), chosen by sub-command. This keeps packaging simple.
+
+## 5. Session lifecycle
+
+### 5.1 Steps
+
+1. The client sends `initialize` to `/<project>/mcp`. The gateway answers itself. It picks a stateful protocol version
+   (2025-era) and never the stateless one. It returns a new `Mcp-Session-Id`. The capabilities come from a probe of the
+   child done once at gateway start. No process exists yet.
+2. The client sends `tools/list`. The gateway returns the child's cached list plus the injected tools (section 6.4).
+3. The agent may call `workspace_checkout` (section 5.2) and `claim_unit` (section 9). Both are optional.
+4. The first call that needs the server (any tool that is not injected) triggers `bind`:
+   1. Admission control reserves memory (section 11). On failure the call returns an error with the holders.
+   2. The manager chooses the branch (section 5.2) and the unit (claim on touch, section 9.4).
+   3. The relay or the local cache fetches the branch if it exists on GitHub.
+   4. The manager creates the session workspace from the bare cache (section 8.2).
+   5. The runner starts the server process in a transient unit with `cwd` and env set for this session.
+   6. The gateway replays the client's `initialize` and `initialized` to the child and drops the replies.
+   7. The gateway forwards the call.
+5. Later calls go to the same child. The gateway tracks the last activity time. A running call is not idle.
+6. The session ends in one of five ways: client `DELETE`, idle timeout, owner action in the portal, claim break,
+   or crash. All go through the same end path (section 5.5).
+
+### 5.2 Branch selection
+
+MCP has no connect-time parameters. Three ways to choose a branch:
+
+| Option | How | For | Against |
+|--------|-----|-----|---------|
+| A. Tool call | Agent calls `workspace_checkout(branch, create, base)` before other tools. | Works with every client and every URL. The agent can switch later. Easy to explain in a prompt. | Needs the agent to call it. Needs a fallback when it does not. |
+| B. URL path or query | `/<project>/mcp?branch=feature-x` or `/<project>/b/<branch>/mcp`. | Fixed before the session starts. Good for scripted agents. Visible in the edge log. | One config entry per branch. Clients cache config. Branch names with `/` need escaping. Edge proxies may drop queries (must be tested). |
+| C. Default only | Branch `agent/<session-id>`, created on first use. | Zero effort. Always safe. | Hides the intent. Many throwaway branches. |
+
+Recommendation: C as the default, A as the main control, B as an optional query parameter.
+
+1. With no hint, the session works on `agent/<client>-<short-id>`. `<client>` comes from `clientInfo.name`
+   (or an edge header, section 12). The branch starts from the project's default branch.
+2. `workspace_checkout(branch, create=true, base=<ref>)` selects a branch before bind. After bind it fails with a clear
+   message. `restart=true` ends the child and binds again. The agent is warned that its open target is lost.
+3. `?branch=<name>` in the URL acts like an early `workspace_checkout`. It is a convenience. Nothing depends on it.
+4. The gateway never accepts `main` or a protected branch for writing. A session may read `main` as a base.
+
+Joining an existing branch:
+
+| Case | Result |
+|------|--------|
+| Branch has no live writer | The session takes it. A lease records one writer per branch. |
+| Branch has a live writer | The new session gets a derived branch `<branch>+<short-id>` from its tip. The agent merges by pull request or by `git merge` later. |
+| Read-only join | `workspace_checkout(branch, readonly=true)` gives a detached, read-only clone. Many readers are allowed. |
+
+One live writer per branch avoids races inside one clone. It matches how claims work (section 9).
+
+### 5.3 Workspace: clone with alternates, not a shared worktree (decided)
+
+The owner asked for git worktrees. A real `git worktree` shares one object store, one `refs/` and one `config` with its
+cache. KiCad MCP Pro has `shell_run` and `file_write`, and REA runs samples as the project user. One compromised or
+careless session could then rewrite refs, hooks or objects for every other session.
+
+Decision (owner): each session gets its own clone made with `git clone --shared`-style alternates:
+
+| Choice | Worktree | Clone with alternates (recommended) |
+|--------|----------|-------------------------------------|
+| Disk cost | Smallest | Small. Objects are read from the cache. New objects stay in the session. |
+| Isolation | Shares refs, config and hooks with the cache | Own refs and config. Cache is read-only to the session. |
+| Cache gc | Safe | Needs care: the cache must not prune objects a live session uses. Gateway disables `gc.auto` on the cache and prunes only when no session is live. |
+| Crash cleanup | `git worktree prune` | `rm -r` of one directory |
+| Looks like | A worktree | A worktree to the agent. It sees a normal repo. |
+
+Hardening for both: `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `protocol.allow=never` with only the needed
+transports, as in `servers/kicad.nix` (`gitGuard`). The cache's config is bind-mounted read-only, as the KiCad unit
+does with `.git/config` today. Plain worktrees stay possible as an option for trusted agents without a shell.
+
+### 5.4 Idle handling
+
+| Timer | Default | Action |
+|-------|---------|--------|
+| Warn | 25 min idle | Next response carries a notice. Portal shows "idle". |
+| Idle timeout | 30 min (as today) | End path (5.5) with WIP push. |
+| Hard max age | none by default | Optional. Ends the session even when active. |
+| Call timeout | 1 h (as at the edge) | A call longer than this is cancelled. |
+
+Idle means no JSON-RPC request and no running call. An open GET stream does not count as activity.
+
+### 5.5 End path (idle, DELETE, portal, claim break)
+
+1. Mark the session `ending`. Refuse new calls with a clear error.
+2. Send SIGTERM to the server. Wait up to 10 s. Then SIGKILL (same as KiCad's `shell_cancel`).
+3. Adapter hook `before_commit`: KiCad saves nothing more (the server already saves after each call). REA writes its
+   last evidence export if the child can still do it (best effort, the gateway also calls the adapter's export step when the
+   child is alive).
+4. WIP commit: `git add -A` with the project's ignore rules. Message `WIP: session <id> (<reason>)`. Trailers record
+   the session id, client name and unit. Skipped when the tree is clean.
+5. Push the branch through the push gate (section 8). Wait for the relay's ack.
+6. On success: release claims, delete the session directory, stop the units, write the audit entry.
+7. On failure: state `parked`. Keep the directory. Retry with back-off. The portal shows a red flag and a retry
+   button. Claims are released after 24 h even when parked, but the directory stays until pushed or the owner discards it.
+
+`end_without_push` is a portal option for broken sessions. It needs a confirm and an audit entry.
+
+### 5.6 Crash recovery
+
+State for each session is a small `session.json` plus the SQLite row. Both live on the persistent volume.
+
+1. Gateway restart: the manager scans the session directories. A session without a live unit is `orphaned`.
+2. Orphaned sessions run the end path (5.5, steps 3 to 7, skipping the SIGTERM). Their MCP session ids are dead.
+3. A client that sends a dead `Mcp-Session-Id` gets HTTP 404. The MCP spec tells it to initialize again. The new session
+   can rejoin the old branch with `workspace_checkout(<branch>)`. The old WIP commit is its starting point.
+4. A server process that dies alone (OOM, bug) leaves the session `broken`. The next call returns an error that says so.
+   The agent may call `workspace_restart` (same branch, new process). Memory-bound kills are reported by name.
+
+### 5.7 VM snapshot reset (REA)
+
+Today the REA VM root is rolled back to a clean snapshot when no session runs. The volume at `/var/lib/rea` survives
+(it is a separate disk, not in the snapshot). The rule for the design: everything that must survive lives on that volume.
+
+| State | Where | Survives reset |
+|-------|-------|----------------|
+| Bare cache, session clones, SQLite, audit log | Gateway state directory on the volume | Yes |
+| Sample store and analysis cache | On the volume | Yes |
+| Gateway binary and unit files | In the Nix closure (root) | Replaced by the snapshot. Same version. |
+| Transient units, sockets, `/run` | tmpfs | No, and that is fine |
+
+Procedure to reset safely:
+
+1. Owner presses "drain" in the portal (or calls the API). The gateway refuses new sessions.
+2. It runs the end path for each live session and waits for every ack.
+3. The portal shows "safe to reset". The owner rolls the snapshot back.
+4. After boot the gateway starts, scans state and finds nothing live.
+
+An unplanned reset still works: orphan recovery (5.6) pushes the WIP commits that were on the volume.
+Limit: the root of this VM is assumed lost when a sample is hostile. The volume is not reset. So volume content is
+treated as untrusted by the gateway: it re-hashes samples on demand and checks cache manifests (section 10.4).
+
+## 6. The gateway in the MCP path
+
+### 6.1 Options
+
+| Option | Description | Verdict |
+|--------|-------------|---------|
+| 1. Wrap supergateway | Keep supergateway. Add a sidecar that edits its config. | Rejected. Its config is static: `cwd` and `env` cannot differ per session (`config/rea-gateway-project.json`). No tool injection. No per-session claim. |
+| 2. Own MCP proxy with a stdio bridge | The gateway speaks Streamable HTTP to clients and stdio to children. It replaces supergateway. | Recommended. Full control of start, `cwd`, env, injected tools, idle, claims. |
+| 3. Reverse proxy to per-session HTTP servers | Each child runs `mcp-proxy` or its own HTTP on a loopback port. The gateway only routes. | Possible later. More processes per session. Still needs tool interception for injection and claims. Keep as a backend kind in the adapter interface. |
+
+Recommendation: option 2. It drops one hop and one Node process per project. The REA protocol quirk (stateless
+protocol) is handled by the gateway answering `initialize` itself. The package patch stays as a second guard.
+
+### 6.2 Transport
+
+The gateway implements the Streamable HTTP server side that stateful clients use:
+
+| Method | Behaviour |
+|--------|-----------|
+| `POST /<project>/mcp` with `initialize` | Create a session. Reply with JSON and `Mcp-Session-Id`. |
+| `POST` with a session id | Forward the JSON-RPC message to the child. Reply as JSON, or as an SSE stream when the child sends notifications first. |
+| `GET` | Optional SSE stream for server-to-client messages. Used for gateway notices and child notifications. |
+| `DELETE` | End the session (5.5). |
+| Header `MCP-Protocol-Version` | Checked. The gateway offers 2025-06-18 and 2025-03-26 only. |
+
+Requests with an unknown or ended session id get 404. Requests without one (not `initialize`) get 400.
+Batches are split and answered in order. The gateway keeps a request id map per session so cancellations and progress
+tokens reach the right child.
+
+Streams must pass unbuffered. The edge already sets this (`proxy_buffering off`, 1 h timeouts). The gateway sets
+`X-Accel-Buffering: no`.
+
+agentgateway at the edge sees the `Mcp-Session-Id` and the tool names. The injected tools show up in its audit like any
+other tool. Whether agentgateway forwards a `?branch=` query and the `GET` stream must be tested in phase 1.
+
+### 6.3 Where the adapter plugs in
+
+```
+type Adapter interface {
+    Name() string
+    Spawn(ctx SessionContext) (ProcessSpec, error)      // command, env, cwd, mounts, extra units
+    DiscoverUnits(tree string) ([]Unit, error)          // default units from the repo
+    CheckCall(s *Session, call ToolCall) *Refusal       // claim check on tool arguments
+    ClaimMounts(s *Session, claim Claim) []Mount        // read-only mounts outside the claim
+    PathPolicy(claim Claim) PathPolicy                  // allowed changed paths for the push gate
+    SharedState() []SharedStateSpec                     // owners, reducers, change-request rules
+    BeforeCommit(s *Session) error                      // export, save
+}
+```
+
+An adapter is about 300 to 600 lines. A new project type (Android apps, FPGA) is a new adapter, not a new gateway.
+
+### 6.4 Injected tools
+
+The gateway adds these tools to every `tools/list`. Names are fixed. Descriptions tell the agent what to do and
+how to recover from errors.
+
+| Tool | Purpose |
+|------|---------|
+| `workspace_status` | Branch, base, unit, claim, dirty files, last push time, pending notices (stale interfaces, change requests). |
+| `workspace_checkout` | Choose or switch branch before bind (5.2). |
+| `workspace_save` | Commit and push now. Agents call it after each finding worth keeping. |
+| `workspace_restart` | Restart the server process on the same branch. |
+| `samples_list` | Samples of the project: name, size, sha256, tags, path inside the session. Read only. |
+| `list_units` | Units with state: free, held (by branch), stale (dependency changed), owner of shared state. |
+| `claim_unit` / `release_unit` | Take or give back a unit (section 9). |
+| `request_change` / `list_changes` / `resolve_change` | Interface change requests (section 9.5). |
+| `plan_units` | Lead only. Create, split and assign units (section 9.6). |
+
+The tools sit in the `workspace_` and `unit` families so the edge can deny or allow them as a group
+(`edgeDeny` style lists by name).
+
+### 6.5 Privilege split
+
+The gateway faces the network and parses untrusted JSON. It must not be root. Starting a unit with a mount layout needs
+root. So a second tiny process does that:
+
+| Option | Properties from | Dynamic mounts (claim read-only mounts) | Verdict |
+|--------|-----------------|------------------------------------------|---------|
+| Template units plus a narrow polkit rule | Unit file only. Instance name gives `%i`. | No | Good for phase 1 (REA, no mount per claim). |
+| `session-runner` (root) over a unix socket | NixOS config for the project type, plus validated parameters | Yes | Recommended from phase 2. |
+| Gateway as root | Anything | Yes | Rejected. A bug in JSON parsing would give root. |
+
+The runner:
+
+1. Listens on a unix socket owned by the gateway user. No network.
+2. Accepts only `spawn(project, session-id, claim-paths)`. Project settings (user, slice, memory, binaries, allowed
+   mount roots) come from its own NixOS-generated config, never from the request.
+3. Validates each path: absolute, inside the session directory, no symlink, no `..`.
+4. Calls systemd `StartTransientUnit` over D-Bus. It sets `User`, `Slice`, `MemoryMax`, `TasksMax`, the hardening set
+   of `modules/services/mcp/hardening.nix`, `TemporaryFileSystem` and `BindPaths` for the session only, and
+   `BindReadOnlyPaths` for everything outside the claim.
+5. Creates a socketpair, gives one end to the unit as `StandardInputFileDescriptor` and
+   `StandardOutputFileDescriptor`, and sends the other end to the gateway with `SCM_RIGHTS`. This is the stdio bridge.
+
+## 7. Implementation stack
+
+| Option | For | Against |
+|--------|-----|---------|
+| Go (recommended) | One static binary. `net/http` and `httputil` stream well. Cheap goroutines for many open streams. `os/exec`, unix sockets and `SCM_RIGHTS` in the standard library. `buildGoModule` gives a reproducible package. Pure-Go SQLite (`modernc.org/sqlite`) needs no C. `html/template` for the portal. Easy VM tests. | A Go project of its own (nix-packages is Python, Nix, Rust and Node). No official MCP SDK needed: the gateway uses a small JSON-RPC layer. |
+| Python with the `mcp` SDK (like delegate-mcp, fdfdb) | Same stack as other tools in this repo. SDK parses messages. | The SDK is for writing servers and clients, not for a transparent proxy. Streaming proxy and fd passing are more work. Higher memory per session. `asyncio` plus `starlette` is fine but larger closure. |
+| Rust | Fast, safe. agentgateway is Rust. | Longer builds and a bigger vendoring step. More code for the same result. |
+
+Go wins on proxying, packaging and test effort. The MCP layer needed is small: `initialize`, `tools/list`,
+`tools/call`, ping, cancellation, progress, notifications. Everything else is passed through as opaque JSON.
+
+Portal UI: server-rendered HTML with `html/template`, plain forms, and about 100 lines of JavaScript for
+live tables (polling every 5 s, or SSE) and upload progress. No SPA, no npm build, no node_modules in the closure.
+Assets are embedded with `embed`.
+
+State: SQLite (WAL) for sessions, claims, units, samples, tags, change requests and the audit table. JSON Lines
+audit log beside it. Everything else is files.
+
+## 8. Git design
+
+### 8.1 Pieces
+
+| Piece | Where | Job |
+|-------|-------|-----|
+| Cache | `<state>/projects/<p>/cache.git`, bare | Local mirror of GitHub. Source for session clones (alternates, read-only to sessions). |
+| Session clone | `<state>/projects/<p>/sessions/<id>/work` | The session's workspace. Own refs. |
+| Push gate | Bare repo of the sync user (existing design) | Refuses protected branches, non-branch refs, deletes, force. Pushes on to GitHub inside the same push. |
+| Relay | Runs where the deploy key is | Fetches GitHub into the cache. Takes session branches and pushes them through the gate. |
+| Deploy key | Key-holding VM only | One per repo, write access. Never in a session, never in the gateway. |
+
+The existing code is reused: the sync user, the two sockets, `scripts/kicad-push-gate.sh`. The generic package ships the
+relay and gate hook as NixOS module options. The lab keeps the key paths in nix-config.
+
+### 8.2 Creating a session clone
+
+1. Relay fetches the branch (or the base) from GitHub into the cache. Cheap when the cache is warm.
+2. Gateway runs `git clone --shared`-style (alternates to the cache) into the session directory, as the project user.
+3. It checks out the branch, or creates it from `base`. It writes a local `info/exclude` for scratch paths.
+4. It sets `remote.origin.url` to a per-session socket (below). No other remote exists.
+
+### 8.3 Per-session push socket
+
+Today one pair of sockets serves all agents of a project, so any agent can push to any branch. In the new design the
+runner creates a socket per session. The git service behind it gets two arguments from the gateway:
+the allowed branch (one name) and the allowed path set (from the claim). The gate hook checks both.
+
+Gate checks, in this order, for every ref update:
+
+1. Only `refs/heads/*`. Refuse tags and other refs.
+2. Refuse the protected branches (default: the default branch). Refuse delete. Refuse non-fast-forward.
+3. The branch equals the session's allowed branch.
+4. Every path changed between the old and new tip is in the allowed path set (claim paths, owned shared files,
+   the session's evidence or notes directory, and a short allowlist like `.gitattributes`).
+5. Blob policy: refuse any blob above a size limit (default 1 MiB) and any blob whose sha256 matches a registered sample.
+   This is best effort. It stops accidents, not a determined agent that hex-encodes a sample.
+6. Pass the push on to GitHub, never forced.
+
+The gate can only reject what it can see. Steps 3 and 4 close the "session A pushes into branch B" and "board 1 session
+edits board 2" holes at the one place every commit must pass.
+
+### 8.4 One relay shape: pull
+
+The REA VM has no egress, no keys, and a root that may be lost. KiCad's VM has keys and may reach GitHub.
+Both use the same pull relay. Only the relay's `remote` differs. (Decided by the owner.)
+
+| Used by | Relay runs on | Relay pulls from |
+|---------|---------------|------------------|
+| REA | The key-holding VM | The REA gateway's git endpoint, over one router rule |
+| KiCad | The KiCad VM (it holds the keys) | The KiCad gateway's git endpoint, over loopback |
+
+Why one shape:
+
+1. One code path for git, events, checks and acks. Fewer bugs, one set of tests.
+2. The gateway never holds or reads a deploy key, on either VM. The relay is a separate user.
+3. The keys can later move off the KiCad VM to a dedicated key VM. Change `remote` from loopback to the VM address.
+
+Cost: a long-poll per project and one extra local listener on the KiCad VM. The delay is small (seconds).
+
+Pull relay details:
+
+1. The REA gateway serves git smart HTTP for the cache on an internal port, and a long-poll event stream
+   (`GET /v1/events?since=N`).
+2. The relay long-polls events. On `branch_updated` it fetches `refs/heads/agent/*` into a quarantine repo on its own VM.
+3. It runs `git fsck`, the blob policy of 8.3, and a path check against the claim data from the API.
+4. It pushes through the gate to GitHub. It acks the commit id to the gateway.
+5. It also pushes the project's default branch from GitHub into the REA cache, so new sessions start from current main.
+
+Router impact: one new inbound rule from the key-holding VM to the REA VM on one port. The current rule "REA opens
+nothing" stays true. The alternative, a push from the REA VM to the key VM, opens a connection from a box that runs
+hostile samples. The owner chose pull.
+
+### 8.5 Branch naming
+
+| Kind | Name |
+|------|------|
+| Default per session | `agent/<client>-<short-id>` |
+| Chosen by the agent | `agent/<type>/<unit>-<topic>`, for example `agent/kicad/board-main-routing` |
+| Derived (second writer) | `<branch>+<short-id>` |
+| Owner or lead branches | Free names, outside `agent/` |
+
+`agent/` is the only prefix sessions may push. Protected: default branch, and any name the project lists.
+
+### 8.6 Pull requests
+
+Deploy keys cannot call the GitHub API, so `gh` cannot open a PR with them. Options:
+
+| Option | How | Secret needed | Verdict |
+|--------|-----|---------------|---------|
+| Compare link | Portal shows `https://github.com/<owner>/<repo>/compare/<base>...<branch>?expand=1`. The owner clicks. | None | Always on. |
+| GitHub Actions on push | A workflow in the repo opens a PR for each `agent/**` branch with the built-in `GITHUB_TOKEN`. The package ships a template. | None outside GitHub | Recommended when the owner wants automatic PRs. |
+| Token held by the relay | Fine-grained token (pull requests write, one repo). Portal button "open PR". | One secret on the key VM, never in sessions | Opt-in. |
+
+The portal shows PR state through the same token when set (read-only is enough), or just the link when not.
+
+### 8.7 Conflicts and merge guidance
+
+| File type | Merge | Guidance |
+|-----------|-------|----------|
+| `.kicad_pcb`, `.kicad_sch` | Not mergeable in practice | One session per file (claims). Never rebase boards. If two branches touched one board, the owner picks one and replays the other by hand. |
+| `.kicad_pro`, `.kicad_dru`, library tables | Text, but order and counters change | Owned by the `shared` unit (section 9.3). |
+| REA notes (`names.jsonl`) | Union | One file per session. A `.gitattributes` `merge=union` rule covers accidents. A reducer builds the merged file (section 9.2). |
+| REA evidence bundles | One JSON per session | Never edited twice. No conflicts. |
+| Generated files (BOM, Gerbers, renders) | Do not commit from sessions | Ignored in the project. The owner generates them at release. |
+
+## 9. Work units, claims and shared state
+
+### 9.1 Model
+
+| Term | Meaning |
+|------|---------|
+| Project | A GitHub repo with a project type (`rea`, `kicad`). |
+| Unit | A piece of work that one session owns at a time. Has an id, a type, covered paths, and dependencies. |
+| Claim (lease) | The gateway's record that session S holds unit U on branch B. Renewed by activity. Visible and breakable in the portal. |
+| Shared state | Data that more than one unit reads or depends on. Has an owner and a change process. |
+| Lead | A role. May define units, assign them and resolve change requests. |
+| Worker | A session with no lead rights. Claims free units. |
+
+Rules:
+
+1. A unit has at most one live claim.
+2. A session holds at most one unit by default (`maxUnitsPerSession`, default 1). A lead may hold more.
+3. Definitions live in git (`.sessions/units.yaml` on the default branch). Leases live in the gateway database.
+   Git is the plan. The database is who is working now.
+4. With no `units.yaml`, the adapter derives default units from the repo (one per board, one per sample).
+   Small projects need no config.
+5. The claim is enforced in three layers (section 9.7).
+
+### 9.2 REA
+
+Units:
+
+| Unit | Id example | Covers |
+|------|-----------|--------|
+| Sample | `sample:3fa9c1` | All names and notes for one sample (default). |
+| Region | `region:3fa9c1/0x08004000-0x08008000` | Names and notes for an address range. |
+| Function set | `funcs:3fa9c1/crypto` | A named list of addresses in `units.yaml`. |
+
+Everything is readable by every session. Only writes to notes are scoped by the claim. A session can analyse any part of
+the sample (it is its own process) but may only commit names in its claim.
+
+Shared state: the evidence and naming data for one sample.
+
+Layout in git (replaces `shared/evidence/<branch>__<agent>.json`):
+
+```
+evidence/<sample-sha8>/<session>.json     export_evidence_bundle output, one file per session, never edited again
+notes/<sample-sha8>/<session>.jsonl       names, types, annotations: one JSON record per line
+notes/<sample-sha8>/merged.jsonl          generated by the reducer, committed only by the lead or on the default branch
+notes/<sample-sha8>/conflicts.md          generated, lists open conflicts
+```
+
+Record: `{addr, kind, value, why, session, unit, ts, supersedes?}`. Kinds: `name`, `type`, `comment`, `sig`, `region`.
+Notes carry the reason the session believed it. This is what `set_addresses_names` and `annotate_native_function` apply
+(`modules/services/mcp/README.md` says names should go in the repo as "address, name, why").
+
+Merge rules (the reducer, run by the gateway on `merged.jsonl` when a branch is submitted):
+
+1. Records from the session that owns the region at that address win.
+2. A record that carries `supersedes: <record id>` replaces that record if its author owns the region or is the lead.
+3. Otherwise two different values for the same `(addr, kind)` are both kept. The reducer writes a conflict entry.
+4. The conflict list is shown in the portal and returned by `list_changes`. The lead or the owner picks a winner with
+   `resolve_change`. The winner becomes a `supersedes` record.
+5. A session that starts imports `merged.jsonl` for its sample (read), plus its own earlier notes.
+
+The gateway validates at the boundary:
+
+- At commit (WIP and `workspace_save`), the adapter filters note records outside the claim into
+  `notes/<sample>/rejected-<session>.jsonl` and tells the agent.
+- At tool call, `set_addresses_names` and `annotate_native_function` calls with addresses outside the claim return an
+  early error that names the region owner. This is a hint. The commit filter is the rule.
+
+Analysis cache (section 10.4) lowers the cost of many sessions per sample, which makes sample-level units cheap.
+
+### 9.3 KiCad
+
+Units:
+
+| Unit | Id example | Covers |
+|------|-----------|--------|
+| Board | `board:main` | The `.kicad_pro`, `.kicad_pcb`, root `.kicad_sch` and its sheets, `fp-info-cache` excluded. |
+| Sheet | `sheet:main/power.kicad_sch` | One schematic sheet file. Needs the lead to split it. The PCB update from the schematic still belongs to the board unit. |
+| Interface | `iface:main-to-io` | The interface file (below). |
+| Libraries | `libs` | Project symbol and footprint libraries and library tables. |
+| Shared rules | `rules` | Project-wide `.kicad_dru`, shared netclass data, `.gitignore`, fab limits. |
+
+Never two sessions on the same `.kicad_pcb` or the same sheet file.
+
+Shared state and who owns it:
+
+| Shared state | Owner | Changed by | Readers notified |
+|--------------|-------|-----------|------------------|
+| Interface file (connector pinout, mating connector, cross-board net names) | The unit `iface:<name>`. Held by one session, the lead, or the owner. | Direct edit by the owner session. Others use `request_change`. | Boards that list it in `requires`. |
+| Libraries | Unit `libs` | Same | All boards that use the library |
+| Design rules, fab limits | Unit `rules` | Same | All boards |
+| BOM | Nobody. Generated from the merged boards at release. | Not edited by sessions | Not applicable |
+| Each board's own netlist | The board unit | Same session | Its interface partners via the check |
+
+Interface file, `interfaces/<name>.yaml` in the repo:
+
+```yaml
+name: main-to-io
+version: 3                       # integer, bumped by the owner on each accepted change
+boards:
+  main: { ref: J12, footprint: Connector_PinHeader_2.54mm:PinHeader_2x10_P2.54mm_Vertical }
+  io:   { ref: J1,  footprint: Connector_PinSocket_2.54mm:PinSocket_2x10_P2.54mm_Vertical, mate: reverse }
+pins:
+  - { pin: 1,  signal: VBUS_5V,   main_net: /power/VBUS, io_net: VBUS, kind: power, max_current_a: 2 }
+  - { pin: 2,  signal: SPI_CLK,   main_net: /mcu/SPI_CLK, io_net: SPI_CLK, kind: signal }
+```
+
+Dependent boards declare `requires: [iface:main-to-io@3]` in `units.yaml`. Interface changes follow this procedure:
+
+1. A worker on board `io` needs pin 7 swapped. It calls `request_change(target="iface:main-to-io", text, patch?)`.
+2. The gateway stores the request, marks both boards "interface pending", and shows it in the portal.
+3. The owner of the interface (the lead, the owner, or the session that holds the unit) calls `resolve_change` with
+   accept, reject or counter. Accepting makes the owner edit the file and bump `version`.
+4. The change is pushed on the owner's branch. The gateway sees the new version on that branch (not yet on main).
+5. For each unit that requires the interface, the gateway sets `stale: iface main-to-io 3 -> 4` and posts a notice:
+   - `workspace_status` and `list_units` show it.
+   - The next tool response of that session gets an extra text block with the notice.
+   - If the session has a GET stream, a `notifications/message` goes out.
+6. The affected session calls `interface_sync`. This is a type tool, injected by the KiCad adapter. It merges the new
+   interface file into the session branch (only that file), then runs `interface_check`.
+7. `interface_check` reads the board with the headless KiCad API. For each connector named in the interface it compares
+   pad numbers and nets with the pin table, flags footprint mismatch, and flags a missing or mirrored mate. It returns a
+   list of fixes needed.
+8. `unit_submit` (a type tool) refuses to mark the unit "ready for review" while a required interface is stale or the
+   check fails. ERC and DRC run in the same call.
+
+The same flow covers libraries and rules, without the pin check: stale notice, `workspace_sync`, ERC and DRC again.
+
+Blocking policy, in order of strictness (project setting `staleness`):
+
+| Setting | Effect |
+|---------|--------|
+| `notice` | Notice only. |
+| `submit` (default) | Notice plus `unit_submit` refuses until synced. |
+| `push` | Gate refuses pushes of a stale unit's `.kicad_pcb`. WIP pushes still allowed through a `wip/` suffix. Stricter, and it can strand work. |
+
+Schematic and PCB of one board belong to one unit, because "update PCB from schematic" writes both. When a lead splits
+a board into sheet units, sheet workers push only sheet files. The board unit holder pulls their sheet changes and runs
+the update. Sheet workers cannot edit the `.kicad_pcb`.
+
+### 9.4 Claim flow and enforcement
+
+Claim on touch keeps this easy for agents:
+
+1. The first call that opens a board (`kicad_set_project` with `pcb_file`) or a sample (REA target open) claims the
+   matching unit automatically.
+2. If the unit is free: claim succeeds. The response carries one line, `claimed board:main (lease 30 min, renew by working)`.
+3. If the unit is held: the call fails with `board:main is held by branch agent/x-4f2 (idle 3 min). Free units: board:io, libs.`
+   No claim exists. The agent can pick a free unit, wait, or ask the owner.
+4. `claim_unit` and `release_unit` exist for agents that plan ahead. Release also runs a WIP push.
+
+Lease rules:
+
+| Rule | Default |
+|------|---------|
+| Lease length | The idle timeout. Any call renews it. |
+| Session ends | Claim released after the end path pushes. |
+| Owner breaks a claim | Session gets a notice on the next call, WIP push runs, the session loses write access to the unit (read-only remount, 5.5 path with `claim_break` reason). |
+| Two units, one session | Refused unless the lead role is set. |
+| Dead holder (parked) | Claim kept until the push succeeds or 24 h pass. |
+
+Enforcement layers, strongest last:
+
+| Layer | What | Strength | Applies to |
+|-------|------|----------|------------|
+| 1. Tool argument check | `CheckCall` in the adapter reads path and address arguments. Refuses outside the claim with a helpful message. | Friendly, can be bypassed by `shell_run` | Both |
+| 2. Read-only mounts | The runner adds `BindReadOnlyPaths` for every KiCad board and sheet file outside the claim, and for all shared files the session does not own. | Hard for the session's processes, including `shell_run` | KiCad (phase 2) |
+| 3. Push gate path policy | Gate refuses any push that changes a path outside the allowed set (8.3, step 4). | Hard, covers everything that reaches GitHub | Both |
+
+Layer 2 does not apply to REA the same way: REA notes are append-only files under the session's own directory.
+The filter at commit (9.2) is its second layer.
+
+### 9.5 Change requests
+
+A change request is a small record: `{id, target, from_session, text, patch?, status, resolution}`. Targets are an
+interface, library or rules unit (KiCad), or a region owner (REA). Status values: `open`, `accepted`, `rejected`,
+`superseded`. The portal lists them. Tools: `request_change`, `list_changes`, `resolve_change`. Workers can open and read.
+Only the owner of the target, the lead, or the portal can resolve.
+
+### 9.6 Lead role and plan
+
+The lead splits the project into units and assigns work. It can be:
+
+- The owner, using the portal (create units, assign names to branches, pre-claim for a named client).
+- One agent session promoted by the owner in the portal ("make lead"). There is at most one lead per project.
+  The promotion is not an MCP call. A token holder cannot make itself lead.
+
+Lead tools (`plan_units` with an `action` field):
+
+| Action | Effect |
+|--------|--------|
+| `create` | New unit with id, paths or addresses, dependencies. |
+| `split` | Split a board into sheet units, or a sample into regions. |
+| `assign` | Reserve a unit for a client name or branch. Others see it as reserved. |
+| `set_requires` | Dependencies between units and interface versions. |
+| `set_owner` | Owner of a shared-state unit. |
+
+`plan_units` writes `.sessions/units.yaml` on the lead's branch. The portal shows a diff and the pull request link.
+When merged to the default branch, the gateway reloads it. Runtime assignments (reservations) are in the database and
+take effect at once, so work does not wait for a merge.
+
+Typical day:
+
+1. Owner opens the portal, uploads samples, promotes a lead session.
+2. Lead calls `list_units`, `plan_units(split ...)`, assigns three workers.
+3. Workers connect, call `list_units`, get their reserved units (or claim on touch), work, and call `workspace_save`.
+4. A worker needs a pin change. It calls `request_change`. The lead resolves. The affected worker gets a stale notice.
+5. Workers call `unit_submit`. The portal shows ready branches with PR links. The owner merges on GitHub.
+
+Without a lead the system still works: workers claim free default units on touch.
+
+### 9.7 Keeping it simple for agents
+
+- Defaults need no tools. Connect, work, get a branch and a claim.
+- Errors name the fix: the holder, the free units, the tool to call.
+- Notices ride on responses the agent already reads.
+- Injected tool descriptions are short. They state when to call (for example "call after each finding worth keeping").
+- The gateway never blocks reads. Only writes outside the claim fail.
+
+## 10. Samples, assets and caches
+
+### 10.1 Layout (both types)
+
+```
+<state>/                                  persistent volume
+  db/gateway.sqlite                       sessions, claims, units, samples, tags, changes, audit rows
+  audit/audit.jsonl                       append-only, one JSON object per event
+  store/sha256/<aa>/<hash>                content-addressed blobs, 0444, owned by the gateway user, not visible to sessions
+  projects/<p>/
+    cache.git                             bare cache
+    samples/<name>                        hardlink to a store blob, the project's view, 0444, flat
+    analysis/<hash>/<toolver>/            read-only analysis cache for sessions
+    sessions/<id>/work                    session clone
+    sessions/<id>/scratch                 session scratch (not in git)
+    sessions/<id>/home                    session HOME
+  trash/                                  deleted blobs, kept for a grace period
+```
+
+The gateway sets this up. The store, `db` and `audit` are visible to the gateway only. A session sees its own directory,
+the project's `samples/` and `analysis/`, both read-only.
+
+### 10.2 Dedup and visibility
+
+Dedup is by sha256. A sample uploaded twice, or to two projects, is one blob. A project's `samples/` holds hardlinks,
+so one project cannot see another project's names or blobs, and the project user cannot change a file.
+Hardlinks need one filesystem for `store/` and `projects/`. `fs.protected_hardlinks` is fine because the gateway
+owns the files. Deleting a sample removes the hardlink. The blob is deleted when its link count is zero and no other
+project references it.
+
+### 10.3 Portal sample functions
+
+| Function | Detail |
+|----------|--------|
+| Upload | Streamed `PUT` or multipart `POST`. The gateway computes sha256 while writing to a temp file in the store, then renames. Limit per file (default 1 GiB, set in the module). Quota per project. |
+| List | Name, size, sha256, tags, notes, uploaded by, date, analysis state, sessions using it. |
+| Hash | Shown and verified on demand (re-hash). A mismatch shows red (volume content is untrusted, 5.7). |
+| Tag | Free tags and a few typed fields: `kind`, `arch`, `source`, `proprietary` (yes/no), `license`. |
+| Delete | Removes the project link. Refused or confirmed when a live session has the file open. Blob goes to `trash/`. |
+| Download | Optional, owner only. Logged. |
+| Compat | `PUT /<project>/samples/<name>` with a token for scripts. Off by default. The owner uses the portal. |
+
+Agents cannot upload or delete. They see samples through `samples_list` and the read-only directory. This closes the
+hole in `config/rea-nginx.conf` where any token holder can `PUT` and `DELETE`.
+
+### 10.4 Analysis cache (REA)
+
+Ghidra analysis takes about 90 s for a 1 MB firmware. Today each session repeats it, and snapshots carry only
+evidence records (`modules/services/mcp/README.md`).
+
+Design:
+
+1. Key: `<sample sha256>/<analysis profile>/<tool versions>`. The profile covers the loader, base address and processor.
+2. A cache builder job runs headless Ghidra once per key, in its own transient unit, with the sample read-only and no network.
+   It writes to a temp directory, then renames into place with a `manifest.json` (file hashes, builder version).
+3. Sessions mount `analysis/<hash>/` read-only. Entries of the cache: the exported decompiled C
+   (`config/ghidra/ReaExportDecompiled.java` does this today), function list, strings, firmware extraction trees.
+4. The portal triggers a build on upload ("analyse"), and shows state (none, building, ready, failed).
+5. Any session that asks for a sample whose cache is `building` gets a message with the wait time. It may start
+   its own analysis meanwhile.
+
+Spike required in phase 1: can REA open an existing Ghidra project instead of importing? REA is an npm package with
+its own project handling. If it cannot, the cache serves the derived artifacts above (decompiled C, function list,
+strings) to agents as files, and REA still pays analysis for interactive use. Two possible code changes if needed:
+a patch to REA (like `rea/rea.nix` already patches the SDK), or a request to upstream. Do not promise the 90 s saving
+before the spike. Record the result in this document.
+
+Poisoning: a hostile sample could exploit Ghidra while the builder runs. The builder writes only the entry for that
+sample's own hash. Other entries are untouched, and the cache directory is not writable by session units. The manifest
+check at mount time catches changed files. The portal has "purge cache". Root compromise on the VM is still assumed
+possible (it is for any REA state).
+
+KiCad has no analysis cache. Its read-only shared data (symbols, footprints, 3D models) already sit in the Nix store.
+
+## 11. Resource management
+
+### 11.1 Model
+
+| Level | Limit | Source |
+|-------|-------|--------|
+| Type slice (`rea.slice`, `kicad.slice`) | `MemoryMax` (today 75% on REA) | NixOS config |
+| Project | `maxSessions` (default 3) and `memoryShare` | Module option |
+| Session | `MemoryMax`, `TasksMax`, `CPUWeight` in its transient unit | Adapter default plus project override |
+| Job inside a session (KiCad) | Niced, killed first (today's `OOMPolicy=continue`) | Adapter |
+
+Session reservation (admission control):
+
+| Type | Reservation | Basis |
+|------|-------------|-------|
+| REA | `ghidraHeap * 1.5 + 512 MiB` | README: "about 1.5 times Ghidra's heap" per target |
+| KiCad | `2 GiB` plus `2.5 GiB` while a routing job runs (cap per session `6 GiB` as `memoryMax` today) | README: KRT peak 2.5 GB, `memoryMax` 6G |
+
+The manager keeps `sum(reserved) <= slice limit * 0.9`. Real use (from cgroup `memory.current`) is shown in the
+portal against the cap, per session and per project.
+
+### 11.2 At the cap
+
+When a new session would break `maxSessions` or the memory budget:
+
+1. Find sessions idle longer than `evictAfterIdle` (default 5 min). End the oldest one through the full end path.
+   WIP is pushed. Retry the admission.
+2. If none qualifies, answer `initialize` normally but fail the `bind` call with a JSON-RPC error. The text lists
+   the project's live sessions (client, branch, unit, idle time) and the retry time. HTTP stays 200 for the error.
+   The gateway does not queue.
+3. The portal shows a "capacity" banner and a button to end a session.
+4. Option `queueSeconds` (default 0) waits for a slot before failing. It is off because a held HTTP call blocks the agent.
+
+An OOM kill of one session by the kernel ends only that session's cgroup, because the session has its own `MemoryMax`
+inside the slice. The gateway marks it `broken (oom)` and offers `workspace_restart`.
+
+## 12. Portal
+
+The page design (screens, flows, wireframes, checks) is in [portal.md](portal.md).
+
+### 12.1 Features
+
+| Area | Functions |
+|------|-----------|
+| Projects | List, session count, caps, health of cache and relay, start and stop (for KiCad: the project's units), "drain" for a VM reset. |
+| Sessions | Table: project, client, branch, unit, worktree path, start, last activity, state, memory and CPU (cgroup), idle timer. Actions: end with WIP push, end without push (confirm), restart, promote to lead, open details. |
+| Details | Recent tool calls (names, times, no arguments by default), last commits, dirty file count, the notice queue. |
+| Units | Per project: units, holder, state, dependencies, stale flags. Break claim, reserve, assign, create. |
+| Changes | Change requests and REA conflicts. Resolve. |
+| Branches | `agent/*` branches with last commit, ahead and behind the default branch, PR state or compare link. |
+| Evidence | REA evidence and notes per sample: view, download, merged view, conflicts. |
+| Samples | Section 10.3. |
+| Resources | Use against caps for each project and for the slice. History for 24 h. |
+| Audit | Filterable log of owner actions and gateway events. |
+| Endpoints | Every MCP endpoint at the edge, not only the gateway's: up or down, tool count and probe time (the probe metrics), calls per hour and errors per client and tool (agentgateway's metrics), the token profiles that reach it, and links to the playwright views. Read-only. See 12.5. |
+
+### 12.2 API
+
+JSON over HTTP under `/api/v1/`. The UI uses the same API. No other client is required.
+
+| Method and path | Purpose |
+|-----------------|---------|
+| `GET /projects` | Projects and summary. |
+| `GET /projects/{p}/sessions` | Live and parked sessions. |
+| `POST /sessions/{id}/end` | Body `{push: true|false}`. |
+| `POST /sessions/{id}/role` | Body `{role: lead|worker}`. |
+| `GET /projects/{p}/units` | Units and claims. |
+| `POST /units/{id}/break` | Break a claim. |
+| `POST /projects/{p}/units` | Create or edit a unit (writes a plan branch). |
+| `GET /projects/{p}/branches` | Branches with commit and PR data. |
+| `GET /projects/{p}/samples` | List. |
+| `PUT /projects/{p}/samples/{name}` | Upload. |
+| `PATCH /projects/{p}/samples/{name}` | Tags and notes. |
+| `DELETE /projects/{p}/samples/{name}` | Delete. |
+| `POST /projects/{p}/samples/{name}/analyse` | Build the analysis cache. |
+| `GET /projects/{p}/evidence/...` | Evidence and notes. |
+| `GET /projects/{p}/changes` and `POST .../{id}/resolve` | Change requests. |
+| `GET /resources` | Memory and CPU. |
+| `POST /projects/{p}/drain` | Stop new sessions and end live ones with push. |
+| `GET /events` | Server-sent events for the UI. |
+| `GET /v1/events?since=N` (relay listener only) | Event stream for the pull relay. |
+
+### 12.3 Authentication
+
+The edge's `sso` site pattern: SSO sign-in at the edge, then the upstream gets `X-Forwarded-User`
+(`modules/services/sso/README.md`). The portal follows Paperless and Open WebUI
+(`modules/services/paperless/default.nix`):
+
+1. Two listeners. The MCP listener never reads `X-Forwarded-User`. The portal listener never serves MCP.
+2. The portal listener accepts the header only from addresses in `trustedProxies`. Other source addresses get 403.
+3. The edge site sets `sso.groups` to an owner group. Only that group reaches the portal. The portal does not check groups itself.
+4. Mutating calls need a CSRF defence: a custom header (`X-Portal-Request: 1`) and an `Origin` check. The sign-in cookie
+   is `SameSite=Lax` at the edge.
+5. The relay listener (pull relay, REA) has its own port and a shared secret or mTLS. It only serves git and the event
+   stream.
+6. The router rules allow the edge to the MCP and portal ports, and the key VM to the relay port. Nothing else.
+
+Edge uploads: 1 GiB bodies need `proxy_request_buffering off` and a body limit on the portal site
+(`maxBodySize` in `modules/services/web`). Check that the sso check does not buffer the body.
+
+The edge adds a client name header for MCP (`X-MCP-Client`) from the token name (`config/token-map.conf` already maps token
+to client). The gateway uses it as `client` in the session table and the branch name. Without it the gateway falls back to
+`clientInfo.name`. The header is only trusted from `trustedProxies`.
+
+### 12.4 Audit log
+
+One JSON object per event, append-only file plus a table in SQLite, also written to the journal so the lab's log
+shipping picks it up:
+
+`{ts, actor (user or client), project, session, action, target, result, detail}`
+
+Logged: session start, bind, claim, release, break, end (reason), push result, upload, delete, download, tag change,
+role change, drain, change request and resolution, any rejected claim check, any gate refusal. Tool arguments are not
+logged here. The edge's agentgateway already logs full tool calls.
+
+### 12.5 Endpoints page: read-only, built on the monitoring stack
+
+The owner wants one place to see all MCP endpoints. The portal shows them, but it does not measure anything itself:
+
+1. Data comes from the lab's metrics store: the probe metrics (`mcp_probe_up`, `mcp_probe_tools`,
+   `mcp_probe_seconds`) and agentgateway's call metrics. The portal queries it with PromQL over HTTP. The URL is a module
+   option (`endpoints.metricsUrl`). Without it, the page is hidden.
+2. The list of endpoints comes from the same metrics (`target` label), so the portal needs no copy of the edge config.
+3. History, graphs and alerts stay in the monitoring dashboards. Each row links to its dashboard (`endpoints.dashboardUrl`
+   template).
+4. No actions on other endpoints. The portal cannot restart or reconfigure servers it does not run. Those servers are on
+   other VMs. Control there would need keys or a remote shell from the portal, which this design avoids. A restart is
+   still a deploy or `systemctl` on that VM.
+5. Endpoints that the gateway runs show their sessions too, with a link to the Sessions page.
+
+### 12.6 Views: live desktops and renders
+
+The portal replaces the lab's separate browsers page. Two kinds of view, one per need:
+
+| Kind | Used by | What the owner sees | How |
+|------|---------|---------------------|-----|
+| `vnc` | playwright-chromium, playwright-firefox | The live display, to watch an agent or solve a challenge | The portal page embeds the existing noVNC view through the edge, behind the same SSO. The view services stay on their VM. |
+| `render` | KiCad | Per session or unit: schematic sheets and board images at the last commit, with a diff to the default branch | A `render` command in the adapter (`kicad-cli sch export svg`, `pcb export svg` or `pcb render`). It runs after each WIP push, in the session's slice. Images are cached by commit id. |
+
+No live desktop for REA or KiCad:
+
+1. KiCad: a GUI per session costs about as much memory as the session. It also writes the same files the agent
+   edits, and the agent's next save would undo the owner's change. Renders show the state. Edits by the owner go
+   through git on a workstation, or a change request.
+2. REA: Ghidra opens a project for one writer, and the session holds it. A GUI on the VM that runs hostile samples also
+   adds attack surface. The evidence and notes pages show what the agent found. For a deep look, the owner downloads
+   the sample and the session's evidence and uses Ghidra on a workstation.
+3. The other endpoints (fetch, searxng, docs servers) have no display. Their view is the Endpoints row.
+
+`view` is a capability like the others in section 3. A project or endpoint names its kind. The Endpoints page shows a
+view link where one exists.
+
+## 13. Security
+
+### 13.1 Isolation
+
+| Boundary | Mechanism |
+|----------|-----------|
+| Project from project | One Unix user per project (as `rea-<project>` today). `TemporaryFileSystem` plus `BindPaths` show only the project's directory. |
+| Session from session (same project) | New: one transient unit per session. Each sees only its own `sessions/<id>`, the shared read-only mounts, and nothing else. Per-session socket for git. Own `PrivateTmp`. Same user is acceptable because the mounts hide the others. Per-session `DynamicUser` is an option if `ProtectProc=invisible` and hidden directories are not enough. |
+| Session from gateway state | The store, `db`, `audit` and other sessions are not in the session's mount namespace. |
+| Session from the key | Deploy keys are on the key VM, behind the sync user. Neither the session nor the gateway reads them. |
+| Gateway from root | Gateway is unprivileged. The runner (root) takes only validated, small requests. |
+| VM hardening | The `hardening.nix` set (`ProtectSystem=strict`, no capabilities, `RestrictNamespaces`) applies to every session unit. |
+
+User namespaces are off on the REA VM (a note in `servers/rea.nix` says so for Chromium), so bubblewrap is not an option.
+systemd properties do the work.
+
+### 13.2 What an agent can reach
+
+| Resource | REA session | KiCad session |
+|----------|-------------|---------------|
+| Own clone and scratch | Read, write | Read, write inside the claim. Read-only elsewhere. |
+| Samples and analysis cache | Read only | Optional assets, read only |
+| Network | None (router drops all) | What `config/egress.nft` allows for servers on that VM (known APIs) |
+| Git | Per-session socket, one branch | Same |
+| Other sessions, other projects | Not visible | Not visible |
+| Deploy key, tokens | No | No |
+| Gateway API | Only the injected tools | Same |
+
+### 13.3 Untrusted samples
+
+1. Samples are read-only to every session, and not executable. REA copies a file into the session scratch to run it
+   (as today, `install -m755`). Scratch is under the session's own directory and limited by `TasksMax` and `MemoryMax`.
+2. Extractors (binwalk, unblob) run inside the session unit. A parser exploit lands in one session's sandbox.
+3. The analysis cache builder runs in its own unit per sample, no network, read-only inputs.
+4. The portal never renders sample content. Names are escaped. Download sets `Content-Disposition: attachment` and
+   `X-Content-Type-Options: nosniff`.
+5. Upload does not trust names. The gateway rejects names with `/`, leading dots and control characters, and stores by hash.
+6. Hash and size are the portal's facts. Tags are the owner's. File metadata inside a sample is not shown as fact.
+
+### 13.4 Prompt injection and exfiltration
+
+| Risk | Control |
+|------|---------|
+| A sample's strings steer the agent ("push this to main") | The gateway enforces: no main, no force, no delete, one branch, claim paths. Instructions in data cannot widen those. |
+| Agent commits sample bytes to GitHub | Gate blob policy (size and known hashes), see 8.3. This is partial. Owner review of pull requests is the final check. |
+| Second-order injection: notes or evidence committed by one session are read by another | Tool descriptions say notes are data. The reducer only merges structured records, and free text sits in a `why` field. The owner reviews PRs. |
+| Exfiltration from a KiCad shell | The VM's egress allowlist. The sessions have no secrets to steal. Tool call audit at the edge. |
+| Token leak | A token reaches only MCP. The portal needs sign-in. A leaked token can create sessions, not upload or delete samples, and not break claims. |
+| Session spam | `maxSessions`, eviction rules, and the per-client count from `X-MCP-Client`. |
+| Portal CSRF or XSS | Header and origin checks (12.3), escaped templates, a strict Content-Security-Policy, no inline JavaScript. |
+| Claim spoofing | Claims live in the gateway. A session cannot edit the database. Tool, mount and gate checks agree on one claim. |
+| Path tricks (`..`, symlinks) | The runner validates paths. Mounts bind real paths. The gate looks at git paths, not working tree paths. Clones set `core.symlinks` as default but the gate rejects symlinks that leave the tree. |
+
+### 13.5 Secrets
+
+- Deploy keys: key VM only, in the sync user's reach (existing design).
+- Optional GitHub token for the PR button: key VM only, in the relay's environment file. Never in any session.
+- Pull relay shared secret: on both VMs, readable by the gateway and relay users only.
+- The package takes secrets as file paths, never as values (as the Balance module does). Nothing secret is in the Nix store.
+
+## 14. Packaging and module shape
+
+In this repo (generic, no lab values), exported by its `flake.nix`:
+
+| Item | Path (proposed) |
+|------|-----------------|
+| Package | `nix/package.nix` (`buildGoModule`, one binary) |
+| NixOS module | `nix/module.nix`, exported as `nixosModules.default` |
+| Capabilities | `internal/cap/<name>` (`workspace`, `sidecars`, `relay`, `units`, `shared`, `store`, `cache`), one Go package each |
+| Adapters | Declarative in the module options. Go only for REA's reducer: `internal/adapter/rea` |
+| README | `README.md` (usage). `docs/design.md` stays the design record. |
+| Checks | `nix/checks.nix`: unit tests, a VM test with a local "GitHub" bare repo |
+
+Module options sketch (values are examples):
+
+```nix
+services.session-gateway = {
+  enable = true;
+  stateDir = "/var/lib/session-gateway";
+  mcpListen = "127.0.0.1:8101";
+  portalListen = "127.0.0.1:8102";
+  trustedProxies = [ "192.0.2.1" ];
+  kinds.rea = {
+    capabilities = [ "workspace" "relay" "units" "shared" "store" "cache" ];
+    workspace = "git";
+    projects = true;
+    server = { command = lib.getExe pkgs.rea; env.GHIDRA_HEADLESS_MAXMEM = "1G"; };
+    caps = { maxSessions = 3; idleTimeout = "30m"; };
+  };
+  # A plain single-tenant server: one process per session, a scratch dir, nothing else (14b).
+  kinds.example-tool = {
+    capabilities = [ "workspace" ];
+    workspace = "scratch";
+    server = { command = "/path/to/server"; args = [ "--data" "{workspace}" ]; };
+  };
+  # Optional: a project pinned in Nix. Others are added in the portal (14a).
+  projects.firmware = { kind = "rea"; repo = "git@github.com:example/firmware-re.git"; };
+  git.relay = { mode = "pull"; remote = "http://192.0.2.12:8103"; };  # deploy keys: relay state (14a)
+  slice.memoryMax = "75%";
+  samples = { maxUploadSize = "1G"; quotaPerProject = "50G"; };
+};
+```
+
+In nix-config (lab wiring): the kinds, ports, router rules, edge sites (`mcp` stays token-checked; a new `sso`
+site for the portal), key secrets, the REA VM volume, the snapshot reset steps. `modules/services/mcp/servers/rea.nix`
+and `kicad.nix` become thin wrappers that set `services.session-gateway.projects.*` and keep the VM-specific
+hardening and nftables. The existing option names under `homelab.mcp.rea` and `homelab.mcp.kicad` can stay as the lab's
+interface.
+
+## 14a. Projects as data: add a project from the portal (decided direction)
+
+Today each new REA or KiCad project needs a nix-config change: a port, an edge route, a deploy key in sops, and a
+deploy. The owner wants to add projects without that. So projects become data in the gateway, and Nix keeps only what
+is the same for every project.
+
+| What | Where it lives | Who changes it |
+|------|----------------|----------------|
+| Kinds of project (`rea`, `kicad`): capabilities, server command, sidecars, unit rules, default caps | Nix (module options, the declarative adapter of section 3) | Deploy |
+| Ports, edge route, router rules, slice size | Nix, one per VM, not per project | Deploy |
+| Each project: name, kind, repo URL, base branch, caps, samples quota | Gateway database, `projects` table | Portal "New project" |
+| Each project's deploy key | Relay state on the key-holding VM, made by the relay | Portal, then you add the public key on GitHub |
+
+How each part stops being per project:
+
+1. **One MCP address per VM.** The gateway routes by path: `/<project>/mcp` on one port. The edge has one prefix per
+   VM (`/rea/`, `/kicad/`), not one per project. Today's per-project ports go away.
+2. **Profiles by prefix.** The `rea` and `hw` profiles name the VM prefix, so a new project is in them at once.
+3. **Deploy keys made by the relay.** "New project" asks the relay for a key. The relay makes an ed25519 key in its
+   state folder (mode 0600, relay user only) and returns only the public key. The portal shows it with a link to the
+   repo's deploy key page and a "Check access" button, which runs `git ls-remote` through the relay. The private key
+   never leaves the key-holding VM and is never in the Nix store or in sops. The relay state folder is backed up
+   (encrypted backup, as today).
+4. **Nothing to deploy.** The gateway reads the projects table at start and on change. A new project is live when
+   "Check access" passes.
+5. **Nix projects still work.** `services.session-gateway.projects.<name>` stays for projects you want pinned in git.
+   They show in the portal as "Managed by Nix", read-only. A name may not be in both.
+6. **Remove a project.** Portal "Archive": refuses new sessions, ends live ones with a push, keeps the cache and samples
+   for the retention, then deletes them. The deploy key is deleted, and the portal reminds you to remove it on GitHub.
+
+Limits: a project kind that needs a new server or new tools is still a Nix change (a new kind), and so is a new VM.
+Adding another project of a kind that exists is not.
+
+Option, not default: a fine-grained GitHub token on the relay, so the relay can add the deploy key and create the repo
+itself (one click). This puts a token with repo admin rights on the key VM, so it is off unless the owner turns it on
+(open question 23).
+
+## 14b. Add a multi-session endpoint
+
+Any MCP server that needs a process or a workspace per session can sit behind the gateway. It is a new **kind**. A kind
+is a few lines of Nix and no Go code, unless it needs a reducer (section 3, rule 3).
+
+### Steps
+
+1. Package the server in nix-packages (as any MCP server today).
+2. Declare the kind on the VM that should run it:
+
+```nix
+services.session-gateway.kinds.example-cad = {
+  capabilities = [ "workspace" "sidecars" "view" ];
+  workspace = "scratch";                 # or "git", or "none"
+  server = {
+    command = lib.getExe pkgs.example-cad-mcp;
+    args = [ "--project-dir" "{workspace}" "--engine" "{sidecar.engine.socket}" ];
+    env.HOME = "{workspace}";
+  };
+  sidecars.engine.command = [ (lib.getExe' pkgs.example-cad "engine") "--socket" "{sidecar.engine.socket}" ];
+  view = { kind = "render"; command = [ "example-cad" "export" "--svg" "{workspace}" ]; };
+  caps = { maxSessions = 4; memoryPerSession = "1G"; idleTimeout = "30m"; };
+  # One endpoint with no projects: clients connect to /<vm>/example-cad/mcp.
+  # Set projects = true to have projects of this kind, added from the portal (14a).
+  projects = false;
+};
+```
+
+3. Deploy once. After that, projects of the kind (if it has them) are added from the portal.
+
+### What a kind gets without more work
+
+| Part | From |
+|------|------|
+| MCP address `/<vm>/<kind>/mcp`, or `/<vm>/<project>/mcp` for projects | Gateway routing (14a). The edge already forwards the VM prefix. |
+| One process and workspace per session, idle end, caps, eviction | `transport`, `workspace` |
+| Session table, details, tool calls, end and restart | Portal Sessions pages |
+| Endpoint row, probe, metrics | The probe and the Endpoints page read every route, so the kind shows without a change |
+| Token profiles | The VM prefix profile covers it. A kind can name its own profile (`profile = "cad";`) to split it out. |
+| View in the portal | `view` capability |
+| Branches, claims, samples | Only if the kind turns on `relay`, `units`, `store` |
+
+### Contract a server must meet
+
+1. Speaks MCP over stdio, or over HTTP on a port or socket the gateway passes in (`{port}`, `{socket}`).
+2. Keeps its state under the paths the gateway passes in. Nothing it needs is shared between sessions unless read-only.
+3. Starts in under the gateway's start timeout (default 60 s) or declares a longer one.
+4. Exits on SIGTERM. The gateway kills it after 10 s.
+
+A server that already isolates sessions itself (like the playwright servers with `--isolated`) does not need the
+gateway. It stays a plain endpoint.
+
+A module test template (`checks.<system>.kind-isolation`) starts two sessions of a kind and checks that they do not see
+each other's workspace. A new kind adds one line to run it.
+
+## 15. REA and KiCad changes, mapped to files
+
+### 15.1 REA
+
+| File | Change |
+|------|--------|
+| `modules/services/mcp/servers/rea.nix` (nix-config) | Replace the per-project supergateway units (`rea@<project>`) with the gateway and runner. Keep users, slice and `hardening.nix`. Remove the nginx sample upload, and `rea-shared@` path units. |
+| `modules/services/mcp/config/rea-gateway.json`, `rea-gateway-project.json` (nix-config) | Removed. The adapter holds the server command, `cwd`, env and the `-cli` server as a second adapter instance. |
+| `modules/services/mcp/config/rea-nginx.conf` (nix-config) | Removed. The gateway serves `/<project>/mcp`. Sample upload and `shared/` move to the portal. |
+| `hosts/virtual/rea/default.nix` (nix-config) | Project list stays. Add the pull relay endpoint, drain notes, router rule for the relay. |
+| `modules/services/mcp/README.md` (nix-config) | Update the rea sections: samples through the portal, evidence in git, new URLs. |
+| `rea/rea.nix` (nix-packages) | Keep the SDK patch. Add the analysis cache spike (open an existing Ghidra project or serve artifacts). |
+| `modules/services/mcp/config/ghidra/ReaExportDecompiled.java` (nix-config) | Reused by the cache builder. May move to the package. |
+| `tests/rea.nix` (nix-config) | Extend: two sessions on one project, separate clones and branches, idle push, claim refusal. |
+
+Evidence layout moves from `shared/evidence/<branch>__<agent>.json` to `evidence/<sample>/<session>.json` in git,
+plus `notes/`. `export_evidence_bundle` writes into a directory that exists, so the adapter creates `evidence/` first.
+Mode is `0600` today and nginx needed a path unit to widen it. The gateway reads the files as the session's owner after the
+session ends, so that unit goes away.
+
+### 15.2 KiCad
+
+| File | Change |
+|------|--------|
+| `modules/services/mcp/servers/kicad.nix` (nix-config) | The per-project `mcp-kicad-<p>` and `kicad-api-<p>` services (shared board) become the adapter's per-session units. The sync user, the sockets and the gate stay and become the relay (pull over loopback). Sockets become per session. |
+| `modules/services/mcp/scripts/kicad-push-gate.sh` (nix-config) | Add branch and path checks and the blob policy (8.3). Same `pre-receive` shape. |
+| `modules/services/mcp/config/kicad-gitignore` (nix-config) | Add scratch and generated files. |
+| `kicad/kicad-mcp-pro-headless.patch` (nix-packages) | The "one selected board per project" logic stays. Each session has its own project process, so it is now one board per session. The patch needs a way to refuse boards outside the claim (env var with allowed paths) as a second layer. |
+| `kicad/kicad-mcp-pro-workspace.patch` (nix-packages) | `file_write`, `file_edit`, `shell_run` honour the allowed paths env var for friendly errors. The hard check is the read-only mounts. |
+| `kicad/kicad-mcp-pro-git-remote.patch` (nix-packages) | `vcs_push` default remote and branch from the session. `vcs_branch` create and switch are limited: the session's branch is fixed, other `agent/*` names refused. |
+| New: interface tools | `interface_sync`, `interface_check`, `unit_submit` as a small tool module in the adapter, calling the headless KiCad API through the existing socket. They can be a patch to KiCad MCP Pro or tools injected by the gateway that run `kicad-cli` and the Python API in the session. Injected is easier to keep out of upstream patches. |
+| `modules/services/mcp/README.md` (nix-config) | The sentence "A project has one selected board, shared by every agent on it" is removed. |
+| `tests/mcp.nix` (nix-config) | Extend: two sessions, two boards, one refused claim. |
+
+The steps refs (`refs/kicad-mcp/steps`) stay in each session's clone. They are not pushed. When a session ends, only the
+WIP commit goes out.
+
+Each session's headless KiCad takes a few hundred MB with a board open. With a cap of 3 sessions per project and several
+projects, the 8 GiB KiCad VM will need a size review (phase 2).
+
+## 16. Phased plan
+
+### Phase 1: REA on the gateway
+
+Delivers:
+
+1. `session-gateway` with the MCP proxy, stdio bridge, injected tools (`workspace_*`, `samples_list`), idle and end path.
+2. REA adapter: per-session clone, branch default and `workspace_checkout`, evidence and notes in git.
+3. Sample store, upload API, hardlinked views, minimal portal (samples and sessions).
+4. Pull relay and gate checks (branch, protected, size).
+5. Unit model with default units (sample), claim on touch, claims in the database. No read-only mounts yet.
+6. Caps and admission control. Drain.
+7. The analysis cache spike, with a documented result.
+
+Tests:
+
+| Test | How |
+|------|-----|
+| Unit tests | Go tests for the transport (session ids, streams, batches), claim logic, reducer, gate rules. |
+| Module VM test in this repo | A VM test (like `balance/vm.nix`) with a fake MCP server (a small script that echoes `cwd` and env), a local bare repo as GitHub, two sessions, idle timeout, WIP push, crash recovery by killing the gateway. |
+| nix-config VM test | Extend `tests/rea.nix` with the real REA: two sessions, separate clones, cap refusal, an upload through the portal with `X-Forwarded-User`. `tests/mcp-call.py` already drives MCP over HTTP. |
+| Interop | Real clients: Claude Code and one other. Check `initialize`, a long call, a dropped GET stream, and `?branch=`. Test through the edge's agentgateway once. |
+| Reset | Drain, snapshot rollback, boot, no orphans. Then unplanned reset with a live session and orphan recovery. |
+
+### Phase 2: KiCad
+
+Delivers:
+
+1. KiCad adapter: per-session MCP Pro and headless KiCad, per-session socket, pull relay over loopback.
+2. The runner with dynamic read-only mounts for unclaimed files.
+3. Board and library and rules units, claim enforcement in three layers.
+4. Interface files, `request_change`, stale notices, `interface_sync`, `interface_check`, `unit_submit`.
+5. Lead role, `plan_units`, `units.yaml`.
+6. KiCad VM sizing.
+
+Tests: two sessions on two boards in one project with parallel edits and both pushes; a claim collision refused; a push
+touching the other board refused by the gate; an interface change that makes a dependent board stale and then
+passes after `interface_sync`; `shell_run` write to an unclaimed board fails. VM tests in nix-config
+(`tests/mcp.nix` extended) plus one in this repo with a fake KiCad.
+
+### Phase 3: portal polish
+
+Delivers: units and changes pages, REA conflict resolution page, branch and PR view with the Actions template,
+resource history, audit filters, evidence viewer, optional PR button, per-client limits, notices over SSE.
+
+Tests: browser-free API tests, a check that every mutating route has CSRF defence and an audit entry, header trust tests
+(requests from other addresses get 403), upload of 1 GiB with memory use staying flat, XSS tests with hostile names.
+
+## 17. Open questions for the owner
+
+| # | Question | Recommendation |
+|---|----------|----------------|
+| 1 | Pull relay or push relay? | Decided: pull, for REA and KiCad (8.4). |
+| 2 | Is one live writer per branch right, with a derived branch for a second writer? | Yes. |
+| 3 | Clone with alternates instead of real worktrees? | Decided: clones (5.3). |
+| 4 | Default branch name for sessions: `agent/<client>-<id>`. Is the prefix fine, and should the gate allow only `agent/*`? | Yes. |
+| 5 | Pull requests: compare link only, the Actions template, or a token held by the relay? | Actions template. |
+| 6 | Who is lead: always the owner in the portal, or may an agent be promoted? | Both, promotion only in the portal. |
+| 7 | Claim break rule: should the owner be able to break a claim while a session works? | Yes, with a WIP push first. |
+| 8 | Stale policy for interfaces: `notice`, `submit` or `push`? | `submit`. |
+| 9 | Should schematic and PCB of one board stay one unit by default? | Yes. Sheet units only by the lead. |
+| 10 | Are there KiCad projects with several `.kicad_pro` in one repo (a multi-board repo), or one project with several boards? This changes unit discovery. | Need the repo layouts. |
+| 11 | REA conflict rule: owner-of-region wins, others kept as conflicts. OK? Should the lead resolve, or only the owner? | Lead or owner. |
+| 12 | Should agents ever upload to the sample store (for example artifacts they extracted)? | No. Extracted data goes to git as small notes or stays in scratch. |
+| 13 | Sample limits: maximum file size, quota per project, retention for trash? | 1 GiB, 50 GiB, 14 days. |
+| 14 | Are some samples too sensitive to leave the VM even as portal downloads? | Add a `no-download` tag. |
+| 15 | Blob policy size limit in the gate (1 MiB)? Does any legitimate commit exceed it (for example a large KiCad board or a render)? | Raise per project if needed. |
+| 16 | One portal site for both VMs (paths `/rea/` and `/kicad/`) or one site per VM? | One site. Edge routes by path. |
+| 17 | Per-client caps (by token name), not only per project? | Add in phase 3. |
+| 18 | Language? | Decided: Go, in its own repo. |
+| 19 | Memory sizing: the REA VM has room for about a dozen Ghidra sessions at a 1G heap. Is a default cap of 3 per project right, with a global limit by memory? | Yes. |
+| 20 | Retention of session clones that stay `parked` (push failed): 24 h, 7 d, or never delete? | 7 d, then ask. |
+| 21 | Does the edge's agentgateway forward `?branch=` and keep GET streams? If not, drop option B. | Test in phase 1. |
+| 23 | Let the relay hold a GitHub token (repo admin) so "New project" also creates the repo and adds the deploy key? | No at first. Paste the public key by hand. |
+| 22 | The existing token-protected `samples/` and `shared/` URLs: remove at once or keep read-only for a transition? | Remove at phase 1, keep nothing writable. |
