@@ -14,7 +14,8 @@
       "id": "sessions",
       "route": "/<vm>/sessions",
       "boards": {
-        "desktop": "Sessions"
+        "desktop": "Sessions",
+        "dark": "Sessions, dark"
       }
     },
     {
@@ -73,7 +74,8 @@
       "id": "new-project",
       "route": "/<vm>/projects/new",
       "boards": {
-        "desktop": "New project"
+        "desktop": "New project",
+        "dark": "New project, dark"
       }
     },
     {
@@ -87,7 +89,8 @@
       "id": "changes",
       "route": "/<vm>/changes",
       "boards": {
-        "desktop": "Changes"
+        "desktop": "Changes",
+        "dark": "Changes, dark"
       }
     },
     {
@@ -110,45 +113,82 @@
       "boards": {
         "desktop": "Audit"
       }
+    },
+    {
+      "id": "project-details",
+      "route": "/<vm>/projects/<p>",
+      "boards": {
+        "desktop": "Project details"
+      }
+    },
+    {
+      "id": "sample-details",
+      "route": "/<vm>/samples/<sha256>",
+      "boards": {
+        "desktop": "Sample details"
+      }
+    },
+    {
+      "id": "evidence",
+      "route": "/<vm>/evidence",
+      "boards": {
+        "desktop": "Evidence"
+      }
+    },
+    {
+      "id": "changes-conflicts",
+      "route": "/<vm>/changes",
+      "boards": {
+        "desktop": "Changes, REA conflicts"
+      },
+      "state": "REA conflicts"
+    },
+    {
+      "id": "views",
+      "route": "/<vm>/views",
+      "boards": {
+        "desktop": "Views"
+      },
+      "state": "list"
+    },
+    {
+      "id": "view-render",
+      "route": "/<vm>/views/<name>",
+      "boards": {
+        "desktop": "Render view"
+      },
+      "state": "render view"
+    },
+    {
+      "id": "sessions-empty",
+      "route": "/<vm>/sessions",
+      "boards": {
+        "desktop": "Sessions, empty"
+      },
+      "state": "empty"
+    },
+    {
+      "id": "overview-reconnecting",
+      "route": "/<vm>/",
+      "boards": {
+        "desktop": "Overview, reconnecting"
+      },
+      "state": "reconnecting"
+    },
+    {
+      "id": "endpoints-error",
+      "route": "/endpoints",
+      "boards": {
+        "desktop": "Endpoints, metrics down"
+      },
+      "state": "metrics store down"
     }
   ],
   "gaps": [
     {
-      "route": "/<vm>/projects/<p>",
-      "needs": "Project details"
-    },
-    {
-      "route": "/<vm>/samples/<sha256>",
-      "needs": "Sample details"
-    },
-    {
-      "route": "/<vm>/evidence",
-      "needs": "Evidence"
-    },
-    {
-      "route": "/<vm>/views",
-      "state": "list",
-      "needs": "Views"
-    },
-    {
-      "route": "/<vm>/views/<name>",
-      "state": "render view",
-      "needs": "Render view"
-    },
-    {
       "route": "all",
-      "state": "dark theme",
-      "needs": "Dark boards for every screen but Overview"
-    },
-    {
-      "route": "all",
-      "state": "empty, loading, error",
-      "needs": "State boards"
-    },
-    {
-      "route": "/<vm>/changes",
-      "state": "REA conflicts",
-      "needs": "Changes with conflicts (REA)"
+      "state": "empty, loading, error for the other screens",
+      "needs": "Covered by the UX rules in docs/portal.md section 10; draw a board only when a screen's state differs from those rules"
     }
   ]
 }

@@ -586,6 +586,8 @@ From the first boards. The CSS defines these as custom properties. `style-check`
 | `--conflict-soft` | #EFE7FB | #2C2142 | Badge background for conflicts |
 | `--control` | #CBD1D9 | #3B4350 | Input and button borders (non-text, no contrast minimum) |
 | `--accent-hover` | #1A3FA0 | #A9C1FF | Link hover |
+| `--on-accent` | #FFFFFF | #0F1216 | Text on primary and destructive buttons (white fails on the light dark-theme accent) |
+| `--ok-soft` | #E3F3EA | #16301F | Added lines in diffs, OK badge background |
 
 | Scale | Value |
 |---|---|
@@ -595,7 +597,7 @@ From the first boards. The CSS defines these as custom properties. `style-check`
 | Targets | Buttons at least 36 px high on desktop, 44 px on a phone. |
 
 The dark values were checked on the dark boards (Overview, Sessions, Changes, New project): every text pair is at least
-4.5:1, the lowest 5.2:1. The other screens get no dark board each. They use the same tokens, and the token and contrast
+4.5:1, the lowest 5.2:1. Diff text: removed #FF8A80 on #3A1E1D 6.7:1, added #8FDDB4 on #16301F 8.9:1. The other screens get no dark board each. They use the same tokens, and the token and contrast
 checks of section 8 cover them (PO9).
 
 ## 10. UX rules
