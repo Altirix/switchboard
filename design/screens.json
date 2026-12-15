@@ -6,7 +6,8 @@
       "route": "/<vm>/",
       "boards": {
         "desktop": "Overview",
-        "phone": "Overview, phone"
+        "phone": "Overview, phone",
+        "dark": "Overview, dark"
       }
     },
     {
@@ -59,33 +60,62 @@
       "boards": {
         "desktop": "Drain dialog"
       }
+    },
+    {
+      "id": "projects",
+      "route": "/<vm>/projects",
+      "boards": {
+        "desktop": "Projects"
+      },
+      "state": "list"
+    },
+    {
+      "id": "new-project",
+      "route": "/<vm>/projects/new",
+      "boards": {
+        "desktop": "New project"
+      }
+    },
+    {
+      "id": "kinds",
+      "route": "/<vm>/kinds",
+      "boards": {
+        "desktop": "Kinds"
+      }
+    },
+    {
+      "id": "changes",
+      "route": "/<vm>/changes",
+      "boards": {
+        "desktop": "Changes"
+      }
+    },
+    {
+      "id": "branches",
+      "route": "/<vm>/branches",
+      "boards": {
+        "desktop": "Branches"
+      }
+    },
+    {
+      "id": "resources",
+      "route": "/<vm>/resources",
+      "boards": {
+        "desktop": "Resources"
+      }
+    },
+    {
+      "id": "audit",
+      "route": "/<vm>/audit",
+      "boards": {
+        "desktop": "Audit"
+      }
     }
   ],
   "gaps": [
     {
-      "route": "/<vm>/projects",
-      "state": "list",
-      "needs": "Projects"
-    },
-    {
       "route": "/<vm>/projects/<p>",
       "needs": "Project details"
-    },
-    {
-      "route": "/<vm>/projects/new",
-      "needs": "New project"
-    },
-    {
-      "route": "/<vm>/kinds",
-      "needs": "Kinds"
-    },
-    {
-      "route": "/<vm>/changes",
-      "needs": "Changes"
-    },
-    {
-      "route": "/<vm>/branches",
-      "needs": "Branches"
     },
     {
       "route": "/<vm>/samples/<sha256>",
@@ -106,22 +136,19 @@
       "needs": "Render view"
     },
     {
-      "route": "/<vm>/resources",
-      "needs": "Resources"
-    },
-    {
-      "route": "/<vm>/audit",
-      "needs": "Audit"
-    },
-    {
       "route": "all",
       "state": "dark theme",
-      "needs": "Dark boards for every screen"
+      "needs": "Dark boards for every screen but Overview"
     },
     {
       "route": "all",
       "state": "empty, loading, error",
       "needs": "State boards"
+    },
+    {
+      "route": "/<vm>/changes",
+      "state": "REA conflicts",
+      "needs": "Changes with conflicts (REA)"
     }
   ]
 }
