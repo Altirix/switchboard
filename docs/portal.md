@@ -7,7 +7,7 @@ This document says what each screen shows, how the owner uses it, and how we che
 The format follows Balance's design docs: decisions, features with acceptance criteria, personas, a screen map,
 flows, wireframes with numbered elements, UX rules, and a design map that e2e tests check.
 
-IDs: decisions PD01 to PD16, features PF01 to PF12, open questions PO1 to PO8.
+IDs: decisions PD01 to PD20, features PF01 to PF14, open questions PO1 to PO10.
 
 ## 1. Glossary
 
@@ -15,7 +15,8 @@ IDs: decisions PD01 to PD16, features PF01 to PF12, open questions PO1 to PO8.
 |---|---|
 | Owner | The one person who runs the lab. The only user of the portal. Signs in through the edge's SSO. |
 | VM | One gateway instance (for example the REA VM or the KiCad VM). The portal shows one at a time. |
-| Project | One repo and its settings in one gateway. Has capabilities (design.md section 3). |
+| Kind | A server type behind the gateway, declared in Nix: its command and capabilities (design.md 14b). |
+| Project | One repo and its settings in one gateway, of one kind. Added in the portal or pinned in Nix (design.md 14a). |
 | Session | One MCP client's process, workspace and branch. |
 | State | A session's state: `starting`, `active`, `idle`, `ending`, `parked`. |
 | Unit | A claimable part of a project: a board, a sheet, a sample, a region. |
@@ -45,6 +46,10 @@ IDs: decisions PD01 to PD16, features PF01 to PF12, open questions PO1 to PO8.
 | PD13 | Times are relative in tables ("4 min ago") with the absolute time on hover and in details. 24-hour clock, local time zone. | Quick to scan, exact when needed. |
 | PD14 | Every list has filters in the URL query (`?project=&state=`). | Links to a filtered view can be shared and bookmarked. |
 | PD15 | Keyboard: every action has a focusable button. `/` focuses the filter. `g s`, `g u`, `g e` go to Sessions, Units, Endpoints. | Fast for the owner. |
+| PD17 | Card titles sit above their cards, as small uppercase headings. The card holds only content. | Owner feedback on the first boards. |
+| PD18 | Notes, legends and explanations sit outside the boards, as canvas notes. A board shows only what the page shows. | Owner feedback. Boards stay true pictures of the page. |
+| PD19 | No sign-in, password or token screens. The edge's SSO signs the owner in. The owner menu shows the SSO name and a "Sign out" link to the edge's sign-out address. | The portal is only reachable behind SSO (design.md 12.3). |
+| PD20 | What Nix manages is shown read-only, tagged "Managed by Nix", with the option path to change it. | One source of truth per setting. The portal never writes Nix. |
 | PD16 | Boards first: no screen is built until its board is drawn and the owner agrees (as in Balance's UI rules). | No guessing of layout. |
 
 ## 3. Features
@@ -64,6 +69,7 @@ IDs: decisions PD01 to PD16, features PF01 to PF12, open questions PO1 to PO8.
 | PF11 | Resources | `transport` | Should |
 | PF12 | Audit | `transport` | Must |
 | PF13 | New project and archive (design.md 14a) | `transport`, `relay` | Must |
+| PF14 | Kinds: what can run behind the gateway, read-only | `transport` | Should |
 
 A page shows only when a project on the VM has its capability (design.md section 3, rule 5).
 
@@ -83,6 +89,7 @@ A page shows only when a project on the VM has its capability (design.md section
 | PF10 | Upload of a 1 GiB sample works through the edge. The sample shows its sha256. Delete needs the name typed and moves to trash. |
 | PF11 | Memory and CPU per project and for the slice, with 24 h of history. |
 | PF13 | "New project" with a kind, name and repo URL shows a public deploy key. After the key is added on GitHub, "Check access" passes and an agent can connect to `/<vm>/<project>/mcp` with no deploy. A project from Nix shows "Managed by Nix" and has no edit or archive actions. |
+| PF14 | Every kind declared in Nix shows with its capabilities, caps, address and live session count. A kind added in Nix shows after the deploy with no portal change. The page has no edit actions. |
 | PF12 | Every owner action shows in the audit with who, what, target and result. Filter by project, actor and action. |
 
 ## 4. Personas and situations
@@ -111,6 +118,8 @@ flowchart TD
   P["Projects"] --> S
   P --> U
   P --> DR["Drain dialog"]
+  P --> NP["New project"]
+  P --> K["Kinds"]
   U --> C
   E -->|"dashboard link"| D(["Monitoring dashboard"])
   E --> V
@@ -125,7 +134,7 @@ flowchart TD
 | Part | Desktop (at least 720 px) | Phone |
 |---|---|---|
 | Header | Product name, VM switcher, live indicator, owner menu | Same, with a menu button |
-| Navigation | Left rail: Overview, Sessions, Projects, Units, Changes, Branches, Samples, Views, Endpoints, Resources, Audit | Drawer from the menu button |
+| Navigation | Left rail: Overview, Sessions, Projects, Kinds, Units, Changes, Branches, Samples, Views, Endpoints, Resources, Audit | Drawer from the menu button |
 | Content | Tables with a filter bar | Cards, one per row, same fields |
 | Dialogs | Centred, 480 px | Full screen sheet |
 
@@ -141,6 +150,7 @@ All paths start with the VM: `/<vm>`. The API path is the same under `/api/v1/<v
 | `/<vm>/projects` | Projects |
 | `/<vm>/projects/<p>` | Project details (caps, capabilities, health) |
 | `/<vm>/projects/new` | New project |
+| `/<vm>/kinds` | Kinds |
 | `/<vm>/units?project=<p>` | Units |
 | `/<vm>/changes` | Changes and conflicts |
 | `/<vm>/branches?project=<p>` | Branches |
@@ -240,13 +250,30 @@ States and their marks:
 | 5 | Notices | Messages queued for the agent's next call (claim broken, stale interface). |
 | 6 | View | The session's view if its project has one. |
 
-### d. Projects (PF04)
+### d. Projects (PF04, PF13)
+
+```
+  Projects                                    ① [New project]  [Drain VM…]
+  ┌──────────────────────────────────────────────────────────────────────┐
+  │ ② Project   Kind  Source     Sessions  Cache      Relay     Fetched   │
+  │   ig5236    rea   Portal     2 of 3    ✔ 3 built  ✔ OK      18:03   [⋯]│
+  │   sm2262    rea   Portal     1 of 3    ✔ 1 built  ✔ OK      18:01   [⋯]│
+  │   mptools   rea   Nix        1 of 3    ◌ building ⚠ 1 failed 17:55  [⋯]│
+  │   old-fw    rea   Archived   -         kept 12 d  -         -         │
+  └──────────────────────────────────────────────────────────────────────┘
+  ③ [⋯] Start · Stop · Details · Archive…
+```
 
 | # | Element | Purpose |
 |---|---|---|
-| 1 | Project rows | Name, capabilities as tags, sessions against cap, cache state, relay state, last fetch from GitHub. |
-| 2 | Actions | Start (allow new sessions), Stop (refuse new sessions, keep live ones), Drain (dialog). |
-| 3 | Drain dialog | Lists the live sessions that will end with a push. Needs the VM name typed. Shows progress per session, then "All pushed" or the parked ones. |
+| 1 | Page actions | New project (screen m). Drain VM (dialog, flow 7d). |
+| 2 | Project rows | Name, kind, source (Portal, Nix, Archived), sessions against cap, cache state, relay state, last fetch from GitHub. Archived rows show days of retention left. |
+| 3 | Row menu | Start (allow new sessions), Stop (refuse new sessions, keep live ones), Details, Archive (dialog, name typed). A Nix project has no Archive: it shows "Managed by Nix" (PD20). |
+| 4 | Drain dialog | Lists the live sessions that will end with a push. Needs the VM name typed. Shows progress per session, then "All pushed" or the parked ones. |
+
+Project details (`/<vm>/projects/<p>`): kind and its capabilities, repo URL, base branch, caps (editable for portal
+projects, read-only for Nix ones), the deploy key's fingerprint and "Check access", the MCP address with a copy button,
+samples quota, and the last 10 audit events of the project.
 
 ### e. Endpoints (PF05)
 
@@ -306,10 +333,37 @@ On a phone the display scales to the width. A "Keyboard" button opens the phone 
 | 2 | REA conflicts | Sample, region, both records side by side, which session wrote each. Keep left, keep right, edit. |
 | 3 | Stale list | Units stale after an accepted change, until they sync. |
 
+```
+  Changes · palmremote                                      2 open
+  ┌──────────────────────────────────────────────────────────────────┐
+  │ ① iface-conn-j1  from board-remote (codex 81c2)            4 min  │
+  │   "Swap pins 3 and 4 so the cable is straight"                     │
+  │   ┌ J1.kicad_sym ─────────────────────────────────────────────┐   │
+  │   │ - (pin 3 "SDA")            + (pin 3 "SCL")                 │   │
+  │   │ - (pin 4 "SCL")            + (pin 4 "SDA")                 │   │
+  │   └────────────────────────────────────────────────────────────┘   │
+  │   Affects: board-main, board-remote          [Reject…] [Accept]   │
+  └──────────────────────────────────────────────────────────────────┘
+```
+
+Accept writes the change on the owner unit's branch and marks the units under "Affects" stale. Reject asks for a
+reason, which the requester gets as a notice. The safe default is neither: no button is pre-focused.
+
 ### i. Branches (PF09)
 
 Table: branch, project, session (if live), last commit and time, ahead and behind `main`, PR state or a compare link.
 A branch without a live session and older than the retention (PO4) shows "Old". The portal deletes no branch.
+
+```
+  Branches · ig5236                                  Filter [Old ▾]
+  ┌──────────────────────────────────────────────────────────────────┐
+  │ Branch               Session      Last commit        ↑ ↓   PR    │
+  │ agent/cloud-3f9a     ● 3f9a       a1b2c3 · 2 min     4 0   Compare↗│
+  │ agent/codex-81c2     ● 81c2       9f8e7d · 5 min     2 1   #12 open│
+  │ agent/workstn-77d0   ⚠ parked     77d0aa · 9 min     1 0   -       │
+  │ agent/cloud-0a11     -            c0ffee · 16 d      6 9   Old     │
+  └──────────────────────────────────────────────────────────────────┘
+```
 
 ### j. Samples and evidence (PF10)
 
@@ -334,10 +388,77 @@ A branch without a live session and older than the retention (PO4) shows "Old". 
 Per project and for the slice: memory and CPU now, against caps, with a 24 h line chart. Eviction events are marked on
 the chart. The chart follows the lab's chart rules (one colour per series, a legend, values on hover).
 
+| # | Element | Purpose |
+|---|---|---|
+| 1 | Slice bar | Memory reserved, used and free in the slice, with the eviction line. |
+| 2 | Project rows | Memory and CPU now, against the project cap, and sessions. |
+| 3 | Chart | 24 h, one line per project. Eviction and drain events as marks. Range picker: 1 h, 6 h, 24 h. |
+| 4 | Link | "Longer history" opens the monitoring dashboard. |
+
 ### l. Audit (PF12)
 
 Table: time, actor, project, session, action, target, result. Filters for each column. Newest first. "Load more" pages
 by 100. Export as JSON lines.
+
+| Column | Example |
+|---|---|
+| Time | 18:04:10 |
+| Actor | owner, or a client name (cloud, codex) |
+| Project | ig5236 |
+| Session | 3f9a (link) |
+| Action | `claim`, `push`, `upload`, `drain`, `project.create` |
+| Target | fw.bin |
+| Result | ok, refused (reason) |
+
+### m. New project (PF13)
+
+```
+  ← Projects   New project
+  ┌──────────────────────────────────────────────────────────────┐
+  │ ① Kind        (●) rea   ( ) kicad                             │
+  │ ② Name        [ firmware-x          ]  lower case, a-z 0-9 -  │
+  │ ③ Repository  [ git@github.com:owner/firmware-x.git ]         │
+  │   Base branch [ main ]                                        │
+  │ ④ Caps        Sessions [3]  Memory per session [1G]           │
+  │                                        [Cancel] [Create]      │
+  └──────────────────────────────────────────────────────────────┘
+  after Create:
+  ┌──────────────────────────────────────────────────────────────┐
+  │ ⑤ Add this deploy key to the repository, with write access.  │
+  │   ssh-ed25519 AAAAC3Nz…Qx firmware-x      [Copy]              │
+  │   [Open the repository's deploy keys page ↗]                  │
+  │ ⑥ [Check access]   ◌ Waiting for the key                       │
+  │ ⑦ MCP address  https://<edge>/rea/firmware-x/mcp  [Copy]       │
+  └──────────────────────────────────────────────────────────────┘
+```
+
+| # | Element | Purpose |
+|---|---|---|
+| 1 | Kind | The kinds on this VM that have `projects = true`. One kind: preselected. |
+| 2 | Name | Checked as typed: free, lower case, letters, digits and `-`. It becomes the address path. |
+| 3 | Repository | An SSH URL. Checked for form only until "Check access". |
+| 4 | Caps | Defaults from the kind. Can be lower than the kind's limits, never higher. |
+| 5 | Deploy key | The public key from the relay, with copy, and a link built from the repo URL. "With write access" is stated, because GitHub's default is read-only. |
+| 6 | Check access | Runs `git ls-remote` and a dry-run push of a test ref through the relay. States: Waiting, Read only (key added without write), OK, Refused (with the reason). |
+| 7 | MCP address | Shown when the check passes. The project is live from then. |
+
+A project left at "Waiting" for 7 days is removed, with its key, and the audit says so.
+
+### n. Kinds (PF14)
+
+```
+  Kinds · REA VM                                   Managed by Nix
+  ┌──────────────────────────────────────────────────────────────────┐
+  │ Kind          Capabilities                 Address           Live │
+  │ rea           workspace relay units        /rea/<project>/mcp  5  │
+  │               shared store cache                                  │
+  │ ghidra-shell  workspace                    /rea/ghidra-shell   0  │
+  └──────────────────────────────────────────────────────────────────┘
+  To add a kind: services.session-gateway.kinds.<name> (design.md 14b)
+```
+
+Read-only (PD20). Each row opens a details panel: the server command, sidecars, caps, workspace kind, the profile the
+edge gives it, and the last start error if the kind's process failed to start.
 
 ## 7. Flows
 
@@ -442,7 +563,35 @@ agrees before any template is written.
 States each board set needs: normal, empty, loading (live indicator reconnecting), error (API or metrics down), and
 narrow (phone).
 
-## 9. UX rules
+## 9. Visual tokens
+
+From the first boards. The CSS defines these as custom properties. `style-check` fails on a colour outside them.
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `--bg` | #F6F7F9 | #0F1216 | Page |
+| `--surface` | #FFFFFF | #171B21 | Cards, header |
+| `--border` | #E3E6EB | #2A3039 | Card and table borders |
+| `--rule` | #EEF0F3 | #20252D | Row separators |
+| `--text` | #14171C | #E8EBEF | Body text |
+| `--muted` | #5B6472 | #9AA3B0 | Labels, card titles, times |
+| `--accent` | #2457D6 | #7EA2FF | Links, primary buttons, active nav |
+| `--accent-soft` | #E7EDFB | #1E2A47 | Active nav background, info badges |
+| `--ok` | #1F7A4D | #5CC491 | Up, active, OK |
+| `--warn` | #B54708 | #F2A45C | Parked, stale, failed push |
+| `--danger` | #B42318 | #FF8A80 | Down, refused, destructive buttons |
+| `--conflict` | #5B2A9E | #C3A2F5 | Conflicts |
+
+| Scale | Value |
+|---|---|
+| Type | Inter. 24 page title, 16 section text, 14 body, 13 secondary, 12 table heads and badges. Card titles 13, uppercase, 0.04em tracking. JetBrains Mono for branches, hashes, times in lists. |
+| Space | 4 px steps. Page padding 24 to 32, card padding 16 to 20, row height 40 to 48. |
+| Radius | Cards 10, buttons and inputs 6, badges full. |
+| Targets | Buttons at least 36 px high on desktop, 44 px on a phone. |
+
+The dark values are a first pick. They need dark boards and a contrast check before they are final (PO9).
+
+## 10. UX rules
 
 ### Live indicator
 
@@ -475,11 +624,11 @@ end without push." No codes alone. The full error is in a "Details" fold.
 4. Focus stays on the row after an action. Dialogs trap focus and return it.
 5. `prefers-reduced-motion`: no row flash on update.
 
-## 10. Open questions
+## 11. Open questions
 
 | ID | Question | Recommendation |
 |---|---|---|
-| PO1 | Draw the boards as a design canvas (like Balance) or as HTML mockups in the repo? | A canvas, exported to `boards/`, so the method matches Balance. |
+| PO1 | Draw the boards as a design canvas (like Balance) or as HTML mockups in the repo? | Decided: a canvas, "Session gateway portal mockup". |
 | PO2 | Do the Endpoints page and the browser views live on the portal site, replacing the browsers site, or is the browsers site kept as a fallback? | Replace it, keep its address as a redirect. |
 | PO3 | How does the portal know a browser shows a challenge? Options: the agent calls an injected `request_owner` tool, or the portal watches the page title. | `request_owner` tool, which also names the window. Needs the gateway in the playwright path, or a small tool on the edge. |
 | PO4 | Retention after which an `agent/*` branch shows as "Old"? | 14 days. |
@@ -487,3 +636,5 @@ end without push." No codes alone. The full error is in a "Details" fold.
 | PO6 | Should the owner be able to send a message to a session (a notice) from Session details? | Yes, queued as a notice for its next call. |
 | PO7 | One portal for both VMs at one address with the VM switcher, or one per VM? | One (design.md question 16). |
 | PO8 | Show tool arguments at all, given the agentgateway logs already hold them? | Yes, behind the toggle, for the last 50 calls only. |
+| PO9 | Are the dark tokens of section 9 right? | Draw dark boards for Overview and Sessions first, then decide. |
+| PO10 | Should "New project" also offer to create the repo, if the relay has a GitHub token (design.md question 23)? | Only when that token is turned on. The form then gets a "Create the repository" box. |
