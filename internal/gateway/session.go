@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,6 +30,8 @@ const (
 	StateBroken State = "broken"
 	// StateEnding runs the end path and refuses calls.
 	StateEnding State = "ending"
+	// StateParked ended, but a capability could not finish its end step, such as a push. The directory stays.
+	StateParked State = "parked"
 	// StateEnded is gone.
 	StateEnded State = "ended"
 )
@@ -47,6 +51,9 @@ type Session struct {
 
 	mu         sync.Mutex
 	state      State
+	workdir    string
+	prepared   bool
+	values     map[string]any
 	proc       *child.Process
 	lastActive time.Time
 	running    int
@@ -58,13 +65,72 @@ func newSession(srv *Server, p *project, id, client, version string, init json.R
 	now := srv.opt.Now()
 	return &Session{
 		srv: srv, project: p, id: id, client: client, version: version, init: init, created: now,
-		state: StateNew, lastActive: now, inflight: map[string]context.CancelCauseFunc{},
+		state: StateNew, lastActive: now, inflight: map[string]context.CancelCauseFunc{}, values: map[string]any{},
 	}
 }
 
-func (s *Session) dir() string { return filepath.Join(s.srv.cfg.StateDir, "sessions", s.id) }
+func (s *Session) dir() string {
+	return filepath.Join(s.project.dir(s.srv.cfg.StateDir), "sessions", s.id)
+}
 
-func (s *Session) grace() time.Duration { return time.Duration(s.project.StopGrace) }
+func (s *Session) grace() time.Duration { return time.Duration(s.project.kind.StopGrace) }
+
+// ID is the session id.
+func (s *Session) ID() string { return s.id }
+
+// Client is the client's name, from clientInfo.
+func (s *Session) Client() string { return s.client }
+
+// Project is the session's project.
+func (s *Session) Project() Project { return s.project.Project }
+
+// ProjectDir is the project's folder in the state folder.
+func (s *Session) ProjectDir() string { return s.project.dir(s.srv.cfg.StateDir) }
+
+// Dir is the session's folder. It holds work and home.
+func (s *Session) Dir() string { return s.dir() }
+
+// Home is the session's home folder, for the {home} template.
+func (s *Session) Home() string { return filepath.Join(s.dir(), "home") }
+
+// Workdir is the server's working directory, for the {workspace} template.
+func (s *Session) Workdir() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.workdir == "" {
+		return filepath.Join(s.dir(), "work")
+	}
+	return s.workdir
+}
+
+// SetWorkdir changes the working directory. Call it in Prepare.
+func (s *Session) SetWorkdir(dir string) {
+	s.mu.Lock()
+	s.workdir = dir
+	s.mu.Unlock()
+}
+
+// Value gives a capability's value for this session, or nil.
+func (s *Session) Value(key string) any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.values[key]
+}
+
+// SetValue keeps a capability's value for this session.
+func (s *Session) SetValue(key string, v any) {
+	s.mu.Lock()
+	s.values[key] = v
+	s.mu.Unlock()
+}
+
+// State is the session's state.
+func (s *Session) State() State { return s.currentState() }
+
+// Log is the gateway's log.
+func (s *Session) Log() *slog.Logger {
+	return s.srv.opt.Log.With("session", s.id, "project", s.project.Name)
+}
 
 // idleFor is how long the session has had no message and no running call.
 func (s *Session) idleFor(now time.Time) time.Duration {
@@ -117,7 +183,7 @@ func (s *Session) handleAll(ctx context.Context, msgs []jsonrpc.Message) []jsonr
 }
 
 func (s *Session) request(ctx context.Context, m jsonrpc.Message) jsonrpc.Message {
-	if st := s.currentState(); st == StateEnding || st == StateEnded {
+	if st := s.currentState(); st == StateEnding || st == StateEnded || st == StateParked {
 		return jsonrpc.NewError(m.ID, CodeSessionEnding, "the session is ending; initialize a new one")
 	}
 	switch m.Method {
@@ -130,6 +196,9 @@ func (s *Session) request(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 	case "tools/call":
 		if reply, ok := s.injectedCall(ctx, m); ok {
 			return reply
+		}
+		if err := s.checkCall(ctx, m); err != nil {
+			return textResult(m.ID, err.Error(), true)
 		}
 	}
 	return s.forward(ctx, m)
@@ -171,7 +240,7 @@ func (s *Session) toChild(m jsonrpc.Message) {
 // forward sends a request to the server, binding the session first when needed, and gives the response the
 // client's id.
 func (s *Session) forward(ctx context.Context, m jsonrpc.Message) jsonrpc.Message {
-	ctx, stop := context.WithTimeout(ctx, time.Duration(s.project.CallTimeout))
+	ctx, stop := context.WithTimeout(ctx, time.Duration(s.project.kind.CallTimeout))
 	defer stop()
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -207,7 +276,7 @@ func (s *Session) forward(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 		cause := context.Cause(ctx)
 		_ = proc.Abandon(childID, cause.Error())
 		if errors.Is(cause, context.DeadlineExceeded) {
-			return jsonrpc.NewError(m.ID, CodeCallTimeout, fmt.Sprintf("the call took longer than %s and was cancelled", time.Duration(s.project.CallTimeout)))
+			return jsonrpc.NewError(m.ID, CodeCallTimeout, fmt.Sprintf("the call took longer than %s and was cancelled", time.Duration(s.project.kind.CallTimeout)))
 		}
 		return jsonrpc.NewError(m.ID, jsonrpc.CodeInternalError, "the call was cancelled: "+cause.Error())
 	}
@@ -259,17 +328,48 @@ func (s *Session) bind(ctx context.Context) (*child.Process, error) {
 	return proc, nil
 }
 
+// prepare makes the session's folders and runs the capabilities' Prepare hooks, once for the session.
+func (s *Session) prepare(ctx context.Context) error {
+	s.mu.Lock()
+	done := s.prepared
+	s.mu.Unlock()
+	if done {
+		return nil
+	}
+	for _, d := range []string{s.dir(), filepath.Join(s.dir(), "work"), s.Home()} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return fmt.Errorf("session directory: %w", err)
+		}
+	}
+	for _, c := range s.project.kind.caps {
+		if p, ok := c.(Preparer); ok {
+			if err := p.Prepare(ctx, s); err != nil {
+				return fmt.Errorf("%s: %w", c.Name(), err)
+			}
+		}
+	}
+	s.mu.Lock()
+	s.prepared = true
+	s.mu.Unlock()
+	return nil
+}
+
 // start runs the server process in the session's work directory and replays the client's initialize to it.
 func (s *Session) start(ctx context.Context) (*child.Process, error) {
-	work := filepath.Join(s.dir(), "work")
-	if err := os.MkdirAll(work, 0o700); err != nil {
-		return nil, fmt.Errorf("work directory: %w", err)
+	if err := s.prepare(ctx); err != nil {
+		return nil, err
+	}
+	expand := s.expander()
+	cmd := s.project.kind.Server.Command
+	args := make([]string, 0, len(cmd))
+	for _, a := range cmd[1:] {
+		args = append(args, expand(a))
 	}
 	proc, err := child.Start(child.Spec{
-		Path:      s.project.Command[0],
-		Args:      s.project.Command[1:],
-		Dir:       work,
-		Env:       s.env(work),
+		Path:      cmd[0],
+		Args:      args,
+		Dir:       s.Workdir(),
+		Env:       s.env(expand),
 		Stderr:    &logWriter{log: s.srv.opt.Log, session: s.id},
 		OnMessage: s.fromChild,
 		OnBadLine: func(line []byte) {
@@ -315,16 +415,25 @@ func replayParams(init json.RawMessage, version string) (json.RawMessage, error)
 	return b, nil
 }
 
-// env is the project's environment and the session's variables, sorted so the order does not change.
-func (s *Session) env(work string) []string {
+// expander replaces the templates {session}, {project}, {workspace} and {home} (docs/design.md, section 3,
+// rule 3).
+func (s *Session) expander() func(string) string {
+	r := strings.NewReplacer("{session}", s.id, "{project}", s.project.Name, "{workspace}", s.Workdir(), "{home}", s.Home())
+	return r.Replace
+}
+
+// env is the kind's environment, with templates replaced, and the session's variables, sorted so the order does not
+// change.
+func (s *Session) env(expand func(string) string) []string {
 	vars := map[string]string{}
-	for k, v := range s.project.Env {
-		vars[k] = v
+	for k, v := range s.project.kind.Server.Env {
+		vars[k] = expand(v)
 	}
 	vars["SWITCHBOARD_SESSION"] = s.id
 	vars["SWITCHBOARD_PROJECT"] = s.project.Name
 	vars["SWITCHBOARD_CLIENT"] = s.client
-	vars["SWITCHBOARD_WORKDIR"] = work
+	vars["SWITCHBOARD_WORKDIR"] = s.Workdir()
+	vars["SWITCHBOARD_HOME"] = s.Home()
 	out := make([]string, 0, len(vars))
 	for k, v := range vars {
 		out = append(out, k+"="+v)
@@ -391,7 +500,11 @@ func (s *Session) restart() error {
 	return nil
 }
 
-// end runs the end path (docs/design.md, section 5.5). The WIP commit and push come with the git relay.
+// endTimeout bounds the capabilities' end steps, such as a WIP commit and push.
+const endTimeout = 10 * time.Minute
+
+// end runs the end path (docs/design.md, section 5.5): stop the server, run the capabilities' end steps, then
+// delete the session's directory. When an end step fails, the session is parked and its directory stays.
 func (s *Session) end(reason string) {
 	s.mu.Lock()
 	if s.state == StateEnding || s.state == StateEnded {
@@ -411,12 +524,51 @@ func (s *Session) end(reason string) {
 	if proc != nil {
 		proc.Stop(s.grace())
 	}
-	if err := os.RemoveAll(s.dir()); err != nil {
-		s.srv.opt.Log.Error("cannot remove the session directory", "session", s.id, "error", err.Error())
+	final := StateEnded
+	if err := s.runEnders(reason); err != nil {
+		final = StateParked
+		s.Log().Error("session parked: an end step failed; the directory stays", "reason", reason, "error", err.Error())
+	} else if err := os.RemoveAll(s.dir()); err != nil {
+		s.Log().Error("cannot remove the session directory", "error", err.Error())
 	}
+	s.release()
 	s.mu.Lock()
-	s.state = StateEnded
+	s.state = final
 	s.mu.Unlock()
 	s.srv.remove(s.id)
-	s.srv.opt.Log.Info("session end", "session", s.id, "project", s.project.Name, "reason", reason)
+	s.Emit(Event{Type: EventSessionEnd, Detail: string(final) + ": " + reason})
+	s.srv.opt.Log.Info("session end", "session", s.id, "project", s.project.Name, "reason", reason, "state", string(final))
+}
+
+// release runs the Release hooks.
+func (s *Session) release() {
+	for _, c := range s.project.kind.caps {
+		if r, ok := c.(Releaser); ok {
+			r.Release(s)
+		}
+	}
+}
+
+// runEnders runs the end steps. They do not use the context of the request that ended the session: a client that
+// goes away must not stop a WIP commit and push.
+//
+//nolint:contextcheck,nolintlint // contextcheck reads this to stop at the detached end path; nolintlint sees no issue here.
+func (s *Session) runEnders(reason string) error {
+	s.mu.Lock()
+	prepared := s.prepared
+	s.mu.Unlock()
+	if !prepared {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(s.srv.base, endTimeout)
+	defer cancel()
+	var errs []error
+	for _, c := range s.project.kind.caps {
+		if e, ok := c.(Ender); ok {
+			if err := e.End(ctx, s, reason); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", c.Name(), err))
+			}
+		}
+	}
+	return errors.Join(errs...)
 }

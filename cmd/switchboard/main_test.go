@@ -88,7 +88,7 @@ func writeConfig(t *testing.T, listen, mode string) string {
 	t.Helper()
 	cfg := map[string]any{
 		"listen": listen, "stateDir": t.TempDir(),
-		"projects": []map[string]any{{"name": "p", "command": []string{os.Args[0]}, "env": map[string]string{testmcp.EnvVar: mode}}},
+		"kinds": map[string]any{"p": map[string]any{"server": map[string]any{"command": []string{os.Args[0]}, "env": map[string]string{testmcp.EnvVar: mode}}}},
 	}
 	b, err := json.Marshal(cfg)
 	if err != nil {

@@ -87,7 +87,7 @@ func TestFake(t *testing.T) {
 		t.Errorf("ping = %s", m.Result)
 	}
 	send(`{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
-	if m := read(); strings.Count(string(m.Result), `"name"`) != 6 {
+	if m := read(); strings.Count(string(m.Result), `"name"`) != 7 {
 		t.Errorf("tools = %s", m.Result)
 	}
 	send(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"whoami"}}`)
@@ -181,8 +181,8 @@ func TestFakeModes(t *testing.T) {
 			break
 		}
 	}
-	if names != 6 {
-		t.Errorf("pages gave %d tools, want 6", names)
+	if names != 7 {
+		t.Errorf("pages gave %d tools, want 7", names)
 	}
 }
 

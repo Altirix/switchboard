@@ -2,6 +2,7 @@
 {
   lib,
   buildGoModule,
+  git,
   version,
 }:
 
@@ -21,6 +22,9 @@ buildGoModule {
 
   # Update when go.mod or go.sum changes: set lib.fakeHash, build, and copy the hash that Nix prints.
   vendorHash = "sha256-mhBMPVqK+SmoekIYPVVMcsUPI8ceA/ztjlwE2Ej0OnE=";
+
+  # The workspace tests run git on real repositories.
+  nativeCheckInputs = [ git ];
 
   env.CGO_ENABLED = 0;
   ldflags = [

@@ -16,8 +16,16 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 )
+
+// capabilities are the capabilities that this build knows (docs/design.md, section 3).
+func capabilities() map[string]gateway.Factory {
+	return map[string]gateway.Factory{
+		workspace.Name: workspace.New,
+	}
+}
 
 // version is set at build time: -ldflags "-X main.version=0.1.0".
 var version = "dev"
@@ -86,9 +94,13 @@ func gatewayCommand(ctx context.Context, args []string, stderr io.Writer) int {
 
 // serve runs the gateway on ln until ctx ends, then ends every session.
 func serve(ctx context.Context, cfg gateway.Config, ln net.Listener, log *slog.Logger) error {
-	srv := gateway.New(cfg, gateway.Options{Log: log})
+	srv, err := gateway.New(cfg, gateway.Options{Log: log, Capabilities: capabilities()})
+	if err != nil {
+		_ = ln.Close()
+		return err
+	}
 	probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
-	err := srv.Probe(probeCtx)
+	err = srv.Probe(probeCtx)
 	cancel()
 	if err != nil {
 		_ = ln.Close()

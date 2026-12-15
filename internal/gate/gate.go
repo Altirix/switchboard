@@ -180,3 +180,24 @@ func validPath(p string) bool {
 func isZeroID(id string) bool {
 	return id != "" && strings.Trim(id, "0") == ""
 }
+
+// ValidBranch accepts a plain branch name, without "refs/heads/": the rules of git check-ref-format, made stricter so a name is also
+// safe as a single command argument.
+func ValidBranch(b string) bool {
+	if b == "" || len(b) > 200 || strings.HasPrefix(b, "-") || strings.HasPrefix(b, "/") || strings.HasSuffix(b, "/") ||
+		strings.HasSuffix(b, ".") || strings.HasSuffix(b, ".lock") || strings.Contains(b, "..") ||
+		strings.Contains(b, "//") || strings.Contains(b, "@{") || b == "@" {
+		return false
+	}
+	for _, r := range b {
+		if r <= ' ' || r == 0x7f || strings.ContainsRune("~^:?*[\\", r) {
+			return false
+		}
+	}
+	for _, part := range strings.Split(b, "/") {
+		if strings.HasPrefix(part, ".") {
+			return false
+		}
+	}
+	return true
+}

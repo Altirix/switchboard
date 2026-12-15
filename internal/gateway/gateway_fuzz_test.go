@@ -23,11 +23,11 @@ func FuzzPost(f *testing.F) {
 		f.Add([]byte(s), true)
 		f.Add([]byte(s), false)
 	}
-	cfg := Config{StateDir: f.TempDir(), MaxBody: DefaultMaxBody, Projects: []Project{{Name: "p", Command: []string{"/nonexistent"}, MaxSessions: 1 << 30}}}
-	if err := cfg.Projects[0].complete(); err != nil {
+	cfg := Config{Listen: "x", StateDir: f.TempDir(), Kinds: map[string]Kind{"p": {Server: ServerCommand{Command: []string{"/nonexistent"}}, MaxSessions: 1 << 30}}}
+	if err := cfg.complete(); err != nil {
 		f.Fatal(err)
 	}
-	srv := New(cfg, Options{})
+	srv := mustNew(f, cfg, Options{})
 	sess := newSession(srv, srv.projects["p"], "fuzz", "fuzzer", SupportedVersions[0], []byte(`{}`))
 	sess.state = StateBroken
 	srv.sessions[sess.id] = sess
