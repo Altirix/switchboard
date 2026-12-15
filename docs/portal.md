@@ -457,7 +457,7 @@ A project left at "Waiting" for 7 days is removed, with its key, and the audit s
   To add a kind: services.session-gateway.kinds.<name> (design.md 14b)
 ```
 
-Read-only (PD20). Each row opens a details panel: the server command, sidecars, caps, workspace kind, the profile the
+Read-only (PD20). Each row shows its preset (design.md 14c), for example `reverseEngineering`. Each row opens a details panel: the claim and record maps, the server command, sidecars, caps, workspace kind, the profile the
 edge gives it, and the last start error if the kind's process failed to start.
 
 ## 7. Flows

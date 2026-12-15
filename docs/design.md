@@ -133,7 +133,7 @@ Rules for the modules:
    table above.
 3. An adapter is mostly data, set in Nix: the server command and env templates (`{workspace}`, `{session}`,
    `{sidecar.<name>.socket}`), sidecar commands, unit discovery globs, and claim checks as declarative rules (tool
-   name, argument path, kind: `path` or `range`). Go code in an adapter is only for what data cannot say: a reducer,
+   name, argument path, kind: `path` or `range`). Go code is only for family logic that data cannot say: the records reducer (14c),
    or a unit discovery that must parse files.
 4. A new user of the gateway needs no Go change if the declarative adapter is enough. Example: a stdio MCP server that
    holds global state gets `transport` and `workspace = scratch`, and nothing else.
@@ -1056,7 +1056,8 @@ In this repo (generic, no lab values), exported by its `flake.nix`:
 | Package | `nix/package.nix` (`buildGoModule`, one binary) |
 | NixOS module | `nix/module.nix`, exported as `nixosModules.default` |
 | Capabilities | `internal/cap/<name>` (`workspace`, `sidecars`, `relay`, `units`, `shared`, `store`, `cache`), one Go package each |
-| Adapters | Declarative in the module options. Go only for REA's reducer: `internal/adapter/rea` |
+| Presets | `nix/presets/<family>.nix`: `reverseEngineering`, `eda`, `browser`, `tool` (14c) |
+| Adapters | Declarative in the module options. Go only for family logic that data cannot say: the records reducer, `internal/reduce/records` |
 | README | `README.md` (usage). `docs/design.md` stays the design record. |
 | Checks | `nix/checks.nix`: unit tests, a VM test with a local "GitHub" bare repo |
 
@@ -1190,6 +1191,71 @@ gateway. It stays a plain endpoint.
 
 A module test template (`checks.<system>.kind-isolation`) starts two sessions of a kind and checks that they do not see
 each other's workspace. A new kind adds one line to run it.
+
+## 14c. Add a variant of a kind that exists
+
+Most new servers will work like one we already have: another reverse engineering tool like REA, another EDA tool like
+KiCad, another browser like the playwrights, or a plain tool. Such a variant must reuse everything but the parts that
+really differ. So the module ships **presets**, one per family, and a kind is a preset plus the few values of its
+server.
+
+### Presets
+
+| Preset | Family | Fixed by the preset | The variant gives |
+|---|---|---|---|
+| `presets.reverseEngineering` | REA and alike | `workspace = git`, `relay`, `units` per sample, `shared` with the records reducer, `store`, `cache`, evidence layout `notes/<sample>/` | Server command, how it opens a sample, its claim rules, its tool-to-record map |
+| `presets.eda` | KiCad and alike | `workspace = git`, `relay`, `units` per board or sheet, `shared` with owners and change requests (no merge), `view = render`, read-only mounts outside the claim | Server command, sidecar (the headless engine), unit discovery globs, interface file globs, render command |
+| `presets.browser` | The playwrights | Nothing beyond `transport`. Usually no gateway at all, since the server isolates sessions itself. If not: `workspace = scratch`, `view = vnc` | Server command, display |
+| `presets.tool` | A single-tenant tool | `transport`, `workspace = scratch` | Server command |
+
+A kind uses one:
+
+```nix
+services.session-gateway.kinds.ghidra-mcp = cfg.presets.reverseEngineering {
+  server.command = lib.getExe pkgs.ghidra-mcp;
+  server.args = [ "--project" "{workspace}/.ghidra" "--binary" "{sample.path}" ];
+  # Which tool arguments a claim must cover.
+  claims = [
+    { tool = "rename_function"; arg = "address"; kind = "range"; }
+    { tool = "set_comment";     arg = "address"; kind = "range"; }
+  ];
+  # How tool results become evidence records, so the reducer and portal work unchanged.
+  records = [
+    { tool = "rename_function"; record = "name";    addr = "address"; value = "new_name"; }
+    { tool = "set_type";        record = "type";    addr = "address"; value = "type"; }
+    { tool = "set_comment";     record = "comment"; addr = "address"; value = "comment"; }
+  ];
+};
+```
+
+An EDA variant is the same shape with `presets.eda`: its engine as a sidecar, its file globs for boards and interfaces,
+and a render command.
+
+### Rules that keep variants cheap
+
+1. **No family code tied to one server.** The REA reducer becomes the generic records reducer
+   (`internal/reduce/records`). It merges `(sample, addr, record)` triples and knows no REA tool names. A variant maps
+   its tools to records in Nix (`records` above). The same holds for EDA: owners, change requests and stale marks work
+   on file globs, not on KiCad names.
+2. **Claim checks are data.** `claims` names a tool, the argument and its kind (`path`, `range`, `sample`). The
+   gateway checks every call against it. A tool not listed and not read-only is refused while a claim is required, so a
+   new tool in an update fails closed, not open.
+3. **Tool lists come from the server.** The gateway reads `tools/list` and adds its own tools. A variant never lists
+   its tools in Nix except in `claims`, `records` and an optional `readOnly` list.
+4. **The portal follows capabilities.** A variant gets the same pages as its family. The Kinds page shows its preset.
+5. **A test per family.** `nix/checks.nix` has one test per preset with a fake server that speaks the family's
+   shape (opens a sample, writes records; or edits board files). A variant adds one line to run it with its own
+   `claims` and `records`, plus its real server's smoke test.
+
+### Steps for a variant
+
+1. Package the server in nix-packages.
+2. Pick the preset and write the kind: command, args, `claims`, `records` or file globs.
+3. Add the family test line.
+4. Deploy once. Projects of the new kind are then added in the portal (14a).
+
+If no preset fits, use the capabilities directly (14b). If two kinds start to share more than a preset gives, that is
+the sign to make a new preset, not to copy the kind.
 
 ## 15. REA and KiCad changes, mapped to files
 
