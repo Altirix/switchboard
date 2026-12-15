@@ -1082,8 +1082,7 @@ services.session-gateway = {
     workspace = "scratch";
     server = { command = "/path/to/server"; args = [ "--data" "{workspace}" ]; };
   };
-  # Optional: a project pinned in Nix. Others are added in the portal (14a).
-  projects.firmware = { kind = "rea"; repo = "git@github.com:example/firmware-re.git"; };
+  # No projects here: they are added in the portal and kept in the gateway's state (14a).
   git.relay = { mode = "pull"; remote = "http://192.0.2.12:8103"; };  # deploy keys: relay state (14a)
   slice.memoryMax = "75%";
   samples = { maxUploadSize = "1G"; quotaPerProject = "50G"; };
@@ -1121,8 +1120,12 @@ How each part stops being per project:
    (encrypted backup, as today).
 4. **Nothing to deploy.** The gateway reads the projects table at start and on change. A new project is live when
    "Check access" passes.
-5. **Nix projects still work.** `services.session-gateway.projects.<name>` stays for projects you want pinned in git.
-   They show in the portal as "Managed by Nix", read-only. A name may not be in both.
+5. **The gateway owns projects fully (decided by the owner).** There is no `projects` option in Nix. The state folder
+   (database, deploy keys, caches, samples) is the only source, so it must be backed up. Two safeguards:
+   - The gateway writes `projects.json` (names, kinds, repos, caps, key fingerprints, no private keys) to the state
+     folder after every change, so a backup always holds a readable list.
+   - Portal "Export" and "Import" move the list as JSON, for a rebuild. Import recreates the projects and asks the relay
+     for new keys, or reuses the keys from a restored state folder.
 6. **Remove a project.** Portal "Archive": refuses new sessions, ends live ones with a push, keeps the cache and samples
    for the retention, then deletes them. The deploy key is deleted, and the portal reminds you to remove it on GitHub.
 

@@ -16,7 +16,7 @@ IDs: decisions PD01 to PD20, features PF01 to PF14, open questions PO1 to PO10.
 | Owner | The one person who runs the lab. The only user of the portal. Signs in through the edge's SSO. |
 | VM | One gateway instance (for example the REA VM or the KiCad VM). The portal shows one at a time. |
 | Kind | A server type behind the gateway, declared in Nix: its command and capabilities (design.md 14b). |
-| Project | One repo and its settings in one gateway, of one kind. Added in the portal or pinned in Nix (design.md 14a). |
+| Project | One repo and its settings in one gateway, of one kind. Added and archived only in the portal (design.md 14a). |
 | Session | One MCP client's process, workspace and branch. |
 | State | A session's state: `starting`, `active`, `idle`, `ending`, `parked`. |
 | Unit | A claimable part of a project: a board, a sheet, a sample, a region. |
@@ -49,7 +49,7 @@ IDs: decisions PD01 to PD20, features PF01 to PF14, open questions PO1 to PO10.
 | PD17 | Card titles sit above their cards, as small uppercase headings. The card holds only content. | Owner feedback on the first boards. |
 | PD18 | Notes, legends and explanations sit outside the boards, as canvas notes. A board shows only what the page shows. | Owner feedback. Boards stay true pictures of the page. |
 | PD19 | No sign-in, password or token screens. The edge's SSO signs the owner in. The owner menu shows the SSO name and a "Sign out" link to the edge's sign-out address. | The portal is only reachable behind SSO (design.md 12.3). |
-| PD20 | What Nix manages is shown read-only, tagged "Managed by Nix", with the option path to change it. | One source of truth per setting. The portal never writes Nix. |
+| PD20 | Projects belong to the gateway alone, never to Nix. Kinds and VM settings belong to Nix and show read-only, tagged "Managed by Nix", with the option path. | One source of truth per setting. The portal never writes Nix. |
 | PD16 | Boards first: no screen is built until its board is drawn and the owner agrees (as in Balance's UI rules). | No guessing of layout. |
 
 ## 3. Features
@@ -88,7 +88,7 @@ A page shows only when a project on the VM has its capability (design.md section
 | PF09 | Each `agent/*` branch shows ahead and behind counts and a compare link, or the PR state if one exists. |
 | PF10 | Upload of a 1 GiB sample works through the edge. The sample shows its sha256. Delete needs the name typed and moves to trash. |
 | PF11 | Memory and CPU per project and for the slice, with 24 h of history. |
-| PF13 | "New project" with a kind, name and repo URL shows a public deploy key. After the key is added on GitHub, "Check access" passes and an agent can connect to `/<vm>/<project>/mcp` with no deploy. A project from Nix shows "Managed by Nix" and has no edit or archive actions. |
+| PF13 | "New project" with a kind, name and repo URL shows a public deploy key. After the key is added on GitHub, "Check access" passes and an agent can connect to `/<vm>/<project>/mcp` with no deploy. "Export" downloads every project as JSON, and "Import" of that file on an empty gateway recreates them. |
 | PF14 | Every kind declared in Nix shows with its capabilities, caps, address and live session count. A kind added in Nix shows after the deploy with no portal change. The page has no edit actions. |
 | PF12 | Every owner action shows in the audit with who, what, target and result. Filter by project, actor and action. |
 
@@ -253,12 +253,12 @@ States and their marks:
 ### d. Projects (PF04, PF13)
 
 ```
-  Projects                                    ① [New project]  [Drain VM…]
+  Projects                ① [New project] [Export] [Import…] [Drain VM…]
   ┌──────────────────────────────────────────────────────────────────────┐
-  │ ② Project   Kind  Source     Sessions  Cache      Relay     Fetched   │
-  │   ig5236    rea   Portal     2 of 3    ✔ 3 built  ✔ OK      18:03   [⋯]│
-  │   sm2262    rea   Portal     1 of 3    ✔ 1 built  ✔ OK      18:01   [⋯]│
-  │   mptools   rea   Nix        1 of 3    ◌ building ⚠ 1 failed 17:55  [⋯]│
+  │ ② Project   Kind  Added      Sessions  Cache      Relay     Fetched   │
+  │   ig5236    rea   12 Nov     2 of 3    ✔ 3 built  ✔ OK      18:03   [⋯]│
+  │   sm2262    rea   2 Dec      1 of 3    ✔ 1 built  ✔ OK      18:01   [⋯]│
+  │   mptools   rea   9 Dec      1 of 3    ◌ building ⚠ 1 failed 17:55  [⋯]│
   │   old-fw    rea   Archived   -         kept 12 d  -         -         │
   └──────────────────────────────────────────────────────────────────────┘
   ③ [⋯] Start · Stop · Details · Archive…
@@ -266,13 +266,13 @@ States and their marks:
 
 | # | Element | Purpose |
 |---|---|---|
-| 1 | Page actions | New project (screen m). Drain VM (dialog, flow 7d). |
-| 2 | Project rows | Name, kind, source (Portal, Nix, Archived), sessions against cap, cache state, relay state, last fetch from GitHub. Archived rows show days of retention left. |
-| 3 | Row menu | Start (allow new sessions), Stop (refuse new sessions, keep live ones), Details, Archive (dialog, name typed). A Nix project has no Archive: it shows "Managed by Nix" (PD20). |
+| 1 | Page actions | New project (screen m). Export and Import of the project list (JSON). Drain VM (dialog, flow 7d). |
+| 2 | Project rows | Name, kind, added date or Archived, sessions against cap, cache state, relay state, last fetch from GitHub. Archived rows show days of retention left. |
+| 3 | Row menu | Start (allow new sessions), Stop (refuse new sessions, keep live ones), Details, Archive (dialog, name typed). |
 | 4 | Drain dialog | Lists the live sessions that will end with a push. Needs the VM name typed. Shows progress per session, then "All pushed" or the parked ones. |
 
-Project details (`/<vm>/projects/<p>`): kind and its capabilities, repo URL, base branch, caps (editable for portal
-projects, read-only for Nix ones), the deploy key's fingerprint and "Check access", the MCP address with a copy button,
+Project details (`/<vm>/projects/<p>`): kind and its capabilities, repo URL, base branch, caps (editable up to the
+kind's limits), the deploy key's fingerprint and "Check access", the MCP address with a copy button,
 samples quota, and the last 10 audit events of the project.
 
 ### e. Endpoints (PF05)
