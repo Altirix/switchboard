@@ -165,7 +165,7 @@ func (s *Server) DiscardParked(id string) error {
 	if !ok {
 		return ErrNoSession
 	}
-	return os.RemoveAll(filepath.Join(s.cfg.StateDir, "projects", p.Project, "sessions", id))
+	return removeSessionDirs(filepath.Join(s.cfg.StateDir, "projects", p.Project), id)
 }
 
 func (s *Server) park(sess *Session, reason string, err error) {
@@ -173,7 +173,7 @@ func (s *Server) park(sess *Session, reason string, err error) {
 	info.State = StateParked
 	info.Reason, info.Error, info.Ended = reason, err.Error(), s.opt.Now().UTC()
 	s.keepParked(sess.id, info)
-	if err := writeJSONFile(filepath.Join(sess.Dir(), parkedFile), info); err != nil {
+	if err := writeJSONFile(filepath.Join(sess.PrivateDir(), parkedFile), info); err != nil {
 		s.opt.Log.Error("cannot save the parked session", "session", sess.id, "error", err.Error())
 	}
 }

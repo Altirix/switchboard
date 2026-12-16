@@ -103,15 +103,17 @@ func TestParkedSessionsForThePortal(t *testing.T) {
 		t.Errorf("parked by id = %+v, %v", info, err)
 	}
 	dir := filepath.Join(e.cfg.StateDir, "projects", "p", "sessions", parked)
-	b, err := stateRoot(t, e).ReadFile(filepath.Join("projects", "p", "sessions", parked, "parked.json"))
+	b, err := stateRoot(t, e).ReadFile(filepath.Join("projects", "p", "private", parked, "parked.json"))
 	must(t, err)
 	var saved SessionInfo
 	if err := json.Unmarshal(b, &saved); err != nil || saved.Session != parked || saved.Reason != "test" {
 		t.Errorf("parked.json = %s, %v", b, err)
 	}
 	must(t, e.srv.DiscardParked(parked))
-	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("discard removes the directory: %v", err)
+	for _, d := range []string{dir, filepath.Join(e.cfg.StateDir, "projects", "p", "private", parked)} {
+		if _, err := os.Stat(d); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("discard removes %s: %v", d, err)
+		}
 	}
 	if _, err := e.srv.SessionByID(parked); !errors.Is(err, ErrNoSession) {
 		t.Errorf("a discarded session is gone: %v", err)

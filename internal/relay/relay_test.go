@@ -209,12 +209,18 @@ func (w *world) sessionDir(sid string) string {
 	return filepath.Join(w.state, "projects", "app", "sessions", sid)
 }
 
+// head is the commit of the session's branch, from its git directory in the private directory.
+func (w *world) head(sid string) string {
+	w.t.Helper()
+	return run(w.t, filepath.Join(w.state, "projects", "app", "private", sid, "git"), "rev-parse", "HEAD")
+}
+
 func TestSaveAndEndArePushed(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.startRelay()
 	sid := w.save("agent/feature", "a.txt", "a")
-	head := run(t, filepath.Join(w.sessionDir(sid), "work"), "rev-parse", "HEAD")
+	head := w.head(sid)
 	w.waitFor("the save on the remote", func() bool { return w.remoteTip("agent/feature") == head })
 	w.waitPush("the push report", sid, pushed)
 	w.mcp.OK("app", sid, "write", `{"path":"b.txt","content":"b"}`)
@@ -285,7 +291,7 @@ func TestARelayThatStartsLateFindsEveryBranch(t *testing.T) {
 		t.Fatalf("pushed without a relay: %s", tip)
 	}
 	w.startRelay()
-	head := run(t, filepath.Join(w.sessionDir(sid), "work"), "rev-parse", "HEAD")
+	head := w.head(sid)
 	w.waitFor("the late push", func() bool { return w.remoteTip("agent/late") == head })
 	w.waitPush("the push report", sid, pushed)
 }
@@ -300,7 +306,7 @@ func TestAGatewayRestart(t *testing.T) {
 	w.srv.Shutdown()
 	w.startGateway()
 	sid := w.save("agent/after", "b.txt", "b")
-	head := run(t, filepath.Join(w.sessionDir(sid), "work"), "rev-parse", "HEAD")
+	head := w.head(sid)
 	w.waitFor("the push after the restart", func() bool { return w.remoteTip("agent/after") == head })
 	w.waitPush("the push report", sid, pushed)
 	if !strings.Contains(w.log.String(), "the gateway restarted") {

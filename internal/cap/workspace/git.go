@@ -12,6 +12,7 @@ import (
 
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/gitx"
 )
 
 // Prepare makes the session's clone (docs/design.md, section 5.2). A scratch workspace needs nothing: the gateway
@@ -42,11 +43,19 @@ func (c *Capability) Prepare(ctx context.Context, s *gateway.Session) error {
 	saved := st.saved()
 	st.mu.Unlock()
 	s.Log().Info("workspace ready", "branch", b.branch, "start", b.start, "readOnly", b.readOnly, "derived", b.derived)
-	return gateway.WriteFileAtomic(filepath.Join(s.Dir(), stateFile), saved)
+	return gateway.WriteFileAtomic(filepath.Join(s.PrivateDir(), stateFile), saved)
 }
 
-// stateFile keeps the workspace's state of a session for crash recovery.
+// stateFile keeps the workspace's state of a session for crash recovery. It is in the session's private directory,
+// which the session cannot write.
 const stateFile = "workspace.json"
+
+// gitDir is the git directory of the session's clone. It is in the session's private directory, so the session
+// cannot change its config, hooks, refs or alternates. The work tree has no .git (docs/design.md, section 5.3).
+func gitDir(s *gateway.Session) string { return filepath.Join(s.PrivateDir(), "git") }
+
+// repo gives git for the session's clone.
+func (c *Capability) repo(s *gateway.Session) gitx.Git { return c.git.Repo(gitDir(s), s.Workdir()) }
 
 // saved gives the state as JSON. It needs st.mu.
 func (st *state) saved() []byte {
@@ -55,12 +64,13 @@ func (st *state) saved() []byte {
 }
 
 // Recover reads the state of an orphaned session back, and takes its branch's writer lease again, so that its end
-// path can make the WIP commit and publish it (docs/design.md, section 5.6).
+// path can make the WIP commit and publish it (docs/design.md, section 5.6). It checks the branch with the rules of
+// workspace_checkout, so a state that names a protected branch parks the session.
 func (c *Capability) Recover(s *gateway.Session) error {
 	if c.mode != ModeGit {
 		return nil
 	}
-	b, err := os.ReadFile(filepath.Join(s.Dir(), stateFile))
+	b, err := os.ReadFile(filepath.Join(s.PrivateDir(), stateFile))
 	if err != nil {
 		return err
 	}
@@ -72,6 +82,9 @@ func (c *Capability) Recover(s *gateway.Session) error {
 	}
 	if st.Branch == "" {
 		return errors.New("the saved state names no branch")
+	}
+	if err := checkBranch(s.Project(), st.Branch, st.ReadOnly); err != nil {
+		return fmt.Errorf("the saved state: %w", err)
 	}
 	st.capability = c
 	if !st.ReadOnly {
@@ -171,11 +184,16 @@ func (c *Capability) choose(ctx context.Context, s *gateway.Session, cache strin
 }
 
 // clone makes <session>/work: a clone that reads the cache's objects through alternates, with no remote, so
-// nothing in it can reach the cache or the network by itself.
+// nothing in it can reach the cache or the network by itself. Its git directory is in the private directory. The
+// .git file that clone writes in the work tree is deleted: the session gets the files, not the repository.
 func (c *Capability) clone(ctx context.Context, s *gateway.Session, cache string, b binding) error {
 	work := s.Workdir()
-	if _, err := c.git.Run(ctx, filepath.Dir(work), "clone", "--quiet", "--shared", "--no-checkout", "--", cache, work); err != nil {
+	if _, err := c.git.Run(ctx, filepath.Dir(work), "clone", "--quiet", "--shared", "--no-checkout",
+		"--separate-git-dir="+gitDir(s), "--", cache, work); err != nil {
 		return err
+	}
+	if err := os.Remove(filepath.Join(work, ".git")); err != nil {
+		return fmt.Errorf("clone: %w", err)
 	}
 	var head []string
 	switch {
@@ -186,7 +204,7 @@ func (c *Capability) clone(ctx context.Context, s *gateway.Session, cache string
 	default:
 		head = []string{"symbolic-ref", "HEAD", "refs/heads/" + b.branch}
 	}
-	return c.git.RunSteps(ctx, work, head, []string{"remote", "remove", "origin"}, []string{"config", "gc.auto", "0"})
+	return c.repo(s).RunSteps(ctx, work, head, []string{"remote", "remove", "origin"}, []string{"config", "gc.auto", "0"})
 }
 
 // commitAndPublish commits every change in the work tree, then moves the branch in the cache to the new commit.
@@ -198,28 +216,28 @@ func (c *Capability) commitAndPublish(ctx context.Context, s *gateway.Session, m
 	st.mu.Lock()
 	branch, published := st.Branch, st.Published
 	st.mu.Unlock()
-	work := s.Workdir()
-	if _, err := c.git.Run(ctx, work, "add", "--all"); err != nil {
+	work, g := s.Workdir(), c.repo(s)
+	if _, err := g.Run(ctx, work, "add", "--all"); err != nil {
 		return "", false, err
 	}
-	status, err := c.git.Run(ctx, work, "status", "--porcelain=v1", "--untracked-files=no")
+	status, err := g.Run(ctx, work, "status", "--porcelain=v1", "--untracked-files=no")
 	if err != nil {
 		return "", false, err
 	}
 	if strings.TrimSpace(status) != "" {
 		msg := fmt.Sprintf("%s\n\nSwitchboard-Session: %s\nSwitchboard-Client: %s\n", message, s.ID(), s.Client())
-		if _, err := c.git.Run(ctx, work, "commit", "--quiet", "--no-verify", "--cleanup=verbatim", "-m", msg); err != nil {
+		if _, err := g.Run(ctx, work, "commit", "--quiet", "--no-verify", "--cleanup=verbatim", "-m", msg); err != nil {
 			return "", false, err
 		}
 	}
-	head, err := c.git.RevParse(ctx, work, "refs/heads/"+branch)
+	head, err := g.RevParse(ctx, work, "refs/heads/"+branch)
 	if err != nil {
 		return "", false, err
 	}
 	if head == "" || head == published {
 		return head, false, nil
 	}
-	if err := c.publish(ctx, s, work, branch); err != nil {
+	if err := c.publish(ctx, s, branch); err != nil {
 		return head, false, err
 	}
 	e := s.Emit(gateway.Event{Type: gateway.EventBranchUpdated, Branch: branch, Commit: head})
@@ -232,12 +250,13 @@ func (c *Capability) commitAndPublish(ctx context.Context, s *gateway.Session, m
 // errNotFastForward says that the cache's branch moved in a way that this session's commit does not contain.
 var errNotFastForward = errors.New("the branch in the cache has commits that this session does not have")
 
-func (c *Capability) publish(ctx context.Context, s *gateway.Session, work, branch string) error {
+// publish fetches the branch from the clone's git directory into the cache.
+func (c *Capability) publish(ctx context.Context, s *gateway.Session, branch string) error {
 	lock := c.cacheLock(s.Project().Name)
 	lock.Lock()
 	defer lock.Unlock()
 	ref := "refs/heads/" + branch
-	_, err := c.git.Run(ctx, CacheDir(s.ProjectDir()), "fetch", "--no-tags", "--end-of-options", work, ref+":"+ref)
+	_, err := c.git.Run(ctx, CacheDir(s.ProjectDir()), "fetch", "--no-tags", "--end-of-options", gitDir(s), ref+":"+ref)
 	if err != nil && strings.Contains(err.Error(), "(non-fast-forward)") {
 		return fmt.Errorf("%w: %w", errNotFastForward, err)
 	}

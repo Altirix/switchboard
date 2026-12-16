@@ -3,6 +3,10 @@
 // The repositories that it works on can be written by a session, so git must not run anything from them. Each
 // command gets an empty global and system config, no hooks, no fsmonitor, no pager, no prompts and no external
 // transports. The caller passes repository paths and refs, never options from a client.
+//
+// A session's work tree has no git folder in it. The git folder is outside what the session can write, and Repo
+// names both folders on every command, so git never reads a .git that the session made (docs/design.md, section
+// 5.3).
 package gitx
 
 import (
@@ -24,6 +28,35 @@ type Git struct {
 	Path string
 	// Name and Email are the author and committer of commits that the gateway makes.
 	Name, Email string
+	// gitDir and workTree are set by Repo.
+	gitDir, workTree string
+}
+
+// Repo gives g for the repository with the git folder gitDir and the work tree workTree. Each command then gets
+// GIT_DIR and GIT_WORK_TREE, so git does not look for a repository in the command's folder and ignores
+// core.worktree. Before each command, both folders must be real folders, not symbolic links.
+func (g Git) Repo(gitDir, workTree string) Git {
+	g.gitDir, g.workTree = gitDir, workTree
+	return g
+}
+
+// ErrNotAFolder says that the git folder or the work tree is missing or is a symbolic link.
+var ErrNotAFolder = errors.New("not a real folder")
+
+func (g Git) checkRepo() error {
+	if g.gitDir == "" {
+		return nil
+	}
+	for _, dir := range []string{g.gitDir, g.workTree} {
+		fi, err := os.Lstat(dir)
+		if err != nil {
+			return fmt.Errorf("%s: %w: %w", dir, ErrNotAFolder, err)
+		}
+		if !fi.IsDir() {
+			return fmt.Errorf("%s: %w", dir, ErrNotAFolder)
+		}
+	}
+	return nil
 }
 
 // safety are the config overrides for every command. They win over the repository's own config.
@@ -73,6 +106,9 @@ func (g Git) RunEnv(ctx context.Context, dir string, extra []string, args ...str
 
 // RunInput is RunEnv with standard input, such as object ids for cat-file --batch-check.
 func (g Git) RunInput(ctx context.Context, dir string, extra []string, stdin io.Reader, args ...string) (string, error) {
+	if err := g.checkRepo(); err != nil {
+		return "", &Error{Args: args, Err: err}
+	}
 	path := g.Executable()
 	cmd := exec.CommandContext(ctx, path, Args(args...)...) //nolint:gosec // G204: the gateway builds the arguments; see the package comment.
 	cmd.Dir = dir
@@ -107,7 +143,7 @@ func (g Git) Executable() string { return cmp.Or(g.Path, "git") }
 // Env gives the clean environment of every git command, for a caller that starts git itself.
 func (g Git) Env() []string {
 	name, email := cmp.Or(g.Name, "switchboard"), cmp.Or(g.Email, "switchboard@localhost")
-	return []string{
+	env := []string{
 		"PATH=" + os.Getenv("PATH"),
 		"HOME=/nonexistent",
 		"LANG=C",
@@ -122,6 +158,10 @@ func (g Git) Env() []string {
 		"GIT_COMMITTER_NAME=" + name,
 		"GIT_COMMITTER_EMAIL=" + email,
 	}
+	if g.gitDir != "" {
+		env = append(env, "GIT_DIR="+g.gitDir, "GIT_WORK_TREE="+g.workTree)
+	}
+	return env
 }
 
 // IsExit reports whether err is a git command that ran and exited with code.

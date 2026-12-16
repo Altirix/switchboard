@@ -153,6 +153,21 @@ func (e *env) sessionDir(sid string) string {
 	return filepath.Join(e.state, "projects", "app", "sessions", sid)
 }
 
+func (e *env) privateDir(sid string) string {
+	return filepath.Join(e.state, "projects", "app", "private", sid)
+}
+
+// repo runs git in the session's clone, with its git directory outside the work tree.
+func (e *env) repo(sid string, args ...string) string {
+	e.t.Helper()
+	g := git.Repo(filepath.Join(e.privateDir(sid), "git"), filepath.Join(e.sessionDir(sid), "work"))
+	out, err := g.Run(context.Background(), e.state, args...)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return strings.TrimSpace(out)
+}
+
 // show reads a file of a branch in the cache.
 func (e *env) show(branch, file string) string {
 	e.t.Helper()
@@ -172,15 +187,7 @@ func TestDefaultBranchSaveAndWIP(t *testing.T) {
 	if b, err := fs.ReadFile(os.DirFS(work), "README"); err != nil || string(b) != "hello\n" {
 		t.Errorf("the clone must hold main: %q, %v", b, err)
 	}
-	if got := run(t, work, "remote"); got != "" {
-		t.Errorf("the clone must have no remote: %q", got)
-	}
-	if got := run(t, work, "config", "gc.auto"); got != "0" {
-		t.Errorf("gc.auto = %q", got)
-	}
-	if got := run(t, work, "symbolic-ref", "HEAD"); got != "refs/heads/"+branch {
-		t.Errorf("HEAD = %q", got)
-	}
+	e.checkClone(sid, branch)
 	if out := e.mcp.OK("app", sid, "workspace_save", `{"message":"add a"}`); !strings.Contains(out, "Saved") || !strings.Contains(out, branch) {
 		t.Errorf("save = %q", out)
 	}
@@ -209,10 +216,29 @@ func TestDefaultBranchSaveAndWIP(t *testing.T) {
 	if msg := run(t, e.cache(), "log", "-1", "--format=%s", "refs/heads/"+branch); msg != "WIP: session "+sid+" (client delete)" {
 		t.Errorf("WIP subject = %q", msg)
 	}
-	if _, err := os.Stat(e.sessionDir(sid)); !os.IsNotExist(err) {
-		t.Errorf("the session directory must go: %v", err)
+	for _, d := range []string{e.sessionDir(sid), e.privateDir(sid)} {
+		if _, err := os.Stat(d); !os.IsNotExist(err) {
+			t.Errorf("%s must go: %v", d, err)
+		}
 	}
 	e.checkUpdates(sid, branch)
+}
+
+// checkClone checks the session's clone: no .git in the work tree, no remote, no gc, and HEAD on the branch.
+func (e *env) checkClone(sid, branch string) {
+	e.t.Helper()
+	if _, err := os.Lstat(filepath.Join(e.sessionDir(sid), "work", ".git")); !os.IsNotExist(err) {
+		e.t.Errorf("the work tree must have no .git: %v", err)
+	}
+	if got := e.repo(sid, "remote"); got != "" {
+		e.t.Errorf("the clone must have no remote: %q", got)
+	}
+	if got := e.repo(sid, "config", "gc.auto"); got != "0" {
+		e.t.Errorf("gc.auto = %q", got)
+	}
+	if got := e.repo(sid, "symbolic-ref", "HEAD"); got != "refs/heads/"+branch {
+		e.t.Errorf("HEAD = %q", got)
+	}
 }
 
 func (e *env) checkStatus(sid, branch string) {
@@ -554,7 +580,7 @@ func TestRecoverWithoutStateParks(t *testing.T) {
 	e := newEnv(t, remote(t))
 	sid := e.mcp.Open("app", "?branch=agent/lost")
 	e.mcp.OK("app", sid, "whoami", `{}`)
-	if err := os.WriteFile(filepath.Join(e.sessionDir(sid), "workspace.json"), []byte(`{}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(e.privateDir(sid), "workspace.json"), []byte(`{}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := newServer(t, e.state)
@@ -565,7 +591,7 @@ func TestRecoverWithoutStateParks(t *testing.T) {
 		t.Errorf("sessions = %+v", got)
 	}
 	for _, f := range []string{"workspace.json", "parked.json"} {
-		if err := os.Remove(filepath.Join(e.sessionDir(sid), f)); err != nil {
+		if err := os.Remove(filepath.Join(e.privateDir(sid), f)); err != nil {
 			t.Fatal(err)
 		}
 	}

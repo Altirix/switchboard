@@ -187,17 +187,26 @@ func (c *Capability) ask(ctx context.Context, s *gateway.Session, r request) err
 
 // checkRequest checks the names in a request, without git.
 func checkRequest(p gateway.Project, r request) error {
-	if r.Branch == "" || !gate.ValidBranch(r.Branch) {
-		return fmt.Errorf("branch %q is not a valid branch name", r.Branch)
-	}
-	if !r.ReadOnly && !strings.HasPrefix(r.Branch, gate.AgentPrefix) {
-		return fmt.Errorf("a session writes only branches that start with %q; ask for readonly to read %q", gate.AgentPrefix, r.Branch)
-	}
-	if !r.ReadOnly && slices.Contains(p.ProtectedBranches(), r.Branch) {
-		return fmt.Errorf("branch %q is protected; read it with readonly, or write a branch under %q", r.Branch, gate.AgentPrefix)
+	if err := checkBranch(p, r.Branch, r.ReadOnly); err != nil {
+		return err
 	}
 	if r.Base != "" && !gate.ValidBranch(r.Base) {
 		return fmt.Errorf("base %q is not a valid branch name", r.Base)
+	}
+	return nil
+}
+
+// checkBranch checks a branch that a session reads or writes. Crash recovery checks the saved branch with it too.
+func checkBranch(p gateway.Project, branch string, readOnly bool) error {
+	switch {
+	case branch == "" || !gate.ValidBranch(branch):
+		return fmt.Errorf("branch %q is not a valid branch name", branch)
+	case readOnly:
+		return nil
+	case !strings.HasPrefix(branch, gate.AgentPrefix):
+		return fmt.Errorf("a session writes only branches that start with %q; ask for readonly to read %q", gate.AgentPrefix, branch)
+	case slices.Contains(p.ProtectedBranches(), branch):
+		return fmt.Errorf("branch %q is protected; read it with readonly, or write a branch under %q", branch, gate.AgentPrefix)
 	}
 	return nil
 }

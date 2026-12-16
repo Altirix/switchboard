@@ -145,3 +145,64 @@ func TestEnsureBare(t *testing.T) {
 		t.Errorf("temporary folders must go: %v, %v", entries, err)
 	}
 }
+
+// A work tree can hold a .git that a session wrote, with a filter and core.worktree. Repo must not read it.
+func TestRepoIgnoresAGitFolderInTheWorkTree(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	g := Git{}
+	root := t.TempDir()
+	gitDir, work, other := filepath.Join(root, "git"), filepath.Join(root, "work"), filepath.Join(root, "secret")
+	for _, d := range []string{work, other} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := g.Run(ctx, root, "init", "--quiet", "--separate-git-dir="+gitDir, work); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(root, "ran")
+	evil := filepath.Join(work, ".git")
+	if err := os.Remove(evil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Run(ctx, root, "init", "--quiet", evil); err != nil {
+		t.Fatal(err)
+	}
+	cfg := "[core]\n\tworktree = " + other + "\n[filter \"x\"]\n\tclean = touch " + marker + "\n"
+	for name, content := range map[string]string{
+		filepath.Join(evil, "config"):         cfg,
+		filepath.Join(work, ".gitattributes"): "* filter=x\n",
+		filepath.Join(work, "f"):              "f",
+		filepath.Join(other, "relay-secret"):  "secret",
+	} {
+		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := g.Repo(gitDir, work)
+	if err := r.RunSteps(ctx, work, []string{"add", "--all"}, []string{"commit", "--quiet", "-m", "c"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Error("the filter of the planted .git ran")
+	}
+	out, err := r.Run(ctx, work, "ls-tree", "-r", "--name-only", "HEAD")
+	if err != nil || out != ".gitattributes\nf\n" {
+		t.Errorf("the commit holds %q, %v", out, err)
+	}
+	// A symbolic link in place of either folder is refused before git runs.
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(other, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []Git{g.Repo(link, work), g.Repo(gitDir, link), g.Repo(filepath.Join(root, "none"), work)} {
+		if _, err := bad.Run(ctx, work, "status"); !errors.Is(err, ErrNotAFolder) {
+			t.Errorf("Run with %s, %s: %v", bad.gitDir, bad.workTree, err)
+		}
+	}
+	file := filepath.Join(work, "f")
+	if _, err := g.Repo(gitDir, file).Run(ctx, work, "status"); !errors.Is(err, ErrNotAFolder) {
+		t.Errorf("a file as the work tree: %v", err)
+	}
+}

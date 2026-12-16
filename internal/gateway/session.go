@@ -355,7 +355,7 @@ func (s *Session) prepare(ctx context.Context) error {
 	if locked(&s.mu, func() bool { return s.prepared }) {
 		return nil
 	}
-	for _, d := range []string{s.Dir(), filepath.Join(s.Dir(), "work"), s.Home()} {
+	for _, d := range []string{s.Dir(), filepath.Join(s.Dir(), "work"), s.Home(), s.PrivateDir()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return fmt.Errorf("session directory: %w", err)
 		}
@@ -369,7 +369,7 @@ func (s *Session) prepare(ctx context.Context) error {
 	s.prepared = true
 	rec := sessionRecord{ID: s.id, Project: s.project.Name, Client: s.client, Version: s.version, Created: s.created.UTC(), Workdir: s.workdir}
 	s.mu.Unlock()
-	return writeJSONFile(filepath.Join(s.Dir(), recordFile), rec)
+	return writeJSONFile(filepath.Join(s.PrivateDir(), recordFile), rec)
 }
 
 // start runs the server process in the session's work directory and replays the client's initialize to it.
@@ -554,7 +554,7 @@ func (s *Session) finishEnd(reason string, proc *child.Process, stream chan []by
 		final = StateParked
 		s.Log().Error("session parked: an end step failed; the directory stays", "reason", reason, "error", err.Error())
 		s.srv.park(s, reason, err)
-	} else if err := os.RemoveAll(s.Dir()); err != nil {
+	} else if err := removeSessionDirs(s.ProjectDir(), s.id); err != nil {
 		s.Log().Error("cannot remove the session directory", "error", err.Error())
 	}
 	s.release()

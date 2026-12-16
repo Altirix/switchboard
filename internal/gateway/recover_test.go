@@ -11,13 +11,16 @@ import (
 	"time"
 )
 
-// sessionDir makes the directory of a session of project p, as a gateway that stopped would leave it.
+// sessionDir makes the directory of a session of project p, as a gateway that stopped would leave it. The files go
+// in the session's private directory.
 func (e *env) sessionDir(project, id string, files map[string]string) string {
 	e.t.Helper()
 	dir := filepath.Join(e.cfg.StateDir, "projects", project, "sessions", id)
+	private := filepath.Join(e.cfg.StateDir, "projects", project, "private", id)
 	must(e.t, os.MkdirAll(dir, 0o700))
+	must(e.t, os.MkdirAll(private, 0o700))
 	for name, body := range files {
-		writeFile(e.t, filepath.Join(dir, name), body)
+		writeFile(e.t, filepath.Join(private, name), body)
 	}
 	return dir
 }
@@ -42,7 +45,7 @@ func TestPrepareWritesTheRecord(t *testing.T) {
 	e := newEnv(t, nil)
 	sid := e.open()
 	e.tool(sid, "whoami")
-	root, err := os.OpenRoot(e.srv.session(sid).Dir())
+	root, err := os.OpenRoot(e.srv.session(sid).PrivateDir())
 	must(t, err)
 	defer root.Close()
 	b, err := root.ReadFile(recordFile)
@@ -67,8 +70,10 @@ func TestRecoverOrphan(t *testing.T) {
 	if got := e.waitEnd("S0099"); got != "ended: orphaned" {
 		t.Errorf("orphan: %q", got)
 	}
-	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the directory must go: %v", err)
+	for _, d := range []string{dir, filepath.Join(e.cfg.StateDir, "projects", "p", "private", "S0099")} {
+		if _, err := os.Stat(d); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s must go: %v", d, err)
+		}
 	}
 	if got := strings.Join(f.seen(), ","); got != "recover old client,end orphaned,release" {
 		t.Errorf("hooks: %s", got)
@@ -116,5 +121,38 @@ func TestRecoverParkedAndUnreadable(t *testing.T) {
 		if reasons[id] != r {
 			t.Errorf("%s: reason %q, want %q", id, reasons[id], r)
 		}
+	}
+}
+
+// A session can write anything in its own directory. Recover reads only the private directory.
+func TestRecoverDoesNotTrustTheSessionsDirectory(t *testing.T) {
+	t.Parallel()
+	f := &fakeCap{}
+	e := capEnv(t, f)
+	dir := e.sessionDir("p", "S0001", nil)
+	rec := record(t, "S0001")
+	rec = strings.Replace(rec, `"created"`, `"workdir":"/etc","created"`, 1)
+	writeFile(t, filepath.Join(dir, recordFile), rec)
+	parked, err := json.Marshal(SessionInfo{Status: Status{Session: "S0002", Project: "../../..", State: StateParked}, Reason: "idle"})
+	must(t, err)
+	e.sessionDir("p", "S0002", map[string]string{parkedFile: string(parked)})
+	// A private directory with no session directory is a leftover of a crash in the end path.
+	leftover := filepath.Join(e.cfg.StateDir, "projects", "p", "private", "S0003")
+	must(t, os.MkdirAll(leftover, 0o700))
+	if n, err := e.srv.Recover(); n != 0 || err != nil {
+		t.Fatalf("Recover = %d, %v", n, err)
+	}
+	if len(f.seen()) != 0 {
+		t.Errorf("a record in the session's directory ran hooks: %v", f.seen())
+	}
+	got := map[string]SessionInfo{}
+	for _, p := range e.parked() {
+		got[p.Session] = p
+	}
+	if got["S0001"].Reason != "orphaned" || got["S0002"].Project != "p" || got["S0002"].Reason != "idle" {
+		t.Errorf("parked = %+v", got)
+	}
+	if _, err := os.Stat(leftover); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the leftover must go: %v", err)
 	}
 }
