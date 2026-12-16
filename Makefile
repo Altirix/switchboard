@@ -15,7 +15,7 @@ RAPID    ?= 100000
 
 .DEFAULT_GOAL := fast
 .PHONY: help fast fmt fmt-check tidy-check lint test floor cover deadcode vuln docs design check \
-	diff-cover mutation-changed mutation fuzz stress props nix release-check
+	diff-cover mutation-changed mutation badges fuzz stress props nix release-check
 
 help: ## List the targets.
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -66,8 +66,12 @@ diff-cover: ## Coverage of the lines changed since BASE. Run after make test.
 mutation-changed: ## Mutation testing of the lines changed since BASE.
 	$(TOOL) gremlins unleash --diff $(BASE) $(MUTATE)
 
-mutation: ## Mutation testing of all product code.
-	$(TOOL) gremlins unleash $(MUTATE)
+mutation: ## Mutation testing of all product code. The report is coverage/mutation.json.
+	@mkdir -p coverage
+	$(TOOL) gremlins unleash -o coverage/mutation.json $(MUTATE)
+
+badges: ## The README badge files from the last test and mutation runs, in coverage/badges.
+	@$(GO) run ./ci/cmd/badges coverage/badges -coverage $(COVER) -mutation coverage/mutation.json
 
 fuzz: ## Every fuzz target for FUZZTIME.
 	GO="$(GO)" FUZZTIME=$(FUZZTIME) ci/fuzz.sh
