@@ -98,7 +98,12 @@ func warmUp(ctx context.Context, t *target) error {
 }
 
 func run(ctx context.Context, cfg config) (*report, error) {
-	t, stop, err := start(ctx, cfg)
+	state, err := os.MkdirTemp("", "loadtest-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(state) }()
+	t, stop, err := start(ctx, cfg, state)
 	if err != nil {
 		return nil, err
 	}
@@ -126,17 +131,26 @@ func run(ctx context.Context, cfg config) (*report, error) {
 		r.fail("%d sessions are still live %s after the load", t.srv.Live(project), settle)
 	}
 	t.client.CloseIdleConnections()
-	waitUntil(ctx, settle, func() bool { return r.settled(cfg, measure()) })
+	waitUntil(ctx, settle, func() bool { return len(leaks(cfg, r.before, measure())) == 0 })
 	r.after = measure()
-	r.leftDirs = sessionDirs(t.state)
+	r.leftDirs = sessionDirs(state)
 	r.check(cfg)
 	return r, nil
 }
 
-// settled reports whether the counts are back within the limits.
-func (r *report) settled(cfg config, now snapshot) bool {
-	return now.goroutines-r.before.goroutines <= cfg.Limits.Goroutines && now.fds-r.before.fds <= cfg.Limits.FDs &&
-		now.children <= 0
+// leaks gives a failure for each count of now that is over its limit, against before.
+func leaks(cfg config, before, now snapshot) []string {
+	var out []string
+	if d := now.goroutines - before.goroutines; d > cfg.Limits.Goroutines {
+		out = append(out, fmt.Sprintf("%d more goroutines after the run, over the limit of %d", d, cfg.Limits.Goroutines))
+	}
+	if d := now.fds - before.fds; d > cfg.Limits.FDs {
+		out = append(out, fmt.Sprintf("%d more open files after the run, over the limit of %d", d, cfg.Limits.FDs))
+	}
+	if now.children > 0 {
+		out = append(out, fmt.Sprintf("%d server processes are still running", now.children))
+	}
+	return out
 }
 
 func (r *report) check(cfg config) {
@@ -149,15 +163,7 @@ func (r *report) check(cfg config) {
 	} else if p := percentile(s.latencies, 0.99); p > time.Duration(cfg.Limits.P99) {
 		r.fail("p99 of the echo calls is %s, over the limit of %s", p, time.Duration(cfg.Limits.P99))
 	}
-	if d := r.after.goroutines - r.before.goroutines; d > cfg.Limits.Goroutines {
-		r.fail("%d more goroutines after the run, over the limit of %d", d, cfg.Limits.Goroutines)
-	}
-	if d := r.after.fds - r.before.fds; d > cfg.Limits.FDs {
-		r.fail("%d more open files after the run, over the limit of %d", d, cfg.Limits.FDs)
-	}
-	if r.after.children > 0 {
-		r.fail("%d server processes are still running", r.after.children)
-	}
+	r.failures = append(r.failures, leaks(cfg, r.before, r.after)...)
 	if d := mib(r.after.heap) - mib(r.before.heap); d > cfg.Limits.HeapMiB {
 		r.fail("the heap grew by %.1f MiB, over the limit of %g MiB", d, cfg.Limits.HeapMiB)
 	}
@@ -183,7 +189,7 @@ func (r *report) markdown(cfg config) string {
 	}
 	fmt.Fprintf(&b, "# Load run: %s\n\n", result)
 	fmt.Fprintf(&b, "%d workers for %s on a cap of %s. %d sessions opened.",
-		cfg.Workers, r.elapsed.Round(time.Second), capOf(cfg), s.opened)
+		cfg.Workers, r.elapsed.Round(time.Second), capOf(cfg), s.opened.Load())
 	if r.drained > 0 {
 		fmt.Fprintf(&b, " The drain took %s.", r.drained.Round(time.Millisecond))
 	}

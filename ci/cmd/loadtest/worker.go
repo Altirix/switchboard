@@ -41,9 +41,7 @@ func (w *worker) open(ctx context.Context) string {
 	case stopped(ctx, err):
 		return ""
 	case err == nil && a.status == http.StatusOK && a.sid != "":
-		w.stats.mu.Lock()
-		w.stats.opened++
-		w.stats.mu.Unlock()
+		w.stats.opened.Add(1)
 		return a.sid
 	case err == nil && a.status == http.StatusServiceUnavailable && slices.Contains(
 		[]int{gateway.CodeSessionLimit, gateway.CodeDraining, gateway.CodeNoMemory}, a.errorCode()):

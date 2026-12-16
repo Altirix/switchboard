@@ -54,29 +54,23 @@ func TestAShortRun(t *testing.T) { //nolint:paralleltest // See above.
 
 func TestConfigErrors(t *testing.T) {
 	t.Parallel()
-	tests := map[string]string{
-		"not json":    "{",
-		"no workers":  strings.Replace(shortRun, `"workers":6`, `"workers":0`, 1),
-		"no reaper":   strings.Replace(shortRun, `"reapEvery":"100ms"`, `"reapEvery":"0s"`, 1),
-		"no kind":     strings.Replace(shortRun, `"kind":{`, `"other":{`, 1),
-		"a bad kind":  strings.Replace(shortRun, `"maxSessions":2`, `"maxSessions":"x"`, 1),
-		"bad command": "",
+	tests := map[string][]string{
+		"not json":       {"-config", write(t, "{")},
+		"no workers":     {"-config", write(t, strings.Replace(shortRun, `"workers":6`, `"workers":0`, 1))},
+		"no reaper":      {"-config", write(t, strings.Replace(shortRun, `"reapEvery":"100ms"`, `"reapEvery":"0s"`, 1))},
+		"no kind":        {"-config", write(t, strings.Replace(shortRun, `"kind":{`, `"other":{`, 1))},
+		"a bad kind":     {"-config", write(t, strings.Replace(shortRun, `"maxSessions":2`, `"maxSessions":"x"`, 1))},
+		"bad command":    {"-x"},
+		"missing config": {"-config", filepath.Join(t.TempDir(), "none.json")},
 	}
-	for name, cfg := range tests {
+	for name, args := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			args := []string{"-config", write(t, cfg)}
-			if name == "bad command" {
-				args = []string{"-x"}
-			}
 			var out bytes.Buffer
 			if err := cli(t.Context(), args, &out, &out); err == nil || errors.Is(err, errFailed) {
 				t.Errorf("err = %v, want a config error", err)
 			}
 		})
-	}
-	if err := cli(t.Context(), []string{"-config", filepath.Join(t.TempDir(), "none.json")}, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
-		t.Error("a missing config must fail")
 	}
 }
 

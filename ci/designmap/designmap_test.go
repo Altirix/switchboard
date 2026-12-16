@@ -54,6 +54,7 @@ func TestCheckFindsProblems(t *testing.T) {
 		},
 		Gaps: []Gap{{Route: "/e"}},
 	}
+	m.Parts.Boards = []string{"Banner"}
 	got := check(m, []string{"boards/a.png", "boards/b.png", "boards/old.png"})
 	want := []string{
 		`screens[1] "a": the id is used twice`,
@@ -61,6 +62,7 @@ func TestCheckFindsProblems(t *testing.T) {
 		`screens[2] "": board "A," has the same picture name as "A"`,
 		`screens[3] "d": has no board; list it under gaps instead`,
 		`gaps[0]: needs a route and what it needs`,
+		`board "Banner" has no picture boards/banner.png`,
 		`picture boards/old.png belongs to no board in screens.json`,
 	}
 	if !reflect.DeepEqual(got, want) {
