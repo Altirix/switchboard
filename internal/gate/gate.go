@@ -174,7 +174,7 @@ func checkBlobs(p Policy, blobs []Blob) *Refusal {
 // foldEqual is strings.EqualFold, with a quick refusal when the first bytes differ. Two ASCII characters are equal
 // by EqualFold only when their lower cases are equal. Sums in hex differ in the first byte almost always.
 func foldEqual(a, b string) bool {
-	if a != "" && b != "" && a[0] < utf8.RuneSelf && b[0] < utf8.RuneSelf && lower(a[0]) != lower(b[0]) {
+	if a != "" && b != "" && (a[0]|b[0])&utf8.RuneSelf == 0 && lower(a[0]) != lower(b[0]) {
 		return false
 	}
 	return strings.EqualFold(a, b)
