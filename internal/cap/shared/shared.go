@@ -59,10 +59,28 @@ func New(env gateway.CapabilityEnv) (gateway.Capability, error) {
 	if env.Kind.Shared == nil {
 		return nil, errors.New("the shared capability needs shared.units")
 	}
-	return &Capability{
+	c := &Capability{
 		cfg: *env.Kind.Shared, units: unitscap.Open(env.Config), store: open(env.Config.StateDir),
 		git: gitx.Git{Path: env.Config.Git}, Now: time.Now,
-	}, nil
+	}
+	if c.cfg.Staleness != gateway.StaleNotice {
+		c.units.AddSubmitCheck(env.KindName, Name, c.fresh)
+	}
+	return c, nil
+}
+
+// fresh refuses the submit of a stale unit (docs/design.md, section 9.3).
+func (c *Capability) fresh(_ context.Context, s *gateway.Session, u units.Unit) error {
+	var marks []Stale
+	err := c.store.read(s.Project().Name, func(st *State) { marks = slices.Clone(st.Stale[u.ID]) })
+	if err != nil || len(marks) == 0 {
+		return err
+	}
+	var needs []string
+	for _, m := range marks {
+		needs = append(needs, fmt.Sprintf("%s version %d (you have %d)", m.Shared, m.To, m.From))
+	}
+	return fmt.Errorf("it needs %s. Call sync_shared, check your work, and save. Then submit again", strings.Join(needs, ", "))
 }
 
 // Name gives the capability's name.
@@ -499,8 +517,9 @@ func (c *Capability) announce(s *gateway.Session, list []units.Unit, claims []un
 }
 
 // Policy lets a branch push the published version of each shared unit, so a session can take it with sync_shared.
-func (c *Capability) Policy(p gateway.Project, _ string, pol *gate.Policy) error {
-	return c.store.read(p.Name, func(st *State) {
+func (c *Capability) Policy(p gateway.Project, branch string, pol *gate.Policy) error {
+	var stale []string
+	err := c.store.read(p.Name, func(st *State) {
 		for _, v := range st.Units {
 			if pol.Shared == nil {
 				pol.Shared = map[string]string{}
@@ -510,7 +529,30 @@ func (c *Capability) Policy(p gateway.Project, _ string, pol *gate.Policy) error
 				pol.Shared[name] = strings.Repeat("0", len(v.Commit))
 			}
 		}
+		for unit := range st.Stale {
+			stale = append(stale, unit)
+		}
 	})
+	if err != nil || c.cfg.Staleness != gateway.StalePush || len(stale) == 0 {
+		return err
+	}
+	return c.denyStale(p, branch, stale, pol)
+}
+
+// denyStale denies the paths of the stale units that branch holds, with staleness "push".
+func (c *Capability) denyStale(p gateway.Project, branch string, stale []string, pol *gate.Policy) error {
+	list, claims, err := c.lookup(context.Background(), p)
+	if err != nil {
+		return err
+	}
+	for _, id := range stale {
+		h, held := holder(claims, id)
+		u, ok := units.Find(list, id)
+		if held && ok && h.Branch == branch {
+			pol.DeniedPaths = append(pol.DeniedPaths, u.Paths...)
+		}
+	}
+	return nil
 }
 
 // Status gives the stale marks of the session's units and the open change requests that it should know of.

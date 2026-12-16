@@ -192,6 +192,36 @@ func checkRequests(t *testing.T, e *env, owner, worker, late string) {
 	}
 }
 
+// checkStaleness checks what a stale unit may not do: submit, and with staleness "push", push its files.
+func checkStaleness(t *testing.T, e *env, worker string) {
+	t.Helper()
+	e.refused(worker, "unit_submit", `{"unit":"board:io"}`, "board:io is not ready: it needs iface:a version 1 (you have 0). Call sync_shared")
+	branch, _ := e.mcp.Status("app", worker, "workspace")["branch"].(string)
+	p := gateway.Project{Name: "app", Kind: "eda", BaseBranch: "main"}
+	var pol gate.Policy
+	if err := e.cap.Policy(p, branch, &pol); err != nil || len(pol.DeniedPaths) != 0 {
+		t.Errorf("staleness submit: denied %v, %v", pol.DeniedPaths, err)
+	}
+	e.cap.cfg.Staleness = gateway.StalePush
+	defer func() { e.cap.cfg.Staleness = gateway.StaleSubmit }()
+	pol = gate.Policy{}
+	if err := e.cap.Policy(p, branch, &pol); err != nil || !slices.Equal(pol.DeniedPaths, []string{"boards/io/"}) {
+		t.Errorf("staleness push: denied %v, %v", pol.DeniedPaths, err)
+	}
+	pol = gate.Policy{}
+	if err := e.cap.Policy(p, "agent/other", &pol); err != nil || len(pol.DeniedPaths) != 0 {
+		t.Errorf("staleness push, another branch: denied %v, %v", pol.DeniedPaths, err)
+	}
+}
+
+// submitted checks that a unit that is no longer stale may be submitted.
+func submitted(t *testing.T, e *env, worker string) {
+	t.Helper()
+	if out := e.mcp.OK("app", worker, "unit_submit", `{"unit":"board:io"}`); !strings.Contains(out, "board:io is ready for review") {
+		t.Errorf("unit_submit after the sync = %q", out)
+	}
+}
+
 // checkVersions saves version 1 of iface:a, resolves c1, and takes the version in the other sessions.
 func checkVersions(t *testing.T, e *env, owner, worker, late string) {
 	t.Helper()
@@ -204,6 +234,7 @@ func checkVersions(t *testing.T, e *env, owner, worker, late string) {
 	if b, _ := json.Marshal(st["stale"]); string(b) != `{"board:io":[{"from":0,"shared":"iface:a","to":1}]}` {
 		t.Errorf("stale = %s", b)
 	}
+	checkStaleness(t, e, worker)
 	e.mcp.OK("app", owner, "workspace_save", `{"message":"nothing new"}`)
 	var pol gate.Policy
 	if err := e.cap.Policy(gateway.Project{Name: "app"}, "agent/x", &pol); err != nil {
@@ -232,6 +263,7 @@ func checkVersions(t *testing.T, e *env, owner, worker, late string) {
 	if st := e.mcp.Status("app", worker, Name); len(st["stale"].(map[string]any)) != 0 {
 		t.Errorf("after the sync, stale = %v", st["stale"])
 	}
+	submitted(t, e, worker)
 	e.refused(worker, "sync_shared", `{"unit":"iface:b"}`, "iface:b has no published version")
 	e.refused(worker, "sync_shared", `{"unit":"board:main"}`, "not a shared unit")
 

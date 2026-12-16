@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,6 +34,34 @@ type Manager struct {
 	mu     sync.Mutex
 	tables map[string]*Table
 	found  map[string]discovered
+	// checks are the submit checks of other capabilities, by kind, then by capability.
+	checks map[string]map[string]SubmitCheck
+}
+
+// SubmitCheck is a check of another capability before a unit is ready, such as the shared capability's stale check.
+// An error says why the unit is not ready, and what to do.
+type SubmitCheck func(ctx context.Context, s *gateway.Session, u units.Unit) error
+
+// AddSubmitCheck adds a capability's check to unit_submit for a kind. A second call of the same capability
+// replaces its check.
+func (m *Manager) AddSubmitCheck(kind, capability string, f SubmitCheck) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.checks[kind] == nil {
+		m.checks[kind] = map[string]SubmitCheck{}
+	}
+	m.checks[kind][capability] = f
+}
+
+// submitChecks gives the checks of a kind, in the order of their capability's name.
+func (m *Manager) submitChecks(kind string) []SubmitCheck {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]SubmitCheck, 0, len(m.checks[kind]))
+	for _, name := range slices.Sorted(maps.Keys(m.checks[kind])) {
+		out = append(out, m.checks[kind][name])
+	}
+	return out
 }
 
 // discovered is the units of a project's base branch at one commit.
@@ -65,7 +94,7 @@ func Open(cfg *gateway.Config) *Manager {
 func newManager(cfg *gateway.Config) *Manager {
 	return &Manager{
 		cfg: cfg, git: gitx.Git{Path: cfg.Git}, store: store.Open(cfg.StateDir), Now: time.Now,
-		tables: map[string]*Table{}, found: map[string]discovered{},
+		tables: map[string]*Table{}, found: map[string]discovered{}, checks: map[string]map[string]SubmitCheck{},
 	}
 }
 
@@ -246,6 +275,23 @@ func (m *Manager) Claims(project string) ([]Claim, error) {
 	var out []Claim
 	err := m.read(project, func(t *Table) { out = append(out, t.Claims...) })
 	return out, err
+}
+
+// ReadyUnits gives the ready marks of a project, for the portal.
+func (m *Manager) ReadyUnits(project string) ([]Ready, error) {
+	var out []Ready
+	err := m.read(project, func(t *Table) { out = append(out, t.Ready...) })
+	return out, err
+}
+
+// ClearReady drops the ready mark of a unit, as the owner does after a review. It reports whether there was one.
+func (m *Manager) ClearReady(project, unit string) (bool, error) {
+	var had bool
+	err := m.with(project, func(t *Table) (bool, error) {
+		had = t.Unready(unit)
+		return had, nil
+	})
+	return had, err
 }
 
 // SetLead makes a session the project's lead, in place of any other. An empty session clears the lead.

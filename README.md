@@ -44,6 +44,7 @@ Then use the server's tools as usual. Your session gets its own copy of the serv
 | `workspace_restart` | Restarts the server, and keeps the workspace |
 | `list_units`, `claim_unit`, `release_unit` | Shows which parts of the project are free, and claims or frees one |
 | `plan_units` | Lets the lead plan units, and keep a unit for one client |
+| `unit_submit` | Runs the project's checks, pushes your work, and marks a unit as ready for review |
 | `request_change`, `list_changes`, `resolve_change`, `sync_shared` | Asks the owner of a shared part, such as an interface, for a change, and takes its new version |
 | `samples_list` | Lists the project's samples, which are read-only |
 | `cache_lookup`, `cache_build` | Finds the analysis of a sample, made one time for the whole project |

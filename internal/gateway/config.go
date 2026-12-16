@@ -190,6 +190,21 @@ type UnitsConfig struct {
 	ReadOnly []string `json:"readOnly,omitempty"`
 	// MaxPerSession is the most units that one session may hold. The default is 1.
 	MaxPerSession int `json:"maxPerSession,omitempty"`
+	// Submit is how unit_submit checks a unit before it is ready for review.
+	Submit *SubmitConfig `json:"submit,omitempty"`
+}
+
+// SubmitConfig lists the checks of unit_submit.
+type SubmitConfig struct {
+	// Checks are tools of the session's server, such as an ERC or a DRC. A unit is ready only when each passes.
+	Checks []SubmitCheck `json:"checks,omitempty"`
+}
+
+// SubmitCheck is one tool call of the server. The string values of Arguments may hold {unit} and {path}, the
+// unit's first path.
+type SubmitCheck struct {
+	Tool      string          `json:"tool"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
 }
 
 // ClaimRule names a tool argument that a claim must cover.
@@ -221,6 +236,14 @@ func (u *UnitsConfig) complete(hasStore bool) error {
 	if u.MaxPerSession <= 0 {
 		u.MaxPerSession = 1
 	}
+	if u.Submit != nil {
+		for _, c := range u.Submit.Checks {
+			var args map[string]any
+			if c.Tool == "" || (len(c.Arguments) > 0 && json.Unmarshal(c.Arguments, &args) != nil) {
+				return fmt.Errorf("units.submit.checks: %s needs a tool, and arguments that are an object", c.Tool)
+			}
+		}
+	}
 	return nil
 }
 
@@ -232,7 +255,17 @@ type SharedConfig struct {
 	// Requires lists which units need which shared units. A unit that needs a shared unit goes stale when the
 	// shared unit changes.
 	Requires []Requirement `json:"requires,omitempty"`
+	// Staleness is what a stale unit may not do (docs/design.md, section 9.3): "notice" (it may do all),
+	// "submit" (the default: unit_submit refuses it) or "push" (also, the gate refuses its files).
+	Staleness string `json:"staleness,omitempty"`
 }
+
+// The values of SharedConfig.Staleness.
+const (
+	StaleNotice = "notice"
+	StaleSubmit = "submit"
+	StalePush   = "push"
+)
 
 // CacheConfig is how a kind builds the cache of a sample.
 type CacheConfig struct {
@@ -304,6 +337,12 @@ func matchAny(patterns []string, s string) bool {
 func (c *SharedConfig) complete() error {
 	if len(c.Units) == 0 {
 		return errors.New("shared.units is empty: name the shared units")
+	}
+	if c.Staleness == "" {
+		c.Staleness = StaleSubmit
+	}
+	if !slices.Contains([]string{StaleNotice, StaleSubmit, StalePush}, c.Staleness) {
+		return fmt.Errorf("shared.staleness %q: use notice, submit or push", c.Staleness)
 	}
 	patterns := slices.Clone(c.Units)
 	for _, r := range c.Requires {
