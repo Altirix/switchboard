@@ -3,6 +3,7 @@
 package runnertest
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,7 +22,8 @@ const (
 //
 // The fake systemd-run writes its arguments to <unit>.args and its pid to <unit>.pid, then runs the command after
 // "--" in its place, in the working directory and with only the --setenv variables, as the unit would.
-// The fake systemctl reads <unit>.pid for "kill --signal=SIG<x> -- <unit>" and sends the signal.
+// The fake systemctl reads <unit>.pid for "kill --signal=SIG<x> -- <unit>" and sends the signal. It appends each
+// "bind" call to <unit>.binds.
 func RunIfFake() {
 	mode, dir := os.Getenv(FakeVar), os.Getenv(DirVar)
 	switch mode {
@@ -61,6 +63,15 @@ func record(dir, name, data string) {
 }
 
 func fakeSystemctl(dir string, args []string) {
+	if len(args) >= 4 && args[0] == "bind" {
+		// bind [--read-only] -- <unit> <path> <path>: the fake appends the call to <unit>.binds.
+		unit := args[len(args)-3]
+		f, err := os.OpenFile(filepath.Join(dir, unit+".binds"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // G304: a test fake.
+		must(err)
+		_, err = fmt.Fprintln(f, strings.Join(args, " "))
+		must(errors.Join(err, f.Close()))
+		os.Exit(0)
+	}
 	if len(args) != 4 || args[0] != "kill" || args[2] != "--" {
 		fmt.Fprintln(os.Stderr, "fake systemctl: bad arguments", args)
 		os.Exit(1)

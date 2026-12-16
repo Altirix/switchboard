@@ -1,0 +1,69 @@
+package units
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Altirix/switchboard/internal/runner"
+	"github.com/Altirix/switchboard/internal/units"
+)
+
+func TestTheRunnerLocksOtherUnits(t *testing.T) {
+	t.Parallel()
+	e := newEnvWith(t, false, true)
+	a := e.open()
+	work := e.workdir(a)
+	unit := runner.SessionUnit(a)
+	b, err := os.ReadFile(filepath.Join(e.fake, unit+".args")) //nolint:gosec // G304: the test's own folder.
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(string(b), "\n")
+	for _, board := range []string{"main", "io"} {
+		if !slices.Contains(args, "--property=BindReadOnlyPaths=-"+filepath.Join(work, "boards", board)) {
+			t.Errorf("boards/%s is not locked at the start: %v", board, args)
+		}
+	}
+	binds := func() []string {
+		b, err := os.ReadFile(filepath.Join(e.fake, unit+".binds")) //nolint:gosec // G304: the test's own folder.
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		return strings.Fields(strings.ReplaceAll(string(b), "bind ", "|"))
+	}
+	main := filepath.Join(work, "boards", "main")
+	// A claim on touch opens the unit before the call reaches the server.
+	e.mcp.OK("app", a, "write", `{"path":"boards/main/a.txt","content":"x"}`)
+	if got := binds(); !slices.Equal(got, []string{"|--", unit, main, main}) {
+		t.Fatalf("binds after the claim = %v", got)
+	}
+	// A release locks it again at the next call.
+	e.mcp.OK("app", a, "release_unit", `{"unit":"board:main"}`)
+	e.mcp.OK("app", a, "whoami", `{}`)
+	if got := binds(); !slices.Equal(got[4:], []string{"|--read-only", "--", unit, main, main}) {
+		t.Fatalf("binds after the release = %v", got)
+	}
+	// So does a claim that the owner breaks.
+	e.mcp.OK("app", a, "write", `{"path":"boards/main/b.txt","content":"y"}`)
+	if _, err := e.cap.m.Break("app", "board:main"); err != nil {
+		t.Fatal(err)
+	}
+	e.mcp.OK("app", a, "whoami", `{}`)
+	if got := binds(); len(got) != 18 || got[13] != "|--read-only" {
+		t.Fatalf("binds after the break = %v", got)
+	}
+}
+
+func TestLockPaths(t *testing.T) {
+	t.Parallel()
+	list := []units.Unit{{ID: "a", Paths: []string{"x/", "shared/"}}, {ID: "b", Paths: []string{"y/", "shared/"}}, {ID: "c", Paths: []string{"z"}}}
+	if got := lockPaths(list, map[string]bool{"a": true}); !slices.Equal(got, []string{"y/", "z"}) {
+		t.Errorf("lockPaths = %v", got)
+	}
+	if got := diff([]string{"a", "b"}, []string{"b"}); !slices.Equal(got, []string{"a"}) {
+		t.Errorf("diff = %v", got)
+	}
+}

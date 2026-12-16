@@ -29,6 +29,7 @@ Version 0.1 holds most of phase 1. This table shows each part of phase 1 and its
 | Lead role, `plan_units`, the plan file and reservations | Done in 0.2. See section 11.2. |
 | Analysis cache: one build for each sample, read only for sessions | Done in 0.2. See section 9.1. |
 | `unit_submit`, ready marks and the `staleness` setting | Done in 0.2. See section 11.3. |
+| Read-only mounts of the units that a session does not hold | Done in 0.2, with the runner. See section 11.4. |
 
 ## 2. Run it
 
@@ -547,6 +548,18 @@ The `staleness` field of `shared` sets what a stale unit may not do:
 
 With `push`, the WIP push at the end of a session fails, so the session parks. This rule does not apply to a parked session, so its work is not lost.
 
+### 11.4 Read-only mounts
+
+With the runner, a server cannot write the units that its session does not hold. This is the second layer of design.md section 9.4. The first layer checks tool arguments, and the third is the gate. The second layer also covers a shell tool of the server.
+
+1. When the server starts, the runner binds the paths of each unit that the session does not hold read only.
+2. Before each call reaches the server, the gateway compares the locked paths with the session's claims.
+3. The runner then runs `systemctl bind` in the live unit. It locks the paths of a released or broken unit. It opens the paths of a new claim.
+
+A path that a held unit also covers stays open. The runner refuses a path outside the session's work folder. It does not bind a link, because systemd follows it. A path that is not there is not locked.
+
+Without the runner, the server runs as the gateway's user, and only the first and third layers apply.
+
 ## 12. Admission and drain
 
 The gateway checks two limits before a new session starts. Ending sessions do not count.
@@ -660,6 +673,8 @@ The runner then runs `systemd-run --pipe`. The server's standard input and outpu
 | `TimeoutStopSec` | The kind's stop grace |
 
 To stop a server, the gateway first closes the server's input. After the grace, it asks the runner for SIGTERM, then SIGKILL. The runner sends a signal only to a unit that it started.
+
+The gateway asks the runner to make a path of a live session read only, or writable again. The runner checks that it started the unit. The path must be in the unit's work folder, and must not be a link. The runner then runs `systemctl bind` with `--read-only` or without it. See section 11.4.
 
 A cache build runs with `systemd-run --wait`, in the unit `switchboard-build-<id>`. It is not connected to the gateway. Its output goes to the journal. The unit binds only the build's folder, sees the samples read only, and has `PrivateNetwork=yes`. The runner sends the exit code to the gateway when the unit ends.
 

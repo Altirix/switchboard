@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -19,11 +20,14 @@ import (
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
 	"github.com/Altirix/switchboard/internal/mcptest"
+	"github.com/Altirix/switchboard/internal/runner"
+	"github.com/Altirix/switchboard/internal/runnertest"
 	"github.com/Altirix/switchboard/internal/testmcp"
 	"github.com/Altirix/switchboard/internal/units"
 )
 
 func TestMain(m *testing.M) {
+	runnertest.RunIfFake()
 	testmcp.MainIfChild()
 	// No relay answers a sync in these tests, and a test that fails must not wait five minutes for a push report in
 	// its cleanup.
@@ -37,6 +41,8 @@ type env struct {
 	srv *gateway.Server
 	mcp *mcptest.Client
 	cap *Capability
+	// fake is the folder of the runner fakes' records, when the gateway has a runner.
+	fake string
 }
 
 func git(t *testing.T, dir string, args ...string) {
@@ -74,22 +80,27 @@ const unitsConfig = `{"discover":[{"match":"boards/*/*.kicad_pcb","id":"board:{s
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	return newEnvWith(t, false)
+	return newEnvWith(t, false, false)
 }
 
 // newEnvWith makes the test gateway. With relay, the kind also has the relay capability. No relay runs: the test
 // writes the reports.
-func newEnvWith(t *testing.T, relay bool) *env {
+func newEnvWith(t *testing.T, relay, withRunner bool) *env {
 	t.Helper()
 	dir := t.TempDir()
 	state := filepath.Join(dir, "state")
-	caps, listener := `"workspace","store","units"`, ""
+	caps, listener, fake := `"workspace","store","units"`, "", ""
+	if withRunner {
+		var socket string
+		socket, fake = startRunner(t, state)
+		listener = `"runner":{"socket":"` + socket + `"},`
+	}
 	if relay {
 		secret := filepath.Join(dir, "secret")
 		if err := os.WriteFile(secret, []byte("a-secret-of-thirty-two-characters"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		caps, listener = `"relay",`+caps, `"relay":{"listen":"y","secretFile":"`+secret+`"},`
+		caps, listener = `"relay",`+caps, listener+`"relay":{"listen":"y","secretFile":"`+secret+`"},`
 	}
 	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + state + `",` + listener + `
 		"kinds":{"eda":{"capabilities":[` + caps + `],"workspace":"git","projects":true,"units":` + unitsConfig + `,
@@ -132,7 +143,41 @@ func newEnvWith(t *testing.T, relay bool) *env {
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	t.Cleanup(srv.Shutdown)
-	return &env{cfg: cfg, srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: ts.Client()}, cap: capability}
+	return &env{cfg: cfg, srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: ts.Client()}, cap: capability, fake: fake}
+}
+
+// startRunner starts a runner with the fakes of systemd-run and systemctl. It gives the socket and the folder of
+// the fakes' records.
+func startRunner(t *testing.T, state string) (string, string) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "rn") //nolint:usetesting // t.TempDir holds the test's name: too long for a socket path.
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	fake := filepath.Join(dir, "fake")
+	if err := os.MkdirAll(fake, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	run, err := runnertest.Script(dir, "systemd-run", fake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctl, err := runnertest.Script(dir, "systemctl", fake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc := runner.Config{
+		Socket: filepath.Join(dir, "r.sock"), StateDir: state, Group: "switchboard", SystemdRun: run, Systemctl: ctl,
+		Kinds: map[string]runner.Kind{"eda": {User: "switchboard-server"}},
+	}
+	l, err := runner.Listen(context.Background(), rc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() { _ = runner.NewServer(rc, slog.New(slog.DiscardHandler)).Serve(l) }()
+	return rc.Socket, fake
 }
 
 // open starts a bound session.
@@ -327,7 +372,7 @@ func (e *env) denied(branch string) []string {
 // policy during the push, and the policy must still give the unit's paths to the branch.
 func TestReleaseWaitsForThePush(t *testing.T) {
 	t.Parallel()
-	e := newEnvWith(t, true)
+	e := newEnvWith(t, true, false)
 	sid := e.mcp.Open("app", "?branch=agent/holder")
 	e.mcp.OK("app", sid, "claim_unit", `{"unit":"board:main"}`)
 	e.mcp.OK("app", sid, "write", `{"path":"boards/main/a.txt","content":"x"}`)

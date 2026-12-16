@@ -69,6 +69,13 @@ type CallChecker interface {
 	CheckCall(ctx context.Context, s *Session, tool string, args json.RawMessage) error
 }
 
+// Locker gives the paths of the work directory that the server may not write, such as the units that the session
+// does not hold (docs/design.md, section 9.4, layer 2). Only the runner enforces them: without it, the gateway asks
+// no Locker. The paths are relative to the work directory.
+type Locker interface {
+	Locked(ctx context.Context, s *Session) []string
+}
+
 // Observer sees each event that a session emits, after the event log has it. It runs in the emitter's goroutine,
 // which may hold the emitting capability's locks: it must not call back into that capability.
 type Observer interface {

@@ -370,3 +370,74 @@ func TestBuildRefusals(t *testing.T) {
 		t.Error("a build outside its folder ran")
 	}
 }
+
+func TestLockedPathsAndBind(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	req := e.request(testmcp.ModeServe)
+	board := filepath.Join(req.Dir, "boards", "main")
+	if err := os.MkdirAll(board, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(req.Dir, "link")
+	if err := os.Symlink(e.cfg.StateDir, link); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(req.Dir, "missing")
+	req.Locked = []string{board, missing, link, e.cfg.StateDir}
+	p, err := Start(ctx(t), e.cfg.Socket, req, child.Spec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Stop(time.Second)
+	whoami(t, p)
+	b, err := os.ReadFile(filepath.Join(e.fakeDir, "switchboard-s1.service.args"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(string(b), "\n")
+	if !slices.Contains(args, "--property=BindReadOnlyPaths=-"+board) {
+		t.Errorf("the board is not locked: %v", args)
+	}
+	for _, not := range []string{missing, link, e.cfg.StateDir} {
+		if slices.Contains(args, "--property=BindReadOnlyPaths=-"+not) {
+			t.Errorf("%s is locked", not)
+		}
+	}
+	unit := SessionUnit("S1")
+	if err := Bind(ctx(t), e.cfg.Socket, unit, board, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := Bind(ctx(t), e.cfg.Socket, unit, board, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := Bind(ctx(t), e.cfg.Socket, unit, missing, true); err != nil {
+		t.Errorf("bind of a missing path: %v", err)
+	}
+	b, err = os.ReadFile(filepath.Join(e.fakeDir, unit+".binds")) //nolint:gosec // G304: the test's own folder.
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "bind -- " + unit + " " + board + " " + board + "\nbind --read-only -- " + unit + " " + board + " " + board + "\n"
+	if string(b) != want {
+		t.Errorf("binds = %q, want %q", b, want)
+	}
+	for path, msg := range map[string]string{
+		link:              "is a link",
+		e.cfg.StateDir:    "not inside the unit's folder",
+		req.Dir + "/a/..": "clean absolute path",
+		"boards":          "clean absolute path",
+	} {
+		if err := Bind(ctx(t), e.cfg.Socket, unit, path, true); err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("bind %s = %v, want %q", path, err, msg)
+		}
+	}
+	if err := Bind(ctx(t), e.cfg.Socket, "switchboard-probe-code.service", board, true); err == nil {
+		t.Error("bind in a unit that does not run")
+	}
+	bad := e.request(testmcp.ModeServe)
+	bad.Session, bad.Locked = "S2", []string{"relative"}
+	if _, _, err := Spawn(ctx(t), e.cfg.Socket, bad); err == nil || !strings.Contains(err.Error(), "not clean and absolute") {
+		t.Errorf("a relative locked path: %v", err)
+	}
+}
