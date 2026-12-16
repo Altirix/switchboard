@@ -47,8 +47,8 @@ func (r *Relay) remote(ctx context.Context, dir string, p gateway.RelayProject, 
 // line, so other users of the host cannot read it.
 func (r *Relay) gatewayGit(ctx context.Context, dir string, args ...string) (string, error) {
 	env := []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Bearer " + r.secret}
-	pre := []string{"-c", "protocol.http.allow=always", "-c", "protocol.https.allow=always"}
-	return r.git.RunEnv(ctx, dir, env, append(pre, args...)...)
+	all := append([]string{"-c", "protocol.http.allow=always", "-c", "protocol.https.allow=always"}, args...)
+	return r.git.RunEnv(ctx, dir, env, all...)
 }
 
 func (r *Relay) cacheURL(p gateway.RelayProject) string {

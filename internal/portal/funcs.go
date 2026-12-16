@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html/template"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -73,7 +74,7 @@ func size(n int64) string {
 
 // group writes a count with digit groups, such as 18,420.
 func group(n int64) string {
-	s := fmt.Sprint(n)
+	s := strconv.FormatInt(n, 10)
 	if n < 0 {
 		return "-" + group(-n)
 	}

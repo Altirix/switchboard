@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 )
 
 // Version is the only JSON-RPC version.
@@ -183,7 +184,7 @@ func decodedIDKey(id json.RawMessage) string {
 
 // NewRequest makes a request with a numeric id.
 func NewRequest(id int64, method string, params json.RawMessage) Message {
-	return Message{JSONRPC: Version, ID: json.RawMessage(fmt.Sprint(id)), Method: method, Params: params}
+	return Message{JSONRPC: Version, ID: json.RawMessage(strconv.FormatInt(id, 10)), Method: method, Params: params}
 }
 
 // NewNotification makes a notification.

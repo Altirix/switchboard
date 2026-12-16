@@ -92,7 +92,7 @@ func (s *Server) idlest(scope []*Session) *Session {
 func (s *Server) refusal(code int, p *project, scope []*Session) error {
 	now := s.opt.Now()
 	slices.SortFunc(scope, func(a, b *Session) int { return cmp.Compare(a.idleFor(now), b.idleFor(now)) })
-	var live []string
+	live := make([]string, 0, len(scope))
 	retry := time.Duration(math.MaxInt64)
 	for _, sess := range scope {
 		idle := sess.idleFor(now)
