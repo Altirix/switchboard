@@ -106,7 +106,7 @@ func (p *Portal) render(w http.ResponseWriter, r *http.Request, status int, name
 	u := user(r.Context())
 	v := view{
 		Title: title, Nav: nav, Host: p.cfg.Host, User: u, SignOut: p.cfg.SignOutURL, CSRF: p.token(u),
-		Samples: p.samples, Units: p.opt.Units != nil, Now: p.opt.Now(), Data: data,
+		Samples: len(p.stores) > 0, Units: p.opt.Units != nil, Now: p.opt.Now(), Data: data,
 	}
 	if b, ok := messages[r.URL.Query().Get("msg")]; ok {
 		v.Banner = &b
@@ -179,7 +179,7 @@ func (p *Portal) projectRows() []projectRow {
 	}
 	for _, pr := range projects {
 		row := projectRow{Project: pr, Live: p.srv.Live(pr.Name), Parked: parked[pr.Name]}
-		if p.samples {
+		if len(p.stores) > 0 {
 			if list, err := p.store.List(pr.Name); err == nil {
 				row.Samples = len(list)
 			}
@@ -314,7 +314,7 @@ func (p *Portal) projectPage(w http.ResponseWriter, r *http.Request) {
 		"P": pr, "Kind": kind, "MCP": p.mcpAddress(pr.Name), "Sessions": p.srv.Sessions(pr.Name),
 		"Recent": p.srv.AuditTail(10, func(e gateway.AuditEntry) bool { return e.Project == pr.Name }),
 	}
-	if p.samples && kind.Has("store") {
+	if p.stores[pr.Kind] {
 		used, _ := p.store.Used(pr.Name)
 		data["Used"], data["Quota"] = used, p.store.Quota
 	}

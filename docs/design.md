@@ -792,6 +792,10 @@ Hardlinks need one filesystem for `store/` and `projects/`. `fs.protected_hardli
 owns the files. Deleting a sample removes the hardlink. The blob is deleted when its link count is zero and no other
 project references it.
 
+Until the runner exists, the session's server runs as the gateway's user. It can then write `samples/` and
+`samples.json` of its project. The gateway drops each entry of `samples.json` with a bad name or sha256. It opens a
+sample only inside the project's `samples/`, and never follows a link out of it.
+
 ### 10.3 Portal sample functions
 
 | Function | Detail |
@@ -946,6 +950,9 @@ One JSON object per event, append-only file plus a table in SQLite, also written
 shipping picks it up:
 
 `{ts, actor (user or client), project, session, action, target, result, detail}`
+
+The actor of a client is `client:<name>`. The agent chooses the name, so the prefix keeps it apart from an SSO user.
+The `X-MCP-Client` header is not built yet.
 
 Logged: session start, bind, claim, release, break, end (reason), push result, upload, delete, download, tag change,
 role change, drain, change request and resolution, any rejected claim check, any gate refusal. Tool arguments are not

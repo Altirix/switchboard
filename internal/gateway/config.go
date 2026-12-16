@@ -414,6 +414,9 @@ func setDefault(d *Duration, v time.Duration) {
 	}
 }
 
+// reservedHosts are the first parts of the portal's own paths, so a host cannot use them.
+var reservedHosts = []string{"api", "static"}
+
 func (p *PortalListener) complete() error {
 	if p.Listen == "" || len(p.TrustedProxies) == 0 {
 		return errors.New("portal: listen and trustedProxies are required")
@@ -424,8 +427,8 @@ func (p *PortalListener) complete() error {
 	if p.Host == "" {
 		p.Host = "local"
 	}
-	if !ValidName(p.Host) {
-		return fmt.Errorf("portal: host %q: use 1 to 63 of a-z, 0-9 and -", p.Host)
+	if !ValidName(p.Host) || slices.Contains(reservedHosts, p.Host) {
+		return fmt.Errorf("portal: host %q: use 1 to 63 of a-z, 0-9 and -, but not %s", p.Host, strings.Join(reservedHosts, " or "))
 	}
 	p.MCPBase = strings.TrimSuffix(p.MCPBase, "/")
 	return nil

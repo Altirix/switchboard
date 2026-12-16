@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -37,7 +39,7 @@ var (
 	ErrExists    = errors.New("a sample with this name has other content")
 	ErrTooLarge  = errors.New("the sample is larger than the limit for one file")
 	ErrQuota     = errors.New("the sample does not fit in the project's quota")
-	ErrName      = errors.New("a sample name is 1 to 200 characters, with no / or control characters, and does not start with a dot")
+	ErrName      = errors.New("a sample name is 1 to 200 characters, not only spaces, with no /, \\, control or format characters, and does not start with a dot")
 	ErrBadTags   = errors.New("a tag is 1 to 40 characters of a-z, 0-9, - and _")
 	ErrNotesSize = errors.New("notes are at most 4000 characters")
 )
@@ -60,8 +62,10 @@ type Store struct {
 	root    string
 	MaxFile int64
 	Quota   int64
-	mu      sync.Mutex
-	now     func() time.Time
+	// Log gets a warning for each entry of samples.json that the store drops.
+	Log *slog.Logger
+	mu  sync.Mutex
+	now func() time.Time
 }
 
 var (
@@ -78,17 +82,26 @@ func Open(stateDir string) *Store {
 	if s, ok := opened[root]; ok {
 		return s
 	}
-	s := &Store{root: root, MaxFile: DefaultMaxFile, Quota: DefaultQuota, now: time.Now}
+	s := &Store{root: root, MaxFile: DefaultMaxFile, Quota: DefaultQuota, Log: slog.New(slog.DiscardHandler), now: time.Now}
 	opened[root] = s
 	return s
 }
 
 // ValidName reports whether name may name a sample: one plain file name that is safe in a path and in a header.
+// It refuses control characters (C0 and C1) and format characters, such as bidi and zero-width marks, which make a
+// name show as another. It also refuses a name of only spaces.
 func ValidName(name string) bool {
-	if name == "" || len(name) > 200 || !utf8.ValidString(name) || strings.HasPrefix(name, ".") || strings.ContainsRune(name, '/') {
+	if strings.TrimSpace(name) == "" || len(name) > 200 || !utf8.ValidString(name) || strings.HasPrefix(name, ".") {
 		return false
 	}
-	return !strings.ContainsFunc(name, func(r rune) bool { return r < ' ' || r == 0x7f || r == '\\' })
+	return !strings.ContainsFunc(name, func(r rune) bool {
+		return r == '/' || r == '\\' || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	})
+}
+
+// validSum reports whether sum is a sha256 in lower-case hex, so that it is safe in a blob's path.
+func validSum(sum string) bool {
+	return len(sum) == sha256.Size*2 && !strings.ContainsFunc(sum, func(r rune) bool { return (r < '0' || r > '9') && (r < 'a' || r > 'f') })
 }
 
 func validTag(t string) bool {
@@ -127,6 +140,12 @@ func (s *Store) load(project string) (map[string]Sample, error) {
 	}
 	out := make(map[string]Sample, len(list))
 	for _, x := range list {
+		// Today a session's server runs as the gateway's user, so it can write this file (docs/design.md, section
+		// 10.2). An entry with a bad name or sum could reach a path outside the project's folder.
+		if !ValidName(x.Name) || !validSum(x.SHA256) {
+			s.Log.Warn("dropped a bad entry of samples.json", "project", project, "name", x.Name, "sha256", x.SHA256)
+			continue
+		}
 		out[x.Name] = x
 	}
 	return out, nil
@@ -392,6 +411,27 @@ func (s *Store) Delete(project, name string) error {
 	return s.trashIfUnused(x.SHA256)
 }
 
+// RemoveProject removes every sample of a project that the owner removed, so that a new project with the same name
+// starts empty. Each blob that no project links any more moves to the trash, as Delete does. A broken list goes
+// too; its blobs stay in the store.
+func (s *Store) RemoveProject(project string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, _ := s.load(project)
+	if err := os.RemoveAll(s.Dir(project)); err != nil {
+		return err
+	}
+	if err := os.Remove(s.listPath(project)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, x := range m {
+		if err := s.trashIfUnused(x.SHA256); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Store) trashIfUnused(sum string) error {
 	blob := s.blobPath(sum)
 	info, err := os.Stat(blob)
@@ -426,12 +466,12 @@ func (s *Store) Verify(project, name string) (bool, error) {
 	return hex.EncodeToString(h.Sum(nil)) == x.SHA256, nil
 }
 
-// Open opens the project's view of a sample for reading.
+// Open opens the project's view of a sample for reading. It does not follow a link out of the project's folder.
 func (s *Store) Open(project, name string) (*os.File, Sample, error) {
 	x, err := s.Get(project, name)
 	if err != nil {
 		return nil, Sample{}, err
 	}
-	f, err := os.Open(x.Path)
+	f, err := os.OpenInRoot(s.Dir(project), x.Name)
 	return f, x, err
 }

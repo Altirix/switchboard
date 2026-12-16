@@ -51,8 +51,8 @@ type Portal struct {
 	key     []byte
 	mux     *http.ServeMux
 	pages   *pages
-	// samples is true when a kind has the store capability.
-	samples bool
+	// stores holds the kinds with the store capability.
+	stores map[string]bool
 }
 
 // New makes the portal of a gateway. cfg.Portal must be set.
@@ -81,9 +81,11 @@ func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) 
 	if err != nil {
 		return nil, err
 	}
-	p := &Portal{srv: srv, cfg: *cfg.Portal, store: st, opt: opt, trusted: trusted, key: key, pages: pg}
-	for _, k := range cfg.Kinds {
-		p.samples = p.samples || k.Has("store")
+	p := &Portal{srv: srv, cfg: *cfg.Portal, store: st, opt: opt, trusted: trusted, key: key, pages: pg, stores: map[string]bool{}}
+	for name, k := range cfg.Kinds {
+		if k.Has("store") {
+			p.stores[name] = true
+		}
 	}
 	p.routes()
 	return p, nil

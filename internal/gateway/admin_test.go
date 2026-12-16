@@ -3,6 +3,7 @@ package gateway
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -196,5 +197,46 @@ func TestAuditFileErrors(t *testing.T) {
 	}
 	if err := appendLine(dir, 1); err == nil {
 		t.Error("the path is a folder")
+	}
+}
+
+// An agent chooses its client name and tool names, and its server chooses error texts. The gateway keeps each one
+// short and printable, and the audit marks the client name as a client, so it cannot pass for an SSO user.
+func TestAgentStringsAreBounded(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, nil)
+	name, _ := json.Marshal("owner\u202e\u200b\n" + strings.Repeat("A", 4000))
+	r := e.do(http.MethodPost, "", `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":`+string(name)+`}}}`)
+	sid := r.header.Get(HeaderSession)
+	if r.status != http.StatusOK || sid == "" {
+		t.Fatalf("initialize: %d %s", r.status, r.body)
+	}
+	e.tool(sid, strings.Repeat("t", 4000))
+	info, err := e.srv.SessionByID(sid)
+	if err != nil || len(info.Calls) != 1 {
+		t.Fatalf("session = %+v, %v", info, err)
+	}
+	c := info.Calls[0]
+	if info.Client != "owner   "+strings.Repeat("A", maxClient-12) || len(c.Tool) != maxTool || len(c.Detail) != maxDetail {
+		t.Errorf("client %q (%d bytes), tool %d bytes, detail %d bytes", info.Client, len(info.Client), len(c.Tool), len(c.Detail))
+	}
+	if got := e.srv.AuditTail(1, nil); len(got) != 1 || got[0].Actor != "client:"+info.Client {
+		t.Errorf("audit = %+v", got)
+	}
+}
+
+func TestBounded(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"":                "",
+		"abc":             "abc",
+		"a\tb\x85c\u2066": "a b",
+		"abc\u00e9":       "abc",
+		"ab\u00e9":        "ab\u00e9",
+		"\u200b\ufeffab":  " ",
+	} {
+		if got := bounded(in, 4); got != want {
+			t.Errorf("bounded(%q, 4) = %q, want %q", in, got, want)
+		}
 	}
 }

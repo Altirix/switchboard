@@ -77,7 +77,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `relay.secretFile` | None | An absolute path. The file holds the relay's shared secret, at least 16 characters. |
 | `portal.listen` | None | The address of the portal. Only the edge may reach it. Without `portal`, there is no portal. |
 | `portal.trustedProxies` | Required | The addresses or CIDR prefixes of the edge |
-| `portal.host` | `local` | The name of this gateway in the portal's paths |
+| `portal.host` | `local` | The name of this gateway in the portal's paths. It cannot be `api` or `static`, because the portal uses these paths. |
 | `portal.mcpBase` | None | The address that agents use for this gateway. The portal shows `<mcpBase>/<project>/mcp`. |
 | `portal.signOutURL` | None | The edge's sign-out address |
 | `samples.maxFile` | 1 GiB | The largest sample, in bytes |
@@ -137,6 +137,7 @@ A project is user data, not setup. The gateway keeps projects in `<stateDir>/pro
 | `maxSessions` | The kind's limit | It can lower the kind's limit, but not raise it |
 
 A project cannot use the name of another project or of a kind. You cannot remove a project while it has sessions.
+When the portal removes a project, it also removes the project's samples. Thus a new project with the same name starts empty.
 
 ## 6. Workspaces
 
@@ -225,25 +226,33 @@ To stop a server, the gateway closes its input and waits for `stopGrace`. Then i
 
 ## 9. Samples
 
-The owner adds samples to a project in the portal. Agents cannot add or delete samples. The `store` capability gives a kind's sessions the `samples_list` tool and the read-only folder `SWITCHBOARD_SAMPLES`.
+The owner adds samples to a project in the portal. Only a project whose kind has the `store` capability takes samples. Agents cannot add or delete samples. The `store` capability gives a kind's sessions the `samples_list` tool and the read-only folder `SWITCHBOARD_SAMPLES`.
 
 | Path | Holds |
 |---|---|
 | `<stateDir>/store/sha256/<aa>/<sha256>` | Each blob one time, read-only. Sessions do not see this folder. |
 | `<stateDir>/projects/<p>/samples/<name>` | A hardlink to the blob. This is the project's view. |
 | `<stateDir>/projects/<p>/samples.json` | The name, sha256, size, tags, notes and uploader of each sample |
-| `<stateDir>/trash/` | A blob that no project uses. The owner empties this folder. |
+| `<stateDir>/trash/` | A blob that no project uses, after a delete or after the owner removes a project. The owner empties this folder. |
 
 The store and the projects must be on one filesystem, because the views are hardlinks.
 
 | Rule | Detail |
 |---|---|
-| Names | 1 to 200 characters. No `/`, `\`, or control characters. A name does not start with a dot. |
+| Names | 1 to 200 characters, not only spaces. No `/`, `\`, control characters (C0 and C1) or format characters, such as bidi and zero-width marks. A name does not start with a dot. |
 | Same name, same content | The upload changes nothing |
 | Same name, other content | Refused. Delete the old sample first. |
 | Same content, other name | One blob. It does not use more quota. |
 | Tags | 1 to 40 of `a-z`, `0-9`, `-` and `_` |
 | Notes | At most 4000 characters |
+
+Today a session's server runs as the gateway's user. Thus it can write the samples folder and `samples.json` of its project.
+A runner with another user is not built yet.
+Until then, the gateway does not trust these files:
+
+1. When the gateway reads `samples.json`, it drops each entry with a bad name or sha256, and logs a warning.
+2. The portal does not follow a link out of the project's samples folder.
+3. Verify a sample in the portal before you trust its content.
 
 When a kind has the `store` and `relay` capabilities, the relay gets the sha256 of each sample in the policy. The gate then refuses a push that holds a file with the same content as a sample.
 
@@ -351,6 +360,19 @@ The gateway writes `session.json` in the session's directory when the session is
 | Has no `session.json`, a bad one, or its project is gone | Parked, with the reason `orphaned`. The directory stays for the owner. |
 
 The audit log has `session.start` and `session.end` for each session, with the client as the actor.
+The actor is `client:<name>`. Thus an agent cannot pick a name that shows as an SSO user, such as `owner`.
+
+The agent chooses its client name and its tool names, and its server chooses its error texts.
+The gateway keeps and shows them, so it limits each one:
+
+| Text | Limit |
+|---|---|
+| The client name from `clientInfo.name` | 64 bytes |
+| The tool name of a call | 128 bytes |
+| The error text of a failed call | 512 bytes |
+
+The gateway cuts a longer text and drops bytes that are not UTF-8.
+It changes each rune that is not printable to a space, such as a control, bidi or zero-width rune.
 
 ## 14. Connection limits
 

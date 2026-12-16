@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,6 +45,8 @@ func TestValidName(t *testing.T) {
 		"fw.bin": true, "a b (1).bin": true, "ünïcode": true, strings.Repeat("a", 200): true,
 		"": false, ".hidden": false, "..": false, "a/b": false, "a\\b": false, "a\nb": false, "a\x7fb": false,
 		strings.Repeat("a", 201): false, "\xff": false,
+		"x y": true, "invoice\u202efdp.exe": false, "a\u0085b": false, "a\u200bb": false, "a\ufeffb": false,
+		" ": false, " \t ": false, "\u00a0\u3000": false,
 	} {
 		if ValidName(name) != want {
 			t.Errorf("ValidName(%q) = %v", name, !want)
@@ -273,6 +277,101 @@ func TestABrokenList(t *testing.T) {
 	}
 }
 
+// A session's server runs as the gateway's user today, so it can rewrite samples.json and the links. The store
+// drops entries that could reach a path outside the project's folder, and does not follow a link out of it.
+func TestAListFromASessionStaysInItsFolder(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	var log strings.Builder
+	s.Log = slog.New(slog.NewTextHandler(&log, nil))
+	x, _, err := s.Put("app", "fw.bin", "", strings.NewReader("good"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(s.root, "db-secret")
+	if err := os.WriteFile(secret, []byte("gateway secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	list := `[{"name":"fw.bin","sha256":"` + x.SHA256 + `","size":4},
+		{"name":"../../../db-secret","sha256":"` + x.SHA256 + `","size":1},
+		{"name":"bad.bin","sha256":"../../../db-secret","size":1},
+		{"name":"short.bin","sha256":"00","size":1}]`
+	if err := os.WriteFile(s.listPath("app"), []byte(list), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.List("app"); err != nil || len(got) != 1 || got[0].Name != "fw.bin" {
+		t.Errorf("List = %+v, %v", got, err)
+	}
+	if strings.Count(log.String(), "dropped a bad entry") != 3 {
+		t.Errorf("log = %s", log.String())
+	}
+	if _, _, err := s.Open("app", "../../../db-secret"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Open of a bad name = %v", err)
+	}
+	if err := s.Delete("app", "short.bin"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Delete of a bad sum = %v", err)
+	}
+	if _, err := os.Stat(secret); err != nil {
+		t.Errorf("the secret must stay: %v", err)
+	}
+	if err := os.Remove(x.Path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, x.Path); err != nil {
+		t.Fatal(err)
+	}
+	if f, _, err := s.Open("app", "fw.bin"); err == nil {
+		_ = f.Close()
+		t.Error("Open must not follow a link out of the project's folder")
+	}
+}
+
+func TestRemoveProject(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	// Two blobs that only app links, so that the test sees each one go, whatever the order of the list.
+	for _, put := range [][3]string{
+		{"app", "fw.bin", "shared"},
+		{"app", "copy.bin", "shared"},
+		{"lib", "fw.bin", "shared"},
+		{"app", "own.bin", "only app"},
+		{"app", "own2.bin", "only app too"},
+	} {
+		if _, _, err := s.Put(put[0], put[1], "", strings.NewReader(put[2])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.RemoveProject("app"); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := s.List("app"); err != nil || len(list) != 0 {
+		t.Errorf("app after remove = %+v, %v", list, err)
+	}
+	if _, err := os.Stat(s.Dir("app")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the samples folder must go: %v", err)
+	}
+	if ok, err := s.Verify("lib", "fw.bin"); !ok || err != nil {
+		t.Errorf("lib keeps its sample: %v, %v", ok, err)
+	}
+	for _, content := range []string{"only app", "only app too"} {
+		if _, err := os.Stat(s.blobPath(sum(content))); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the unused blob of %q goes to the trash", content)
+		}
+	}
+	if err := s.RemoveProject("none"); err != nil {
+		t.Errorf("a project without samples: %v", err)
+	}
+	if err := os.WriteFile(s.listPath("lib"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveProject("lib"); err != nil {
+		t.Errorf("a broken list: %v", err)
+	}
+	if _, err := os.Stat(s.listPath("lib")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a broken list must go: %v", err)
+	}
+}
+
 type failReader struct{}
 
 func (failReader) Read([]byte) (int, error) { return 0, errors.New("the client went away") }
@@ -307,5 +406,25 @@ func TestConcurrentPuts(t *testing.T) {
 	wg.Wait()
 	if list, _ := s.List("app"); len(list) != 2 {
 		t.Errorf("list = %v", list)
+	}
+}
+
+// A sha256 in a list is 64 lower-case hex digits. Any other value could reach a path outside the blobs.
+func TestValidSum(t *testing.T) {
+	t.Parallel()
+	hex := strings.Repeat("0123456789abcdef", 4)
+	for sum, want := range map[string]bool{
+		hex:                     true,
+		hex[:63]:                false,
+		hex + "0":               false,
+		strings.Repeat("g", 64): false,
+		strings.Repeat("A", 64): false,
+		strings.Repeat("/", 64): false,
+		strings.Repeat(":", 64): false,
+		hex[:63] + "G":          false,
+	} {
+		if got := validSum(sum); got != want {
+			t.Errorf("validSum(%q) = %v, want %v", sum, got, want)
+		}
 	}
 }

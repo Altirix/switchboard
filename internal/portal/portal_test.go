@@ -5,8 +5,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -284,6 +287,42 @@ func TestSamplesThroughTheAPI(t *testing.T) {
 	e.get("/api/v1/projects/none/samples", http.StatusNotFound)
 }
 
+// A project whose kind has no store takes no samples, as the samples page shows.
+func TestNoSamplesForAKindWithoutStore(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addProject("fw", "flaky")
+	if status, body := upload(t, e, "fw", "x.bin", "hello"); status != http.StatusNotFound || !strings.Contains(body, "has no store") {
+		t.Errorf("upload = %d %s", status, body)
+	}
+	e.get("/api/v1/projects/fw/samples", http.StatusNotFound)
+	e.apiTo(http.StatusNotFound, http.MethodDelete, "/api/v1/projects/fw/samples/x.bin", "")
+	if _, err := os.Stat(filepath.Join(e.state, "projects", "fw", "samples.json")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the store must not change: %v", err)
+	}
+}
+
+// A project that the owner removes takes its samples, so a new project with the same name starts empty.
+func TestARemovedProjectTakesItsSamples(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addProject("app", "code")
+	if status, body := upload(t, e, "app", "secret.bin", "hello"); status != http.StatusCreated {
+		t.Fatalf("upload = %d %s", status, body)
+	}
+	sid := e.mcp.Open("app", "")
+	e.apiTo(http.StatusConflict, http.MethodDelete, "/api/v1/projects/app", "")
+	if got := e.get("/api/v1/projects/app/samples", http.StatusOK); !strings.Contains(got, "secret.bin") {
+		t.Errorf("a refused remove keeps the samples: %s", got)
+	}
+	e.mcp.End("app", sid)
+	e.apiTo(http.StatusNoContent, http.MethodDelete, "/api/v1/projects/app", "")
+	e.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/projects", `{"name":"app","kind":"code"}`)
+	if got := e.get("/api/v1/projects/app/samples", http.StatusOK); strings.TrimSpace(got) != "[]" {
+		t.Errorf("after re-create: %s", got)
+	}
+}
+
 func TestSampleChangesThroughTheAPI(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -522,5 +561,44 @@ func TestSessionHelpers(t *testing.T) {
 	}
 	if statusOf(errBadRequest) != http.StatusBadRequest || statusOf(os.ErrClosed) != http.StatusInternalServerError {
 		t.Error("statusOf")
+	}
+}
+
+// With no kind that has the store capability, the portal has no sample routes and no Samples link, and its pages
+// do not read a store. With no units, it has no Units link.
+func TestAPortalWithNoStore(t *testing.T) {
+	t.Parallel()
+	state := t.TempDir()
+	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + state + `",
+		"portal":{"listen":"z","trustedProxies":["127.0.0.1","::1/128"]},
+		"kinds":{"notes":{"server":{"command":["/x"]},"projects":true}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := gateway.New(cfg, gateway.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := New(srv, cfg, nil, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := httptest.NewServer(p)
+	t.Cleanup(func() {
+		web.Close()
+		srv.Shutdown()
+	})
+	e := &env{t: t, cfg: cfg, srv: srv, portal: p, web: web, state: state, user: "owner"}
+	e.addProject("n", "notes")
+	for _, page := range []string{"/", "/local/projects"} {
+		body := e.get(page, http.StatusOK)
+		if strings.Contains(body, "/local/samples") || strings.Contains(body, "/local/units") {
+			t.Errorf("%s links to the samples or units page", page)
+		}
+	}
+	e.get("/local/samples", http.StatusNotFound)
+	// The route itself is absent: the mux answers, not the check of the project's kind.
+	if body := e.get("/api/v1/projects/n/samples", http.StatusNotFound); strings.Contains(body, "has no store") {
+		t.Errorf("the samples API exists with no store: %s", body)
 	}
 }

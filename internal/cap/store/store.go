@@ -22,9 +22,11 @@ type Capability struct {
 	store *store.Store
 }
 
-// New makes the capability for a kind. Every kind shares one store.
+// New makes the capability for a kind. Every kind shares one store, and it logs to the log of the kind made last.
 func New(env gateway.CapabilityEnv) (gateway.Capability, error) {
-	return &Capability{store: Open(env.Config)}, nil
+	st := Open(env.Config)
+	st.Log = env.Log
+	return &Capability{store: st}, nil
 }
 
 // Open gives the store of a gateway config, with its limits.
