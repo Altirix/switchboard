@@ -105,17 +105,13 @@ func callParams(params json.RawMessage) (string, json.RawMessage, error) {
 		}
 		i = vEnd
 	}
-	var n string
-	if name != nil {
-		if name[0] != '"' {
-			if json.Unmarshal(name, &n) != nil { // Only null gives no error: it leaves the name empty.
-				return "", nil, errCallParams
-			}
-		} else {
-			n = string(jsonBytes(name))
-		}
+	switch {
+	case name == nil, string(name) == "null": // As for encoding/json, null leaves the name empty.
+		return "", args, nil
+	case name[0] != '"':
+		return "", nil, errCallParams
 	}
-	return n, args, nil
+	return string(jsonBytes(name)), args, nil
 }
 
 // The keys that callParams reads, for bytes.EqualFold.
@@ -175,8 +171,10 @@ func skipSpace(b []byte, i int) int {
 
 // stringEnd gives the index after the string that starts at i.
 func stringEnd(b []byte, i int) int {
-	for i++; b[i] != '"'; i++ {
+	for i++; b[i] != '"'; {
 		if b[i] == '\\' {
+			i += 2 // The escape and the byte after it.
+		} else {
 			i++
 		}
 	}

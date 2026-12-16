@@ -338,25 +338,27 @@ func startDeaf(t *testing.T, writeTimeout time.Duration) *Process {
 // big is a notification larger than the input pipe of a child.
 var big = jsonrpc.NewNotification("x", json.RawMessage(`"`+strings.Repeat("b", 256<<10)+`"`))
 
+// fillInput fills the input of a deaf child by hand, so that the next write waits.
+func fillInput(t *testing.T, p *Process) {
+	t.Helper()
+	if err := p.stdin.SetWriteDeadline(time.Now().Add(50 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.stdin.Write(make([]byte, 4<<20)); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("fill = %v", err)
+	}
+}
+
 func TestSendStopsWhenTheContextEnds(t *testing.T) {
 	t.Parallel()
 	p := startDeaf(t, wait)
-	// A context that ends before the write starts sends nothing and kills nothing. One that ends in the write
-	// leaves part of the line in the child's input: Send kills the child. Try until the second happens.
-	for i := 0; ; i++ {
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-		err := p.Send(ctx, big)
-		cancel()
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("Send = %v, want the context's error", err)
-		}
-		if strings.Contains(err.Error(), "killed") {
-			break
-		}
-		if i == 20 {
-			t.Fatal("no write started")
-		}
+	fillInput(t, p)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := p.Send(ctx, big); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "killed") {
+		t.Fatalf("Send = %v, want the context's error and a kill", err)
 	}
+	// A write that waited for the child may leave part of a line in its input: Send killed it.
 	<-p.Done()
 	if p.Err() == nil {
 		t.Error("a killed child must give an exit error")
@@ -366,6 +368,7 @@ func TestSendStopsWhenTheContextEnds(t *testing.T) {
 func TestDeafChildIsKilled(t *testing.T) {
 	t.Parallel()
 	p := startDeaf(t, 100*time.Millisecond)
+	fillInput(t, p)
 	if err := p.Send(context.Background(), big); !errors.Is(err, ErrDeaf) {
 		t.Fatalf("Send = %v, want ErrDeaf", err)
 	}
@@ -395,32 +398,6 @@ func TestSendThatCannotStartLeavesTheChild(t *testing.T) {
 	call(t, p, "ping", `{}`)
 	if p.spec.WriteTimeout != DefaultWriteTimeout {
 		t.Errorf("WriteTimeout = %s", p.spec.WriteTimeout)
-	}
-}
-
-func TestSendThatWritesNoByteLeavesTheChild(t *testing.T) {
-	t.Parallel()
-	p := startDeaf(t, wait)
-	// Fill the child's input by hand, so the next write cannot start.
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	must(p.stdin.SetWriteDeadline(time.Now().Add(50 * time.Millisecond)))
-	if _, err := p.stdin.Write(make([]byte, 4<<20)); !errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Fatalf("fill = %v", err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	if err := p.Send(ctx, jsonrpc.NewNotification("x", nil)); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Send = %v", err)
-	}
-	select {
-	case <-p.Done():
-		t.Error("a write that sent no byte must not kill the child")
-	default:
 	}
 }
 

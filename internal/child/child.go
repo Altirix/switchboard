@@ -162,8 +162,9 @@ func (p *Process) badLine(line []byte) {
 var ErrDeaf = errors.New("child: the server process does not read its input")
 
 // Send writes one message to the child. It stops when ctx ends, and when the write takes longer than WriteTimeout.
-// A write that stops part way leaves a broken line in the child's input, and a child that reads nothing for
-// WriteTimeout is deaf: in both cases Send kills the child, so the caller sees it exit.
+// A write that stops after it started may leave a broken line in the child's input, and a child that reads nothing
+// for WriteTimeout is deaf: in both cases Send kills the child, so the caller sees it exit. When ctx ends before the
+// write starts, nothing goes out and the child lives.
 func (p *Process) Send(ctx context.Context, m jsonrpc.Message) error {
 	b, err := jsonrpc.Encode([]jsonrpc.Message{m}, false)
 	if err != nil {
@@ -182,32 +183,28 @@ func (p *Process) Send(ctx context.Context, m jsonrpc.Message) error {
 	}
 	_ = p.stdin.SetWriteDeadline(time.Now().Add(p.spec.WriteTimeout))
 	// An end of ctx moves the deadline to the past, which stops the write at once.
-	if ctx.Done() != nil {
-		interrupted := make(chan struct{})
-		stop := context.AfterFunc(ctx, func() {
-			defer close(interrupted)
-			_ = p.stdin.SetWriteDeadline(time.Unix(1, 0))
-		})
-		defer func() {
-			if !stop() {
-				<-interrupted
-			}
-		}()
-	}
-	n, err := p.stdin.Write(append(b, '\n'))
+	interrupted := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(interrupted)
+		_ = p.stdin.SetWriteDeadline(time.Unix(1, 0))
+	})
+	defer func() {
+		if !stop() {
+			<-interrupted
+		}
+	}()
+	_, err = p.stdin.Write(append(b, '\n'))
 	switch {
 	case err == nil:
 		return nil
 	case !errors.Is(err, os.ErrDeadlineExceeded):
 		// The child closed its input, or Stop closed it: nothing to kill.
 		return fmt.Errorf("child: write: %w", err)
-	case n == 0 && ctx.Err() != nil:
-		// The caller stopped before a byte went out: the input is still whole.
-		return fmt.Errorf("child: write: %w", context.Cause(ctx))
 	}
+	// The write stopped while it waited for the child: part of the line may be in its input, so the child is no use.
 	p.kill()
 	if ctx.Err() != nil {
-		return fmt.Errorf("child: write stopped part way, so the server process was killed: %w", context.Cause(ctx))
+		return fmt.Errorf("child: the write did not finish, so the server process was killed: %w", context.Cause(ctx))
 	}
 	return ErrDeaf
 }

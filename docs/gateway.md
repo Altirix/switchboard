@@ -204,7 +204,7 @@ The end path makes a commit `WIP: session <id> (<reason>)` when files changed, t
 | The replies of one POST pass 16 MiB | The requests that follow do not run. They get error -32008. Send them in a new POST. |
 | A request with the id of a call that still runs in the session | Error -32600 |
 | `tools/call` params with a key two times, or a key such as `Name` or `ARGUMENTS` | Error -32602. The capabilities must read the same tool name and arguments as the server. |
-| The server does not read its input | A write waits until the call's time ends, and at most 30 seconds. A write that stops part way kills the server. The session is then broken. |
+| The server does not read its input | A write waits until the call's time ends, and at most 30 seconds. When a write starts but does not finish, the gateway kills the server. The session is then broken. |
 | The session ends while its server starts | The gateway stops the server before the end path continues |
 | The server exits | The session is broken. Calls get error -32002. `workspace_restart` starts a new server. |
 | `DELETE`, idle timeout, shutdown | The end path: stop the server, run the end steps, delete the session directory, remove the session |

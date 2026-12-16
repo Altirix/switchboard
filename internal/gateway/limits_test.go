@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -91,6 +92,7 @@ func TestCallParamsReadEachKeyOnce(t *testing.T) {
 	t.Parallel()
 	for params, want := range map[string]string{
 		`{"name":"a","arguments":{"x":1},"_meta":{}}`: `a {"x":1}`,
+		`{"\u006eame":"\u0061b"}`:                     `ab `,
 		`{"n\u0061me":"a"}`:                           `a `,
 		`{}`:                                          ` `,
 		`{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"i":9,"name":"many"}`: `many `,
@@ -202,12 +204,7 @@ func TestParkedIsFinal(t *testing.T) {
 	e := newEnv(t, nil)
 	sid := e.open()
 	s := e.srv.session(sid)
-	setState(s, StateParked)
-	ctx, cancel := context.WithCancel(context.Background())
-	if status, _, _ := e.stream(ctx, sid); status != http.StatusNotFound {
-		t.Errorf("GET of a parked session: %d", status)
-	}
-	cancel()
+	setState(s, StateParked) // TestStreamOfAnEndingSession checks the GET of a parked session.
 	s.end("again")
 	if s.State() != StateParked {
 		t.Errorf("state = %s: the end path ran again", s.State())
@@ -252,15 +249,12 @@ func TestStreamBufferIsBoundedInBytes(t *testing.T) {
 	for range 9 {
 		s.fromChild(note)
 	}
-	n := 0
-	for range ch {
-		n++
-	}
-	if n != 7 {
-		t.Errorf("%d messages waited, want 7 of 1 MiB", n)
-	}
+	// Check before reading the channel: a stream that stays open must fail the test, not hang it.
 	if locked(&s.mu, func() bool { return s.stream != nil || s.streamBytes != 0 }) {
-		t.Error("the stream is still open")
+		t.Fatal("the stream is still open")
+	}
+	if n := len(ch); n != 7 {
+		t.Errorf("%d messages waited, want 7 of 1 MiB", n)
 	}
 	if !strings.Contains(log.String(), "GET stream closed") {
 		t.Errorf("log = %s", log.String())
@@ -323,5 +317,111 @@ func TestCallCancelledBeforeTheWrite(t *testing.T) {
 	}
 	if e.srv.session(sid).State() != StateBound {
 		t.Error("the server must live: nothing went out")
+	}
+}
+
+// A stream may hold exactly streamMaxBytes. The next byte closes it.
+func TestStreamBufferHoldsExactlyTheLimit(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, nil)
+	s := e.srv.session(e.open())
+	ch := make(chan []byte, streamBuffer)
+	s.mu.Lock()
+	s.stream = ch
+	s.mu.Unlock()
+	note := func(n int) jsonrpc.Message {
+		return jsonrpc.NewNotification("x", json.RawMessage(`"`+strings.Repeat("a", n)+`"`))
+	}
+	empty, err := jsonrpc.Encode([]jsonrpc.Message{note(0)}, false)
+	must(t, err)
+	s.fromChild(note(streamMaxBytes - len(empty)))
+	if locked(&s.mu, func() bool { return s.stream == nil || s.streamBytes != streamMaxBytes }) || len(ch) != 1 {
+		t.Fatalf("a message of exactly %d bytes must wait", streamMaxBytes)
+	}
+	s.fromChild(note(0))
+	if locked(&s.mu, func() bool { return s.stream != nil }) || len(ch) != 1 {
+		t.Error("one more message must close the stream")
+	}
+}
+
+func TestReplySize(t *testing.T) {
+	t.Parallel()
+	ok := jsonrpc.Message{ID: json.RawMessage(`"ab"`), Result: json.RawMessage(`{"x":1}`)}
+	failed := jsonrpc.Message{ID: json.RawMessage(`7`), Error: &jsonrpc.Error{Message: "bad", Data: json.RawMessage(`[1,2]`)}}
+	if got := replySize(ok); got != 4+7 {
+		t.Errorf("size of a result = %d, want 11", got)
+	}
+	if got := replySize(failed); got != 1+3+5 {
+		t.Errorf("size of an error = %d, want 9", got)
+	}
+}
+
+// Replies of exactly maxReplyBytes leave room for the next request. Only a sum over the limit stops the rest.
+func TestRepliesAtExactlyTheLimit(t *testing.T) {
+	t.Parallel()
+	var size atomic.Int64
+	f := &fakeCap{tools: []Tool{{
+		Definition: json.RawMessage(`{"name":"sized","inputSchema":{"type":"object"}}`),
+		Call: func(context.Context, *Session, json.RawMessage) (string, error) {
+			return strings.Repeat("x", int(size.Load())), nil
+		},
+	}}}
+	e := capEnv(t, f)
+	s := e.srv.session(e.open())
+	req := func(id int64) jsonrpc.Message {
+		return jsonrpc.NewRequest(id, "tools/call", json.RawMessage(`{"name":"sized"}`))
+	}
+	overhead := replySize(s.handleAll(context.Background(), []jsonrpc.Message{req(1)})[0])
+	size.Store(int64(maxReplyBytes/2 - overhead))
+	replies := s.handleAll(context.Background(), []jsonrpc.Message{req(1), req(2), req(3), req(4)})
+	if got := replySize(replies[0]) + replySize(replies[1]); got != maxReplyBytes {
+		t.Fatalf("two replies of %d bytes, want %d", got, maxReplyBytes)
+	}
+	for i, want := range []int{0, 0, 0, -32008} {
+		if code(replies[i]) != want {
+			t.Errorf("reply %d: code %d, want %d", i+1, code(replies[i]), want)
+		}
+	}
+}
+
+func TestScanners(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]int{
+		"": 0, "x": 0, " x": 1, "\tx": 1, "\nx": 1, "\rx": 1, " \t\n\r": 4,
+		"\vx": 0, "\fx": 0, "!x": 0, "\x1fx": 0, "\x08x": 0, "\x0ex": 0,
+	} {
+		if got := skipSpace([]byte(in), 0); got != want {
+			t.Errorf("skipSpace(%q) = %d, want %d", in, got, want)
+		}
+	}
+	for in, want := range map[string]int{
+		`""`: 2, `"ab"x`: 4, `"\"x"`: 5, `"a\\b"`: 6, `"\\"`: 4, `"a\u0062"`: 9,
+	} {
+		if got := stringEnd([]byte(in), 0); got != want {
+			t.Errorf("stringEnd(%s) = %d, want %d", in, got, want)
+		}
+	}
+	for in, want := range map[string]int{
+		`123`: 3, `-1.5e3,`: 6, `true}`: 4, `null]`: 4, "1\x20": 1, "1\t": 1, "1\n": 1, "1\r": 1,
+		`"a,}"`: 5, `{"a":[1,{"b":"]}"}]}x`: 20, `[[],[[]]],`: 9,
+	} {
+		if got := valueEnd([]byte(in), 0); got != want {
+			t.Errorf("valueEnd(%s) = %d, want %d", in, got, want)
+		}
+	}
+	for in, want := range map[string]string{`"ab"`: "ab", `"\u0061b"`: "ab", `"a\nb"`: "a\nb", `"\\"`: `\`} {
+		if got := string(jsonBytes([]byte(in))); got != want {
+			t.Errorf("jsonBytes(%s) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// callParams runs on each call. Params with a few keys need no allocation but the name.
+//
+//nolint:paralleltest // AllocsPerRun counts the allocations of the whole process: a parallel test would add to them.
+func TestCallParamsAllocations(t *testing.T) {
+	params := json.RawMessage(`{"name":"echo","arguments":{"a":1},"_meta":{"progressToken":1}}`)
+	if n := testing.AllocsPerRun(100, func() { _, _, _ = callParams(params) }); n > 1 {
+		t.Errorf("%v allocations, want at most 1", n)
 	}
 }
