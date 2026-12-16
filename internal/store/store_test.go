@@ -329,12 +329,15 @@ func TestAListFromASessionStaysInItsFolder(t *testing.T) {
 func TestRemoveProject(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)
-	for _, put := range [][2]string{{"app", "fw.bin"}, {"app", "copy.bin"}, {"lib", "fw.bin"}, {"app", "own.bin"}} {
-		content := "shared"
-		if put[1] == "own.bin" {
-			content = "only app"
-		}
-		if _, _, err := s.Put(put[0], put[1], "", strings.NewReader(content)); err != nil {
+	// Two blobs that only app links, so that the test sees each one go, whatever the order of the list.
+	for _, put := range [][3]string{
+		{"app", "fw.bin", "shared"},
+		{"app", "copy.bin", "shared"},
+		{"lib", "fw.bin", "shared"},
+		{"app", "own.bin", "only app"},
+		{"app", "own2.bin", "only app too"},
+	} {
+		if _, _, err := s.Put(put[0], put[1], "", strings.NewReader(put[2])); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -350,8 +353,10 @@ func TestRemoveProject(t *testing.T) {
 	if ok, err := s.Verify("lib", "fw.bin"); !ok || err != nil {
 		t.Errorf("lib keeps its sample: %v, %v", ok, err)
 	}
-	if _, err := os.Stat(s.blobPath(sum("only app"))); !errors.Is(err, fs.ErrNotExist) {
-		t.Error("an unused blob goes to the trash")
+	for _, content := range []string{"only app", "only app too"} {
+		if _, err := os.Stat(s.blobPath(sum(content))); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the unused blob of %q goes to the trash", content)
+		}
 	}
 	if err := s.RemoveProject("none"); err != nil {
 		t.Errorf("a project without samples: %v", err)
@@ -401,5 +406,25 @@ func TestConcurrentPuts(t *testing.T) {
 	wg.Wait()
 	if list, _ := s.List("app"); len(list) != 2 {
 		t.Errorf("list = %v", list)
+	}
+}
+
+// A sha256 in a list is 64 lower-case hex digits. Any other value could reach a path outside the blobs.
+func TestValidSum(t *testing.T) {
+	t.Parallel()
+	hex := strings.Repeat("0123456789abcdef", 4)
+	for sum, want := range map[string]bool{
+		hex:                     true,
+		hex[:63]:                false,
+		hex + "0":               false,
+		strings.Repeat("g", 64): false,
+		strings.Repeat("A", 64): false,
+		strings.Repeat("/", 64): false,
+		strings.Repeat(":", 64): false,
+		hex[:63] + "G":          false,
+	} {
+		if got := validSum(sum); got != want {
+			t.Errorf("validSum(%q) = %v, want %v", sum, got, want)
+		}
 	}
 }

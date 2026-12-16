@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -560,5 +561,44 @@ func TestSessionHelpers(t *testing.T) {
 	}
 	if statusOf(errBadRequest) != http.StatusBadRequest || statusOf(os.ErrClosed) != http.StatusInternalServerError {
 		t.Error("statusOf")
+	}
+}
+
+// With no kind that has the store capability, the portal has no sample routes and no Samples link, and its pages
+// do not read a store. With no units, it has no Units link.
+func TestAPortalWithNoStore(t *testing.T) {
+	t.Parallel()
+	state := t.TempDir()
+	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + state + `",
+		"portal":{"listen":"z","trustedProxies":["127.0.0.1","::1/128"]},
+		"kinds":{"notes":{"server":{"command":["/x"]},"projects":true}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := gateway.New(cfg, gateway.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := New(srv, cfg, nil, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := httptest.NewServer(p)
+	t.Cleanup(func() {
+		web.Close()
+		srv.Shutdown()
+	})
+	e := &env{t: t, cfg: cfg, srv: srv, portal: p, web: web, state: state, user: "owner"}
+	e.addProject("n", "notes")
+	for _, page := range []string{"/", "/local/projects"} {
+		body := e.get(page, http.StatusOK)
+		if strings.Contains(body, "/local/samples") || strings.Contains(body, "/local/units") {
+			t.Errorf("%s links to the samples or units page", page)
+		}
+	}
+	e.get("/local/samples", http.StatusNotFound)
+	// The route itself is absent: the mux answers, not the check of the project's kind.
+	if body := e.get("/api/v1/projects/n/samples", http.StatusNotFound); strings.Contains(body, "has no store") {
+		t.Errorf("the samples API exists with no store: %s", body)
 	}
 }
