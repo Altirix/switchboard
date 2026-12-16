@@ -145,6 +145,9 @@ func (s *Server) newKind(name string, k Kind) (*kindState, error) {
 	ks := &kindState{Kind: k, name: name, tools: map[string]Tool{}}
 	tools := coreTools()
 	for _, c := range k.Capabilities {
+		if slices.Contains(coreCapabilities, c) {
+			continue
+		}
 		f := s.opt.Capabilities[c]
 		if f == nil {
 			return nil, fmt.Errorf("kind %s: capability %s is not built into this gateway", name, c)

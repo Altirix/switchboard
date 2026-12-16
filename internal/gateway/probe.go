@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/child"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
+	"github.com/Altirix/switchboard/internal/sidecar"
 )
 
 // maxToolPages stops a server that gives a next cursor for ever.
@@ -25,6 +27,10 @@ type probeResult struct {
 // Probe starts each kind's server once, reads its capabilities and tools, and stops it (docs/design.md, section
 // 5.1, step 1). The gateway answers initialize and the first tools/list from this.
 func (s *Server) Probe(ctx context.Context) error {
+	// Sockets of an earlier run are left from sessions that no longer run.
+	if err := os.RemoveAll(filepath.Join(s.cfg.StateDir, "sock")); err != nil {
+		return fmt.Errorf("old sockets: %w", err)
+	}
 	for _, name := range s.cfg.KindNames() {
 		k := s.kinds[name]
 		r, err := s.probeKind(ctx, k)
@@ -47,8 +53,18 @@ func (s *Server) probeKind(ctx context.Context, k *kindState) (probeResult, erro
 			return probeResult{}, fmt.Errorf("probe directory: %w", err)
 		}
 	}
-	expand := templates("probe", k.name, work, home)
-	env := []string{"SWITCHBOARD_PROJECT=" + k.name, "SWITCHBOARD_PROBE=1", "SWITCHBOARD_WORKDIR=" + work, "SWITCHBOARD_HOME=" + home}
+	sockDir := SocketDir(s.cfg.StateDir, "probe")
+	expand := templates("probe", k.name, work, home, k.sockets(sockDir))
+	vars := sidecarVars(k.sockets(sockDir))
+	maps.Copy(vars, map[string]string{"SWITCHBOARD_PROJECT": k.name, "SWITCHBOARD_PROBE": "1", "SWITCHBOARD_WORKDIR": work, "SWITCHBOARD_HOME": home})
+	if len(k.Sidecars) > 0 {
+		stop, err := s.probeSidecars(ctx, k, expand, sockDir, work, vars)
+		if err != nil {
+			return probeResult{}, err
+		}
+		defer stop()
+	}
+	env := environ(vars)
 	for key, v := range k.Server.Env {
 		env = append(env, key+"="+expand(v))
 	}
@@ -61,6 +77,22 @@ func (s *Server) probeKind(ctx context.Context, k *kindState) (probeResult, erro
 	}
 	defer proc.Stop(time.Duration(k.StopGrace))
 	return probeCalls(ctx, proc)
+}
+
+// probeSidecars starts the kind's sidecars for the probe. stop stops them and removes their sockets.
+func (s *Server) probeSidecars(ctx context.Context, k *kindState, expand func(string) string, sockDir, work string, vars map[string]string) (stop func(), err error) {
+	if err := os.MkdirAll(sockDir, 0o700); err != nil {
+		return nil, fmt.Errorf("socket directory: %w", err)
+	}
+	grace := time.Duration(k.StopGrace)
+	g, err := sidecar.Start(ctx, k.sidecarSpecs(expand, sockDir, work, vars, &logWriter{log: s.opt.Log, session: "probe-" + k.name}), grace)
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		g.Stop(grace)
+		_ = os.RemoveAll(sockDir)
+	}, nil
 }
 
 func probeCalls(ctx context.Context, proc *child.Process) (probeResult, error) {

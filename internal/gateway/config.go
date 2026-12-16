@@ -125,7 +125,42 @@ type Kind struct {
 	MemoryReserve int64 `json:"memoryReserve,omitempty"`
 	// Units says how the units capability finds units and checks claims (docs/design.md, section 9).
 	Units *UnitsConfig `json:"units,omitempty"`
+	// Sidecars are more processes for each session, by name. They start before the server and stop after it
+	// (docs/design.md, section 14c). They need the sidecars capability.
+	Sidecars map[string]SidecarConfig `json:"sidecars,omitempty"`
 }
+
+// SidecarConfig is how to start one sidecar. Its command, arguments and env values may hold the templates of
+// ServerCommand, and {sidecar.<name>.socket} of each sidecar.
+type SidecarConfig struct {
+	// Command is the sidecar's absolute path, then its arguments.
+	Command []string `json:"command"`
+	// Env is the whole environment of the sidecar.
+	Env map[string]string `json:"env,omitempty"`
+	// Ready is "socket" (the default): the server starts when the sidecar takes a connection on its socket. With
+	// "start", the server starts as soon as the sidecar has started.
+	Ready string `json:"ready,omitempty"`
+	// StartTimeout bounds the wait for the socket. The default is 60 s.
+	StartTimeout Duration `json:"startTimeout,omitempty"`
+}
+
+// DefaultSidecarStartTimeout is the default SidecarConfig.StartTimeout.
+const DefaultSidecarStartTimeout = 60 * time.Second
+
+// maxSocketPath is the longest path of a unix socket on Linux, without its final zero byte.
+const maxSocketPath = 107
+
+// sessionIDLen is the length of a session id: 128 bits in base32.
+const sessionIDLen = 26
+
+// SocketDir is the folder of a session's sidecar sockets. It is short, because a socket's path must fit in
+// maxSocketPath: a session's own folder holds the project's name and can be too long.
+func SocketDir(stateDir, session string) string { return filepath.Join(stateDir, "sock", session) }
+
+// socketPath is the path of a sidecar's socket in dir.
+func socketPath(dir, name string) string { return filepath.Join(dir, name+".sock") }
+
+var sidecarName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
 // UnitsConfig is the data part of the units capability (docs/design.md, section 14d, rule 2).
 type UnitsConfig struct {
@@ -223,9 +258,14 @@ var capabilityNeeds = map[string][]string{
 	"relay":     {"workspace"},
 	"units":     {"workspace"},
 	"store":     nil,
+	"sidecars":  nil,
 }
 
-var capabilityOrder = []string{"workspace", "store", "units", "relay"}
+// coreCapabilities are part of the gateway: they need no Factory. The sidecars start with the server, and the
+// probe has no session for a hook to run in.
+var coreCapabilities = []string{"sidecars"}
+
+var capabilityOrder = []string{"workspace", "store", "units", "relay", "sidecars"}
 
 // LoadConfig reads, checks and completes a config file.
 func LoadConfig(path string) (Config, error) {
@@ -271,15 +311,8 @@ func (c *Config) complete() error {
 	}
 	for _, name := range c.KindNames() {
 		k := c.Kinds[name]
-		if err := k.complete(name); err != nil {
+		if err := c.completeKind(name, &k); err != nil {
 			return fmt.Errorf("kind %s: %w", name, err)
-		}
-		// A reserve above the budget can never be admitted, and each try would evict idle sessions for nothing.
-		if c.MemoryBudget > 0 && k.MemoryReserve > c.MemoryBudget {
-			return fmt.Errorf("kind %s: memoryReserve %d is above memoryBudget %d", name, k.MemoryReserve, c.MemoryBudget)
-		}
-		if k.Has("relay") && c.Relay == nil {
-			return fmt.Errorf("kind %s: capability relay needs the relay listener", name)
 		}
 		c.Kinds[name] = k
 	}
@@ -288,6 +321,24 @@ func (c *Config) complete() error {
 	}
 	if c.Portal != nil {
 		return c.Portal.complete()
+	}
+	return nil
+}
+
+// completeKind completes a kind, and checks it against the rest of the config.
+func (c *Config) completeKind(name string, k *Kind) error {
+	if err := k.complete(name); err != nil {
+		return err
+	}
+	if err := k.checkSocketPaths(c.StateDir); err != nil {
+		return err
+	}
+	// A reserve above the budget can never be admitted, and each try would evict idle sessions for nothing.
+	if c.MemoryBudget > 0 && k.MemoryReserve > c.MemoryBudget {
+		return fmt.Errorf("memoryReserve %d is above memoryBudget %d", k.MemoryReserve, c.MemoryBudget)
+	}
+	if k.Has("relay") && c.Relay == nil {
+		return errors.New("capability relay needs the relay listener")
 	}
 	return nil
 }
@@ -388,7 +439,51 @@ func (k *Kind) checkCapabilities() error {
 	if k.Workspace == "git" && !k.Projects {
 		return errors.New("workspace git needs projects: a repository belongs to a project")
 	}
+	if err := k.completeSidecars(); err != nil {
+		return err
+	}
 	return k.completeUnits()
+}
+
+// completeSidecars checks the sidecars against the capability, and sets their defaults.
+func (k *Kind) completeSidecars() error {
+	switch {
+	case k.Has("sidecars") && len(k.Sidecars) == 0:
+		return errors.New("capability sidecars needs at least one sidecar")
+	case !k.Has("sidecars") && len(k.Sidecars) > 0:
+		return errors.New("sidecars is set, but the sidecars capability is not")
+	}
+	for name, sc := range k.Sidecars {
+		if !sidecarName.MatchString(name) {
+			return fmt.Errorf("sidecar %q: use 1 to 32 of a-z, 0-9 and -, starting with a letter or digit", name)
+		}
+		if len(sc.Command) == 0 || !filepath.IsAbs(sc.Command[0]) {
+			return fmt.Errorf("sidecar %s: command must start with an absolute path", name)
+		}
+		switch sc.Ready {
+		case "":
+			sc.Ready = "socket"
+		case "socket", "start":
+		default:
+			return fmt.Errorf("sidecar %s: ready %q: use socket or start", name, sc.Ready)
+		}
+		if sc.StartTimeout < 0 {
+			return fmt.Errorf("sidecar %s: startTimeout %s is below zero", name, sc.StartTimeout)
+		}
+		setDefault(&sc.StartTimeout, DefaultSidecarStartTimeout)
+		k.Sidecars[name] = sc
+	}
+	return nil
+}
+
+// checkSocketPaths refuses a state folder so long that a sidecar's socket path would not fit.
+func (k *Kind) checkSocketPaths(stateDir string) error {
+	for name := range k.Sidecars {
+		if p := socketPath(SocketDir(stateDir, strings.Repeat("x", sessionIDLen)), name); len(p) > maxSocketPath {
+			return fmt.Errorf("sidecar %s: its socket path %s is longer than %d bytes: use a shorter stateDir", name, p, maxSocketPath)
+		}
+	}
+	return nil
 }
 
 // completeUnits checks the units config against the capability, and sets its defaults.

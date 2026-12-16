@@ -11,13 +11,18 @@
 //	ask      sends roots/list to the client and answers with the client's response
 //	exit     the server exits with code 3
 //	write    writes the file "path", relative to the working directory, with "content"
+//	dial     connects to the unix socket "path" and answers with the first line that it reads
+//
+// With ModeSidecar, it is not an MCP server but a sidecar: see Sidecar.
 package testmcp
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -46,6 +51,13 @@ const (
 	ModeBadInit  = "badinit"
 	ModeHangInit = "hanginit"
 	ModeDeaf     = "deaf"
+	ModeSidecar  = "sidecar"
+)
+
+// SocketVar names the socket of a sidecar in ModeSidecar. When StubbornVar is set too, the sidecar ignores SIGTERM.
+const (
+	SocketVar   = "SWITCHBOARD_TEST_SOCKET"
+	StubbornVar = "SWITCHBOARD_TEST_STUBBORN"
 )
 
 // MainIfChild runs the fake server and exits when EnvVar is set. Call it first in TestMain.
@@ -60,6 +72,9 @@ func MainIfChild() {
 			os.Exit(97)
 		}
 		return
+	}
+	if mode == ModeSidecar {
+		os.Exit(Sidecar(os.Getenv(SocketVar)))
 	}
 	if mode == ModeNoise {
 		_, _ = fmt.Fprintln(os.Stdout, "starting up, not JSON")
@@ -122,6 +137,9 @@ type Server struct {
 	mu      sync.Mutex
 	inits   int
 	nextID  int64
+	// inEnded is set when the input has ended. A slow or ask call that starts later answers at once: nothing would
+	// ever end its wait.
+	inEnded bool
 	slow    map[string]chan struct{}
 	asked   map[string]chan jsonrpc.Message
 }
@@ -144,6 +162,7 @@ func (s *Server) Serve(in io.Reader) {
 		}
 	}
 	s.mu.Lock()
+	s.inEnded = true
 	for _, ch := range s.slow {
 		close(ch)
 	}
@@ -256,7 +275,7 @@ func (s *Server) request(m jsonrpc.Message) {
 
 // toolsPage gives all tools, or in ModePaged the page that the cursor names: "" for the first, then "2", "4".
 func (s *Server) toolsPage(params json.RawMessage) map[string]any {
-	names := []string{"whoami", "echo", "notify", "slow", "ask", "exit", "write"}
+	names := []string{"whoami", "echo", "notify", "slow", "ask", "exit", "write", "dial"}
 	tools := make([]map[string]any, 0, len(names))
 	for _, n := range names {
 		tools = append(tools, map[string]any{"name": n, "inputSchema": map[string]any{"type": "object"}})
@@ -311,6 +330,8 @@ func (s *Server) call(m jsonrpc.Message) {
 		s.Exit(3)
 	case "write":
 		s.write(m.ID, p.Arguments)
+	case "dial":
+		s.dial(m.ID, p.Arguments)
 	default:
 		s.send(jsonrpc.NewError(m.ID, jsonrpc.CodeInvalidParams, "no tool "+p.Name))
 	}
@@ -336,6 +357,56 @@ func (s *Server) write(id, args json.RawMessage) {
 		return
 	}
 	s.reply(id, text("written"))
+}
+
+func (s *Server) dial(id, args json.RawMessage) {
+	var a struct {
+		Path string `json:"path"`
+	}
+	line, err := "", json.Unmarshal(args, &a)
+	if err == nil {
+		var c net.Conn
+		var d net.Dialer
+		if c, err = d.DialContext(context.Background(), "unix", a.Path); err == nil {
+			line, err = bufio.NewReader(c).ReadString('\n')
+			_ = c.Close()
+		}
+	}
+	if err != nil {
+		s.send(jsonrpc.NewError(id, jsonrpc.CodeInternalError, err.Error()))
+		return
+	}
+	s.reply(id, text(strings.TrimSpace(line)))
+}
+
+// Sidecar listens on the unix socket at path and writes "sidecar <pid>" to each connection, until SIGTERM. It
+// gives the exit code: 0 after SIGTERM, 4 when it cannot listen. With StubbornVar set, only SIGKILL ends it.
+func Sidecar(path string) int {
+	term := make(chan os.Signal, 1)
+	signal.Notify(term, syscall.SIGTERM)
+	var lc net.ListenConfig
+	l, err := lc.Listen(context.Background(), "unix", path)
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, "sidecar:", err)
+		return 4
+	}
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = fmt.Fprintf(c, "sidecar %d\n", os.Getpid())
+			_ = c.Close()
+		}
+	}()
+	<-term
+	if os.Getenv(StubbornVar) != "" {
+		for range term {
+		}
+	}
+	_ = l.Close()
+	return 0
 }
 
 // Whoami is what the whoami tool returns, as JSON.
@@ -369,7 +440,11 @@ func (s *Server) whoami() string {
 func (s *Server) slowCall(id, token json.RawMessage) {
 	ch := make(chan struct{})
 	s.mu.Lock()
-	s.slow[jsonrpc.IDKey(id)] = ch
+	if s.inEnded {
+		close(ch)
+	} else {
+		s.slow[jsonrpc.IDKey(id)] = ch
+	}
 	s.mu.Unlock()
 	if len(token) > 0 {
 		params := mustJSON(map[string]any{"progressToken": token, "progress": 1, "total": 2})
@@ -383,7 +458,11 @@ func (s *Server) ask(id json.RawMessage) {
 	s.nextID++
 	req := jsonrpc.NewRequest(1000+s.nextID, "roots/list", nil)
 	ch := make(chan jsonrpc.Message, 1)
-	s.asked[jsonrpc.IDKey(req.ID)] = ch
+	if s.inEnded {
+		ch <- jsonrpc.Message{}
+	} else {
+		s.asked[jsonrpc.IDKey(req.ID)] = ch
+	}
 	s.mu.Unlock()
 	s.send(req)
 	resp := <-ch
