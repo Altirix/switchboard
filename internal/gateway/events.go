@@ -17,6 +17,8 @@ type Event struct {
 	Branch  string    `json:"branch,omitempty"`
 	Commit  string    `json:"commit,omitempty"`
 	Detail  string    `json:"detail,omitempty"`
+	// Answers is the seq of the sync_requested event that a synced event answers, or 0.
+	Answers int64 `json:"answers,omitempty"`
 }
 
 // The event types.

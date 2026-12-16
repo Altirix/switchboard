@@ -82,6 +82,9 @@ type Report struct {
 	Branch  string `json:"branch,omitempty"`
 	Commit  string `json:"commit,omitempty"`
 	Detail  string `json:"detail,omitempty"`
+	// Answers is the seq of the sync_requested event that a synced report answers. A sync that no session asked
+	// for has 0.
+	Answers int64 `json:"answers,omitempty"`
 }
 
 func (a *RelayAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -196,7 +199,10 @@ func (a *RelayAPI) report(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rep.Detail = rep.Detail[:min(len(rep.Detail), 4000)]
-	e := a.srv.Emit(Event{Type: rep.Type, Project: rep.Project, Branch: rep.Branch, Commit: rep.Commit, Detail: rep.Detail})
+	e := a.srv.Emit(Event{
+		Type: rep.Type, Project: rep.Project, Branch: rep.Branch, Commit: rep.Commit, Detail: rep.Detail,
+		Answers: rep.Answers,
+	})
 	a.srv.opt.Log.Info("relay report", "type", e.Type, "project", e.Project, "branch", e.Branch, "commit", e.Commit, "detail", e.Detail)
 	w.WriteHeader(http.StatusNoContent)
 }
