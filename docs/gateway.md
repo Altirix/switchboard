@@ -77,7 +77,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `relay.secretFile` | None | An absolute path. The file holds the relay's shared secret, at least 16 characters. |
 | `portal.listen` | None | The address of the portal. Only the edge may reach it. Without `portal`, there is no portal. |
 | `portal.trustedProxies` | Required | The addresses or CIDR prefixes of the edge |
-| `portal.host` | `local` | The name of this gateway in the portal's paths |
+| `portal.host` | `local` | The name of this gateway in the portal's paths. It cannot be `api` or `static`, because the portal uses these paths. |
 | `portal.mcpBase` | None | The address that agents use for this gateway. The portal shows `<mcpBase>/<project>/mcp`. |
 | `portal.signOutURL` | None | The edge's sign-out address |
 | `samples.maxFile` | 1 GiB | The largest sample, in bytes |
