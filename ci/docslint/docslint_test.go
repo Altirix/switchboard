@@ -51,6 +51,15 @@ func TestLongSentenceAcrossLines(t *testing.T) {
 	}
 }
 
+func TestHTMLChecksOnlyAltText(t *testing.T) {
+	t.Parallel()
+	doc := "<p align=\"center\">\n  <img src=\"a.png\" width=\"190\" alt=\"Short alt.\">\n" +
+		"  <img src=\"b.png\" alt=\"One two three four five six.\">\n</p>\n"
+	if g := rules(CheckText("d.md", doc, cfg, nil)); !reflect.DeepEqual(g, []string{"sentence@3"}) {
+		t.Fatalf("findings = %v", g)
+	}
+}
+
 func TestKeyAndString(t *testing.T) {
 	t.Parallel()
 	f := Finding{File: "d.md", Line: 3, Rule: "sentence", Text: "9 words, the limit is 5: \"a b\"..."}

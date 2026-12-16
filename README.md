@@ -11,14 +11,175 @@
 [![NixOS module](https://img.shields.io/badge/NixOS-module-5277C3?logo=nixos&logoColor=white)](docs/nixos.md)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
 
-An MCP gateway that gives each agent session its own process, workspace and git branch. A web portal manages the
-sessions, projects, samples and views.
+One MCP address for many agents. Each agent session gets its own server process, workspace and git branch.
 
-It is for MCP servers that agents cannot safely share. Examples are a reverse engineering tool with one open project,
-or a CAD tool with one open board. With Switchboard, many agents work on one project at once. Each has its own branch
-and claims the parts it changes.
+<p align="center">
+  <img src="docs/screenshots/phone-overview.png" width="190" alt="The overview: sessions, projects and kinds of a host.">
+  <img src="docs/screenshots/phone-sessions.png" width="190" alt="The live sessions, with their branch, state and idle time.">
+  <img src="docs/screenshots/phone-session.png" width="190" alt="One session, with its tool calls and the end and restart buttons.">
+  <img src="docs/screenshots/phone-project.png" width="190" alt="A project in dark mode, with its MCP address to copy.">
+</p>
 
-Status: version 0.1. The gateway runs one server process for each MCP session, each on its own git branch. The relay pushes the branches through the gate. The portal manages projects, sessions, samples, units and the drain before a reset. See [Gateway](docs/gateway.md), [Relay](docs/relay.md) and [NixOS module](docs/nixos.md).
+Switchboard is an MCP gateway for servers that agents cannot safely share. Examples are a reverse engineering tool with one open project, or a CAD tool with one open board. Switchboard starts one copy of the server for each agent session. Each copy works in its own directory, on its own git branch. Many agents can then work on one project at once, and each claims the parts it changes.
+
+A web portal shows the sessions, projects, samples and units, and lets the owner end, restart or drain them.
+
+Status: version 0.1. The [gateway status](docs/gateway.md#1-status) lists what is done and what is not.
+
+## Use it
+
+The owner gives you the MCP address of a project, such as `https://mcp.example.org/firmware/mcp`. Add it to your MCP client as a Streamable HTTP server. In Claude Code:
+
+```bash
+claude mcp add --transport http firmware https://mcp.example.org/firmware/mcp
+```
+
+Then use the server's tools as usual. Your session gets its own copy of the server and its own branch. Switchboard adds a few tools of its own:
+
+| Tool | What it does |
+|---|---|
+| `workspace_status` | Shows your branch, your changes and your workspace |
+| `workspace_save` | Commits your work. The relay then pushes the branch through the gate. |
+| `workspace_checkout` | Moves your session to another branch |
+| `workspace_restart` | Restarts the server, and keeps the workspace |
+| `list_units`, `claim_unit`, `release_unit` | Shows which parts of the project are free, and claims or frees one |
+| `samples_list` | Lists the project's samples, which are read-only |
+
+Add `?branch=agent/<name>` to the address to start on a branch of your choice. Only one session can write to a branch at a time.
+
+## Run it
+
+Switchboard runs on NixOS. Add the flake, turn on the gateway, and name the servers it runs:
+
+```nix
+services.switchboard.gateway = {
+  enable = true;
+  settings.kinds.firmware = {
+    capabilities = [ "workspace" "relay" ];
+    workspace = "git";
+    projects = true;
+    server.command = [ (lib.getExe pkgs.my-mcp-server) "--root" "{workspace}" ];
+  };
+};
+```
+
+Then add projects from the portal, with no deploy. The [NixOS module](docs/nixos.md) guide has the full setup, the relay and the secrets. The [gateway](docs/gateway.md) guide has every option of the config.
+
+## Build on it
+
+The [developer guide](docs/developer-guide.md) explains how Switchboard is built. It shows the layout, how to run the tests, and how to make a release. Read [Contributing](CONTRIBUTING.md) before you send a change.
+
+### Checks on every change
+
+Each pull request must pass these checks before it merges. The badges at the top show the latest results on `main`.
+
+| Check | What it guards |
+|---|---|
+| Unit tests with coverage | At least 92% of statements must run, and 80% of the lines a change adds. All tests run with the race detector. |
+| Lint | Strict Go lint: a complexity limit, checked errors, and no I/O in pure packages |
+| Dead code and vulnerabilities | No unused code, and no dependency with a known vulnerability |
+| End-to-end tests | The portal runs in a real browser, with an accessibility check in light and dark |
+| Audits | Nix lint, workflow security, a secret scan, and the known vulnerabilities of every dependency |
+| Docs and design map | Short sentences, working links, and each portal screen matched to its design board |
+| Security scan | CodeQL looks for security problems on each change and every week |
+
+A release also runs mutation testing, fuzzing, stress runs and a load run. It also runs the benchmark gate, Lighthouse and the NixOS VM test. [CI](docs/developer-guide.md#8-ci) has the commands and the limits.
+
+## Why Switchboard
+
+| | |
+|---|---|
+| **One address** | Agents connect to one MCP address for each project. Switchboard starts and stops the server copies. |
+| **No shared state** | Each session has its own process, directory and home. One agent cannot break the open project of another. |
+| **Git for each agent** | Each session works on its own branch. Work is committed and pushed when the session ends, even when it is idle. |
+| **Keys stay away** | The deploy keys live on the relay's host. The gateway's host never holds them. |
+
+## Features
+
+### Sessions
+
+- **One process for each session.** The server starts on the first call that needs it. It ends after an idle time, or when the client ends the session.
+- **Limits.** Each project has a session limit, and the host has a memory budget. At a limit, a new session can end the session that is idle longest.
+- **Crash recovery.** The gateway finds a crashed server, and `workspace_restart` starts it again. After a gateway restart, the work of each old session is committed and pushed.
+- **Live view.** The portal shows each session's client, branch, state, idle time and last tool calls. End it with a WIP push, or restart it.
+
+<p align="center">
+  <img src="docs/screenshots/sessions.png" width="400" alt="The sessions list">
+  <img src="docs/screenshots/session.png" width="400" alt="One session with its tool calls">
+</p>
+
+### Projects and kinds
+
+- **Kinds in Nix.** A kind is one type of MCP server: its command, its environment, and the capabilities it uses.
+- **Projects as data.** Add a project from the portal, with a repository and a base branch. It is live at once, with no deploy.
+- **Capabilities.** A kind turns on only what it needs: `workspace`, `relay`, `units` or `store`.
+
+<p align="center">
+  <img src="docs/screenshots/new-project.png" width="400" alt="The new project form">
+  <img src="docs/screenshots/kinds.png" width="400" alt="The kinds from the Nix config">
+</p>
+
+### Git
+
+- **A branch for each session.** A `git` workspace is a clone on a branch of its own. A `scratch` workspace is an empty directory, deleted at the end.
+- **Push through a gate.** The relay pushes each branch to the remote. The gate refuses protected branches, files outside a claim, and samples.
+- **Nothing is lost.** When a session ends, its work becomes a WIP commit and is pushed. A failed push parks the session for the owner.
+
+### Units and claims
+
+- **Split the work.** A unit is a part of the project, such as one board or one sample. An agent claims a unit before it changes it.
+- **Claim on touch.** A change to a free unit claims it. A change to a unit that another session holds fails, and names the holder.
+
+<p align="center">
+  <img src="docs/screenshots/units.png" width="400" alt="The units and their claims">
+</p>
+
+### Samples
+
+- **A sample store.** Upload binaries and assets in the portal. Each project sees its samples as read-only files.
+- **Out of git.** The gate refuses a push that holds a sample, so large files never reach the repository.
+
+<p align="center">
+  <img src="docs/screenshots/samples.png" width="400" alt="The samples of a project">
+  <img src="docs/screenshots/sample.png" width="400" alt="One sample">
+</p>
+
+### Operations
+
+- **Drain.** Before a host reset, drain it. New sessions are refused, and each live session saves and pushes its work.
+- **Audit log.** Each owner action and each session start and end is recorded, with who did it.
+- **Light and dark.** The portal follows the system setting, and works on a phone.
+
+<p align="center">
+  <img src="docs/screenshots/drain.png" width="400" alt="The drain page">
+  <img src="docs/screenshots/audit.png" width="400" alt="The audit log">
+</p>
+
+## Servers it can run
+
+Switchboard runs any MCP server that speaks stdio. It starts the server from an absolute command, in the session's work directory.
+
+| Server | Fit |
+|---|---|
+| A stdio server with one open project or file | Good. This is what Switchboard is for. Use `workspace = "git"`, plus `units` to split the work. |
+| A stdio server that writes files or keeps global state | Good. Use `workspace = "scratch"`, so each session has its own directory. |
+| A stdio server that already isolates each client | It works, but is not needed. The Playwright MCP server with `--isolated` is an example. |
+| A server that speaks only Streamable HTTP or SSE | Not in this version. The gateway speaks stdio to its servers. |
+| A server that needs a second process for each session | Not in this version. Sidecars are planned. |
+| A server with a display to show in the portal | Not in this version. Views are planned. |
+
+## Good to know
+
+| Topic | What to expect |
+|---|---|
+| Trust | Each server runs as the gateway's user, in its own process group only. Run only servers that you trust. See [NixOS module](docs/nixos.md#warning-run-only-servers-that-you-trust). |
+| Sign in | The portal has no login of its own. Put it behind a proxy with single sign-on. |
+| Hosts | The portal shows one host in this version: `local`. |
+| NixOS only | The project ships a NixOS module. There is no container image. |
+
+## How it works
+
+The gateway speaks Streamable HTTP to the clients and stdio to the servers. It keeps a session table, starts a server for each session, and adds its own tools to the server's list. The relay runs on the host with the deploy keys. It pulls each branch from the gateway, checks it with the gate, and pushes it. The [design](docs/design.md) explains the capabilities, the git design, claims and security.
 
 ## Documents
 
@@ -29,36 +190,10 @@ Status: version 0.1. The gateway runs one server process for each MCP session, e
 | [Relay](docs/relay.md) | How do session branches reach the remote? How do I run the relay? |
 | [NixOS module](docs/nixos.md) | How do I run the gateway and the relay on NixOS? |
 | [Portal](docs/portal.md) | What does each portal screen show, and how does the owner use it? |
+| [Screenshots](docs/screenshots) | All portal pages, made with `make screenshots` from the demo data |
 | [Design map](design/README.md) | Which board on the design canvas belongs to which screen, and how is that checked? |
 | [Developer guide](docs/developer-guide.md) | How do I build, test and release it? Which checks run, and when? |
 | [Contributing](CONTRIBUTING.md) | What does a change need before review? |
-
-## In short
-
-| Part | What it does |
-|---|---|
-| Transport | One MCP address. A session per client, one server process per session, idle end, caps. |
-| Kinds | A server behind the gateway is a kind: a few lines of Nix that name its command and the capabilities it needs. |
-| Capabilities | `workspace`, `sidecars`, `relay`, `units`, `shared`, `store`, `cache`, `view`. A kind turns on only what it needs. |
-| Projects | Data in the gateway. Added from the portal, no deploy. |
-| Git relay | Pushes session branches through a gate. Deploy keys stay on the key-holding host. |
-| Portal | Server-rendered web UI behind the edge's single sign-on. |
-
-## Screenshots
-
-The portal with the demo data of `ci/cmd/portaldemo`. Run `make screenshots` to make them again.
-
-| Overview | Overview, dark |
-|---|---|
-| ![Overview](docs/screenshots/overview.png) | ![Overview in dark mode](docs/screenshots/overview-dark.png) |
-| **Session** | **Project** |
-| ![Session details](docs/screenshots/session.png) | ![Project details](docs/screenshots/project.png) |
-
-<img src="docs/screenshots/phone.png" alt="Overview on a phone" width="240" align="right">
-
-More pages are in [docs/screenshots](docs/screenshots): sessions, projects, new project, kinds, samples, units, drain and audit. The picture at the right is the overview on a phone, 360 pixels wide.
-
-<br clear="right">
 
 ## Layout
 

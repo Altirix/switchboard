@@ -106,7 +106,7 @@ A flaky test is a bug in the test or in the code. Fix it. Do not add retries.
 
 | Rule | Fails when |
 |---|---|
-| Sentence length | A sentence has more than 20 words. Code is not counted. |
+| Sentence length | A sentence has more than 20 words. Code is not counted. In HTML, only the alt texts are checked. |
 | Banned characters | An em dash or an en dash appears outside code |
 | Links | A relative link points to a file that does not exist |
 
@@ -194,7 +194,7 @@ The checks need Node and the packages of `ci/e2e/package-lock.json`. Run `make e
 
 To run against a browser that you already have, set `CHROMIUM_PATH` for Playwright and `CHROME_PATH` for Lighthouse.
 
-`make screenshots` makes the pictures in `docs/screenshots` from the demo data. `ci/e2e/screenshots.json` lists each picture: its page, its size and its colour scheme. Run it after a change to a page, and compare the pictures with the boards before review. Each run changes the files a little: the demo data has a random folder and the time of the run.
+`make screenshots` makes the pictures in `docs/screenshots` from the demo data. `ci/e2e/screenshots.json` lists each picture: its page, its size and its colour scheme. A phone picture names a Playwright device, such as `iPhone 17`, and shows one screen. The others are full pages at twice the scale. Run it after a change to a page, and compare the pictures with the boards before review. Each run changes the files a little: the demo data has a random folder and the time of the run.
 
 ## 12. Performance tests
 
