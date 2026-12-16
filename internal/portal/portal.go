@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -37,6 +38,8 @@ type Options struct {
 	Now func() time.Time
 	// Units is the units manager, or nil when no kind has the units capability.
 	Units *unitscap.Manager
+	// Cache is the cache manager, or nil when no kind has the cache capability.
+	Cache *cachecap.Manager
 	// Heartbeat is the time between two keep-alive comments on the event stream.
 	Heartbeat time.Duration
 }
@@ -53,6 +56,8 @@ type Portal struct {
 	pages   *pages
 	// stores holds the kinds with the store capability.
 	stores map[string]bool
+	// caches holds the cache config of each kind with the cache capability.
+	caches map[string]*gateway.CacheConfig
 }
 
 // New makes the portal of a gateway. cfg.Portal must be set.
@@ -81,10 +86,13 @@ func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) 
 	if err != nil {
 		return nil, err
 	}
-	p := &Portal{srv: srv, cfg: *cfg.Portal, store: st, opt: opt, trusted: trusted, key: key, pages: pg, stores: map[string]bool{}}
+	p := &Portal{srv: srv, cfg: *cfg.Portal, store: st, opt: opt, trusted: trusted, key: key, pages: pg, stores: map[string]bool{}, caches: map[string]*gateway.CacheConfig{}}
 	for name, k := range cfg.Kinds {
 		if k.Has("store") {
 			p.stores[name] = true
+		}
+		if k.Has("cache") {
+			p.caches[name] = k.Cache
 		}
 	}
 	p.routes()

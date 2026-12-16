@@ -17,6 +17,20 @@
   </dl></div>
 </section>
 
+{{with $d.Cache}}<section aria-labelledby="cache-h">
+  <div class="section-head"><h2 id="cache-h">Analysis cache</h2>
+    <div class="actions">{{if or (eq .State "none") (eq .State "failed")}}<form method="post" action="/{{$v.Host}}/samples/{{$x.SHA256}}/analyse?project={{$d.Project}}&amp;name={{$x.Name}}">{{template "csrf" $v.CSRF}}<button class="btn primary" type="submit">Analyse</button></form>{{end}}
+    {{if eq .State "ready"}}<form method="post" action="/{{$v.Host}}/samples/{{$x.SHA256}}/purge?project={{$d.Project}}&amp;name={{$x.Name}}">{{template "csrf" $v.CSRF}}<button class="btn" type="submit">Purge</button></form>{{end}}</div></div>
+  <div class="card"><dl class="kv">
+    <div><dt>State</dt><dd>{{.State}}</dd></div>
+    <div><dt>Profile</dt><dd>{{.Profile}}, version {{.Version}}</dd></div>
+    {{if eq .State "ready"}}<div><dt>Files</dt><dd>{{.Files}} files, {{size .Bytes}}, built <time datetime="{{iso .Built}}">{{when .Built}}</time></dd></div>
+    <div><dt>Path for sessions</dt><dd class="mono wrap">{{.Path}}</dd></div>{{end}}
+    {{if eq .State "building"}}<div><dt>Started</dt><dd><time datetime="{{iso .Started}}">{{when .Started}}</time>. Reload to see the end.</dd></div>{{end}}
+    {{with .Error}}<div><dt>Error</dt><dd class="mono wrap">{{.}}</dd></div>{{end}}
+  </dl></div>
+</section>{{end}}
+
 <section aria-labelledby="tags-h">
   <div class="section-head"><h2 id="tags-h">Tags and notes</h2></div>
   <form class="card form" method="post" action="/{{.Host}}/samples/{{$x.SHA256}}/edit?project={{$d.Project}}&amp;name={{$x.Name}}">
