@@ -9,6 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/Altirix/session-gateway?include_prereleases&sort=semver)](https://github.com/Altirix/session-gateway/releases)
 [![Go](https://img.shields.io/github/go-mod/go-version/Altirix/session-gateway)](go.mod)
 [![NixOS module](https://img.shields.io/badge/NixOS-module-5277C3?logo=nixos&logoColor=white)](docs/nixos.md)
+[![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
 
 An MCP gateway that gives each agent session its own process, workspace and git branch. A web portal manages the
 sessions, projects, samples and views.
@@ -70,3 +71,7 @@ More pages are in [docs/screenshots](docs/screenshots): sessions, projects, new 
 | `nix/` | The Nix package, the NixOS module and its VM test |
 | `docs/` | Design records and the developer guide |
 | `design/` | Design map for the portal |
+
+## Licence
+
+Switchboard uses the [PolyForm Noncommercial License 1.0.0](LICENSE). You can use, change and share it for any noncommercial purpose. Commercial use needs a separate licence from the owner.
