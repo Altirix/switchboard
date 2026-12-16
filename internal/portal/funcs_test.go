@@ -3,6 +3,7 @@ package portal
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -139,5 +140,47 @@ func TestProjectAndSampleDetails(t *testing.T) {
 	contains(t, body, "The same content is here as:</strong> <span>b.bin</span>")
 	if body := e.get("/local/samples/"+list[2].SHA256+"?project=app", http.StatusOK); strings.Contains(body, "The same content") {
 		t.Error("a sample with its own content has no copies")
+	}
+}
+
+func TestUnits(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	contains(t, e.get("/local/units", http.StatusOK), "No project has units.")
+	e.addProject("hw", "eda")
+	contains(t, e.get("/local/units", http.StatusOK), "Units · hw", "No units yet.")
+	upload(t, e, "hw", "fw.bin", "firmware")
+	upload(t, e, "hw", "boot.bin", "boot")
+	sid := e.mcp.Open("hw", "")
+	e.mcp.OK("hw", sid, "claim_unit", `{"unit":"sample:fw.bin"}`)
+	body := e.get("/local/units?project=hw", http.StatusOK)
+	contains(t, body, "2 units.", "sample:fw.bin", "notes/c3bf47ea/", "Held", "Free", "Tester Bot ("+short(sid)+")", "Break claim")
+	if got := e.get("/api/v1/projects/hw/units", http.StatusOK); !strings.Contains(got, `"state":"held"`) || !strings.Contains(got, `"kind":"sample"`) {
+		t.Errorf("API units = %s", got)
+	}
+	e.get("/api/v1/projects/none/units", http.StatusNotFound)
+	e.get("/local/units?project=none", http.StatusNotFound)
+
+	if _, loc := e.form("/local/units/break", url.Values{"project": {"hw"}, "unit": {"sample:fw.bin"}}); loc != "/local/units?project=hw&msg=claim-broken" {
+		t.Errorf("break = %s", loc)
+	}
+	if _, loc := e.form("/local/units/break", url.Values{"project": {"hw"}, "unit": {"sample:fw.bin"}}); loc != "/local/units?project=hw&msg=not-found" {
+		t.Errorf("break of a free unit = %s", loc)
+	}
+	if out, isErr := e.mcp.Call("hw", sid, "claim_unit", `{"unit":"sample:fw.bin"}`); !isErr || !strings.Contains(out, "the owner took") {
+		t.Errorf("claim after the break = %s", out)
+	}
+	e.mcp.OK("hw", sid, "claim_unit", `{"unit":"sample:boot.bin"}`)
+	if status, _ := e.api(http.MethodDelete, "/api/v1/projects/hw/claims/sample:boot.bin", ""); status != http.StatusNoContent {
+		t.Errorf("API break = %d", status)
+	}
+	if status, _ := e.api(http.MethodDelete, "/api/v1/projects/hw/claims/sample:boot.bin", ""); status != http.StatusNotFound {
+		t.Errorf("API break of a free unit = %d", status)
+	}
+	if status, _ := e.api(http.MethodDelete, "/api/v1/projects/none/claims/x", ""); status != http.StatusNotFound {
+		t.Errorf("API break in no project = %d", status)
+	}
+	if got := strings.Count(e.get("/api/v1/audit?action=unit.break", http.StatusOK), `"action"`); got != 4 {
+		t.Errorf("audited breaks = %d", got)
 	}
 }

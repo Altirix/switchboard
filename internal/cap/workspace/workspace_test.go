@@ -92,7 +92,7 @@ func newEnv(t *testing.T, repo string) *env {
 	log := &mcptest.LogBuffer{}
 	srv, err := gateway.New(cfg, gateway.Options{
 		Log:          slog.New(slog.NewTextHandler(log, nil)),
-		Capabilities: map[string]gateway.Factory{workspace.Name: workspace.New},
+		Capabilities: map[string]gateway.Factory{workspace.Name: withProbe},
 		NewID: func() string {
 			mu.Lock()
 			defer mu.Unlock()
@@ -464,5 +464,47 @@ func TestEnsureCache(t *testing.T) {
 	cache, err := workspace.EnsureCache(context.Background(), git, dir)
 	if err != nil || cache != filepath.Join(dir, "cache.git") {
 		t.Fatalf("EnsureCache = %q, %v", cache, err)
+	}
+}
+
+// probed adds the tool "probe" to the workspace capability. It shows what Branch and Save give to other capabilities.
+type probed struct{ *workspace.Capability }
+
+func withProbe(env gateway.CapabilityEnv) (gateway.Capability, error) {
+	c, err := workspace.New(env)
+	return probed{c.(*workspace.Capability)}, err
+}
+
+func (p probed) Tools() []gateway.Tool {
+	return append(p.Capability.Tools(), gateway.Tool{
+		Definition: json.RawMessage(`{"name":"probe","inputSchema":{"type":"object"}}`),
+		Call: func(ctx context.Context, s *gateway.Session, _ json.RawMessage) (string, error) {
+			branch, writable := workspace.Branch(s)
+			commit, changed, err := workspace.Save(ctx, s, "probe")
+			return fmt.Sprintf("%s %v %d %v %v", branch, writable, len(commit), changed, err), nil
+		},
+	})
+}
+
+func TestBranchAndSaveForOtherCapabilities(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, remote(t))
+	sid := e.mcp.Open("app", "")
+	if got := e.mcp.OK("app", sid, "probe", `{}`); got != " false 0 false "+workspace.ErrNoClone.Error() {
+		t.Errorf("before bind = %q", got)
+	}
+	e.mcp.OK("app", sid, "write", `{"path":"p.txt","content":"p"}`)
+	got := e.mcp.OK("app", sid, "probe", `{}`)
+	if !strings.HasPrefix(got, "agent/") || !strings.HasSuffix(got, " true 40 true <nil>") {
+		t.Errorf("after a change = %q", got)
+	}
+	if got := e.mcp.OK("app", sid, "probe", `{}`); !strings.HasSuffix(got, " true 40 false <nil>") {
+		t.Errorf("with nothing new = %q", got)
+	}
+	ro := e.mcp.Open("app", "")
+	e.mcp.OK("app", ro, "workspace_checkout", `{"branch":"main","readonly":true}`)
+	e.mcp.OK("app", ro, "whoami", `{}`)
+	if got := e.mcp.OK("app", ro, "probe", `{}`); got != "main false 0 false "+workspace.ErrNoClone.Error() {
+		t.Errorf("read-only = %q", got)
 	}
 }

@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/units"
 )
 
 // Defaults of the config (docs/design.md, sections 5.4 and 12.8).
@@ -112,6 +114,55 @@ type Kind struct {
 	CallTimeout Duration `json:"callTimeout,omitempty"`
 	StopGrace   Duration `json:"stopGrace,omitempty"`
 	MaxSessions int      `json:"maxSessions,omitempty"`
+	// Units says how the units capability finds units and checks claims (docs/design.md, section 9).
+	Units *UnitsConfig `json:"units,omitempty"`
+}
+
+// UnitsConfig is the data part of the units capability (docs/design.md, section 14d, rule 2).
+type UnitsConfig struct {
+	// Discover makes units from the files of the project's base branch.
+	Discover []units.Rule `json:"discover,omitempty"`
+	// Samples makes one unit for each sample. It needs the store capability.
+	Samples *units.SampleRule `json:"samples,omitempty"`
+	// Claims lists the tools whose arguments a claim must cover.
+	Claims []ClaimRule `json:"claims,omitempty"`
+	// ReadOnly lists the server's tools that change nothing. When it is set, a session must hold a unit to call a
+	// tool that is in neither list, so a new tool fails closed.
+	ReadOnly []string `json:"readOnly,omitempty"`
+	// MaxPerSession is the most units that one session may hold. The default is 1.
+	MaxPerSession int `json:"maxPerSession,omitempty"`
+}
+
+// ClaimRule names a tool argument that a claim must cover.
+type ClaimRule struct {
+	Tool string `json:"tool"`
+	// Arg is the argument's name. A dot reaches into an object, such as "target.path".
+	Arg string `json:"arg"`
+	// Kind is "path" (a file in the work tree), "sample" (a sample's name or path) or "unit" (a unit id).
+	Kind string `json:"kind"`
+}
+
+// ClaimKinds are the kinds of a ClaimRule.
+var ClaimKinds = []string{"path", "sample", "unit"}
+
+func (u *UnitsConfig) complete(hasStore bool) error {
+	for _, r := range u.Discover {
+		if err := r.Check(); err != nil {
+			return err
+		}
+	}
+	if u.Samples != nil && !hasStore {
+		return errors.New("units.samples needs the store capability")
+	}
+	for _, c := range u.Claims {
+		if c.Tool == "" || c.Arg == "" || !slices.Contains(ClaimKinds, c.Kind) {
+			return fmt.Errorf("units.claims: %+v needs a tool, an arg, and a kind of path, sample or unit", c)
+		}
+	}
+	if u.MaxPerSession <= 0 {
+		u.MaxPerSession = 1
+	}
+	return nil
 }
 
 // ServerCommand is how to start a kind's server. Command, its arguments and env values may hold the templates {session},
@@ -287,6 +338,20 @@ func (k *Kind) checkCapabilities() error {
 	}
 	if k.Workspace == "git" && !k.Projects {
 		return errors.New("workspace git needs projects: a repository belongs to a project")
+	}
+	return k.completeUnits()
+}
+
+// completeUnits checks the units config against the capability, and sets its defaults.
+func (k *Kind) completeUnits() error {
+	switch {
+	case k.Has("units") && k.Units == nil:
+		k.Units = &UnitsConfig{}
+	case !k.Has("units") && k.Units != nil:
+		return errors.New("units is set, but the units capability is not")
+	}
+	if k.Units != nil {
+		return k.Units.complete(k.Has("store"))
 	}
 	return nil
 }

@@ -58,6 +58,7 @@ linters:
           files:
             - "**/internal/gate/**"
             - "**/internal/jsonrpc/**"
+            - "**/internal/units/**"
           deny:
             - pkg: os
               desc: pure package, the caller does the I/O

@@ -128,6 +128,14 @@ func (s *Session) SetValue(key string, v any) {
 // State is the session's state.
 func (s *Session) State() State { return s.currentState() }
 
+// Parked reports whether the session ended parked. A Releaser reads it: Release runs before the state is final.
+func (s *Session) Parked() bool {
+	s.srv.mu.Lock()
+	defer s.srv.mu.Unlock()
+	_, ok := s.srv.parked[s.id]
+	return ok
+}
+
 // Log is the gateway's log.
 func (s *Session) Log() *slog.Logger {
 	return s.srv.opt.Log.With("session", s.id, "project", s.project.Name)

@@ -81,7 +81,7 @@ func containsFold(list []string, s string) bool {
 }
 
 // Policy adds the sha256 of each sample to the gate policy.
-func (c *Capability) Policy(p gateway.Project, pol *gate.Policy) error {
+func (c *Capability) Policy(p gateway.Project, _ string, pol *gate.Policy) error {
 	h, err := c.store.Hashes(p.Name)
 	if err != nil {
 		return err

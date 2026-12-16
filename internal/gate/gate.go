@@ -46,6 +46,9 @@ type Policy struct {
 	AllowedPaths []string `json:"allowedPaths,omitempty"`
 	// AllPaths allows every clean path, for a project without units. AllowedPaths is then not read.
 	AllPaths bool `json:"allPaths,omitempty"`
+	// DeniedPaths lists paths of units that this branch does not hold, in the form of AllowedPaths. It applies
+	// with AllPaths too.
+	DeniedPaths []string `json:"deniedPaths,omitempty"`
 	// MaxBlobSize is the largest blob in bytes. Zero or less means DefaultMaxBlobSize.
 	MaxBlobSize int64 `json:"maxBlobSize,omitempty"`
 	// SampleHashes lists the sha256 sums, in hex, of the registered samples. A blob with one of these sums is refused.
@@ -92,8 +95,13 @@ func (p Policy) Validate() error {
 		return fmt.Errorf("allowed branch %q is protected", p.AllowedBranch)
 	}
 	for _, entry := range p.AllowedPaths {
-		if !validPath(strings.TrimSuffix(entry, "/")) {
+		if !ValidEntry(entry) {
 			return fmt.Errorf("allowed path %q is not a clean relative path", entry)
+		}
+	}
+	for _, entry := range p.DeniedPaths {
+		if !ValidEntry(entry) {
+			return fmt.Errorf("denied path %q is not a clean relative path", entry)
 		}
 	}
 	return nil
@@ -136,7 +144,10 @@ func checkPaths(p Policy, paths []string) *Refusal {
 		if !validPath(changed) {
 			return &Refusal{BadPath, fmt.Sprintf("%q is not a clean relative path", changed)}
 		}
-		if !p.AllPaths && !pathAllowed(p.AllowedPaths, changed) {
+		if Covered(p.DeniedPaths, changed) {
+			return &Refusal{PathNotAllowed, fmt.Sprintf("%q is in a unit that this branch does not hold", changed)}
+		}
+		if !p.AllPaths && !Covered(p.AllowedPaths, changed) {
 			return &Refusal{PathNotAllowed, fmt.Sprintf("%q is outside this session's claim", changed)}
 		}
 	}
@@ -159,8 +170,10 @@ func checkBlobs(p Policy, blobs []Blob) *Refusal {
 	return nil
 }
 
-func pathAllowed(allowed []string, changed string) bool {
-	for _, entry := range allowed {
+// Covered reports whether a path is in a list of entries. An entry that ends in "/" covers the folder and everything
+// below it. Any other entry covers that one file.
+func Covered(entries []string, changed string) bool {
+	for _, entry := range entries {
 		if folder, ok := strings.CutSuffix(entry, "/"); ok {
 			if strings.HasPrefix(changed, folder+"/") {
 				return true
@@ -171,6 +184,10 @@ func pathAllowed(allowed []string, changed string) bool {
 	}
 	return false
 }
+
+// ValidEntry reports whether e may be an entry of AllowedPaths or DeniedPaths: a clean relative path, with a "/" at
+// the end for a folder.
+func ValidEntry(e string) bool { return validPath(strings.TrimSuffix(e, "/")) }
 
 // validPath accepts a path as git writes it: relative, with no empty, "." or ".." part.
 func validPath(p string) bool {

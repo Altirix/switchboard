@@ -159,7 +159,7 @@ func TestRemoveProjectSaveFailure(t *testing.T) {
 
 func TestWriteFileAtomicError(t *testing.T) {
 	t.Parallel()
-	if err := writeFileAtomic("/proc/switchboard-cannot-write/x", nil); err == nil || !strings.Contains(err.Error(), "write") {
+	if err := WriteFileAtomic("/proc/switchboard-cannot-write/x", nil); err == nil || !strings.Contains(err.Error(), "write") {
 		t.Errorf("err = %v", err)
 	}
 }

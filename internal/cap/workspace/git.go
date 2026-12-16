@@ -35,6 +35,7 @@ func (c *Capability) Prepare(ctx context.Context, s *gateway.Session) error {
 	}
 	st.mu.Lock()
 	st.Branch, st.Base, st.ReadOnly, st.Derived, st.Published = b.branch, b.base, b.readOnly, b.derived, b.start
+	st.capability = c
 	st.mu.Unlock()
 	s.Log().Info("workspace ready", "branch", b.branch, "start", b.start, "readOnly", b.readOnly, "derived", b.derived)
 	return nil

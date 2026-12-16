@@ -18,6 +18,7 @@ import (
 
 	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
+	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/portal"
@@ -30,6 +31,7 @@ func capabilities() map[string]gateway.Factory {
 		workspace.Name: workspace.New,
 		relaycap.Name:  relaycap.New,
 		storecap.Name:  storecap.New,
+		unitscap.Name:  unitscap.New,
 	}
 }
 
@@ -177,7 +179,13 @@ func serve(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Logge
 		side[l.relay] = api
 	}
 	if l.portal != nil {
-		pt, err := portal.New(srv, cfg, storecap.Open(&cfg), portal.Options{Log: log})
+		opt := portal.Options{Log: log}
+		for _, k := range cfg.Kinds {
+			if k.Has(unitscap.Name) {
+				opt.Units = unitscap.Open(&cfg)
+			}
+		}
+		pt, err := portal.New(srv, cfg, storecap.Open(&cfg), opt)
 		if err != nil {
 			l.close()
 			return err

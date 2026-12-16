@@ -152,8 +152,8 @@ func (a *RelayAPI) projects() []RelayProject {
 	return out
 }
 
-// policy gives the gate policy of a branch. In this version a session may change any path of its branch: the claim
-// paths of units come later (docs/design.md, section 9.4).
+// policy gives the gate policy of a branch. A session may change any path of its branch, except where a
+// capability denies it: the units capability denies the paths of units that the branch does not hold.
 func (a *RelayAPI) policy(w http.ResponseWriter, r *http.Request) {
 	p, ok := a.relayed(r.URL.Query().Get("project"))
 	if !ok {
@@ -168,7 +168,7 @@ func (a *RelayAPI) policy(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, c := range p.kind.caps {
 		if pp, ok := c.(PolicyProvider); ok {
-			if err := pp.Policy(p.Project, &pol); err != nil {
+			if err := pp.Policy(p.Project, branch, &pol); err != nil {
 				http.Error(w, "policy: "+err.Error(), http.StatusInternalServerError)
 				return
 			}

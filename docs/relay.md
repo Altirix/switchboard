@@ -62,7 +62,7 @@ The relay checks each push in this order. The first rule that fails refuses the 
 | Only a fast-forward of the remote's branch | `non-fast-forward` |
 | Only the session's branch | `wrong-branch` |
 | Only clean relative paths | `bad-path` |
-| Only the paths of the session's claim. In this version a session can change every path. | `path-not-allowed` |
+| No path of a unit that the branch does not hold. See gateway.md, section 11. | `path-not-allowed` |
 | No blob over 1 MiB | `blob-too-large` |
 | No blob that is a registered sample | `blob-is-sample` |
 
@@ -88,7 +88,5 @@ The cache refuses deletes and updates that are not fast-forwards, also from the 
 
 | Part | State |
 |---|---|
-| Claim paths in the policy | Phase 1, with units |
-| Sample hashes in the policy | Phase 1, with the sample store |
 | Per-session push socket and gate hook on the remote side | Phase 2 |
 | A token for pull requests | Not planned for phase 1. Use the compare link or the Actions template. |

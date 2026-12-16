@@ -105,11 +105,11 @@ func saveProjects(stateDir string, projects []Project) error {
 	if err != nil {
 		return fmt.Errorf("projects: %w", err)
 	}
-	return writeFileAtomic(projectsPath(stateDir), append(b, '\n'))
+	return WriteFileAtomic(projectsPath(stateDir), append(b, '\n'))
 }
 
-// writeFileAtomic writes a file through a temporary file, a sync and a rename.
-func writeFileAtomic(path string, b []byte) error {
+// WriteFileAtomic writes a file through a temporary file, a sync and a rename.
+func WriteFileAtomic(path string, b []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return fmt.Errorf("write %s: %w", path, err)

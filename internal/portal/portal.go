@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	unitscap "github.com/Altirix/switchboard/internal/cap/units"
+
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/store"
 )
@@ -32,6 +34,8 @@ const (
 type Options struct {
 	Log *slog.Logger
 	Now func() time.Time
+	// Units is the units manager, or nil when no kind has the units capability.
+	Units *unitscap.Manager
 	// Heartbeat is the time between two keep-alive comments on the event stream.
 	Heartbeat time.Duration
 }
