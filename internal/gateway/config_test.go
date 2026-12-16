@@ -110,7 +110,7 @@ func TestParseConfigErrors(t *testing.T) {
 		"a bad unit rule": kind(`{` + cmd + `,"capabilities":["workspace","units"],"workspace":"git","projects":true,
 			"units":{"discover":[{"match":"[","id":"x","paths":["x"]}]}}`),
 		"a bad claim kind": kind(`{` + cmd + `,"capabilities":["workspace","units"],"workspace":"git","projects":true,
-			"units":{"claims":[{"tool":"t","arg":"a","kind":"range"}]}}`),
+			"units":{"claims":[{"tool":"t","arg":"a","kind":"area"}]}}`),
 		"a claim without a tool": kind(`{` + cmd + `,"capabilities":["workspace","units"],"workspace":"git","projects":true,
 			"units":{"claims":[{"arg":"a","kind":"path"}]}}`),
 		"a claim without an arg": kind(`{` + cmd + `,"capabilities":["workspace","units"],"workspace":"git","projects":true,

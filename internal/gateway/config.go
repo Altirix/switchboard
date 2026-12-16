@@ -212,12 +212,13 @@ type ClaimRule struct {
 	Tool string `json:"tool"`
 	// Arg is the argument's name. A dot reaches into an object, such as "target.path".
 	Arg string `json:"arg"`
-	// Kind is "path" (a file in the work tree), "sample" (a sample's name or path) or "unit" (a unit id).
+	// Kind is "path" (a file in the work tree), "sample" (a sample's name or path), "unit" (a unit id) or "range"
+	// (an address, which a unit's ranges cover).
 	Kind string `json:"kind"`
 }
 
 // ClaimKinds are the kinds of a ClaimRule.
-var ClaimKinds = []string{"path", "sample", "unit"}
+var ClaimKinds = []string{"path", "sample", "unit", "range"}
 
 func (u *UnitsConfig) complete(hasStore bool) error {
 	for _, r := range u.Discover {
@@ -230,7 +231,7 @@ func (u *UnitsConfig) complete(hasStore bool) error {
 	}
 	for _, c := range u.Claims {
 		if c.Tool == "" || c.Arg == "" || !slices.Contains(ClaimKinds, c.Kind) {
-			return fmt.Errorf("units.claims: %+v needs a tool, an arg, and a kind of path, sample or unit", c)
+			return fmt.Errorf("units.claims: %+v needs a tool, an arg, and a kind of path, sample, unit or range", c)
 		}
 	}
 	if u.MaxPerSession <= 0 {

@@ -35,8 +35,10 @@ type SampleRule struct {
 
 // Unit is a piece of work that one session holds at a time.
 type Unit struct {
-	ID     string   `json:"id"`
-	Paths  []string `json:"paths,omitempty"`
+	ID    string   `json:"id"`
+	Paths []string `json:"paths,omitempty"`
+	// Ranges are spans of addresses, such as "0x08004000-0x08008000", for a claim rule of kind range.
+	Ranges []string `json:"ranges,omitempty"`
 	Sample string   `json:"sample,omitempty"`
 	// Requires lists the shared units that this unit needs, from the plan (docs/design.md, section 9.6).
 	Requires []string `json:"requires,omitempty"`
@@ -185,8 +187,13 @@ func (u Unit) check() error {
 		return fmt.Errorf("unit id %q is not valid", u.ID)
 	case u.Sample != "":
 		return fmt.Errorf("unit %q: a plan cannot make a sample unit", u.ID)
-	case len(u.Paths) == 0:
-		return fmt.Errorf("unit %q: paths are empty", u.ID)
+	case len(u.Paths) == 0 && len(u.Ranges) == 0:
+		return fmt.Errorf("unit %q: paths and ranges are empty", u.ID)
+	}
+	for _, r := range u.Ranges {
+		if _, err := ParseRange(r); err != nil {
+			return fmt.Errorf("unit %q: %w", u.ID, err)
+		}
 	}
 	for _, p := range u.Paths {
 		if !gate.ValidEntry(p) {

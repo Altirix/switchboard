@@ -3,6 +3,7 @@
 package units
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -59,7 +60,7 @@ func (c *Capability) Tools() []gateway.Tool {
 			Call:       c.claim,
 		},
 		{
-			Definition: json.RawMessage(`{"name":"plan_units","description":"Only for the lead: change the plan of units. create, remove and set_requires write .sessions/units.json in your workspace: save, then merge your branch into the base branch, and the units change. assign keeps a unit for a client name or branch at once.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["create","remove","set_requires","assign"]},"unit":{"type":"string"},"paths":{"type":"array","items":{"type":"string"},"description":"For create: what the unit covers. dir/ covers a folder."},"requires":{"type":"array","items":{"type":"string"},"description":"For create and set_requires: the shared units that it needs."},"to":{"type":"string","description":"For assign: a client name or branch. Empty drops the reservation."}},"required":["action","unit"]}}`),
+			Definition: json.RawMessage(`{"name":"plan_units","description":"Only for the lead: change the plan of units. create, remove and set_requires write .sessions/units.json in your workspace: save, then merge your branch into the base branch, and the units change. assign keeps a unit for a client name or branch at once.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["create","remove","set_requires","assign"]},"unit":{"type":"string"},"paths":{"type":"array","items":{"type":"string"},"description":"For create: what the unit covers. dir/ covers a folder."},"ranges":{"type":"array","items":{"type":"string"},"description":"For create: spans of addresses that the unit covers, such as 0x1000-0x2000. The end is not in the span."},"requires":{"type":"array","items":{"type":"string"},"description":"For create and set_requires: the shared units that it needs."},"to":{"type":"string","description":"For assign: a client name or branch. Empty drops the reservation."}},"required":["action","unit"]}}`),
 			Call:       c.plan,
 		},
 		{
@@ -74,6 +75,7 @@ func (c *Capability) Tools() []gateway.Tool {
 type unitView struct {
 	ID     string   `json:"id"`
 	Paths  []string `json:"paths,omitempty"`
+	Ranges []string `json:"ranges,omitempty"`
 	Sample string   `json:"sample,omitempty"`
 	// State is "free", "yours", "held", "parked", "reserved" (kept for another client) or "broken" (the owner took it
 	// from you).
@@ -103,7 +105,7 @@ func (c *Capability) list(ctx context.Context, s *gateway.Session, _ json.RawMes
 	err = c.m.read(p.Name, func(t *Table) {
 		lead = t.IsLead(s.ID())
 		for _, u := range list {
-			v := unitView{ID: u.ID, Paths: u.Paths, Sample: u.Sample, State: "free", Requires: u.Requires, ReservedFor: t.ReservedFor(u.ID)}
+			v := unitView{ID: u.ID, Paths: u.Paths, Ranges: u.Ranges, Sample: u.Sample, State: "free", Requires: u.Requires, ReservedFor: t.ReservedFor(u.ID)}
 			if r := v.ReservedFor; r != "" && r != s.Client() && r != branch {
 				v.State = "reserved"
 			}
@@ -293,19 +295,30 @@ func (c *Capability) checkCall(ctx context.Context, s *gateway.Session, tool str
 		return c.needsAClaim(s, tool)
 	}
 	rule := c.cfg.Claims[i]
-	value, ok := argument(args, rule.Arg)
-	if !ok {
+	values := arguments(args, rule.Arg)
+	if len(values) == 0 {
 		return nil // the server answers a call without the argument
 	}
 	list, err := c.m.Units(ctx, s.Project())
 	if err != nil {
 		return err
 	}
-	u, ok, err := unitOf(s, rule.Kind, value, list)
-	if err != nil || !ok {
-		return err
+	var ids []string
+	for _, v := range values {
+		u, ok, err := unitOf(s, rule.Kind, v, list)
+		if err != nil {
+			return err
+		}
+		if ok && !slices.Contains(ids, u.ID) {
+			ids = append(ids, u.ID)
+		}
 	}
-	return c.take(s, u.ID, list)
+	for _, id := range ids {
+		if err := c.take(s, id, list); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *Capability) needsAClaim(s *gateway.Session, tool string) error {
@@ -317,21 +330,38 @@ func (c *Capability) needsAClaim(s *gateway.Session, tool string) error {
 	return fmt.Errorf("%s may change files, so it needs a unit. Call list_units, then claim_unit", tool)
 }
 
-// argument reads a string argument. A dot in name reaches into an object.
-func argument(args json.RawMessage, name string) (string, bool) {
+// arguments reads an argument: a string, a number, or a list of them. A dot in name reaches into an object. A value
+// of another type is left out, so the server answers it.
+func arguments(args json.RawMessage, name string) []string {
+	d := json.NewDecoder(bytes.NewReader(args))
+	d.UseNumber()
 	var v any
-	if json.Unmarshal(args, &v) != nil {
-		return "", false
+	if d.Decode(&v) != nil {
+		return nil
 	}
 	for part := range strings.SplitSeq(name, ".") {
 		obj, ok := v.(map[string]any)
 		if !ok {
-			return "", false
+			return nil
 		}
 		v = obj[part]
 	}
-	s, ok := v.(string)
-	return s, ok && s != ""
+	list, ok := v.([]any)
+	if !ok {
+		list = []any{v}
+	}
+	var out []string
+	for _, x := range list {
+		switch x := x.(type) {
+		case string:
+			if x != "" {
+				out = append(out, x)
+			}
+		case json.Number:
+			out = append(out, x.String())
+		}
+	}
+	return out
 }
 
 // unitOf finds the unit that a value touches. ok is false when no unit covers it: the call may go on.
@@ -346,6 +376,13 @@ func unitOf(s *gateway.Session, kind, value string, list []units.Unit) (units.Un
 			return units.Unit{}, false, fmt.Errorf("%s is not a unit of this project", value)
 		}
 		return u, true, nil
+	case "range":
+		a, err := units.ParseAddr(value)
+		if err != nil {
+			return units.Unit{}, false, err
+		}
+		u, ok := units.RangeOwner(list, a)
+		return u, ok, nil
 	}
 	rel := value
 	if filepath.IsAbs(value) {

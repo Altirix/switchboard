@@ -12,7 +12,7 @@
   <caption class="sr-only">Units of {{$d.Project}}</caption>
   <thead><tr><th scope="col">Unit</th><th scope="col">Kind</th><th scope="col">Holder</th><th scope="col">State</th><th scope="col">Since</th><th scope="col" class="right">Action</th></tr></thead>
   <tbody>{{range $d.Units}}<tr>
-    <td data-label="Unit" class="mono clip" title="{{join .Paths ", "}}">{{.ID}}</td>
+    <td data-label="Unit" class="mono clip" title="{{join .Paths ", "}}{{if .Ranges}} {{join .Ranges ", "}}{{end}}">{{.ID}}</td>
     <td data-label="Kind">{{.Kind}}</td>
     <td data-label="Holder">{{with .Claim}}{{or .Client "-"}} ({{short .Session}}){{with .Branch}} <span class="mono muted small">{{.}}</span>{{end}}{{else}}-{{end}}</td>
     <td data-label="State">{{with .ReservedFor}}<span class="muted small">Reserved for {{.}}</span> {{end}}{{if eq .State "held"}}{{template "badge" (dict "Tone" "ok" "Mark" "●" "Word" "Held")}}{{else if eq .State "parked"}}{{template "badge" (dict "Tone" "warn" "Mark" "⚠" "Word" "Parked")}}{{else}}{{template "badge" (dict "Tone" "neutral" "Mark" "○" "Word" "Free")}}{{end}}{{with .Ready}} {{template "badge" (dict "Tone" "ok" "Mark" "✔" "Word" "Ready")}} <span class="mono muted small" title="{{.Commit}}">{{.Branch}} @ {{short .Commit}}</span>{{end}}</td>
