@@ -61,8 +61,6 @@
 
 {{define "badge"}}<span class="badge tone-{{.Tone}}"><span aria-hidden="true">{{.Mark}}</span> {{.Word}}</span>{{end}}
 
-{{define "statebadge"}}{{template "badge" .}}{{end}}
-
 {{define "empty"}}<div class="empty">
   <p class="empty-title">{{.Title}}</p>
   {{if .Text}}<p class="muted">{{.Text}}</p>{{end}}

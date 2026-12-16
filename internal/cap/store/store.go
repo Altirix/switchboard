@@ -6,6 +6,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/Altirix/switchboard/internal/gate"
@@ -62,22 +63,13 @@ func (c *Capability) list(_ context.Context, s *gateway.Session, args json.RawMe
 	}
 	out := make([]store.Sample, 0, len(list))
 	for _, x := range list {
-		if r.Tag == "" || containsFold(x.Tags, r.Tag) {
+		if r.Tag == "" || slices.ContainsFunc(x.Tags, func(t string) bool { return strings.EqualFold(t, r.Tag) }) {
 			x.UploadedBy = ""
 			out = append(out, x)
 		}
 	}
 	b, err := json.Marshal(map[string]any{"samples": out})
 	return string(b), err
-}
-
-func containsFold(list []string, s string) bool {
-	for _, x := range list {
-		if strings.EqualFold(x, s) {
-			return true
-		}
-	}
-	return false
 }
 
 // Policy adds the sha256 of each sample to the gate policy.
