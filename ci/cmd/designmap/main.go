@@ -11,20 +11,14 @@ import (
 	"io"
 	"os"
 
+	"github.com/Altirix/switchboard/ci/cliutil"
 	"github.com/Altirix/switchboard/ci/designmap"
 )
 
 var errProblems = errors.New("the design map has problems")
 
 func main() {
-	err := run(os.Args[1:], os.Stdout)
-	switch {
-	case errors.Is(err, errProblems):
-		os.Exit(1)
-	case err != nil:
-		fmt.Fprintln(os.Stderr, "designmap:", err)
-		os.Exit(2)
-	}
+	cliutil.Exit("designmap", run(os.Args[1:], os.Stdout), errProblems)
 }
 
 func run(args []string, stdout io.Writer) error {

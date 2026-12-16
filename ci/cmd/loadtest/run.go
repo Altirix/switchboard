@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -27,26 +28,18 @@ const initBody = `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"proto
 type target struct {
 	srv    *gateway.Server
 	url    string
-	state  string
 	client *http.Client
 }
 
-// start runs a gateway on a free port of 127.0.0.1. stop ends it and removes its state folder.
-func start(ctx context.Context, cfg config) (*target, func(), error) {
-	state, err := os.MkdirTemp("", "loadtest-")
-	if err != nil {
-		return nil, nil, err
-	}
-	stop := func() { _ = os.RemoveAll(state) }
+// start runs a gateway on a free port of 127.0.0.1, with its state in the folder state. stop ends it.
+func start(ctx context.Context, cfg config, state string) (*target, func(), error) {
 	self, err := os.Executable()
 	if err != nil {
-		stop()
 		return nil, nil, err
 	}
 	gcfg, err := gateway.ParseConfig(fmt.Appendf(nil, `{"listen":"127.0.0.1:0","stateDir":%q,"kinds":{%q:%s}}`,
 		state, project, withServer(cfg.Kind, self)))
 	if err != nil {
-		stop()
 		return nil, nil, err
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
@@ -55,24 +48,21 @@ func start(ctx context.Context, cfg config) (*target, func(), error) {
 		err = srv.Probe(ctx)
 	}
 	if err != nil {
-		stop()
 		return nil, nil, err
 	}
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		srv.Shutdown()
-		stop()
 		return nil, nil, err
 	}
 	hs := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = hs.Serve(ln) }()
 	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: cfg.Workers}}
-	t := &target{srv: srv, url: "http://" + ln.Addr().String() + "/" + project + "/mcp", state: state, client: client}
+	t := &target{srv: srv, url: "http://" + ln.Addr().String() + "/" + project + "/mcp", client: client}
 	return t, func() {
 		client.CloseIdleConnections()
 		_ = hs.Close()
 		srv.Shutdown()
-		stop()
 	}, nil
 }
 
@@ -141,7 +131,7 @@ type stats struct {
 	outcomes  map[string]int
 	latencies []time.Duration
 	examples  []string
-	opened    int
+	opened    atomic.Int64
 }
 
 func (s *stats) add(outcome string) {

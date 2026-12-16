@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Altirix/switchboard/ci/cliutil"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
@@ -99,12 +100,8 @@ func cli(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 
 func loadConfig(path string) (config, error) {
 	var c config
-	b, err := os.ReadFile(path) //nolint:gosec // The path is a command-line argument of a CI tool.
-	if err != nil {
+	if err := cliutil.ReadJSON(path, &c); err != nil {
 		return c, err
-	}
-	if err := json.Unmarshal(b, &c); err != nil {
-		return c, fmt.Errorf("%s: %w", path, err)
 	}
 	switch {
 	case c.Duration <= 0 || c.Workers <= 0 || c.CallsPerSession <= 0:

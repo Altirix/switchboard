@@ -9,16 +9,17 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
 
+	"github.com/Altirix/switchboard/ci/cliutil"
 	"github.com/Altirix/switchboard/ci/coverage"
 )
 
@@ -32,14 +33,7 @@ type config struct {
 var errFailed = errors.New("coverage rule failed")
 
 func main() {
-	err := run(os.Args[1:], os.Stdout, gitDiff)
-	switch {
-	case errors.Is(err, errFailed):
-		os.Exit(1)
-	case err != nil:
-		fmt.Fprintln(os.Stderr, "covercheck:", err)
-		os.Exit(2)
-	}
+	cliutil.Exit("covercheck", run(os.Args[1:], os.Stdout, gitDiff), errFailed)
 }
 
 func gitDiff(base string) (io.Reader, error) {
@@ -69,10 +63,10 @@ func run(args []string, stdout io.Writer, diff func(base string) (io.Reader, err
 		return err
 	}
 	var cfg config
-	if err := readJSON(*configPath, &cfg); err != nil {
+	if err := cliutil.ReadJSON(*configPath, &cfg); err != nil {
 		return err
 	}
-	profile, err := readProfile(*profilePath, *gomod)
+	profile, err := coverage.Load(*profilePath, *gomod)
 	if err != nil {
 		return err
 	}
@@ -112,7 +106,7 @@ func changed(w io.Writer, p *coverage.Profile, diff io.Reader, base string, cfg 
 	fmt.Fprintf(w, "### Changed-line coverage against `%s`\n\n%d of %d changed code lines run in a test: %.1f%%.\n",
 		base, d.Covered, d.Total, d.Percent())
 	listed := 0
-	for _, file := range sortedKeys(d.Uncovered) {
+	for _, file := range slices.Sorted(maps.Keys(d.Uncovered)) {
 		for _, r := range coverage.Ranges(d.Uncovered[file]) {
 			if listed == 0 {
 				fmt.Fprintln(w, "\nNot run by any test:")
@@ -130,46 +124,4 @@ func changed(w io.Writer, p *coverage.Profile, diff io.Reader, base string, cfg 
 		return errFailed
 	}
 	return nil
-}
-
-func readProfile(profilePath, gomod string) (*coverage.Profile, error) {
-	mod, err := os.ReadFile(gomod) //nolint:gosec // a path the developer gives on the command line
-	if err != nil {
-		return nil, fmt.Errorf("read go.mod: %w", err)
-	}
-	module := ""
-	for _, line := range strings.Split(string(mod), "\n") {
-		if m, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
-			module = strings.TrimSpace(m)
-		}
-	}
-	if module == "" {
-		return nil, fmt.Errorf("%s has no module line", gomod)
-	}
-	f, err := os.Open(profilePath) //nolint:gosec // a path the developer gives on the command line
-	if err != nil {
-		return nil, fmt.Errorf("open profile: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	return coverage.Parse(f, module)
-}
-
-func readJSON(path string, v any) error {
-	data, err := os.ReadFile(path) //nolint:gosec // a path the developer gives on the command line
-	if err != nil {
-		return fmt.Errorf("read config: %w", err)
-	}
-	if err := json.Unmarshal(data, v); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	return nil
-}
-
-func sortedKeys(m coverage.Lines) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return keys
 }
