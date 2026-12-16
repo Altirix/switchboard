@@ -264,6 +264,17 @@ func (c *Capability) saveAndPush(ctx context.Context, s *gateway.Session, id str
 
 // CheckCall claims the unit that a tool's argument touches, or refuses the call (docs/design.md, section 9.4).
 func (c *Capability) CheckCall(ctx context.Context, s *gateway.Session, tool string, args json.RawMessage) error {
+	if err := c.checkCall(ctx, s, tool, args); err != nil {
+		return err
+	}
+	if s.LocksEnforced() {
+		return c.reconcile(ctx, s)
+	}
+	return nil
+}
+
+// checkCall claims the unit that a call touches, or refuses the call.
+func (c *Capability) checkCall(ctx context.Context, s *gateway.Session, tool string, args json.RawMessage) error {
 	i := slices.IndexFunc(c.cfg.Claims, func(r gateway.ClaimRule) bool { return r.Tool == tool })
 	if i < 0 {
 		if c.cfg.ReadOnly == nil || slices.Contains(c.cfg.ReadOnly, tool) {

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -23,6 +24,8 @@ import (
 const (
 	OpSpawn  = "spawn"
 	OpSignal = "signal"
+	// OpBind makes a path in a live session's unit read only, or writable again (docs/design.md, section 9.4).
+	OpBind = "bind"
 )
 
 // Request is the first line that the gateway sends on a connection, as JSON.
@@ -45,9 +48,14 @@ type Request struct {
 	Dir string `json:"dir,omitempty"`
 	// Grace is how long systemd waits after SIGTERM before SIGKILL, when the runner stops the unit.
 	Grace time.Duration `json:"grace,omitempty"`
+	// Locked are paths in Dir that the server sees read only from its start, such as the units it does not hold.
+	Locked []string `json:"locked,omitempty"`
 	// Unit and Signal are for OpSignal. Signal is TERM or KILL.
 	Unit   string `json:"unit,omitempty"`
 	Signal string `json:"signal,omitempty"`
+	// Path and ReadOnly are for OpBind, with Unit.
+	Path     string `json:"path,omitempty"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
 }
 
 // Response is the runner's answer, one line of JSON. After a spawn that worked, the connection carries the
@@ -183,9 +191,24 @@ func (r *Request) check() error {
 			return errors.New("signal: a switchboard unit and TERM or KILL are required")
 		}
 		return nil
+	case OpBind:
+		if !unitRE.MatchString(r.Unit) || !clean(r.Path) {
+			return errors.New("bind: a switchboard unit and a clean absolute path are required")
+		}
+		return nil
 	case OpSpawn:
+		return r.checkSpawn()
 	default:
 		return fmt.Errorf("op %q is not known", r.Op)
+	}
+}
+
+// checkSpawn refuses a spawn that is not well formed.
+func (r *Request) checkSpawn() error {
+	for _, p := range r.Locked {
+		if !clean(p) {
+			return fmt.Errorf("locked path %q is not clean and absolute", p)
+		}
 	}
 	if !nameRE.MatchString(r.Kind) {
 		return fmt.Errorf("kind %q is not a name", r.Kind)
@@ -213,6 +236,25 @@ func (r *Request) check() error {
 	return nil
 }
 
+// clean reports whether p is an absolute path in its shortest form, on one line.
+func clean(p string) bool {
+	return filepath.IsAbs(p) && filepath.Clean(p) == p && !strings.ContainsAny(p, "\n\x00")
+}
+
+// SessionUnit is the unit of a session's server.
+func SessionUnit(session string) string {
+	return "switchboard-" + strings.ToLower(session) + ".service"
+}
+
+// Bind asks the runner to make path read only in a live session's unit, or writable again.
+func Bind(ctx context.Context, socket, unit, path string, readOnly bool) error {
+	c, _, err := roundTrip(ctx, socket, Request{Op: OpBind, Unit: unit, Path: path, ReadOnly: readOnly})
+	if err != nil {
+		return err
+	}
+	return c.Close()
+}
+
 // unitName is the unit of a request: switchboard-<session>.service, switchboard-probe-<kind>.service or
 // switchboard-build-<id>.service.
 func (r *Request) unitName() string {
@@ -222,7 +264,7 @@ func (r *Request) unitName() string {
 	if r.Build {
 		return "switchboard-build-" + strings.ToLower(r.Session) + ".service"
 	}
-	return "switchboard-" + strings.ToLower(r.Session) + ".service"
+	return SessionUnit(r.Session)
 }
 
 // writeResponse writes one answer line.

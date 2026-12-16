@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -86,13 +87,14 @@ type Server struct {
 	log *slog.Logger
 
 	mu sync.Mutex
-	// units are the units that run now, so a signal goes only to a unit that this runner started.
-	units map[string]bool
+	// units are the units that run now, with the folder that each may bind in, so a signal or a bind goes only to a
+	// unit that this runner started.
+	units map[string]string
 }
 
 // NewServer makes a runner.
 func NewServer(cfg Config, log *slog.Logger) *Server {
-	return &Server{cfg: cfg, log: log, units: map[string]bool{}}
+	return &Server{cfg: cfg, log: log, units: map[string]string{}}
 }
 
 // Serve answers connections on l until it is closed.
@@ -128,8 +130,12 @@ func (s *Server) handle(c net.Conn) {
 	if err == nil {
 		err = req.check()
 	}
-	if err == nil && req.Op == OpSignal {
-		err = s.signal(req.Unit, req.Signal)
+	if err == nil && req.Op != OpSpawn {
+		if req.Op == OpSignal {
+			err = s.signal(req.Unit, req.Signal)
+		} else {
+			err = s.bind(req.Unit, req.Path, req.ReadOnly)
+		}
 		s.answer(uc, Response{Unit: req.Unit}, err)
 		_ = uc.Close()
 		return
@@ -143,7 +149,11 @@ func (s *Server) handle(c net.Conn) {
 		_ = uc.Close()
 		return
 	}
-	s.run(uc, req.unitName(), args)
+	dir := filepath.Clean(req.Dir)
+	if req.Probe || req.Build {
+		dir = "" // only a session's server takes a bind
+	}
+	s.run(uc, req.unitName(), dir, args)
 }
 
 func (s *Server) answer(c net.Conn, resp Response, err error) {
@@ -155,9 +165,9 @@ func (s *Server) answer(c net.Conn, resp Response, err error) {
 }
 
 // run starts systemd-run with the connection as its standard input and output, and waits for it.
-func (s *Server) run(c *net.UnixConn, unit string, args []string) {
+func (s *Server) run(c *net.UnixConn, unit, dir string, args []string) {
 	defer func() { _ = c.Close() }()
-	if !s.claim(unit) {
+	if !s.claim(unit, dir) {
 		s.answer(c, Response{}, fmt.Errorf("unit %s runs already", unit))
 		return
 	}
@@ -192,13 +202,13 @@ func (s *Server) run(c *net.UnixConn, unit string, args []string) {
 	}
 }
 
-func (s *Server) claim(unit string) bool {
+func (s *Server) claim(unit, dir string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.units[unit] {
+	if _, ok := s.units[unit]; ok {
 		return false
 	}
-	s.units[unit] = true
+	s.units[unit] = dir
 	return true
 }
 
@@ -209,7 +219,7 @@ func (s *Server) unclaim(unit string) {
 }
 
 func (s *Server) signal(unit, signal string) error {
-	if !locked(&s.mu, func() bool { return s.units[unit] }) {
+	if _, ok := s.unitDir(unit); !ok {
 		return fmt.Errorf("unit %s was not started by this runner, or has ended", unit)
 	}
 	//nolint:gosec,noctx // G204: the unit and the signal are checked against fixed lists. systemctl kill returns at once.
@@ -220,10 +230,43 @@ func (s *Server) signal(unit, signal string) error {
 	return nil
 }
 
-func locked[T any](mu *sync.Mutex, f func() T) T {
-	mu.Lock()
-	defer mu.Unlock()
-	return f()
+// bind makes path read only in a live unit, or writable again, with systemctl bind. The path must be in the unit's
+// working folder and must not be a link: systemd follows a link, so a server could plant one to see another folder.
+// A path that is not there has nothing to protect.
+func (s *Server) bind(unit, path string, readOnly bool) error {
+	dir, ok := s.unitDir(unit)
+	if !ok || dir == "" {
+		return fmt.Errorf("unit %s was not started by this runner, or has ended", unit)
+	}
+	if !strings.HasPrefix(path, dir+"/") {
+		return fmt.Errorf("path %s is not inside the unit's folder", path)
+	}
+	switch resolved, err := filepath.EvalSymlinks(path); {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case resolved != path:
+		return fmt.Errorf("path %s is a link, or is under one", path)
+	}
+	args := []string{"bind"}
+	if readOnly {
+		args = append(args, "--read-only")
+	}
+	//nolint:gosec,noctx // G204: the unit and the path are checked above. systemctl bind returns at once.
+	out, err := exec.Command(s.cfg.Systemctl, append(args, "--", unit, path, path)...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("systemctl bind: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// unitDir gives the folder that a live unit may bind in, and whether this runner started the unit.
+func (s *Server) unitDir(unit string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, ok := s.units[unit]
+	return d, ok
 }
 
 // spawnArgs checks a spawn request against the config and the file system, and gives the arguments of
@@ -255,11 +298,31 @@ func (s *Server) spawnArgs(r *Request) ([]string, error) {
 	if err := realDir(work); err != nil {
 		return nil, err
 	}
+	ro = append(ro, s.lockable(work, r.Locked)...)
 	return UnitArgs(UnitSpec{
 		Unit: r.unitName(), User: k.User, Group: s.cfg.Group, MemoryMax: k.MemoryMax, TasksMax: k.TasksMax,
 		StateDir: s.cfg.StateDir, SessionDir: dir, ReadOnly: ro, Workdir: work, Grace: r.Grace, Env: r.Env, Command: r.Command,
 		Build: r.Build,
 	}), nil
+}
+
+// lockable gives the locked paths of a spawn that are in the working folder, there, and not links. systemd follows
+// a link, so a locked link could show the server another folder.
+func (s *Server) lockable(work string, paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		resolved, err := filepath.EvalSymlinks(p)
+		switch {
+		case !strings.HasPrefix(p, work+"/"):
+			s.log.Warn("a locked path is outside the working folder", "path", p)
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil || resolved != p:
+			s.log.Warn("a locked path is a link, or cannot be read", "path", p)
+		default:
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // BuildDir is the folder of a cache build in a project's folder. Only the build unit may write it.
