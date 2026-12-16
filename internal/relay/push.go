@@ -231,8 +231,9 @@ func (r *Relay) paths(ctx context.Context, dir, from, to string) ([]string, []ga
 	fields := strings.FieldsFunc(out, func(c rune) bool { return c == 0 })
 	var paths []string
 	var links []gate.Symlink
-	for i := 0; i+1 < len(fields); i += 2 {
-		meta, path := strings.Fields(fields[i]), fields[i+1]
+	for len(fields) >= 2 {
+		meta, path := strings.Fields(fields[0]), fields[1]
+		fields = fields[2:]
 		paths = append(paths, path)
 		if len(meta) != 5 || meta[1] != symlinkMode {
 			continue

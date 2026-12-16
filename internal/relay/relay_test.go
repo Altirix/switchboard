@@ -145,6 +145,8 @@ func (w *world) startRelay() {
 	done := make(chan error, 1)
 	go func() { done <- r.Run(ctx) }()
 	w.t.Cleanup(func() {
+		// The gateway ends its sessions first, so their end paths get the relay's reports and do not wait.
+		w.srv.Shutdown()
 		cancel()
 		if err := <-done; err != nil {
 			w.t.Error(err)
@@ -190,8 +192,16 @@ func (w *world) save(branch, path, content string) string {
 	w.t.Helper()
 	sid := w.mcp.Open("app", "?branch="+branch)
 	w.mcp.OK("app", sid, "write", `{"path":"`+path+`","content":"`+content+`"}`)
-	w.mcp.OK("app", sid, "workspace_save", `{"message":"save `+path+`"}`)
+	w.saved(sid, path)
 	return sid
+}
+
+// saved saves the session's work and wants a new commit, so a test does not wait for a push of nothing.
+func (w *world) saved(sid, message string) {
+	w.t.Helper()
+	if out := w.mcp.OK("app", sid, "workspace_save", `{"message":"`+message+`"}`); !strings.HasPrefix(out, "Saved ") {
+		w.t.Fatalf("save = %q", out)
+	}
 }
 
 // waitPush waits until the relay's push status of a session satisfies ok.
@@ -288,12 +298,12 @@ func TestTheGateRefusesASymlinkThatLeavesTheTree(t *testing.T) {
 	if err := os.Symlink("a.txt", filepath.Join(work, "in")); err != nil {
 		t.Fatal(err)
 	}
-	w.mcp.OK("app", sid, "workspace_save", `{"message":"in"}`)
+	w.saved(sid, "in")
 	w.waitPush("the push of a link inside the tree", sid, pushed)
 	if err := os.Symlink("../../../../relay-secret", filepath.Join(work, "out")); err != nil {
 		t.Fatal(err)
 	}
-	w.mcp.OK("app", sid, "workspace_save", `{"message":"out"}`)
+	w.saved(sid, "out")
 	w.waitPush("the refusal", sid, func(push string) bool {
 		return strings.HasPrefix(push, `refused: push refused (bad-symlink): "out" links to "../../../../relay-secret"`)
 	})
@@ -430,7 +440,7 @@ func TestAnotherBranchsUnitIsNotPushed(t *testing.T) {
 	holder := w.mcp.Open("app", "?branch=agent/holder")
 	w.mcp.OK("app", holder, "claim_unit", `{"unit":"sample:fw.bin"}`)
 	w.mcp.OK("app", holder, "write", `{"path":"notes/c3bf47ea/names.jsonl","content":"{}"}`)
-	w.mcp.OK("app", holder, "workspace_save", `{"message":"names"}`)
+	w.saved(holder, "names")
 	other := w.save("agent/other", "notes/c3bf47ea/mine.jsonl", "{}")
 	w.waitPush("the refusal", other, func(push string) bool {
 		return strings.Contains(push, `"notes/c3bf47ea/mine.jsonl" is in a unit that this branch does not hold`)

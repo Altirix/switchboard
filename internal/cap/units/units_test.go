@@ -24,8 +24,10 @@ import (
 
 func TestMain(m *testing.M) {
 	testmcp.MainIfChild()
-	// No relay answers a sync in these tests.
+	// No relay answers a sync in these tests, and a test that fails must not wait five minutes for a push report in
+	// its cleanup.
 	workspace.SyncWait = 10 * time.Millisecond
+	relaycap.PushWait = 2 * time.Second
 	os.Exit(m.Run())
 }
 
@@ -341,9 +343,17 @@ func TestReleaseWaitsForThePush(t *testing.T) {
 			out, isErr := release()
 			done <- result{out, isErr}
 		}()
-		ev, err := e.srv.WaitEvent(ctx, seq, func(ev gateway.Event) bool { return ev.Type == gateway.EventBranchUpdated })
-		if err != nil {
-			t.Fatal(err)
+		updated := make(chan gateway.Event, 1)
+		go func() {
+			if ev, err := e.srv.WaitEvent(ctx, seq, func(ev gateway.Event) bool { return ev.Type == gateway.EventBranchUpdated }); err == nil {
+				updated <- ev
+			}
+		}()
+		var ev gateway.Event
+		select {
+		case r := <-done:
+			t.Fatalf("the release ended before its save reached the cache: %v", r)
+		case ev = <-updated:
 		}
 		// The relay asks for the policy now. The branch still holds the unit.
 		if denied := e.denied("agent/holder"); slices.Contains(denied, "boards/main/") { //nolint:contextcheck // Policy is a hook of the relay API, with no context.
@@ -359,7 +369,7 @@ func TestReleaseWaitsForThePush(t *testing.T) {
 		t.Errorf("after a refused push the unit is %v", got)
 	}
 	e.mcp.OK("app", sid, "write", `{"path":"boards/main/b.txt","content":"y"}`)
-	if r := report(gateway.EventBranchPushed); r.isErr || !strings.Contains(r.out, "Pushed. Released board:main.") {
+	if r := report(gateway.EventBranchPushed); r.isErr || !strings.HasPrefix(r.out, "Saved ") || !strings.HasSuffix(r.out, ". Pushed. Released board:main.") {
 		t.Errorf("release after the push = %v", r)
 	}
 }

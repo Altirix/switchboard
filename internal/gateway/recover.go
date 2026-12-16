@@ -52,9 +52,7 @@ func (s *Server) Recover() (int, error) {
 	}
 	orphans := 0
 	var errs []error
-	if err := s.removeLeftovers(); err != nil {
-		errs = append(errs, err)
-	}
+	s.removeLeftovers()
 	for _, dir := range dirs {
 		ok, err := s.recoverOne(dir)
 		if err != nil {
@@ -67,20 +65,17 @@ func (s *Server) Recover() (int, error) {
 	return orphans, errors.Join(errs...)
 }
 
-// removeLeftovers deletes the private directories whose session directory is gone.
-func (s *Server) removeLeftovers() error {
-	dirs, err := filepath.Glob(filepath.Join(s.cfg.StateDir, "projects", "*", "private", "*"))
-	if err != nil {
-		return err
-	}
-	var errs []error
+// removeLeftovers deletes the private directories whose session directory is gone. A directory that cannot go now
+// goes at the next start.
+func (s *Server) removeLeftovers() {
+	// The pattern is the one of Recover's own scan, so an error shows there.
+	dirs, _ := filepath.Glob(filepath.Join(s.cfg.StateDir, "projects", "*", "private", "*"))
 	for _, dir := range dirs {
 		projectDir, id := filepath.Dir(filepath.Dir(dir)), filepath.Base(dir)
 		if _, err := os.Lstat(filepath.Join(projectDir, "sessions", id)); errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, os.RemoveAll(dir))
+			_ = os.RemoveAll(dir)
 		}
 	}
-	return errors.Join(errs...)
 }
 
 // recoverOne recovers one session directory. It reports whether it started an orphan's end path. It reads only the

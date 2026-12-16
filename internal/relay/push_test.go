@@ -75,13 +75,17 @@ func TestPathsReadsTheLinks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The file system refuses a target this long, so the link goes straight into the index.
-	long, err := g.RunInput(ctx, dir, nil, strings.NewReader(strings.Repeat("x/", 2100)), "hash-object", "-w", "--stdin")
-	if err != nil {
-		t.Fatal(err)
+	// The file system refuses targets this long, so the links go straight into the index. "edge" has the longest
+	// target that the relay reads, and "long" one byte more.
+	steps := [][]string{{"add", "--all"}}
+	for name, target := range map[string]string{"edge": strings.Repeat("x/", gate.MaxSymlinkTarget/2), "long": strings.Repeat("x/", gate.MaxSymlinkTarget/2) + "x"} {
+		id, err := g.RunInput(ctx, dir, nil, strings.NewReader(target), "hash-object", "-w", "--stdin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		steps = append(steps, []string{"update-index", "--add", "--cacheinfo", "120000," + strings.TrimSpace(id) + "," + name})
 	}
-	if err := g.RunSteps(ctx, dir, []string{"add", "--all"}, []string{"update-index", "--add", "--cacheinfo", "120000," + strings.TrimSpace(long) + ",long"},
-		[]string{"commit", "--quiet", "-m", "c"}); err != nil {
+	if err := g.RunSteps(ctx, dir, append(steps, []string{"commit", "--quiet", "-m", "c"})...); err != nil {
 		t.Fatal(err)
 	}
 	empty, err := g.RunInput(ctx, dir, nil, strings.NewReader(""), "hash-object", "-t", "tree", "--stdin")
@@ -93,12 +97,27 @@ func TestPathsReadsTheLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(paths, ",") != "a.txt,in,long,out" {
+	if strings.Join(paths, ",") != "a.txt,edge,in,long,out" {
 		t.Errorf("paths = %v", paths)
 	}
-	want := []gate.Symlink{{Path: "in", Target: "a.txt", Size: 5}, {Path: "long", Size: 4200}, {Path: "out", Target: "/etc/passwd", Size: 11}}
+	want := []gate.Symlink{
+		{Path: "edge", Target: strings.Repeat("x/", gate.MaxSymlinkTarget/2), Size: gate.MaxSymlinkTarget},
+		{Path: "in", Target: "a.txt", Size: 5},
+		{Path: "long", Size: gate.MaxSymlinkTarget + 1},
+		{Path: "out", Target: "/etc/passwd", Size: 11},
+	}
 	if !slices.Equal(links, want) {
 		t.Errorf("links = %+v", links)
+	}
+	// One changed path is one entry of two fields.
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.RunSteps(ctx, dir, []string{"add", "a.txt"}, []string{"commit", "--quiet", "-m", "d"}); err != nil {
+		t.Fatal(err)
+	}
+	if paths, links, err := r.paths(ctx, dir, "HEAD~1", "HEAD"); err != nil || !slices.Equal(paths, []string{"a.txt"}) || links != nil {
+		t.Errorf("one change: %v, %v, %v", paths, links, err)
 	}
 	if _, _, err := r.paths(ctx, dir, "HEAD", "nothing"); err == nil {
 		t.Error("a diff with a missing commit must fail")
@@ -108,9 +127,29 @@ func TestPathsReadsTheLinks(t *testing.T) {
 	}
 }
 
-// A relay that falls behind the gateway's event log sees a gap in the numbers, and looks at every branch again.
+// A relay that falls behind the gateway's event log sees a gap in the numbers, and looks at every branch again. The
+// next number, or no event, is no gap.
 func TestARelayThatFallsBehindSyncsEverything(t *testing.T) {
 	t.Parallel()
+	for _, tt := range []struct {
+		events string
+		syncs  int
+	}{
+		{`[{"seq":7,"type":"other"}]`, 2},
+		{`[{"seq":20,"type":"other"}]`, 2},
+		{`[{"seq":6,"type":"other"}]`, 1},
+		{`[]`, 1},
+	} {
+		if got := relayRun(t, tt.events); got != tt.syncs {
+			t.Errorf("after events %s from 5, the relay read the projects %d times, want %d", tt.events, got, tt.syncs)
+		}
+	}
+}
+
+// relayRun runs a relay against a fake gateway. The relay reads to event 5, then gets events. It stops at its next
+// read. relayRun gives the number of syncs of every project.
+func relayRun(t *testing.T, events string) int {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var mu sync.Mutex
@@ -125,11 +164,10 @@ func TestARelayThatFallsBehindSyncsEverything(t *testing.T) {
 		case "/v1/events":
 			switch req.URL.Query().Get("since") {
 			case "5":
-				// The log holds events from 20 on: 6 to 19 are gone.
-				_, _ = io.WriteString(w, `{"epoch":"e","events":[{"seq":20,"type":"other"}],"last":20}`)
-			case "20":
+				_, _ = io.WriteString(w, `{"epoch":"e","events":`+events+`,"last":30}`)
+			case "30":
 				cancel()
-				_, _ = io.WriteString(w, `{"epoch":"e","events":[],"last":20}`)
+				_, _ = io.WriteString(w, `{"epoch":"e","events":[],"last":30}`)
 			default:
 				_, _ = io.WriteString(w, `{"epoch":"e","events":[],"last":5}`)
 			}
@@ -142,7 +180,5 @@ func TestARelayThatFallsBehindSyncsEverything(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if projects != 2 {
-		t.Errorf("the relay read the projects %d times: at start and after the gap", projects)
-	}
+	return projects
 }

@@ -146,7 +146,7 @@ func (r *Relay) Run(ctx context.Context) error {
 		if len(ev.Events) > 0 && ev.Events[0].Seq > last+1 {
 			// The gateway's log dropped events that this relay did not read. A sync of every project finds the
 			// branches of those events.
-			r.log.Info("the relay fell behind the gateway's events; looking at every branch again", "missed", ev.Events[0].Seq-last-1)
+			r.log.Info("the relay fell behind the gateway's events; looking at every branch again")
 			nextSync = time.Time{}
 		}
 		for _, e := range ev.Events {

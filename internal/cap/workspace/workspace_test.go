@@ -28,6 +28,8 @@ var defaultSyncWait = workspace.SyncWait
 
 func TestMain(m *testing.M) {
 	testmcp.MainIfChild()
+	// A test that fails must not wait five minutes for a push report in its cleanup.
+	relay.PushWait = 2 * time.Second
 	os.Exit(m.Run())
 }
 
@@ -614,10 +616,13 @@ func relayEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	state := filepath.Join(dir, "state")
+	log := &mcptest.LogBuffer{}
 	srv := startServer(t, `"stateDir":`+quote(state)+`,"relay":{"listen":"y","secretFile":`+quote(secret)+`},
 		"kinds":{"code":{"capabilities":["relay","workspace"],"workspace":"git","projects":true,`+server+`}}`,
-		gateway.Options{Capabilities: map[string]gateway.Factory{workspace.Name: workspace.New, relay.Name: relay.New}})
-	return serve(t, srv, state, "")
+		gateway.Options{Log: slog.New(slog.NewTextHandler(log, nil)), Capabilities: map[string]gateway.Factory{workspace.Name: workspace.New, relay.Name: relay.New}})
+	e := serve(t, srv, state, "")
+	e.log = log
+	return e
 }
 
 // A new session waits for the report that answers its own sync request. A late report for an earlier request may
@@ -651,6 +656,9 @@ func TestASessionWaitsForTheAnswerToItsRequest(t *testing.T) { //nolint:parallel
 	e.mcp.OK("app", sid, "whoami", `{}`)
 	if got := time.Since(begin); got < delay || got >= workspace.SyncWait {
 		t.Errorf("the session started after %s; it must wait for its own answer, %s", got, delay)
+	}
+	if strings.Contains(e.log.String(), "did not sync") {
+		t.Errorf("an answered request is logged as not answered: %s", e.log.String())
 	}
 }
 
