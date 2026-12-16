@@ -1,7 +1,7 @@
 # The checks of Switchboard (docs/developer-guide.md). `make help` lists the targets.
 #
 #   make fast             the inner loop: build and short tests, a few seconds
-#   make check            every check that a pull request runs, except the two that compare with BASE
+#   make check            every check that a pull request runs, except diff-cover, which compares with BASE
 #   make release-check    check, then the slow and deep checks of a release
 
 GO       ?= go
@@ -73,7 +73,7 @@ docs: ## Writing rules of ci/docs-lint.json.
 design: ## Every board in design/screens.json has its picture.
 	$(GO) run ./ci/cmd/designmap
 
-check: fmt-check tidy-check lint cover deadcode vuln docs design workflows shell ## Every pull request check, except the BASE ones.
+check: fmt-check tidy-check lint cover deadcode vuln docs design workflows shell ## Every pull request check, except diff-cover.
 
 diff-cover: ## Coverage of the lines changed since BASE. Run after make test.
 	@$(GO) run ./ci/cmd/covercheck diff -profile $(COVER) -base $(BASE)

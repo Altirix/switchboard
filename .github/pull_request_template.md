@@ -10,7 +10,7 @@
 
 ## How it was checked
 
-- [ ] `make check` passes locally. CI runs it again, and adds the changed-line coverage and mutation checks.
+- [ ] `make check` passes locally. CI runs it again, and adds the changed-line coverage. For a large change, `make mutation-changed bench-compare nix` also pass.
 - [ ] New behaviour has a test that fails without the change.
 - [ ] Edge cases have tests: empty input, too large, concurrent, failure part way, and a hostile client or server.
 - [ ] A new parser or decoder of outside input has a fuzz target.
