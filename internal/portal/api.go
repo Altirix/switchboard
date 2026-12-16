@@ -165,8 +165,9 @@ func (p *Portal) project(name string) (gateway.Project, error) {
 }
 
 func (p *Portal) apiProjects(w http.ResponseWriter, _ *http.Request) {
-	out := []ProjectInfo{}
-	for _, pr := range p.srv.Projects() {
+	projects := p.srv.Projects()
+	out := make([]ProjectInfo, 0, len(projects))
+	for _, pr := range projects {
 		out = append(out, ProjectInfo{Project: pr, Live: p.srv.Live(pr.Name), MCPAddress: p.mcpAddress(pr.Name)})
 	}
 	writeJSON(w, http.StatusOK, out)

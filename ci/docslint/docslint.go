@@ -111,7 +111,7 @@ func CheckText(file, text string, cfg Config, exists func(target string) bool) [
 		for _, m := range linkRE.FindAllStringSubmatch(block.text, -1) {
 			target, _, _ := strings.Cut(m[1], "#")
 			if target != "" && !schemeRE.MatchString(target) && !exists(target) {
-				out = append(out, Finding{file, block.line, "link", fmt.Sprintf("%s does not exist", target)})
+				out = append(out, Finding{file, block.line, "link", target + " does not exist"})
 			}
 		}
 		if cfg.MaxSentenceWords > 0 {

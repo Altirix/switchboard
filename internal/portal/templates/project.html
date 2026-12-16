@@ -38,7 +38,7 @@
 <div class="danger-zone">
   <div><strong>Remove</strong><p>Removes the project from the gateway. Its folder, cache and samples stay in the state folder. A project with sessions cannot be removed. Type <code>{{$p.Name}}</code> to confirm.</p></div>
   <form method="post" action="/{{.Host}}/projects/{{$p.Name}}/remove">{{template "csrf" .CSRF}}
-    <label><span class="sr-only">Project name</span><input name="confirm" required autocomplete="off" placeholder="{{$p.Name}}"></label>
+    <label><span class="sr-only">Project name</span><input type="text" name="confirm" required autocomplete="off" placeholder="{{$p.Name}}"></label>
     <button class="btn danger" type="submit">Remove…</button></form>
 </div>
 {{end}}

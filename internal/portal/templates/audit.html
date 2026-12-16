@@ -2,9 +2,9 @@
 <div class="page-head"><div><h1>Audit</h1><p class="sub">Owner actions on host {{.Host}}, newest first. The file audit/audit.jsonl keeps all.</p></div>
 <div class="actions"><a class="btn" href="/api/v1/audit?limit=1000" download="audit.json">Export</a></div></div>
 <form class="filter-bar" method="get" action="/{{.Host}}/audit">
-  <label class="field-inline">Project <input name="project" value="{{$d.Project}}" size="12"></label>
-  <label class="field-inline">Actor <input name="actor" value="{{$d.Actor}}" size="12"></label>
-  <label class="field-inline">Action <input name="action" value="{{$d.Action}}" size="16" placeholder="sample.upload"></label>
+  <label class="field-inline">Project <input type="text" name="project" value="{{$d.Project}}" size="12"></label>
+  <label class="field-inline">Actor <input type="text" name="actor" value="{{$d.Actor}}" size="12"></label>
+  <label class="field-inline">Action <input type="text" name="action" value="{{$d.Action}}" size="16" placeholder="sample.upload"></label>
   <button class="btn" type="submit">Filter</button>
 </form>
 {{if $d.Entries}}

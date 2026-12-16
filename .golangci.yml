@@ -5,30 +5,65 @@ version: "2"
 linters:
   default: standard # errcheck, govet, ineffassign, staticcheck, unused
   enable:
+    - asasalint
+    - bidichk
     - bodyclose
+    - canonicalheader
+    - containedctx
     - contextcheck
+    - copyloopvar
     - depguard
     - dupl
+    - dupword
+    - durationcheck
     - errname
     - errorlint
     - exhaustive
+    - exptostd
+    - fatcontext
     - forbidigo
+    - forcetypeassert
     - funlen
+    - gocheckcompilerdirectives
+    - gochecksumtype
     - gocognit
     - gocritic
+    - godot
     - gosec
+    - iface
+    - inamedparam
+    - intrange
+    - makezero
+    - mirror
     - misspell
+    - musttag
+    - nakedret
     - nestif
     - nilerr
+    - nilnesserr
+    - nilnil
     - noctx
     - nolintlint
+    - nosprintfhostport
     - paralleltest
+    - perfsprint
+    - prealloc
+    - predeclared
+    - reassign
+    - recvcheck
     - revive
+    - sloglint
     - thelper
     - tparallel
+    - unconvert
     - unparam
+    - usestdlibvars
     - usetesting
+    - wastedassign
+    - whitespace
   settings:
+    staticcheck:
+      checks: [all]
     gocognit:
       min-complexity: 20
     funlen:
@@ -83,6 +118,9 @@ linters:
       # Table tests repeat their shape on purpose.
       - path: _test\.go
         linters: [dupl, funlen]
+      # In a test, a wrong type assertion fails the test, and a slice that grows costs nothing that matters.
+      - path: _test\.go
+        linters: [forcetypeassert, prealloc]
 
 formatters:
   enable:

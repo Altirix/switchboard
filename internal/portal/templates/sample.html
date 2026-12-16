@@ -21,7 +21,7 @@
   <div class="section-head"><h2 id="tags-h">Tags and notes</h2></div>
   <form class="card form" method="post" action="/{{.Host}}/samples/{{$x.SHA256}}/edit?project={{$d.Project}}&amp;name={{$x.Name}}">
     {{template "csrf" .CSRF}}
-    <div class="field"><label for="tags">Tags</label><input id="tags" name="tags" value="{{join $x.Tags ", "}}" placeholder="firmware, arm, no-download" aria-describedby="tags-hint">
+    <div class="field"><label for="tags">Tags</label><input type="text" id="tags" name="tags" value="{{join $x.Tags ", "}}" placeholder="firmware, arm, no-download" aria-describedby="tags-hint">
       <p class="hint" id="tags-hint">Separate tags with commas. no-download hides Download.</p></div>
     <div class="field"><label for="notes">Notes</label><textarea id="notes" name="notes" rows="3" maxlength="4000">{{$x.Notes}}</textarea></div>
     <div class="form-actions"><button class="btn primary" type="submit">Save</button></div>
@@ -31,7 +31,7 @@
 <div class="danger-zone">
   <div><strong>Delete</strong><p>Removes the sample from this project. When no project uses its content, the file goes to the trash. Type <code>{{$x.Name}}</code> to confirm.</p></div>
   <form method="post" action="/{{.Host}}/samples/{{$x.SHA256}}/delete?project={{$d.Project}}&amp;name={{$x.Name}}">{{template "csrf" .CSRF}}
-    <label><span class="sr-only">Sample name</span><input name="confirm" required autocomplete="off" placeholder="{{$x.Name}}"></label>
+    <label><span class="sr-only">Sample name</span><input type="text" name="confirm" required autocomplete="off" placeholder="{{$x.Name}}"></label>
     <button class="btn danger" type="submit">Delete…</button></form>
 </div>
 {{end}}

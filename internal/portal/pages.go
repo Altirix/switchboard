@@ -169,14 +169,15 @@ type projectRow struct {
 }
 
 func (p *Portal) projectRows() []projectRow {
-	var rows []projectRow
+	projects := p.srv.Projects()
+	rows := make([]projectRow, 0, len(projects))
 	parked := map[string]int{}
 	for _, s := range p.srv.Sessions("") {
 		if s.State == gateway.StateParked {
 			parked[s.Project]++
 		}
 	}
-	for _, pr := range p.srv.Projects() {
+	for _, pr := range projects {
 		row := projectRow{Project: pr, Live: p.srv.Live(pr.Name), Parked: parked[pr.Name]}
 		if p.samples {
 			if list, err := p.store.List(pr.Name); err == nil {

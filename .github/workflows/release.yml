@@ -63,6 +63,8 @@ jobs:
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       - name: Mutation testing
         run: make mutation
@@ -83,6 +85,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       - name: Install the browser check packages and Chromium
         working-directory: ci/e2e
@@ -108,9 +112,18 @@ jobs:
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       - name: Fuzz
-        run: make fuzz FUZZTIME=${{ inputs.fuzz_time }}
+        env:
+          FUZZTIME: ${{ inputs.fuzz_time }}
+        run: |
+          if ! printf '%s' "$FUZZTIME" | grep -Eq '^[0-9]+[smh]$'; then
+            echo "Fuzz time '$FUZZTIME' is not like 30s, 10m or 1h." >&2
+            exit 1
+          fi
+          make fuzz FUZZTIME="$FUZZTIME"
       - name: Upload failing inputs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -127,6 +140,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       - name: Repeated tests
         run: make stress STRESS=50
@@ -140,6 +155,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       - name: Load and soak run
         run: make load LOADTIME=10m | tee -a "$GITHUB_STEP_SUMMARY"
@@ -159,6 +176,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
@@ -167,12 +186,15 @@ jobs:
 
   draft:
     needs: [version, ci, mutation, lighthouse, fuzz, stress, load, nix]
-    if: ${{ !inputs.checks_only }}
+    # A release comes only from reviewed code: a run from another branch does the checks only.
+    if: ${{ !inputs.checks_only && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       # Static binaries for Linux, with their sha256 sums.
       - name: Build the binaries

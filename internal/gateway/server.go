@@ -66,7 +66,7 @@ type Server struct {
 	events *eventLog
 	epoch  string
 	// base is the context of work that no request owns, such as the end steps of a session.
-	base context.Context
+	base context.Context //nolint:containedctx // Work that outlives a request, such as the end steps of a session, needs a context of its own.
 	// ending counts the end paths that run in the background, so that Shutdown waits for them too.
 	ending sync.WaitGroup
 

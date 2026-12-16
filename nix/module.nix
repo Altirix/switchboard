@@ -127,7 +127,8 @@ in
           message = "services.switchboard.gateway: set relaySecretFile when, and only when, settings.relay.listen is set.";
         }
         {
-          assertion = cfg.gateway.relaySecretFile == null || !lib.hasPrefix builtins.storeDir cfg.gateway.relaySecretFile;
+          assertion =
+            cfg.gateway.relaySecretFile == null || !lib.hasPrefix builtins.storeDir cfg.gateway.relaySecretFile;
           message = "services.switchboard.gateway.relaySecretFile must not be in the Nix store.";
         }
       ];
@@ -155,7 +156,9 @@ in
           Group = "switchboard";
           StateDirectory = lib.mkIf (cfg.gateway.settings.stateDir == "/var/lib/switchboard") "switchboard";
           ReadWritePaths = [ "-${cfg.gateway.settings.stateDir}" ];
-          LoadCredential = lib.optional (cfg.gateway.relaySecretFile != null) "relay-secret:${cfg.gateway.relaySecretFile}";
+          LoadCredential = lib.optional (
+            cfg.gateway.relaySecretFile != null
+          ) "relay-secret:${cfg.gateway.relaySecretFile}";
           Restart = "on-failure";
           # SIGTERM to the gateway only: it stops each session's server itself, after the WIP push.
           KillMode = "mixed";
@@ -198,7 +201,9 @@ in
           User = "switchboard-relay";
           Group = "switchboard-relay";
           SupplementaryGroups = cfg.relay.supplementaryGroups;
-          StateDirectory = lib.mkIf (cfg.relay.settings.stateDir == "/var/lib/switchboard-relay") "switchboard-relay";
+          StateDirectory = lib.mkIf (
+            cfg.relay.settings.stateDir == "/var/lib/switchboard-relay"
+          ) "switchboard-relay";
           ReadWritePaths = [ "-${cfg.relay.settings.stateDir}" ];
           LoadCredential = [ "relay-secret:${cfg.relay.secretFile}" ];
           Restart = "on-failure";

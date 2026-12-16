@@ -26,7 +26,7 @@
 {{else}}
   <div><strong>Drain</strong><p>Type <code>{{.Host}}</code> to confirm.</p></div>
   <form method="post" action="/{{.Host}}/drain">{{template "csrf" .CSRF}}
-    <label><span class="sr-only">Host name</span><input name="confirm" autocomplete="off" required></label>
+    <label><span class="sr-only">Host name</span><input type="text" name="confirm" autocomplete="off" required></label>
     <button class="btn danger" type="submit">Drain host</button>
   </form>
 {{end}}

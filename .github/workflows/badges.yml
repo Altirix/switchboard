@@ -5,8 +5,10 @@ name: Badges
 # shields.io endpoint files on the badges branch, so no outside coverage service is needed. Pull request runs never
 # reach this workflow: it reads only the artifacts of runs on main, which run reviewed code.
 
+# workflow_run is safe here: the job checks that the run is CI on a push, or Release from its own file on a dispatch,
+# both in this repository. A fork cannot make either.
 on:
-  workflow_run:
+  workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [CI, Release]
     types: [completed]
     branches: [main]
@@ -21,10 +23,12 @@ defaults:
 jobs:
   publish:
     if: >-
-      (github.event.workflow_run.name == 'CI' && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository && (
+      (github.event.workflow_run.path == '.github/workflows/ci.yml' && github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.conclusion == 'success') ||
-      (github.event.workflow_run.name == 'Release' &&
-      github.event.workflow_run.conclusion != 'cancelled')
+      (github.event.workflow_run.path == '.github/workflows/release.yml' &&
+      github.event.workflow_run.event == 'workflow_dispatch' &&
+      github.event.workflow_run.conclusion != 'cancelled'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -32,10 +36,12 @@ jobs:
       actions: read
     env:
       RUN_ID: ${{ github.event.workflow_run.id }}
-      FROM_CI: ${{ github.event.workflow_run.name == 'CI' }}
+      FROM_CI: ${{ github.event.workflow_run.path == '.github/workflows/ci.yml' }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
 
       # A job that stopped early leaves no report: that badge keeps its value.

@@ -5,11 +5,19 @@
   "type": "module",
   "scripts": {
     "test": "playwright test",
-    "lighthouse": "lhci autorun"
+    "lighthouse": "lhci autorun",
+    "types": "tsc -p ."
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "@lhci/cli": "0.17.0",
-    "@playwright/test": "1.63.0"
+    "@playwright/test": "1.63.0",
+    "html-validate": "11.29.0",
+    "typescript": "7.0.2"
+  },
+  "overrides": {
+    "@axe-core/playwright": {
+      "playwright-core": "$@playwright/test"
+    }
   }
 }

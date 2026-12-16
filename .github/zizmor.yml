@@ -1,0 +1,5 @@
+# Rules of zizmor, the security lint of the workflows (docs/developer-guide.md, section 8). Run: make audit-workflows.
+rules:
+  # The '$/' form of a local action is new, and actionlint does not know it yet. './' is safe in this repository.
+  self-repository:
+    disable: true

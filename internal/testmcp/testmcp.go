@@ -22,6 +22,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -232,8 +233,9 @@ func (s *Server) request(m jsonrpc.Message) {
 
 // toolsPage gives all tools, or in ModePaged the page that the cursor names: "" for the first, then "2", "4".
 func (s *Server) toolsPage(params json.RawMessage) map[string]any {
-	var tools []map[string]any
-	for _, n := range []string{"whoami", "echo", "notify", "slow", "ask", "exit", "write"} {
+	names := []string{"whoami", "echo", "notify", "slow", "ask", "exit", "write"}
+	tools := make([]map[string]any, 0, len(names))
+	for _, n := range names {
 		tools = append(tools, map[string]any{"name": n, "inputSchema": map[string]any{"type": "object"}})
 	}
 	if !s.Paged {
@@ -248,7 +250,7 @@ func (s *Server) toolsPage(params json.RawMessage) map[string]any {
 	end := min(start+2, len(tools))
 	page := map[string]any{"tools": tools[start:end]}
 	if end < len(tools) {
-		page["nextCursor"] = fmt.Sprint(end)
+		page["nextCursor"] = strconv.Itoa(end)
 	}
 	return page
 }

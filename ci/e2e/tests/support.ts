@@ -1,6 +1,10 @@
 // Shared checks of the portal specs.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
+import { FileSystemConfigLoader, HtmlValidate } from 'html-validate';
+
+// The rules of .htmlvalidate.json, read once.
+const validator = new HtmlValidate(new FileSystemConfigLoader());
 
 /** The host of the demo portal in its paths. */
 export const host = 'local';
@@ -12,6 +16,14 @@ export async function expectAccessible(page: Page, name: string): Promise<void> 
     .analyze();
   const found = results.violations.map((v) => `${v.id}: ${v.help} (${v.nodes.length})`);
   expect(found, `axe on ${name}`).toEqual([]);
+}
+
+/** The HTML of the page, as the server sends it, breaks no rule of .htmlvalidate.json. */
+export async function expectValidHTML(page: Page, name: string): Promise<void> {
+  const resp = await page.request.get(page.url());
+  const report = await validator.validateString(await resp.text(), '.htmlvalidate.json');
+  const found = report.results.flatMap((r) => r.messages.map((m) => `${m.line}:${m.column} ${m.ruleId}: ${m.message}`));
+  expect(found, `HTML of ${name}`).toEqual([]);
 }
 
 /** Opens a page and checks that it loads with no console error. */

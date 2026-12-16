@@ -6,6 +6,9 @@ updates:
     directories: ['/', '/.github/actions/*']
     schedule:
       interval: weekly
+    # A new version waits a week, so that a bad or hijacked release is found and pulled first.
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ['*']
@@ -15,6 +18,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # A new version waits a week, so that a bad or hijacked release is found and pulled first.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
 
   # The browser checks of the portal: Playwright, axe and Lighthouse CI.
@@ -22,6 +28,9 @@ updates:
     directory: /ci/e2e
     schedule:
       interval: weekly
+    # A new version waits a week, so that a bad or hijacked release is found and pulled first.
+    cooldown:
+      default-days: 7
     groups:
       e2e:
         patterns: ['*']
@@ -31,6 +40,9 @@ updates:
     directory: /tools
     schedule:
       interval: weekly
+    # A new version waits a week, so that a bad or hijacked release is found and pulled first.
+    cooldown:
+      default-days: 7
     groups:
       tools:
         patterns: ['*']

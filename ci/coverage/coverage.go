@@ -127,18 +127,19 @@ func (r Ratio) Percent() float64 {
 	return 100 * float64(r.Covered) / float64(r.Total)
 }
 
-func (r *Ratio) add(b Block) {
+func (r Ratio) with(b Block) Ratio {
 	r.Total += b.Statements
 	if b.Covered {
 		r.Covered += b.Statements
 	}
+	return r
 }
 
 // Total is the statement coverage of the whole profile.
 func (p *Profile) Total() Ratio {
 	var r Ratio
 	for _, b := range p.Blocks {
-		r.add(b)
+		r = r.with(b)
 	}
 	return r
 }
@@ -151,17 +152,14 @@ type PackageRatio struct {
 
 // ByPackage gives the statement coverage of each package folder, sorted by name.
 func (p *Profile) ByPackage() []PackageRatio {
-	m := map[string]*Ratio{}
+	m := map[string]Ratio{}
 	for _, b := range p.Blocks {
 		dir := path.Dir(b.File)
-		if m[dir] == nil {
-			m[dir] = &Ratio{}
-		}
-		m[dir].add(b)
+		m[dir] = m[dir].with(b)
 	}
 	out := make([]PackageRatio, 0, len(m))
 	for _, dir := range slices.Sorted(maps.Keys(m)) {
-		out = append(out, PackageRatio{dir, *m[dir]})
+		out = append(out, PackageRatio{dir, m[dir]})
 	}
 	return out
 }
