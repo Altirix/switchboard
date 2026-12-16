@@ -257,7 +257,8 @@ func TestGatewayWithARelayListener(t *testing.T) {
 
 func TestHTTPServer(t *testing.T) {
 	t.Parallel()
-	if got := httpServer(http.NotFoundHandler()).ReadHeaderTimeout; got != 10*time.Second {
-		t.Errorf("ReadHeaderTimeout = %s", got)
+	hs := httpServer(http.NotFoundHandler())
+	if hs.ReadHeaderTimeout != headerTimeout || hs.IdleTimeout != idleTimeout || hs.ReadTimeout != 0 || hs.WriteTimeout != 0 {
+		t.Errorf("timeouts: header %s, idle %s, read %s, write %s", hs.ReadHeaderTimeout, hs.IdleTimeout, hs.ReadTimeout, hs.WriteTimeout)
 	}
 }

@@ -351,3 +351,16 @@ The gateway writes `session.json` in the session's directory when the session is
 | Has no `session.json`, a bad one, or its project is gone | Parked, with the reason `orphaned`. The directory stays for the owner. |
 
 The audit log has `session.start` and `session.end` for each session, with the client as the actor.
+
+## 14. Connection limits
+
+These limits apply to each listener: the MCP listener, the relay API and the portal. They are fixed in this version.
+
+| Limit | Value | Result |
+|---|---|---|
+| Headers | 10 seconds | A client that does not send its headers in this time is cut off |
+| Body | 30 seconds, plus 1 second for each 16 KiB read | A client that sends its body slower than this is cut off |
+| Idle connection | 2 minutes | A kept-alive connection with no new request closes |
+| Open connections | 512 | More clients wait until a connection closes |
+
+The body limit applies only while the gateway reads a request body. A GET stream and a long call have no time limit. A sample upload of 1 GiB needs a rate of about 16 KiB each second or more.

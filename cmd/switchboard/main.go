@@ -199,7 +199,7 @@ func serve(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Logge
 	hs := httpServer(srv)
 	for sl, h := range side {
 		hsSide := httpServer(h)
-		go func() { _ = hsSide.Serve(sl) }()
+		go func() { _ = hsSide.Serve(limitListen(sl, maxConns)) }()
 		defer func() { _ = hsSide.Close() }()
 		what := "portal listening"
 		if sl == l.relay {
@@ -217,7 +217,7 @@ func serve(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Logge
 	defer stopReaper()
 	go srv.RunReaper(reapCtx, reapEvery)
 	served := make(chan error, 1)
-	go func() { served <- hs.Serve(l.mcp) }()
+	go func() { served <- hs.Serve(limitListen(l.mcp, maxConns)) }()
 	log.Info("gateway listening", "address", l.mcp.Addr().String(), "version", version)
 	var serveErr error
 	select {
@@ -243,9 +243,4 @@ func shutdown(ctx context.Context, hs *http.Server, srv *gateway.Server) error {
 	err := <-shut
 	srv.Shutdown()
 	return err
-}
-
-// httpServer serves h. A client that does not send its headers in 10 seconds is cut off.
-func httpServer(h http.Handler) *http.Server {
-	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
 }
