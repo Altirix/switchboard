@@ -103,3 +103,37 @@ func TestFindAndOwner(t *testing.T) {
 		}
 	}
 }
+
+func TestPlan(t *testing.T) {
+	t.Parallel()
+	p, err := ParsePlan([]byte(`{"units":[{"id":"board:io","paths":["boards/io/"],"requires":["iface:a"]},{"id":"sheet:power","paths":["boards/main/power.kicad_sch"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := []Unit{{ID: "board:io", Paths: []string{"x/"}}, {ID: "board:main", Paths: []string{"boards/main/"}}}
+	got := Merge(found, p)
+	if len(got) != 3 || got[0].ID != "board:io" || got[0].Paths[0] != "boards/io/" || got[2].ID != "sheet:power" {
+		t.Errorf("Merge = %+v", got)
+	}
+	if found[0].Paths[0] != "x/" {
+		t.Error("Merge changed its input")
+	}
+	for name, body := range map[string]string{
+		"not JSON":       `{`,
+		"unknown field":  `{"units":[],"extra":1}`,
+		"bad id":         `{"units":[{"id":"a b","paths":["x"]}]}`,
+		"no paths":       `{"units":[{"id":"a"}]}`,
+		"bad path":       `{"units":[{"id":"a","paths":["../x"]}]}`,
+		"a sample":       `{"units":[{"id":"a","paths":["x"],"sample":"s"}]}`,
+		"needs itself":   `{"units":[{"id":"a","paths":["x"],"requires":["a"]}]}`,
+		"twice":          `{"units":[{"id":"a","paths":["x"]},{"id":"a","paths":["y"]}]}`,
+		"a bad requires": `{"units":[{"id":"a","paths":["x"],"requires":[""]}]}`,
+	} {
+		if _, err := ParsePlan([]byte(body)); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	if err := (Plan{Units: make([]Unit, MaxPlanUnits+1)}).Check(); err == nil {
+		t.Error("too many units: no error")
+	}
+}

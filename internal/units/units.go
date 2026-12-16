@@ -3,7 +3,9 @@
 package units
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
@@ -36,6 +38,8 @@ type Unit struct {
 	ID     string   `json:"id"`
 	Paths  []string `json:"paths,omitempty"`
 	Sample string   `json:"sample,omitempty"`
+	// Requires lists the shared units that this unit needs, from the plan (docs/design.md, section 9.6).
+	Requires []string `json:"requires,omitempty"`
 }
 
 // Sample is what a sample unit needs of a sample.
@@ -133,4 +137,77 @@ func Owner(list []Unit, p string) (Unit, bool) {
 		}
 	}
 	return best, length >= 0
+}
+
+// PlanFile is the plan of a project's units on its base branch. The lead writes it with plan_units.
+const PlanFile = ".sessions/units.json"
+
+// MaxPlanUnits is the most units that a plan holds.
+const MaxPlanUnits = 1000
+
+// Plan is the content of PlanFile.
+type Plan struct {
+	Units []Unit `json:"units"`
+}
+
+// ParsePlan reads and checks a plan. A unit of a plan has no sample.
+func ParsePlan(b []byte) (Plan, error) {
+	var p Plan
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&p); err != nil {
+		return Plan{}, fmt.Errorf("%s: %w", PlanFile, err)
+	}
+	return p, p.Check()
+}
+
+// Check reports the first unit of the plan that is not valid.
+func (p Plan) Check() error {
+	if len(p.Units) > MaxPlanUnits {
+		return fmt.Errorf("%s: %d units, the most is %d", PlanFile, len(p.Units), MaxPlanUnits)
+	}
+	seen := map[string]bool{}
+	for _, u := range p.Units {
+		if err := u.check(); err != nil {
+			return fmt.Errorf("%s: %w", PlanFile, err)
+		}
+		if seen[u.ID] {
+			return fmt.Errorf("%s: unit %q is there twice", PlanFile, u.ID)
+		}
+		seen[u.ID] = true
+	}
+	return nil
+}
+
+func (u Unit) check() error {
+	switch {
+	case !ValidID(u.ID):
+		return fmt.Errorf("unit id %q is not valid", u.ID)
+	case u.Sample != "":
+		return fmt.Errorf("unit %q: a plan cannot make a sample unit", u.ID)
+	case len(u.Paths) == 0:
+		return fmt.Errorf("unit %q: paths are empty", u.ID)
+	}
+	for _, p := range u.Paths {
+		if !gate.ValidEntry(p) {
+			return fmt.Errorf("unit %q: path %q is not a clean relative path", u.ID, p)
+		}
+	}
+	for _, r := range u.Requires {
+		if !ValidID(r) || r == u.ID {
+			return fmt.Errorf("unit %q: requires %q is not valid", u.ID, r)
+		}
+	}
+	return nil
+}
+
+// Merge gives the discovered units with the plan's units, sorted by id. A plan unit replaces a discovered unit with
+// the same id.
+func Merge(found []Unit, p Plan) []Unit {
+	out := slices.DeleteFunc(slices.Clone(found), func(u Unit) bool {
+		return slices.ContainsFunc(p.Units, func(x Unit) bool { return x.ID == u.ID })
+	})
+	out = append(out, p.Units...)
+	slices.SortFunc(out, func(a, b Unit) int { return cmp.Compare(a.ID, b.ID) })
+	return out
 }

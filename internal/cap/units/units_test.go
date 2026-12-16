@@ -20,6 +20,7 @@ import (
 	"github.com/Altirix/switchboard/internal/gitx"
 	"github.com/Altirix/switchboard/internal/mcptest"
 	"github.com/Altirix/switchboard/internal/testmcp"
+	"github.com/Altirix/switchboard/internal/units"
 )
 
 func TestMain(m *testing.M) {
@@ -303,11 +304,11 @@ func TestPolicyDeniesOtherUnits(t *testing.T) {
 	if err := e.cap.Policy(p, branch, &pol); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(pol.DeniedPaths, []string{"boards/io/", "notes/c3bf47ea/"}) {
+	if !slices.Equal(pol.DeniedPaths, []string{"boards/io/", "notes/c3bf47ea/", units.PlanFile}) {
 		t.Errorf("denied for the holder = %v", pol.DeniedPaths)
 	}
 	pol = gate.Policy{}
-	if err := e.cap.Policy(p, "agent/other", &pol); err != nil || len(pol.DeniedPaths) != 3 {
+	if err := e.cap.Policy(p, "agent/other", &pol); err != nil || len(pol.DeniedPaths) != 4 {
 		t.Errorf("denied for another branch = %v, %v", pol.DeniedPaths, err)
 	}
 }

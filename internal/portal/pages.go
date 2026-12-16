@@ -100,6 +100,8 @@ var messages = map[string]banner{
 	"draining":        {"warn", "The host drains.", "No new session starts. Each live session ends with a WIP push."},
 	"resumed":         {"ok", "The host takes new sessions again.", ""},
 	"claim-broken":    {"ok", "The claim was broken.", "The unit is free. Its holder may not take it again, and the gate refuses its push of the unit's files."},
+	"lead-set":        {"ok", "The session is the lead.", "It may plan units, reserve them, hold more than one, and resolve any change request."},
+	"lead-cleared":    {"ok", "The project has no lead.", "Workers still claim free units on touch."},
 }
 
 func (p *Portal) render(w http.ResponseWriter, r *http.Request, status int, name, title, nav string, data any) {
@@ -241,7 +243,14 @@ func (p *Portal) sessionPage(w http.ResponseWriter, r *http.Request) {
 		p.render(w, r, http.StatusNotFound, "notfound", "Not found", "sessions", "That session is gone. It ended, or the gateway restarted.")
 		return
 	}
-	p.render(w, r, http.StatusOK, "session", cmp.Or(s.Branch(), s.Session), "sessions", map[string]any{"S": s})
+	data := map[string]any{"S": s}
+	if p.opt.Units != nil {
+		if lead, err := p.opt.Units.LeadOf(s.Project); err == nil {
+			data["Lead"] = lead != nil && lead.Session == s.Session
+			data["Units"] = p.hasUnits(s.Kind)
+		}
+	}
+	p.render(w, r, http.StatusOK, "session", cmp.Or(s.Branch(), s.Session), "sessions", data)
 }
 
 func (p *Portal) sessionAction(w http.ResponseWriter, r *http.Request) {
@@ -262,6 +271,10 @@ func (p *Portal) sessionAction(w http.ResponseWriter, r *http.Request) {
 		p.redirect(w, r, here, "refused")
 	case action == "restart":
 		p.redirect(w, r, here, "restarted")
+	case action == "lead":
+		p.redirect(w, r, here, "lead-set")
+	case action == "unlead":
+		p.redirect(w, r, here, "lead-cleared")
 	default:
 		p.redirect(w, r, back, map[string]string{"end": "ended", "discard": "discarded"}[action])
 	}

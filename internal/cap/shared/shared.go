@@ -134,6 +134,8 @@ func (c *Capability) lookup(ctx context.Context, p gateway.Project) ([]units.Uni
 	return list, claims, err
 }
 
+func isLead(l *unitscap.Lead, session string) bool { return l != nil && l.Session == session }
+
 func holder(claims []unitscap.Claim, unit string) (unitscap.Claim, bool) {
 	i := slices.IndexFunc(claims, func(c unitscap.Claim) bool { return c.Unit == unit && c.Parked.IsZero() })
 	if i < 0 {
@@ -247,6 +249,10 @@ func (c *Capability) resolve(ctx context.Context, s *gateway.Session, raw json.R
 	if err != nil {
 		return "", err
 	}
+	lead, err := c.units.LeadOf(s.Project().Name)
+	if err != nil {
+		return "", err
+	}
 	var ch Change
 	err = c.store.with(s.Project().Name, func(st *State) (bool, error) {
 		i := slices.IndexFunc(st.Changes, func(x Change) bool { return x.ID == a.ID })
@@ -257,8 +263,8 @@ func (c *Capability) resolve(ctx context.Context, s *gateway.Session, raw json.R
 		if ch.Status != StatusOpen {
 			return false, fmt.Errorf("change %s is %s already", a.ID, ch.Status)
 		}
-		if h, ok := holder(claims, ch.Target); !ok || h.Session != s.ID() {
-			return false, fmt.Errorf("only the holder of %s may resolve change %s", ch.Target, a.ID)
+		if h, ok := holder(claims, ch.Target); (!ok || h.Session != s.ID()) && !isLead(lead, s.ID()) {
+			return false, fmt.Errorf("only the holder of %s or the lead may resolve change %s", ch.Target, a.ID)
 		}
 		ch.Status, ch.Note, ch.Resolved, ch.ResolvedBy = a.Status, a.Note, c.Now().UTC(), s.ID()
 		st.Changes[i] = ch
@@ -331,6 +337,15 @@ func (c *Capability) sync(ctx context.Context, s *gateway.Session, raw json.RawM
 	return fmt.Sprintf("Your workspace has %s version %d from branch %s: %d files. Check your work against it, then save.", u.ID, v.Number, v.Branch, len(files)), nil
 }
 
+// needs reports whether a unit needs a shared unit, by the kind's rules or by the unit's requires in the plan.
+func (c *Capability) needs(list []units.Unit, unit, shared string) bool {
+	if c.cfg.Needs(unit, shared) {
+		return true
+	}
+	u, ok := units.Find(list, unit)
+	return ok && unit != shared && c.cfg.IsShared(shared) && slices.Contains(u.Requires, shared)
+}
+
 func heldBy(claims []unitscap.Claim, session string) []string {
 	var out []string
 	for _, cl := range claims {
@@ -386,7 +401,7 @@ func (c *Capability) Observe(s *gateway.Session, e gateway.Event) {
 func (c *Capability) trees(ctx context.Context, s *gateway.Session, cache, commit string, list []units.Unit, held []string) map[string]map[string]entry {
 	out := map[string]map[string]entry{}
 	for _, u := range list {
-		if !c.cfg.IsShared(u.ID) || !slices.ContainsFunc(held, func(h string) bool { return h == u.ID || c.cfg.Needs(h, u.ID) }) {
+		if !c.cfg.IsShared(u.ID) || !slices.ContainsFunc(held, func(h string) bool { return h == u.ID || c.needs(list, h, u.ID) }) {
 			continue
 		}
 		files, err := tree(ctx, c.git, cache, commit, u.Paths)
@@ -417,7 +432,7 @@ func (c *Capability) record(st *State, list []units.Unit, held []string, trees m
 	}
 	for _, n := range news {
 		for _, u := range list {
-			if c.cfg.Needs(u.ID, n.Shared) {
+			if c.needs(list, u.ID, n.Shared) {
 				st.mark(u.ID, n.Shared, n.From, n.To)
 			}
 		}
@@ -473,7 +488,7 @@ func (c *Capability) publish(st *State, u units.Unit, files map[string]entry, e 
 func (c *Capability) announce(s *gateway.Session, list []units.Unit, claims []unitscap.Claim, n Stale, branch string) {
 	s.Emit(gateway.Event{Type: EventSharedChanged, Branch: branch, Detail: fmt.Sprintf("%s %d", n.Shared, n.To)})
 	for _, u := range list {
-		if !c.cfg.Needs(u.ID, n.Shared) {
+		if !c.needs(list, u.ID, n.Shared) {
 			continue
 		}
 		if h, ok := holder(claims, u.ID); ok && h.Session != s.ID() {

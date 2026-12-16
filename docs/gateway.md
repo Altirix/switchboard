@@ -26,6 +26,7 @@ Version 0.1 holds most of phase 1. This table shows each part of phase 1 and its
 | Runner with transient systemd units | Done in 0.2. See section 15. Without it, the gateway starts each server as its own child process. |
 | Sidecars: more processes for each session, with a socket each | Done in 0.2. See section 4.1. |
 | Shared state: owners, change requests, stale units and notices | Done in 0.2. See section 11.1. |
+| Lead role, `plan_units`, the plan file and reservations | Done in 0.2. See section 11.2. |
 
 ## 2. Run it
 
@@ -373,8 +374,7 @@ Two units can cover the same path. The gate then refuses that path to a branch t
 
 These parts of design.md section 9 are not in this version:
 
-- The lead role, `plan_units` and `units.yaml`
-- Ranges of addresses and reservations
+- Ranges of addresses
 - The WIP push when the owner breaks a claim
 
 ### 11.1 Shared state
@@ -425,9 +425,39 @@ The state is in `<stateDir>/projects/<p>/shared.json`. These limits apply:
 
 These parts of design.md section 9 are not in this version:
 
-- The portal does not show change requests. The owner cannot resolve them in the portal yet.
+- The portal does not show change requests. The owner cannot resolve them in the portal yet. The lead can (section 11.2).
 - `unit_submit` and the `staleness` setting. A stale unit gets a notice only.
 - The reducer of REA records
+
+### 11.2 Lead and plan
+
+The lead is one session of a project that plans the units. The owner makes a session the lead on its page in the portal, or with `POST /api/v1/sessions/<id>/lead`. An agent cannot make itself the lead. A project has at most one lead. The lead role ends when the session ends, or with `DELETE /api/v1/sessions/<id>/lead`.
+
+The lead may:
+
+- Hold more units than `maxPerSession`
+- Claim a reserved unit
+- Resolve any change request
+- Call `plan_units`
+
+`plan_units` takes an `action`:
+
+| Action | Effect |
+|---|---|
+| `create` | Adds a unit with an id, `paths` and an optional `requires`, or replaces the plan's unit with that id |
+| `remove` | Removes a unit from the plan. A unit that the kind's rules find stays. |
+| `set_requires` | Sets the shared units that a unit needs |
+| `assign` | Keeps a unit for a client name or a branch, at once. An empty `to` drops it. |
+
+`create`, `remove` and `set_requires` write `.sessions/units.json` in the lead's workspace. The lead saves, and the owner merges the branch into the base branch. The units change when the base branch has the plan. Only the lead's branch may push the plan file: the gate refuses it from other branches.
+
+```json
+{"units": [
+  {"id": "sheet:power", "paths": ["boards/main/power.kicad_sch"], "requires": ["iface:main-to-io"]}
+]}
+```
+
+A plan unit replaces a discovered unit with the same id. A plan that is not valid is left out whole, and `list_units` gives the reason in `planError`. The plan is JSON, not YAML, so the gateway needs no YAML parser. A plan has at most 1000 units and 1 MiB.
 
 ## 12. Admission and drain
 

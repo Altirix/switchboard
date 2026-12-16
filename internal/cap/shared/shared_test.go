@@ -181,7 +181,7 @@ func checkRequests(t *testing.T, e *env, owner, worker, late string) {
 	if len(listed.Changes) != 1 || listed.Changes[0].ID != "c1" || listed.Changes[0].From != worker || !strings.HasPrefix(listed.Changes[0].Branch, "agent/") {
 		t.Errorf("list_changes = %+v", listed.Changes)
 	}
-	e.refused(worker, "resolve_change", `{"id":"c1","status":"accepted"}`, "only the holder of iface:a")
+	e.refused(worker, "resolve_change", `{"id":"c1","status":"accepted"}`, "only the holder of iface:a or the lead")
 	e.refused(owner, "resolve_change", `{"id":"c9","status":"accepted"}`, "there is no change c9")
 	e.refused(owner, "resolve_change", `{"id":"c1","status":"done"}`, "status must be")
 	if st := e.mcp.Status("app", owner, Name); !slices.Equal(toStrings(st["changesToYou"]), []string{"c1"}) {
@@ -332,5 +332,25 @@ func TestPublishKeepsGoneFiles(t *testing.T) {
 	}
 	if !st.clear("board:x", "iface:a") || st.clear("board:x", "iface:a") || st.Stale["board:x"] != nil {
 		t.Errorf("clear: %+v", st.Stale)
+	}
+}
+
+func TestLeadResolvesAndPlanRequires(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	c := &Capability{cfg: gateway.SharedConfig{Units: []string{"iface:*"}}}
+	list := []units.Unit{{ID: "sheet:p", Requires: []string{"iface:a", "board:io"}}, {ID: "iface:a"}}
+	if !c.needs(list, "sheet:p", "iface:a") || c.needs(list, "sheet:p", "board:io") || c.needs(list, "iface:a", "iface:a") || c.needs(list, "none", "iface:a") {
+		t.Error("needs from the plan")
+	}
+	owner, lead, worker := e.open(), e.open(), e.open()
+	e.mcp.OK("app", owner, "write", `{"path":"interfaces/a.yaml","content":"x"}`)
+	e.mcp.OK("app", worker, "request_change", `{"target":"iface:a","text":"please"}`)
+	if err := e.cap.units.SetLead("app", lead, ""); err != nil {
+		t.Fatal(err)
+	}
+	e.mcp.OK("app", lead, "resolve_change", `{"id":"c1","status":"rejected","note":"no"}`)
+	if notes := e.notices(worker); !hasNotice(notes, "your change c1 to iface:a is rejected") {
+		t.Errorf("the worker's notices = %q", notes)
 	}
 }

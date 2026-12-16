@@ -759,7 +759,8 @@ Lead tools (`plan_units` with an `action` field):
 | `set_requires` | Dependencies between units and interface versions. |
 | `set_owner` | Owner of a shared-state unit. |
 
-`plan_units` writes `.sessions/units.yaml` on the lead's branch. The portal shows a diff and the pull request link.
+`plan_units` writes `.sessions/units.yaml` on the lead's branch. Decided in 0.2: the file is `.sessions/units.json`,
+so the gateway needs no YAML parser. The portal shows a diff and the pull request link.
 When merged to the default branch, the gateway reloads it. Runtime assignments (reservations) are in the database and
 take effect at once, so work does not wait for a merge.
 

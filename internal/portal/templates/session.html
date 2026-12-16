@@ -2,7 +2,7 @@
 <p class="back"><a href="/{{.Host}}/sessions">← Sessions</a></p>
 <div class="page-head">
   <div>
-    <h1><span class="mono">{{or $s.Branch $s.Session}}</span> {{template "badge" $st}}</h1>
+    <h1><span class="mono">{{or $s.Branch $s.Session}}</span> {{template "badge" $st}}{{if .Data.Lead}} {{template "badge" (dict "Tone" "ok" "Mark" "★" "Word" "Lead")}}{{end}}</h1>
     <p class="sub">{{$s.Project}} · host {{.Host}} · client {{$s.Client}} · kind {{$s.Kind}} · started <time datetime="{{iso $s.Created}}" title="{{when $s.Created}}">{{clock $s.Created}}</time></p>
   </div>
   <div class="actions">
@@ -10,6 +10,7 @@
   {{else if ne $st.Key "ending"}}
     <form method="post" action="/{{.Host}}/sessions/{{$s.Session}}/end">{{template "csrf" .CSRF}}<button class="btn" type="submit">End with WIP push</button></form>
     {{if or (eq $st.Key "active") (eq $st.Key "idle") (eq $st.Key "broken")}}<form method="post" action="/{{.Host}}/sessions/{{$s.Session}}/restart">{{template "csrf" .CSRF}}<button class="btn" type="submit">Restart</button></form>{{end}}
+    {{if .Data.Units}}{{if .Data.Lead}}<form method="post" action="/{{.Host}}/sessions/{{$s.Session}}/unlead">{{template "csrf" .CSRF}}<button class="btn" type="submit">Stop being lead</button></form>{{else}}<form method="post" action="/{{.Host}}/sessions/{{$s.Session}}/lead">{{template "csrf" .CSRF}}<button class="btn" type="submit">Make lead</button></form>{{end}}{{end}}
   {{end}}
   </div>
 </div>
