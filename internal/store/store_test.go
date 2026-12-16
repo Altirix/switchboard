@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,6 +44,8 @@ func TestValidName(t *testing.T) {
 		"fw.bin": true, "a b (1).bin": true, "ünïcode": true, strings.Repeat("a", 200): true,
 		"": false, ".hidden": false, "..": false, "a/b": false, "a\\b": false, "a\nb": false, "a\x7fb": false,
 		strings.Repeat("a", 201): false, "\xff": false,
+		"x y": true, "invoice\u202efdp.exe": false, "a\u0085b": false, "a\u200bb": false, "a\ufeffb": false,
+		" ": false, " \t ": false, "\u00a0\u3000": false,
 	} {
 		if ValidName(name) != want {
 			t.Errorf("ValidName(%q) = %v", name, !want)
@@ -270,6 +273,55 @@ func TestABrokenList(t *testing.T) {
 		if call() == nil {
 			t.Error(name + " must fail on a broken list")
 		}
+	}
+}
+
+// A session's server runs as the gateway's user today, so it can rewrite samples.json and the links. The store
+// drops entries that could reach a path outside the project's folder, and does not follow a link out of it.
+func TestAListFromASessionStaysInItsFolder(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	var log strings.Builder
+	s.Log = slog.New(slog.NewTextHandler(&log, nil))
+	x, _, err := s.Put("app", "fw.bin", "", strings.NewReader("good"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(s.root, "db-secret")
+	if err := os.WriteFile(secret, []byte("gateway secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	list := `[{"name":"fw.bin","sha256":"` + x.SHA256 + `","size":4},
+		{"name":"../../../db-secret","sha256":"` + x.SHA256 + `","size":1},
+		{"name":"bad.bin","sha256":"../../../db-secret","size":1},
+		{"name":"short.bin","sha256":"00","size":1}]`
+	if err := os.WriteFile(s.listPath("app"), []byte(list), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.List("app"); err != nil || len(got) != 1 || got[0].Name != "fw.bin" {
+		t.Errorf("List = %+v, %v", got, err)
+	}
+	if strings.Count(log.String(), "dropped a bad entry") != 3 {
+		t.Errorf("log = %s", log.String())
+	}
+	if _, _, err := s.Open("app", "../../../db-secret"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Open of a bad name = %v", err)
+	}
+	if err := s.Delete("app", "short.bin"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Delete of a bad sum = %v", err)
+	}
+	if _, err := os.Stat(secret); err != nil {
+		t.Errorf("the secret must stay: %v", err)
+	}
+	if err := os.Remove(x.Path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, x.Path); err != nil {
+		t.Fatal(err)
+	}
+	if f, _, err := s.Open("app", "fw.bin"); err == nil {
+		_ = f.Close()
+		t.Error("Open must not follow a link out of the project's folder")
 	}
 }
 

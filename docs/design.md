@@ -792,6 +792,10 @@ Hardlinks need one filesystem for `store/` and `projects/`. `fs.protected_hardli
 owns the files. Deleting a sample removes the hardlink. The blob is deleted when its link count is zero and no other
 project references it.
 
+Until the runner exists, the session's server runs as the gateway's user. It can then write `samples/` and
+`samples.json` of its project. The gateway drops each entry of `samples.json` with a bad name or sha256. It opens a
+sample only inside the project's `samples/`, and never follows a link out of it.
+
 ### 10.3 Portal sample functions
 
 | Function | Detail |

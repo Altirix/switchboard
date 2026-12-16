@@ -238,12 +238,20 @@ The store and the projects must be on one filesystem, because the views are hard
 
 | Rule | Detail |
 |---|---|
-| Names | 1 to 200 characters. No `/`, `\`, or control characters. A name does not start with a dot. |
+| Names | 1 to 200 characters, not only spaces. No `/`, `\`, control characters (C0 and C1) or format characters, such as bidi and zero-width marks. A name does not start with a dot. |
 | Same name, same content | The upload changes nothing |
 | Same name, other content | Refused. Delete the old sample first. |
 | Same content, other name | One blob. It does not use more quota. |
 | Tags | 1 to 40 of `a-z`, `0-9`, `-` and `_` |
 | Notes | At most 4000 characters |
+
+Today a session's server runs as the gateway's user. Thus it can write the samples folder and `samples.json` of its project.
+A runner with another user is not built yet.
+Until then, the gateway does not trust these files:
+
+1. When the gateway reads `samples.json`, it drops each entry with a bad name or sha256, and logs a warning.
+2. The portal does not follow a link out of the project's samples folder.
+3. Verify a sample in the portal before you trust its content.
 
 When a kind has the `store` and `relay` capabilities, the relay gets the sha256 of each sample in the policy. The gate then refuses a push that holds a file with the same content as a sample.
 
