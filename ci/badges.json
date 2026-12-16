@@ -1,0 +1,17 @@
+{
+  "_doc": "Badges of README.md: shields.io endpoint files that .github/workflows/badges.yml publishes on the badges branch (docs/developer-guide.md, section 10). Read by ci/cmd/badges. Keys that start with an underscore are comments.",
+  "branch": "badges",
+  "_branchDoc": "The branch that holds the badge files. README.md links to raw.githubusercontent.com/<repo>/<branch>/<file>.",
+  "badges": {
+    "coverage": {
+      "label": "coverage",
+      "_doc": "Statements run by the tests, from coverage/cover.out of the CI run on main. The floor is in ci/coverage.json.",
+      "colors": [[90, "brightgreen"], [80, "green"], [70, "yellowgreen"], [60, "yellow"], [0, "red"]]
+    },
+    "mutation": {
+      "label": "mutation score",
+      "_doc": "Test efficacy of the full mutation run of the last release run. The steps match the thresholds of .gremlins.yaml.",
+      "colors": [[90, "brightgreen"], [80, "yellow"], [0, "red"]]
+    }
+  }
+}

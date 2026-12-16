@@ -136,3 +136,22 @@ A release is a run of the Release workflow. Open Actions, then Release, then Run
 Read the draft notes, then publish the draft. Publishing creates the tag `v<version>` on the commit that was checked. Tick "Run the checks only" to run every check with no draft.
 
 The mutation job can run on your own machine. Add a self-hosted runner with a label such as `switchboard-release`. Then set the repository variable `RELEASE_RUNNER_LABELS` to `["self-hosted", "switchboard-release"]`.
+
+## 10. Badges
+
+The badges at the top of `README.md` show the latest results on `main`. CI and CodeQL use the workflow badges of GitHub. Coverage and mutation score are shields.io endpoint badges, with no outside coverage service.
+
+The Badges workflow (`.github/workflows/badges.yml`) writes them. It runs after each CI run on `main` that passes, and after each Release run.
+
+| Badge | Source | Updated by |
+|---|---|---|
+| Coverage | The total of `coverage/cover.out` | CI on `main` |
+| Mutation score | `test_efficacy` in the Gremlins report `coverage/mutation.json` | Release |
+
+`ci/cmd/badges` turns the reports into one JSON file for each badge. `ci/publish-badges.sh` commits the files to the `badges` branch. Labels and colour steps are in `ci/badges.json`. A report that is missing leaves its badge as it was.
+
+To try the tool locally, run `make test`, then `make badges`. The files go to `coverage/badges`.
+
+The `badges` branch holds only these files. Do not merge it into `main`.
+
+The shields.io badges need a public repository: shields.io cannot read a private one.

@@ -66,6 +66,15 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Mutation testing
         run: make mutation
+      # The Badges workflow reads it for the mutation score badge.
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation
+          path: coverage/mutation.json
+          retention-days: 30
+          if-no-files-found: ignore
 
   # Every fuzz target for fuzz_time. A failing input is uploaded: add it to the package's testdata/fuzz folder.
   fuzz:
