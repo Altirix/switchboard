@@ -17,7 +17,16 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
 
-  # The pinned tools: lint, mutation, dead code and vulnerability checks.
+  # The browser checks of the portal: Playwright, axe and Lighthouse CI.
+  - package-ecosystem: npm
+    directory: /ci/e2e
+    schedule:
+      interval: weekly
+    groups:
+      e2e:
+        patterns: ['*']
+
+  # The pinned tools: lint, mutation, dead code, vulnerability and workflow checks.
   - package-ecosystem: gomod
     directory: /tools
     schedule:

@@ -12,6 +12,16 @@
       "label": "mutation score",
       "_doc": "Test efficacy of the full mutation run of the last release run. The steps match the thresholds of .gremlins.yaml.",
       "colors": [[90, "brightgreen"], [80, "yellow"], [0, "red"]]
+    },
+    "lighthouse-performance": {
+      "label": "lighthouse performance",
+      "_doc": "Lowest median Lighthouse performance score of the pages in ci/e2e/lighthouserc.json, last release run.",
+      "colors": [[90, "brightgreen"], [75, "yellow"], [0, "red"]]
+    },
+    "lighthouse-accessibility": {
+      "label": "lighthouse accessibility",
+      "_doc": "Lowest median Lighthouse accessibility score of the pages in ci/e2e/lighthouserc.json, last release run.",
+      "colors": [[95, "brightgreen"], [90, "yellow"], [0, "red"]]
     }
   }
 }

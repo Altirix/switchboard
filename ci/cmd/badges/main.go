@@ -2,7 +2,8 @@
 // reports of a CI or release run. .github/workflows/badges.yml publishes them on the badges branch
 // (docs/developer-guide.md, section 10). Labels and colours are in ci/badges.json.
 //
-//	badges [-config ci/badges.json] [-gomod go.mod] <out dir> [-coverage coverage/cover.out] [-mutation coverage/mutation.json]
+//	badges [-config ci/badges.json] [-gomod go.mod] <out dir> [-coverage coverage/cover.out]
+//	       [-mutation coverage/mutation.json] [-lighthouse ci/e2e/reports/lighthouse/manifest.json]
 //
 // An input that is missing is skipped with a warning, so the other badges still update.
 package main
@@ -14,8 +15,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Altirix/switchboard/ci/coverage"
@@ -76,13 +79,14 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if f.NArg() == 0 {
-		return errors.New("usage: badges [-config FILE] [-gomod FILE] <out dir> [-coverage FILE] [-mutation FILE]")
+		return errors.New("usage: badges [-config FILE] [-gomod FILE] <out dir> [-coverage FILE] [-mutation FILE] [-lighthouse FILE]")
 	}
 	out := f.Arg(0)
 	inputs := flag.NewFlagSet("inputs", flag.ContinueOnError)
 	inputs.SetOutput(stderr)
 	coveragePath := inputs.String("coverage", "", "cover profile of the tests")
 	mutationPath := inputs.String("mutation", "", "gremlins JSON report")
+	lighthousePath := inputs.String("lighthouse", "", "Lighthouse CI manifest.json")
 	if err := inputs.Parse(f.Args()[1:]); err != nil {
 		return err
 	}
@@ -93,18 +97,26 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if err := os.MkdirAll(out, 0o750); err != nil {
 		return err
 	}
+	// Each input, and the badges it gives from the file it names.
 	readers := []struct {
 		name, path string
-		percent    func(string) (float64, error)
+		percents   func(string) (map[string]float64, error)
 	}{
-		{"coverage", *coveragePath, func(p string) (float64, error) { return coveragePercent(p, *gomod) }},
-		{"mutation", *mutationPath, mutationPercent},
+		{"coverage", *coveragePath, func(p string) (map[string]float64, error) {
+			v, err := coveragePercent(p, *gomod)
+			return map[string]float64{"coverage": v}, err
+		}},
+		{"mutation", *mutationPath, func(p string) (map[string]float64, error) {
+			v, err := mutationPercent(p)
+			return map[string]float64{"mutation": v}, err
+		}},
+		{"lighthouse", *lighthousePath, lighthousePercents},
 	}
 	for _, r := range readers {
 		if r.path == "" {
 			continue
 		}
-		percent, err := r.percent(r.path)
+		percents, err := r.percents(r.path)
 		if errors.Is(err, fs.ErrNotExist) {
 			fmt.Fprintf(stderr, "badges: skipping %s, %s is missing\n", r.name, r.path)
 			continue
@@ -112,8 +124,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", r.name, err)
 		}
-		if err := write(out, r.name, cfg, percent, stdout); err != nil {
-			return err
+		for _, name := range slices.Sorted(maps.Keys(percents)) {
+			if err := write(out, name, cfg, percents[name], stdout); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -181,6 +195,38 @@ func mutationPercent(path string) (float64, error) {
 		return 0, errors.New("the report has no test_efficacy")
 	}
 	return *report.TestEfficacy, nil
+}
+
+// lighthouseCategories are the Lighthouse categories with a badge, and the badge of each.
+var lighthouseCategories = map[string]string{
+	"performance":   "lighthouse-performance",
+	"accessibility": "lighthouse-accessibility",
+}
+
+// lighthousePercents gives the lowest score of each category over the median run of each page, in percent.
+func lighthousePercents(path string) (map[string]float64, error) {
+	var runs []struct {
+		URL                 string             `json:"url"`
+		IsRepresentativeRun bool               `json:"isRepresentativeRun"`
+		Summary             map[string]float64 `json:"summary"`
+	}
+	if err := readJSON(path, &runs); err != nil {
+		return nil, err
+	}
+	out := map[string]float64{}
+	for category, badge := range lighthouseCategories {
+		lowest, found := 100.0, false
+		for _, r := range runs {
+			if score, ok := r.Summary[category]; ok && r.IsRepresentativeRun {
+				lowest, found = min(lowest, score*100), true
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("the manifest has no %s score", category)
+		}
+		out[badge] = lowest
+	}
+	return out, nil
 }
 
 func readJSON(path string, v any) error {

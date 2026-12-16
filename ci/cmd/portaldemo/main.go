@@ -1,0 +1,178 @@
+// Command portaldemo runs a gateway and its portal with demo data, for the browser checks of ci/e2e: Playwright with
+// axe on each page, and Lighthouse (docs/developer-guide.md, section 11). The data is in a temporary state folder.
+//
+//	portaldemo [-listen 127.0.0.1:8413]
+//
+// The portal trusts 127.0.0.1 as its edge, so a browser on the same host sends X-Forwarded-User itself. The fake MCP
+// server of the tests (internal/testmcp) is this same binary, started as a child.
+package main
+
+import (
+	"bytes"
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	storecap "github.com/Altirix/switchboard/internal/cap/store"
+	unitscap "github.com/Altirix/switchboard/internal/cap/units"
+	"github.com/Altirix/switchboard/internal/cap/workspace"
+	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/portal"
+	"github.com/Altirix/switchboard/internal/testmcp"
+)
+
+func main() {
+	testmcp.MainIfChild()
+	listen := flag.String("listen", "127.0.0.1:8413", "address of the portal")
+	flag.Parse()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, *listen, func(addr string) { fmt.Printf("portal ready on http://%s\n", addr) })
+	stop()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "portaldemo:", err)
+		os.Exit(1)
+	}
+}
+
+// run serves the demo until ctx ends. It calls ready with the portal's address once the demo data is in.
+func run(ctx context.Context, listen string, ready func(addr string)) error {
+	state, err := os.MkdirTemp("", "portaldemo-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(state) }()
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cfg, err := gateway.ParseConfig([]byte(config(state, self, listen)))
+	if err != nil {
+		return err
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	srv, err := gateway.New(cfg, gateway.Options{Log: log, Capabilities: map[string]gateway.Factory{
+		workspace.Name: workspace.New, storecap.Name: storecap.New, unitscap.Name: unitscap.New,
+	}})
+	if err != nil {
+		return err
+	}
+	defer srv.Shutdown()
+	if err := srv.Probe(ctx); err != nil {
+		return err
+	}
+	pt, err := portal.New(srv, cfg, storecap.Open(&cfg), portal.Options{Log: log, Units: unitscap.Open(&cfg)})
+	if err != nil {
+		return err
+	}
+	mcp, err := serve(ctx, "127.0.0.1:0", srv)
+	if err != nil {
+		return err
+	}
+	web, err := serve(ctx, listen, pt)
+	if err != nil {
+		return err
+	}
+	if err := seed(ctx, "http://"+web, "http://"+mcp); err != nil {
+		return err
+	}
+	ready(web)
+	<-ctx.Done()
+	return nil
+}
+
+// config is the gateway config of the demo: a scratch kind with samples, and a git kind with units.
+func config(state, self, listen string) string {
+	server := fmt.Sprintf(`"server":{"command":[%q],"env":{%q:"serve"}}`, self, testmcp.EnvVar)
+	return fmt.Sprintf(`{"listen":"127.0.0.1:0","stateDir":%q,
+		"portal":{"listen":%q,"trustedProxies":["127.0.0.1"],"mcpBase":"https://edge.example/local"},
+		"kinds":{
+			"firmware":{"capabilities":["workspace","store"],"projects":true,%s},
+			"boards":{"capabilities":["workspace","store","units"],"workspace":"git","projects":true,
+				"units":{"samples":{"paths":["notes/{sha8}/"]}},%s},
+			"notes":{%s}}}`, state, listen, server, server, server)
+}
+
+func serve(ctx context.Context, addr string, h http.Handler) (string, error) {
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	hs := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = hs.Serve(ln) }()
+	context.AfterFunc(ctx, func() { _ = hs.Close() })
+	return ln.Addr().String(), nil
+}
+
+// seed adds the demo data through the portal API and the MCP endpoint, as an owner and an agent would.
+func seed(ctx context.Context, web, mcp string) error {
+	steps := []struct{ method, url, body string }{
+		{http.MethodPost, web + "/api/v1/projects", `{"name":"controller","kind":"firmware"}`},
+		{http.MethodPost, web + "/api/v1/projects", `{"name":"mainboard","kind":"boards"}`},
+		{http.MethodPut, web + "/api/v1/projects/controller/samples/firmware-1.2.bin", "firmware image"},
+		{http.MethodPut, web + "/api/v1/projects/mainboard/samples/scope-capture.csv", "t,v\n0,1\n"},
+	}
+	for _, s := range steps {
+		if _, err := send(ctx, s.method, s.url, s.body, map[string]string{
+			portal.HeaderUser: "owner", portal.HeaderRequest: "1", "Content-Type": "application/json",
+		}); err != nil {
+			return err
+		}
+	}
+	for _, project := range []string{"controller", "mainboard"} {
+		if err := session(ctx, mcp+"/"+project+"/mcp", project == "mainboard"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// session opens an MCP session, calls a tool so that it binds, and on a project with units claims one.
+func session(ctx context.Context, url string, claim bool) error {
+	h := map[string]string{"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+	header, err := send(ctx, http.MethodPost, url, `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Demo Agent","version":"1"}}}`, h)
+	if err != nil {
+		return err
+	}
+	h[gateway.HeaderSession] = header.Get(gateway.HeaderSession)
+	calls := []string{`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami","arguments":{}}}`}
+	if claim {
+		calls = append(calls, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"claim_unit","arguments":{"unit":"sample:scope-capture.csv"}}}`)
+	}
+	for _, c := range calls {
+		if _, err := send(ctx, http.MethodPost, url, c, h); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// send sends one request and gives the response's header. A status of 300 or more, or a JSON-RPC error, fails it.
+func send(ctx context.Context, method, url, body string, header map[string]string) (http.Header, error) {
+	req, err := http.NewRequestWithContext(ctx, method, url, strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range header {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 || bytes.Contains(b, []byte(`"isError":true`)) || bytes.Contains(b, []byte(`"error":`)) {
+		return nil, fmt.Errorf("%s %s: %d %s", method, filepath.Base(url), resp.StatusCode, b)
+	}
+	return resp.Header, nil
+}

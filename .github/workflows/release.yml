@@ -76,6 +76,31 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
+  # Lighthouse on the main portal pages. The Badges workflow reads the manifest for two badges.
+  lighthouse:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: Install the browser check packages and Chromium
+        working-directory: ci/e2e
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Lighthouse
+        run: |
+          CHROME_PATH=$(cd ci/e2e && node -e "console.log(require('playwright').chromium.executablePath())")
+          export CHROME_PATH
+          make lighthouse
+      - name: Upload the Lighthouse reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lighthouse
+          path: ci/e2e/reports/lighthouse/
+          retention-days: 30
+          if-no-files-found: ignore
+
   # Every fuzz target for fuzz_time. A failing input is uploaded: add it to the package's testdata/fuzz folder.
   fuzz:
     needs: version
@@ -122,7 +147,7 @@ jobs:
         run: make nix
 
   draft:
-    needs: [version, ci, mutation, fuzz, stress, nix]
+    needs: [version, ci, mutation, lighthouse, fuzz, stress, nix]
     if: ${{ !inputs.checks_only }}
     runs-on: ubuntu-24.04
     permissions:
