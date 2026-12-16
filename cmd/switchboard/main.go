@@ -201,7 +201,11 @@ func serve(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Logge
 		hsSide := httpServer(h)
 		go func() { _ = hsSide.Serve(sl) }()
 		defer func() { _ = hsSide.Close() }()
-		log.Info(map[bool]string{true: "relay API listening", false: "portal listening"}[sl == l.relay], "address", sl.Addr().String())
+		what := "portal listening"
+		if sl == l.relay {
+			what = "relay API listening"
+		}
+		log.Info(what, "address", sl.Addr().String())
 	}
 	// The relay API serves now, so the orphans' pushes can go through.
 	orphans, err := srv.Recover()
