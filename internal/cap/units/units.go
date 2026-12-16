@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -30,11 +31,13 @@ const (
 type Capability struct {
 	m   *Manager
 	cfg gateway.UnitsConfig
+	// relay is true when the kind's pushes go through the relay. release_unit then waits for the push.
+	relay bool
 }
 
 // New makes the capability for a kind.
 func New(env gateway.CapabilityEnv) (gateway.Capability, error) {
-	c := &Capability{m: Open(env.Config)}
+	c := &Capability{m: Open(env.Config), relay: env.Kind.Has(relaycap.Name)}
 	if env.Kind.Units != nil {
 		c.cfg = *env.Kind.Units
 	}
@@ -194,21 +197,39 @@ func (c *Capability) release(ctx context.Context, s *gateway.Session, args json.
 	if !held {
 		return "", fmt.Errorf("this session does not hold %s", id)
 	}
-	note := "Nothing to save."
-	if _, writable := workspace.Branch(s); writable {
-		commit, changed, err := workspace.Save(ctx, s, "WIP: release "+id)
-		if err != nil {
-			return "", fmt.Errorf("the save before the release failed, so you still hold %s: %w", id, err)
-		}
-		if changed {
-			note = "Saved " + commit[:min(12, len(commit))] + "."
-		}
+	note, err := c.saveAndPush(ctx, s, id)
+	if err != nil {
+		return "", err
 	}
 	if err := c.m.with(s.Project().Name, func(t *Table) (bool, error) { return t.Release(id, s.ID()), nil }); err != nil {
 		return "", err
 	}
 	s.Emit(gateway.Event{Type: EventReleased, Detail: id})
 	return note + " Released " + id + ".", nil
+}
+
+// saveAndPush saves the session's work before a release. With the relay, it also waits for the relay's report on the
+// saved commit. The relay asks for the policy when it pushes, so the claim must last until then: else the gate
+// refuses the unit's paths as held by no one.
+func (c *Capability) saveAndPush(ctx context.Context, s *gateway.Session, id string) (string, error) {
+	if _, writable := workspace.Branch(s); !writable {
+		return "Nothing to save.", nil
+	}
+	note := "Nothing to save."
+	commit, changed, err := workspace.Save(ctx, s, "WIP: release "+id)
+	if err != nil {
+		return "", fmt.Errorf("the save before the release failed, so you still hold %s: %w", id, err)
+	}
+	if changed {
+		note = "Saved " + commit[:min(12, len(commit))] + "."
+	}
+	if c.relay {
+		if err := relaycap.WaitPushed(ctx, s); err != nil {
+			return "", fmt.Errorf("the push before the release did not finish, so you still hold %s: %w", id, err)
+		}
+		note += " Pushed."
+	}
+	return note, nil
 }
 
 // CheckCall claims the unit that a tool's argument touches, or refuses the call (docs/design.md, section 9.4).

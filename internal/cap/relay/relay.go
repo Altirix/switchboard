@@ -30,6 +30,12 @@ func (Capability) Name() string { return Name }
 
 // End waits for the relay's report on the commit that the workspace published last.
 func (Capability) End(ctx context.Context, s *gateway.Session, _ string) error {
+	return WaitPushed(ctx, s)
+}
+
+// WaitPushed waits up to PushWait for the relay's report on the commit that the session published last. It gives an
+// error when no report comes or the relay refused the commit, and nil when the session published nothing.
+func WaitPushed(ctx context.Context, s *gateway.Session) error {
 	branch, commit, seq, ok := workspace.Published(s)
 	if !ok {
 		return nil

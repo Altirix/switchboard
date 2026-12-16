@@ -314,7 +314,7 @@ A `paths` entry that ends in `/` covers a folder. Any other entry covers one fil
 |---|---|
 | Claim on touch | A call in `claims` claims the unit that its argument touches. A path that no unit covers is free. |
 | A held unit | The call fails. The error names the holder's branch and the free units. |
-| `release_unit` | It saves and pushes the work first. If the save fails, the session keeps the unit. |
+| `release_unit` | It saves the work first. With the `relay` capability, it then waits up to 5 minutes for the relay's report on the saved commit. The gate reads the claims during the push. If the save or the push fails, the session keeps the unit. |
 | The session ends | Its units are free. A parked session keeps them for 24 hours. |
 | A gateway restart | The claims of earlier sessions are kept as parked, for 24 hours |
 | The owner breaks a claim | The unit is free. The old holder cannot take it again. Its work stays on its branch. |
