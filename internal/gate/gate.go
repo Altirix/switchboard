@@ -38,16 +38,18 @@ const (
 // Policy holds what one session may push.
 type Policy struct {
 	// Protected lists branch names, without "refs/heads/", that nobody may push through the gate.
-	Protected []string
+	Protected []string `json:"protected"`
 	// AllowedBranch is the one branch this session may push, without "refs/heads/".
-	AllowedBranch string
+	AllowedBranch string `json:"allowedBranch"`
 	// AllowedPaths lists the paths this session may change. An entry that ends in "/" allows the folder and
 	// everything below it. Any other entry allows that one file.
-	AllowedPaths []string
+	AllowedPaths []string `json:"allowedPaths,omitempty"`
+	// AllPaths allows every clean path, for a project without units. AllowedPaths is then not read.
+	AllPaths bool `json:"allPaths,omitempty"`
 	// MaxBlobSize is the largest blob in bytes. Zero or less means DefaultMaxBlobSize.
-	MaxBlobSize int64
+	MaxBlobSize int64 `json:"maxBlobSize,omitempty"`
 	// SampleHashes lists the sha256 sums, in hex, of the registered samples. A blob with one of these sums is refused.
-	SampleHashes []string
+	SampleHashes []string `json:"sampleHashes,omitempty"`
 }
 
 // Update is one ref update of a push, with what git says about it.
@@ -134,7 +136,7 @@ func checkPaths(p Policy, paths []string) *Refusal {
 		if !validPath(changed) {
 			return &Refusal{BadPath, fmt.Sprintf("%q is not a clean relative path", changed)}
 		}
-		if !pathAllowed(p.AllowedPaths, changed) {
+		if !p.AllPaths && !pathAllowed(p.AllowedPaths, changed) {
 			return &Refusal{PathNotAllowed, fmt.Sprintf("%q is outside this session's claim", changed)}
 		}
 	}

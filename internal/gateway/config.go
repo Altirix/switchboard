@@ -38,6 +38,17 @@ type Config struct {
 	Git string `json:"git,omitempty"`
 	// Kinds are the kinds of server that this gateway runs, by name.
 	Kinds map[string]Kind `json:"kinds"`
+	// Relay is the listener for the relay (docs/design.md, section 8.4). Without it, no kind may use the relay
+	// capability.
+	Relay *RelayListener `json:"relay,omitempty"`
+}
+
+// RelayListener is where the relay reaches the gateway.
+type RelayListener struct {
+	// Listen is the address, such as "10.0.0.5:8412". Only the relay's host may reach it.
+	Listen string `json:"listen"`
+	// SecretFile holds the shared secret that the relay sends as a bearer token. It is not in the Nix store.
+	SecretFile string `json:"secretFile"`
 }
 
 // Kind is one kind of server and the capabilities it uses (docs/design.md, sections 3 and 14c).
@@ -94,12 +105,17 @@ func ValidName(s string) bool { return nameRule.MatchString(s) }
 
 // capabilityNeeds lists what each capability needs (docs/design.md, section 3). The ones that this version does
 // not have are not in the list.
+//
+// The gateway runs the hooks of a kind's capabilities in the order of capabilityOrder, whatever the order in the
+// config: the relay must wait for the push only after the workspace has made its WIP commit.
 var capabilityNeeds = map[string][]string{
 	"workspace": nil,
 	"relay":     {"workspace"},
 	"units":     {"workspace"},
 	"store":     nil,
 }
+
+var capabilityOrder = []string{"workspace", "store", "units", "relay"}
 
 // LoadConfig reads, checks and completes a config file.
 func LoadConfig(path string) (Config, error) {
@@ -145,7 +161,13 @@ func (c *Config) complete() error {
 		if err := k.complete(name); err != nil {
 			return fmt.Errorf("kind %s: %w", name, err)
 		}
+		if k.Has("relay") && c.Relay == nil {
+			return fmt.Errorf("kind %s: capability relay needs the relay listener", name)
+		}
 		c.Kinds[name] = k
+	}
+	if c.Relay != nil && (c.Relay.Listen == "" || !filepath.IsAbs(c.Relay.SecretFile)) {
+		return errors.New("relay: listen and an absolute secretFile are required")
 	}
 	return nil
 }
@@ -192,6 +214,10 @@ func (k *Kind) checkCapabilities() error {
 			}
 		}
 	}
+	slices.SortFunc(k.Capabilities, func(a, b string) int {
+		return slices.Index(capabilityOrder, a) - slices.Index(capabilityOrder, b)
+	})
+	k.Capabilities = slices.Compact(k.Capabilities)
 	hasWorkspace := slices.Contains(k.Capabilities, "workspace")
 	switch {
 	case hasWorkspace && k.Workspace == "":

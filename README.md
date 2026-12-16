@@ -7,7 +7,7 @@ It is for MCP servers that agents cannot safely share. Examples are a reverse en
 or a CAD tool with one open board. With Switchboard, many agents work on one project at once. Each has its own branch
 and claims the parts it changes.
 
-Status: phase 1 has started. The gateway runs one server process for each MCP session. Git, samples and the portal come next. See [Gateway](docs/gateway.md).
+Status: phase 1 has started. The gateway runs one server process for each MCP session, each on its own git branch. The relay pushes the branches. Samples and the portal come next. See [Gateway](docs/gateway.md) and [Relay](docs/relay.md).
 
 ## Documents
 
@@ -15,6 +15,7 @@ Status: phase 1 has started. The gateway runs one server process for each MCP se
 |---|---|
 | [Design](docs/design.md) | How is the gateway built? What are its capabilities, git design, claims and security? |
 | [Gateway](docs/gateway.md) | How do I run the gateway today? What does it do, and what is not done yet? |
+| [Relay](docs/relay.md) | How do session branches reach the remote? How do I run the relay? |
 | [Portal](docs/portal.md) | What does each portal screen show, and how does the owner use it? |
 | [Design map](design/README.md) | Which board on the design canvas belongs to which screen, and how is that checked? |
 | [Developer guide](docs/developer-guide.md) | How do I build, test and release it? Which checks run, and when? |

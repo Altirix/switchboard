@@ -17,7 +17,7 @@ Phase 1 is not complete. This table shows each part of phase 1 and its state.
 | Workspace capability: scratch, or a git clone on a branch of its own | Done |
 | `workspace_checkout`, `workspace_save`, `?branch=`, one writer per branch | Done |
 | WIP commit on the end path, parked session when it fails | Done |
-| Push to the remote through the relay | Not started. The gateway fetches the remote itself and does not push. |
+| Push to the remote through the relay, with the gate checks | Done. See [relay.md](relay.md). |
 | Sample store, portal, units, admission by memory, drain | Not started |
 | Crash recovery after a gateway restart | Not started |
 | Runner with transient systemd units | Not started. The gateway starts each server as its own child process. |
@@ -70,6 +70,8 @@ The config is one JSON file. The NixOS module will write it. An unknown field is
 | `allowedOrigins` | None | Browser origins that may call the gateway. A request without an `Origin` header is always allowed. |
 | `maxBody` | 4 MiB | The largest request body, in bytes |
 | `git` | `git` | The git executable |
+| `relay.listen` | None | The address of the relay API. Only the relay's host may reach it. |
+| `relay.secretFile` | None | An absolute path. The file holds the relay's shared secret, at least 16 characters. |
 | `kinds.<name>` | Required | 1 to 63 of `a-z`, `0-9` and `-` |
 | `capabilities` | None | The capabilities of the kind. See section 4. |
 | `workspace` | `scratch` | `scratch` or `git`. It needs the `workspace` capability. |
@@ -97,11 +99,13 @@ This table shows the capabilities that this version knows. A kind that names an 
 | Capability | Needs | State |
 |---|---|---|
 | `workspace` | Nothing | Done |
-| `relay` | `workspace` with `git` | Not started |
+| `relay` | `workspace` with `git` | Done. It needs the relay listener. |
 | `units` | `workspace` with `git` | Not started |
 | `store` | Nothing | Not started |
 
 A `git` workspace needs `projects`, because a repository belongs to a project.
+
+The gateway runs the hooks of a kind's capabilities in a fixed order: `workspace`, `store`, `units`, `relay`. The order in the config does not change it.
 
 ## 5. Projects
 
@@ -140,7 +144,9 @@ The work directory is empty at the start. The end path deletes it.
 
 Each project has a bare cache at `<stateDir>/projects/<project>/cache.git`. The gateway does not run `gc` in the cache. A session's `work` is a clone of the cache. It reads the cache's objects, so it is fast and small. The clone has no remote.
 
-Without the `relay` capability, the gateway fetches the project's `repo` into the cache before each clone. It does not force a branch and does not delete one.
+Without the `relay` capability, the gateway fetches the project's `repo` into the cache before each clone. It does not force a branch and does not delete one. It never pushes.
+
+With the `relay` capability, the gateway asks the relay to sync the cache before each clone. It waits up to 20 seconds. Then it uses the cache as it is.
 
 A session works on one branch. It chooses the branch before its server starts:
 
@@ -157,7 +163,9 @@ A session works on one branch. It chooses the branch before its server starts:
 
 `workspace_save` commits every change and moves the branch in the cache. The move must be a fast-forward. Each commit has the trailers `Switchboard-Session` and `Switchboard-Client`. A save makes a `branch_updated` event.
 
-The end path makes a commit `WIP: session <id> (<reason>)` when files changed, then saves it. When this fails, the session is parked. A parked session keeps its directory, so no work is lost.
+The end path makes a commit `WIP: session <id> (<reason>)` when files changed, then saves it. With the `relay` capability, it then waits up to 5 minutes for the relay to push the last commit. When a step fails, the session is parked. A parked session keeps its directory, so no work is lost.
+
+`workspace_status` shows the relay's last report on the branch: `pushed`, `refused` with the reason, or `waiting for the relay`.
 
 ## 7. Behaviour
 

@@ -10,8 +10,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -65,13 +67,16 @@ func (g Git) Run(ctx context.Context, dir string, args ...string) (string, error
 
 // RunEnv is Run with more environment variables, such as GIT_SSH_COMMAND for the relay.
 func (g Git) RunEnv(ctx context.Context, dir string, extra []string, args ...string) (string, error) {
-	path := g.Path
-	if path == "" {
-		path = "git"
-	}
-	cmd := exec.CommandContext(ctx, path, append(append([]string{}, safety...), args...)...) //nolint:gosec // G204: the gateway builds the arguments; see the package comment.
+	return g.RunInput(ctx, dir, extra, nil, args...)
+}
+
+// RunInput is RunEnv with standard input, such as object ids for cat-file --batch-check.
+func (g Git) RunInput(ctx context.Context, dir string, extra []string, stdin io.Reader, args ...string) (string, error) {
+	path := g.Executable()
+	cmd := exec.CommandContext(ctx, path, Args(args...)...) //nolint:gosec // G204: the gateway builds the arguments; see the package comment.
 	cmd.Dir = dir
-	cmd.Env = append(g.env(), extra...)
+	cmd.Env = append(g.Env(), extra...)
+	cmd.Stdin = stdin
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
@@ -80,7 +85,21 @@ func (g Git) RunEnv(ctx context.Context, dir string, extra []string, args ...str
 	return out.String(), nil
 }
 
-func (g Git) env() []string {
+// Args gives git's arguments with the safety options first, for a caller that starts git itself.
+func Args(args ...string) []string {
+	return append(append([]string{}, safety...), args...)
+}
+
+// Executable gives the git executable.
+func (g Git) Executable() string {
+	if g.Path == "" {
+		return "git"
+	}
+	return g.Path
+}
+
+// Env gives the clean environment of every git command, for a caller that starts git itself.
+func (g Git) Env() []string {
 	name, email := g.Name, g.Email
 	if name == "" {
 		name = "switchboard"
@@ -121,4 +140,40 @@ func (g Git) RevParse(ctx context.Context, dir, rev string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(out), nil
+}
+
+// EnsureBare makes a bare repository at dir when none is there, for a project's cache. It turns off automatic gc: a
+// prune could remove objects that a session clone reads through alternates (docs/design.md, section 5.3). It
+// refuses deletes and updates that are not fast-forwards. Two callers at once are safe: one makes it.
+func EnsureBare(ctx context.Context, g Git, dir string) error {
+	if isRepo(dir) {
+		return nil
+	}
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return fmt.Errorf("cache: %w", err)
+	}
+	tmp, err := os.MkdirTemp(parent, ".cache-*")
+	if err != nil {
+		return fmt.Errorf("cache: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	if _, err := g.Run(ctx, tmp, "init", "--bare", "--quiet", "."); err != nil {
+		return err
+	}
+	for _, kv := range [][2]string{{"gc.auto", "0"}, {"gc.pruneExpire", "never"}, {"receive.denyNonFastForwards", "true"}, {"receive.denyDeletes", "true"}, {"core.logAllRefUpdates", "true"}} {
+		if _, err := g.Run(ctx, tmp, "config", kv[0], kv[1]); err != nil {
+			return err
+		}
+	}
+	// When the rename fails because another caller made the cache first, that cache serves.
+	if err := os.Rename(tmp, dir); err != nil && !isRepo(dir) {
+		return fmt.Errorf("cache: %w", err)
+	}
+	return nil
+}
+
+func isRepo(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, "HEAD"))
+	return err == nil
 }

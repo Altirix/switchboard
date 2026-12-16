@@ -1,0 +1,332 @@
+// Package relay is the pull relay (docs/design.md, section 8.4). It runs where the deploy keys are, as its own
+// user. It long-polls the gateway's events. On a new session commit it fetches the branch into a quarantine
+// repository, checks it with the gate rules, and pushes it to the remote. It also brings the remote's base branch
+// into the gateway's cache, so new sessions start from current code.
+//
+// The gateway never holds a key. The relay never runs code from a session: git runs with the safety options of
+// package gitx, and every fetched object is checked.
+package relay
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/gitx"
+)
+
+// Config is the relay's config file.
+type Config struct {
+	// Gateway is the base address of the gateway's relay listener, such as "http://10.0.0.5:8412".
+	Gateway string `json:"gateway"`
+	// SecretFile holds the shared secret of the relay listener.
+	SecretFile string `json:"secretFile"`
+	// StateDir holds one quarantine repository for each project.
+	StateDir string `json:"stateDir"`
+	// Git is the git executable. Empty means "git" from PATH.
+	Git string `json:"git,omitempty"`
+	// SSHCommand is the ssh command for remotes, such as "ssh -i /run/keys/deploy -o IdentitiesOnly=yes".
+	SSHCommand string `json:"sshCommand,omitempty"`
+	// SSHCommands sets the ssh command of one project, for one deploy key for each repository.
+	SSHCommands map[string]string `json:"sshCommands,omitempty"`
+	// SyncEvery is the time between two syncs of every project. Zero means 5 minutes.
+	SyncEvery gateway.Duration `json:"syncEvery,omitempty"`
+}
+
+// LoadConfig reads and checks the config file.
+func LoadConfig(path string) (Config, error) {
+	b, err := os.ReadFile(path) //nolint:gosec // G304: the path comes from the command line of the service.
+	if err != nil {
+		return Config{}, fmt.Errorf("config: %w", err)
+	}
+	return ParseConfig(b)
+}
+
+// ParseConfig reads and checks a config. Unknown fields are errors.
+func ParseConfig(b []byte) (Config, error) {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	var c Config
+	if err := d.Decode(&c); err != nil {
+		return Config{}, fmt.Errorf("config: %w", err)
+	}
+	u, err := url.Parse(c.Gateway)
+	switch {
+	case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "":
+		return Config{}, fmt.Errorf("config: gateway %q is not an http or https address", c.Gateway)
+	case !filepath.IsAbs(c.SecretFile):
+		return Config{}, errors.New("config: secretFile must be an absolute path")
+	case !filepath.IsAbs(c.StateDir):
+		return Config{}, errors.New("config: stateDir must be an absolute path")
+	}
+	c.Gateway = strings.TrimSuffix(c.Gateway, "/")
+	if c.SyncEvery <= 0 {
+		c.SyncEvery = gateway.Duration(5 * time.Minute)
+	}
+	return c, nil
+}
+
+// Relay is one running relay.
+type Relay struct {
+	cfg    Config
+	secret string
+	git    gitx.Git
+	http   *http.Client
+	log    *slog.Logger
+	// Retry is the wait after a failed events request. New sets it to 2 seconds.
+	Retry time.Duration
+
+	mu       sync.Mutex
+	projects map[string]gateway.RelayProject
+}
+
+// New makes a relay. It reads the secret file.
+func New(cfg Config, log *slog.Logger) (*Relay, error) {
+	b, err := os.ReadFile(cfg.SecretFile)
+	if err != nil {
+		return nil, fmt.Errorf("relay secret: %w", err)
+	}
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &Relay{
+		cfg:      cfg,
+		secret:   strings.TrimSpace(string(b)),
+		git:      gitx.Git{Path: cfg.Git, Name: "switchboard relay", Email: "relay@localhost"},
+		http:     &http.Client{Timeout: 2 * time.Minute},
+		log:      log,
+		projects: map[string]gateway.RelayProject{},
+		Retry:    2 * time.Second,
+	}, nil
+}
+
+// Run relays until ctx ends.
+func (r *Relay) Run(ctx context.Context) error {
+	retry := r.Retry
+	epoch, last := "", int64(0)
+	nextSync := time.Time{}
+	for ctx.Err() == nil {
+		if epoch == "" {
+			// A new gateway run: start from its newest event, then look at every branch, so nothing is missed.
+			ev, err := r.events(ctx, 1<<62)
+			if err != nil {
+				r.wait(ctx, retry, "cannot reach the gateway", err)
+				continue
+			}
+			epoch, last = ev.Epoch, ev.Last
+			nextSync = time.Time{}
+		}
+		if time.Now().After(nextSync) {
+			r.syncAll(ctx, true)
+			nextSync = time.Now().Add(time.Duration(r.cfg.SyncEvery))
+		}
+		ev, err := r.events(ctx, last)
+		if err != nil {
+			r.wait(ctx, retry, "cannot read events", err)
+			continue
+		}
+		if ev.Epoch != epoch {
+			r.log.Info("the gateway restarted; looking at every branch again")
+			epoch = ""
+			continue
+		}
+		for _, e := range ev.Events {
+			r.handle(ctx, e)
+		}
+		last = ev.Last
+	}
+	return nil
+}
+
+func (r *Relay) wait(ctx context.Context, d time.Duration, msg string, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	r.log.Warn(msg, "error", err.Error())
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
+
+func (r *Relay) handle(ctx context.Context, e gateway.Event) {
+	switch e.Type {
+	case gateway.EventProjectAdded:
+		if err := r.refresh(ctx); err != nil {
+			r.log.Warn("cannot read the projects", "error", err.Error())
+		}
+		r.syncReport(ctx, e.Project)
+	case gateway.EventSyncRequested:
+		r.syncReport(ctx, e.Project)
+	case gateway.EventBranchUpdated:
+		r.pushReport(ctx, e.Project, e.Branch)
+	default:
+	}
+}
+
+// syncAll syncs every project. With scan, it also pushes every session branch that the remote does not have.
+func (r *Relay) syncAll(ctx context.Context, scan bool) {
+	if err := r.refresh(ctx); err != nil {
+		r.log.Warn("cannot read the projects", "error", err.Error())
+		return
+	}
+	for _, p := range r.projectList() {
+		r.syncReport(ctx, p.Name)
+		if !scan {
+			continue
+		}
+		branches, err := r.sessionBranches(ctx, p)
+		if err != nil {
+			r.log.Warn("cannot list the session branches", "project", p.Name, "error", err.Error())
+			continue
+		}
+		for _, b := range branches {
+			r.pushReport(ctx, p.Name, b)
+		}
+	}
+}
+
+func (r *Relay) projectList() []gateway.RelayProject {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]gateway.RelayProject, 0, len(r.projects))
+	for _, p := range r.projects {
+		out = append(out, p)
+	}
+	return out
+}
+
+func (r *Relay) project(name string) (gateway.RelayProject, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p, ok := r.projects[name]
+	return p, ok
+}
+
+func (r *Relay) refresh(ctx context.Context) error {
+	var ps []gateway.RelayProject
+	if err := r.getJSON(ctx, "/v1/projects", &ps); err != nil {
+		return err
+	}
+	m := make(map[string]gateway.RelayProject, len(ps))
+	for _, p := range ps {
+		m[p.Name] = p
+	}
+	r.mu.Lock()
+	r.projects = m
+	r.mu.Unlock()
+	return nil
+}
+
+func (r *Relay) syncReport(ctx context.Context, name string) {
+	p, ok := r.project(name)
+	if !ok {
+		return
+	}
+	base, err := r.sync(ctx, p)
+	if err != nil {
+		r.log.Warn("sync failed", "project", name, "error", err.Error())
+		// The waiting session starts from the cache as it is.
+		r.report(ctx, gateway.Report{Type: gateway.EventSynced, Project: name, Detail: "failed: " + err.Error()})
+		return
+	}
+	r.report(ctx, gateway.Report{Type: gateway.EventSynced, Project: name, Commit: base})
+}
+
+func (r *Relay) pushReport(ctx context.Context, name, branch string) {
+	p, ok := r.project(name)
+	if !ok {
+		if err := r.refresh(ctx); err != nil {
+			return
+		}
+		if p, ok = r.project(name); !ok {
+			return
+		}
+	}
+	commit, refusal, err := r.push(ctx, p, branch)
+	switch {
+	case err != nil:
+		r.log.Warn("push failed", "project", name, "branch", branch, "error", err.Error())
+		r.report(ctx, gateway.Report{Type: gateway.EventPushRefused, Project: name, Branch: branch, Commit: commit, Detail: err.Error()})
+	case refusal != "":
+		r.log.Warn("push refused", "project", name, "branch", branch, "commit", commit, "reason", refusal)
+		r.report(ctx, gateway.Report{Type: gateway.EventPushRefused, Project: name, Branch: branch, Commit: commit, Detail: refusal})
+	case commit != "":
+		r.log.Info("pushed", "project", name, "branch", branch, "commit", commit)
+		r.report(ctx, gateway.Report{Type: gateway.EventBranchPushed, Project: name, Branch: branch, Commit: commit})
+	}
+}
+
+// The gateway's API.
+
+func (r *Relay) do(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, r.cfg.Gateway+path, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+r.secret)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := r.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 300 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1000))
+		_ = resp.Body.Close()
+		return nil, &StatusError{Status: resp.StatusCode, Body: strings.TrimSpace(string(msg))}
+	}
+	return resp, nil
+}
+
+// StatusError is a reply of the gateway that is not a success.
+type StatusError struct {
+	Status int
+	Body   string
+}
+
+func (e *StatusError) Error() string { return fmt.Sprintf("gateway: HTTP %d: %s", e.Status, e.Body) }
+
+func (r *Relay) getJSON(ctx context.Context, path string, v any) error {
+	resp, err := r.do(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(v); err != nil {
+		return fmt.Errorf("gateway %s: %w", path, err)
+	}
+	return nil
+}
+
+func (r *Relay) events(ctx context.Context, since int64) (gateway.Events, error) {
+	var ev gateway.Events
+	err := r.getJSON(ctx, fmt.Sprintf("/v1/events?since=%d", since), &ev)
+	return ev, err
+}
+
+func (r *Relay) report(ctx context.Context, rep gateway.Report) {
+	b, err := json.Marshal(rep)
+	if err != nil {
+		return
+	}
+	resp, err := r.do(ctx, http.MethodPost, "/v1/reports", bytes.NewReader(b))
+	if err != nil {
+		r.log.Warn("cannot report to the gateway", "type", rep.Type, "project", rep.Project, "error", err.Error())
+		return
+	}
+	_ = resp.Body.Close()
+}

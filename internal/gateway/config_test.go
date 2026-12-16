@@ -61,6 +61,10 @@ func TestParseConfigErrors(t *testing.T) {
 		"bad workspace":       kind(`{` + cmd + `,"capabilities":["workspace"],"workspace":"tmpfs"}`),
 		"workspace, no cap":   kind(`{` + cmd + `,"workspace":"git"}`),
 		"git without project": kind(`{` + cmd + `,"capabilities":["workspace"],"workspace":"git"}`),
+		"relay, no listener":  kind(`{` + cmd + `,"capabilities":["workspace","relay"],"workspace":"git","projects":true}`),
+		"relay, no secret":    `{"listen":"x","stateDir":"/s","relay":{"listen":"y"},"kinds":{"k":{` + cmd + `}}}`,
+		"relay, no address":   `{"listen":"x","stateDir":"/s","relay":{"secretFile":"/s"},"kinds":{"k":{` + cmd + `}}}`,
+		"relay, relative":     `{"listen":"x","stateDir":"/s","relay":{"listen":"y","secretFile":"s"},"kinds":{"k":{` + cmd + `}}}`,
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -74,16 +78,16 @@ func TestParseConfigErrors(t *testing.T) {
 
 func TestParseConfigCapabilities(t *testing.T) {
 	t.Parallel()
-	c, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","kinds":{
+	c, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","relay":{"listen":"y","secretFile":"/run/secret"},"kinds":{
 		"a":{"server":{"command":["/x"]},"capabilities":["workspace"]},
-		"b":{"server":{"command":["/x"]},"capabilities":["workspace","relay","units","store"],"workspace":"git","projects":true}}}`))
+		"b":{"server":{"command":["/x"]},"capabilities":["relay","units","workspace","store","workspace"],"workspace":"git","projects":true}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if a := c.Kinds["a"]; a.Workspace != "scratch" || !a.Has("workspace") || a.Has("relay") {
 		t.Errorf("a = %+v", a)
 	}
-	if b := c.Kinds["b"]; b.Workspace != "git" || !b.Has("units") || !b.Projects {
+	if b := c.Kinds["b"]; b.Workspace != "git" || !slices.Equal(b.Capabilities, []string{"workspace", "store", "units", "relay"}) || !b.Projects {
 		t.Errorf("b = %+v", b)
 	}
 	if got := c.KindNames(); !slices.Equal(got, []string{"a", "b"}) {
