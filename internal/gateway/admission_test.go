@@ -194,7 +194,7 @@ func TestSessionAudit(t *testing.T) {
 	sid := e.open()
 	e.srv.session(sid).end("test")
 	got := e.srv.AuditTail(10, nil)
-	if len(got) != 2 || got[0].Action != "session.end" || got[0].Detail != "test" || got[0].Actor != "tester" ||
+	if len(got) != 2 || got[0].Action != "session.end" || got[0].Detail != "test" || got[0].Actor != "client:tester" ||
 		got[1].Action != "session.start" || got[1].Session != sid || got[1].Project != "p" {
 		t.Errorf("audit = %+v", got)
 	}

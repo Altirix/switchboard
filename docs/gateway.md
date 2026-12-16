@@ -351,6 +351,19 @@ The gateway writes `session.json` in the session's directory when the session is
 | Has no `session.json`, a bad one, or its project is gone | Parked, with the reason `orphaned`. The directory stays for the owner. |
 
 The audit log has `session.start` and `session.end` for each session, with the client as the actor.
+The actor is `client:<name>`. Thus an agent cannot pick a name that shows as an SSO user, such as `owner`.
+
+The agent chooses its client name and its tool names, and its server chooses its error texts.
+The gateway keeps and shows them, so it limits each one:
+
+| Text | Limit |
+|---|---|
+| The client name from `clientInfo.name` | 64 bytes |
+| The tool name of a call | 128 bytes |
+| The error text of a failed call | 512 bytes |
+
+The gateway cuts a longer text and drops bytes that are not UTF-8.
+It changes each rune that is not printable to a space, such as a control, bidi or zero-width rune.
 
 ## 14. Connection limits
 

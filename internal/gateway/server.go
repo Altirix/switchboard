@@ -408,7 +408,7 @@ func (s *Server) initialize(w http.ResponseWriter, r *http.Request, p *project, 
 	}
 	s.opt.Log.Info("session start", "session", sess.id, "project", p.Name, "client", sess.client, "version", version)
 	sess.Emit(Event{Type: EventSessionStart, Detail: sess.client})
-	s.Audit(AuditEntry{Actor: sess.client, Project: p.Name, Session: sess.id, Action: "session.start"})
+	s.Audit(AuditEntry{Actor: sess.actor(), Project: p.Name, Session: sess.id, Action: "session.start"})
 
 	probe := p.kind.probe
 	res := map[string]any{"protocolVersion": version, "capabilities": probe.Capabilities, "serverInfo": probe.ServerInfo}

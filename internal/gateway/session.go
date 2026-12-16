@@ -69,7 +69,7 @@ type Session struct {
 func newSession(srv *Server, p *project, id, client, version string, init json.RawMessage) *Session {
 	now := srv.opt.Now()
 	return &Session{
-		srv: srv, project: p, id: id, client: client, version: version, init: init, created: now,
+		srv: srv, project: p, id: id, client: bounded(client, maxClient), version: version, init: init, created: now,
 		state: StateNew, lastActive: now, inflight: map[string]context.CancelCauseFunc{}, values: map[string]any{},
 	}
 }
@@ -79,8 +79,11 @@ func (s *Session) grace() time.Duration { return time.Duration(s.project.kind.St
 // ID is the session id.
 func (s *Session) ID() string { return s.id }
 
-// Client is the client's name, from clientInfo.
+// Client is the client's name, from clientInfo, made safe by bounded.
 func (s *Session) Client() string { return s.client }
+
+// actor is the session's actor in the audit. The prefix keeps an agent's chosen name apart from an SSO user.
+func (s *Session) actor() string { return "client:" + s.client }
 
 // Project is the session's project.
 func (s *Session) Project() Project { return s.project.Project }
@@ -207,9 +210,9 @@ func callOf(m, reply jsonrpc.Message, start, end time.Time) Call {
 		Name string `json:"name"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
-	c := Call{Time: start.UTC(), Tool: p.Name, Duration: end.Sub(start), Size: len(reply.Result), Result: "ok"}
+	c := Call{Time: start.UTC(), Tool: bounded(p.Name, maxTool), Duration: end.Sub(start), Size: len(reply.Result), Result: "ok"}
 	if reply.Error != nil {
-		c.Result, c.Detail = "failed", reply.Error.Message
+		c.Result, c.Detail = "failed", bounded(reply.Error.Message, maxDetail)
 		return c
 	}
 	var r struct {
@@ -560,7 +563,7 @@ func (s *Session) finishEnd(reason string, proc *child.Process, stream chan []by
 	s.mu.Unlock()
 	s.srv.remove(s.id)
 	s.Emit(Event{Type: EventSessionEnd, Detail: string(final) + ": " + reason})
-	entry := AuditEntry{Actor: s.client, Project: s.project.Name, Session: s.id, Action: "session.end", Detail: reason}
+	entry := AuditEntry{Actor: s.actor(), Project: s.project.Name, Session: s.id, Action: "session.end", Detail: reason}
 	if final == StateParked {
 		entry.Result = "parked"
 	}

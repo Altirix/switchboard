@@ -947,6 +947,9 @@ shipping picks it up:
 
 `{ts, actor (user or client), project, session, action, target, result, detail}`
 
+The actor of a client is `client:<name>`. The agent chooses the name, so the prefix keeps it apart from an SSO user.
+The `X-MCP-Client` header is not built yet.
+
 Logged: session start, bind, claim, release, break, end (reason), push result, upload, delete, download, tag change,
 role change, drain, change request and resolution, any rejected claim check, any gate refusal. Tool arguments are not
 logged here. The edge's agentgateway already logs full tool calls.
