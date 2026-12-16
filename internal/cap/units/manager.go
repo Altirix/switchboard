@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
@@ -329,8 +330,36 @@ func (m *Manager) Reservations(project string) ([]Reservation, error) {
 // ErrNotHeld says that no session holds the unit.
 var ErrNotHeld = errors.New("no session holds this unit")
 
-// Break takes a unit from its holder (docs/design.md, section 9.4). The holder may not take it again. Its work stays on
-// its branch: the gate refuses a later push of the unit's files.
+// BreakAfterSave breaks a claim as the owner does (docs/design.md, section 9.4). When the holder lives, it first saves
+// and pushes the holder's work, so the work reaches the branch while the claim still covers it. A failed save does
+// not stop the break. It gives the claim and a note of the save, for the audit. The holder gets a notice.
+func (m *Manager) BreakAfterSave(ctx context.Context, live func(id string) (*gateway.Session, bool), project, unit string) (Claim, string, error) {
+	var holder Claim
+	held := false
+	if err := m.read(project, func(t *Table) { holder, held = t.Holder(unit) }); err != nil {
+		return Claim{}, "", err
+	}
+	if !held {
+		return Claim{}, "", ErrNotHeld
+	}
+	note := "the holder is not live: nothing was saved"
+	s, ok := live(holder.Session)
+	if ok && holder.Parked.IsZero() {
+		k := m.cfg.Kinds[s.Project().Kind]
+		saved, err := saveAndPush(ctx, s, "WIP: the owner broke the claim on "+unit, k.Has(relaycap.Name))
+		note = saved
+		if err != nil {
+			note = err.Error()
+		}
+	}
+	c, err := m.Break(project, unit)
+	if err == nil && ok {
+		s.Notify("the owner took " + unit + " from this session. " + note + " Work on another unit: call list_units.")
+	}
+	return c, note, err
+}
+
+// Break frees a unit and keeps its holder from taking it again. It does not save the holder's work.
 func (m *Manager) Break(project, unit string) (Claim, error) {
 	var c Claim
 	err := m.with(project, func(t *Table) (bool, error) {

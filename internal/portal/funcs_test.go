@@ -149,7 +149,15 @@ func TestUnits(t *testing.T) {
 	e.get("/api/v1/projects/none/units", http.StatusNotFound)
 	e.get("/local/units?project=none", http.StatusNotFound)
 
+	// The break saves the holder's work first, and tells the holder.
+	e.mcp.OK("hw", sid, "write", `{"path":"notes/c3bf47ea/n.txt","content":"x"}`)
 	e.formTo("/local/units?project=hw&msg=claim-broken", "/local/units/break", url.Values{"project": {"hw"}, "unit": {"sample:fw.bin"}})
+	if got := e.get("/api/v1/audit?action=unit.break", http.StatusOK); !strings.Contains(got, `"detail":"Saved `) {
+		t.Errorf("the break's audit = %s", got)
+	}
+	if texts, _ := e.mcp.CallAll("hw", sid, "whoami", `{}`); !strings.Contains(strings.Join(texts, "\n"), "the owner took sample:fw.bin from this session. Saved ") {
+		t.Errorf("the holder's notice = %v", texts)
+	}
 	e.formTo("/local/units?project=hw&msg=not-found", "/local/units/break", url.Values{"project": {"hw"}, "unit": {"sample:fw.bin"}})
 	if out, isErr := e.mcp.Call("hw", sid, "claim_unit", `{"unit":"sample:fw.bin"}`); !isErr || !strings.Contains(out, "the owner took") {
 		t.Errorf("claim after the break = %s", out)

@@ -30,15 +30,23 @@ func (s *Session) NotifySession(id, text string) bool {
 	return s.srv.NotifySession(s.project.Name, id, text)
 }
 
+// LiveSession gives a live session of a project, such as for the portal to save its work before it breaks a claim.
+func (s *Server) LiveSession(project, id string) (*Session, bool) {
+	o := s.session(id)
+	if o == nil || o.project.Name != project || o.leaving() {
+		return nil, false
+	}
+	return o, true
+}
+
 // NotifySession gives a notice to a live session of a project, such as from the portal. It reports whether that
 // session lives.
 func (s *Server) NotifySession(project, id, text string) bool {
-	o := s.session(id)
-	if o == nil || o.project.Name != project || o.leaving() {
-		return false
+	o, ok := s.LiveSession(project, id)
+	if ok {
+		o.Notify(text)
 	}
-	o.Notify(text)
-	return true
+	return ok
 }
 
 // withNotices adds the waiting notices to a tools/call result, as text blocks after the tool's own. A reply that is

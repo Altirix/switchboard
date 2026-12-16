@@ -424,7 +424,7 @@ A `paths` entry that ends in `/` covers a folder. Any other entry covers one fil
 | `release_unit` | It saves the work first. With the `relay` capability, it then waits up to 5 minutes for the relay's report on the saved commit. The gate reads the claims during the push. If the save or the push fails, the session keeps the unit. |
 | The session ends | Its units are free. A parked session keeps them for 24 hours. |
 | A gateway restart | The claims of earlier sessions are kept as parked, for 24 hours |
-| The owner breaks a claim | The unit is free. The old holder cannot take it again. Its work stays on its branch. |
+| The owner breaks a claim | The gateway saves and pushes the holder's work first, if the holder is live. Then the unit is free. The old holder cannot take it again, and it gets a notice. |
 | Push | The gate refuses a change to a unit that the branch does not hold |
 
 Two units can cover the same path. The gate then refuses that path to a branch that holds only one of them. Do not let units overlap.
@@ -432,7 +432,6 @@ Two units can cover the same path. The gate then refuses that path to a branch t
 These parts of design.md section 9 are not in this version:
 
 - Ranges of addresses
-- The WIP push when the owner breaks a claim
 
 ### 11.1 Shared state
 

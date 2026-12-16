@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 
@@ -79,13 +80,21 @@ func (p *Portal) apiUnits(w http.ResponseWriter, r *http.Request) {
 	answer(w, http.StatusOK, rows, err)
 }
 
-// breakClaim takes a unit from its holder, and audits it.
-func (p *Portal) breakClaim(r *http.Request, project, unit string) error {
-	if _, err := p.project(project); err != nil {
+// breakSaveTimeout bounds the save and push of the holder's work before a break.
+const breakSaveTimeout = 2 * time.Minute
+
+// breakClaim saves the holder's work, takes the unit from its holder, and audits it.
+func (p *Portal) breakClaim(r *http.Request, name, unit string) error {
+	pr, err := p.project(name)
+	if err != nil {
 		return err
 	}
-	c, err := p.opt.Units.Break(project, unit)
-	return p.record(r, gateway.AuditEntry{Project: project, Session: c.Session, Action: "unit.break", Target: unit}, "refused", err)
+	project := pr.Name
+	ctx, cancel := context.WithTimeout(r.Context(), breakSaveTimeout)
+	defer cancel()
+	live := func(id string) (*gateway.Session, bool) { return p.srv.LiveSession(project, id) }
+	c, note, err := p.opt.Units.BreakAfterSave(ctx, live, project, unit)
+	return p.record(r, gateway.AuditEntry{Project: project, Session: c.Session, Action: "unit.break", Target: unit, Detail: note}, "refused", err)
 }
 
 func (p *Portal) apiBreak(w http.ResponseWriter, r *http.Request) {
