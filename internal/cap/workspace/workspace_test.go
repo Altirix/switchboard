@@ -82,29 +82,35 @@ func newEnv(t *testing.T, repo string) *env {
 	t.Helper()
 	state := t.TempDir()
 	srv, log := newServer(t, state)
+	e := serve(t, srv, state, repo)
+	e.log = log
+	return e
+}
+
+// serve adds the project "app" of kind code to srv, with repo as its remote, and serves srv over HTTP.
+func serve(t *testing.T, srv *gateway.Server, state, repo string) *env {
+	t.Helper()
 	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "code", Repo: repo}); err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
-	return &env{t: t, srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: ts.Client()}, state: state, log: log}
+	return &env{t: t, srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: ts.Client()}, state: state}
 }
+
+// server is the MCP server of every test kind: this test binary.
+var server = `"server":{"command":[` + quote(os.Args[0]) + `],"env":{"` + testmcp.EnvVar + `":"serve"}},"stopGrace":"5s"`
 
 // newServer makes a probed gateway on a state folder. A second server on the same folder is a gateway after a
 // restart.
 func newServer(t *testing.T, state string) (*gateway.Server, *mcptest.LogBuffer) {
 	t.Helper()
-	server := `"server":{"command":[` + quote(os.Args[0]) + `],"env":{"` + testmcp.EnvVar + `":"serve"}},"stopGrace":"5s"`
-	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":` + quote(state) + `,"kinds":{
-		"code":{"capabilities":["workspace"],"workspace":"git","projects":true,` + server + `},
-		"notes":{"capabilities":["workspace"],` + server + `}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
 	var mu sync.Mutex
 	n := 0
 	log := &mcptest.LogBuffer{}
-	srv, err := gateway.New(cfg, gateway.Options{
+	return startServer(t, `"stateDir":`+quote(state)+`,"kinds":{
+		"code":{"capabilities":["workspace"],"workspace":"git","projects":true,`+server+`},
+		"notes":{"capabilities":["workspace"],`+server+`}}`, gateway.Options{
 		Log:          slog.New(slog.NewTextHandler(log, nil)),
 		Capabilities: map[string]gateway.Factory{workspace.Name: withProbe},
 		NewID: func() string {
@@ -113,7 +119,17 @@ func newServer(t *testing.T, state string) (*gateway.Server, *mcptest.LogBuffer)
 			n++
 			return fmt.Sprintf("S%dABCDEFG", n)
 		},
-	})
+	}), log
+}
+
+// startServer makes a probed gateway from the members of a config.
+func startServer(t *testing.T, config string, opts gateway.Options) *gateway.Server {
+	t.Helper()
+	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x",` + config + `}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := gateway.New(cfg, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +139,7 @@ func newServer(t *testing.T, state string) (*gateway.Server, *mcptest.LogBuffer)
 		t.Fatal(err)
 	}
 	t.Cleanup(srv.Shutdown)
-	return srv, log
+	return srv
 }
 
 func quote(s string) string {
@@ -448,22 +464,16 @@ func TestSlug(t *testing.T) {
 		"a/b..c":                      "a-b-c",
 		strings.Repeat("abc", 20):     "abcabcabcabcabcabcabcabc",
 		"abcdefghijklmnopqrstuvw-xyz": "abcdefghijklmnopqrstuvw",
+		"`a{z/0:9@Z":                  "a-z-0-9-z", // the characters next to the ranges
 	} {
 		if got := workspace.Slug(in); got != want {
 			t.Errorf("Slug(%q) = %q, want %q", in, got, want)
 		}
 	}
-	if got := workspace.DefaultBranch("X", "ABCDEFGHIJ"); got != "agent/x-abcdef" {
-		t.Errorf("DefaultBranch = %q", got)
-	}
-	if got := workspace.Slug("`a{z/0:9@Z"); got != "a-z-0-9-z" {
-		t.Errorf("Slug of the characters next to the ranges = %q", got)
-	}
-	if got := workspace.DefaultBranch("X", "ABCDEF"); got != "agent/x-abcdef" {
-		t.Errorf("DefaultBranch of a six-letter id = %q", got)
-	}
-	if got := workspace.DefaultBranch("X", "AB"); got != "agent/x-ab" {
-		t.Errorf("DefaultBranch of a short id = %q", got)
+	for id, want := range map[string]string{"ABCDEFGHIJ": "agent/x-abcdef", "ABCDEF": "agent/x-abcdef", "AB": "agent/x-ab"} {
+		if got := workspace.DefaultBranch("X", id); got != want {
+			t.Errorf("DefaultBranch(X, %q) = %q, want %q", id, got, want)
+		}
 	}
 }
 
@@ -554,11 +564,10 @@ func TestRecoverWithoutStateParks(t *testing.T) {
 	if got := after.Sessions("app"); len(got) != 1 || got[0].State != gateway.StateParked || !strings.Contains(got[0].Error, "names no branch") {
 		t.Errorf("sessions = %+v", got)
 	}
-	if err := os.Remove(filepath.Join(e.sessionDir(sid), "workspace.json")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(e.sessionDir(sid), "parked.json")); err != nil {
-		t.Fatal(err)
+	for _, f := range []string{"workspace.json", "parked.json"} {
+		if err := os.Remove(filepath.Join(e.sessionDir(sid), f)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	again, _ := newServer(t, e.state)
 	if _, err := again.Recover(); err != nil {
@@ -579,28 +588,10 @@ func relayEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	state := filepath.Join(dir, "state")
-	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":` + quote(state) + `,"relay":{"listen":"y","secretFile":` + quote(secret) + `},
-		"kinds":{"code":{"capabilities":["relay","workspace"],"workspace":"git","projects":true,
-			"server":{"command":[` + quote(os.Args[0]) + `],"env":{"` + testmcp.EnvVar + `":"serve"}},"stopGrace":"5s"}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv, err := gateway.New(cfg, gateway.Options{Capabilities: map[string]gateway.Factory{workspace.Name: workspace.New, relay.Name: relay.New}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "code"}); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), wait)
-	defer cancel()
-	if err := srv.Probe(ctx); err != nil {
-		t.Fatal(err)
-	}
-	ts := httptest.NewServer(srv)
-	t.Cleanup(ts.Close)
-	t.Cleanup(srv.Shutdown)
-	return &env{t: t, srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: ts.Client()}, state: state}
+	srv := startServer(t, `"stateDir":`+quote(state)+`,"relay":{"listen":"y","secretFile":`+quote(secret)+`},
+		"kinds":{"code":{"capabilities":["relay","workspace"],"workspace":"git","projects":true,`+server+`}}`,
+		gateway.Options{Capabilities: map[string]gateway.Factory{workspace.Name: workspace.New, relay.Name: relay.New}})
+	return serve(t, srv, state, "")
 }
 
 // A new session waits for the report that answers its own sync request. A late report for an earlier request may

@@ -15,9 +15,6 @@ func TestRunIgnoresTheRepositorysHooksAndConfig(t *testing.T) {
 	ctx := context.Background()
 	g := Git{Name: "Gate", Email: "gate@example.com"}
 	dir := t.TempDir()
-	if _, err := g.Run(ctx, dir, "init", "--quiet"); err != nil {
-		t.Fatal(err)
-	}
 	// A hook and a config that a session could write. Neither may run.
 	marker := filepath.Join(t.TempDir(), "ran")
 	hooks := filepath.Join(dir, "myhooks")
@@ -27,18 +24,12 @@ func TestRunIgnoresTheRepositorysHooksAndConfig(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(hooks, "pre-commit"), []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o700); err != nil { //nolint:gosec // G306: a hook must be executable.
 		t.Fatal(err)
 	}
-	for _, kv := range [][2]string{{"core.hooksPath", hooks}, {"user.name", "Mallory"}, {"core.fsmonitor", "touch " + marker}} {
-		if _, err := g.Run(ctx, dir, "config", kv[0], kv[1]); err != nil {
-			t.Fatal(err)
-		}
-	}
 	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := g.Run(ctx, dir, "add", "f"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := g.Run(ctx, dir, "commit", "--quiet", "-m", "c"); err != nil {
+	err := g.RunSteps(ctx, dir, []string{"init", "--quiet"}, []string{"config", "core.hooksPath", hooks}, []string{"config", "user.name", "Mallory"},
+		[]string{"config", "core.fsmonitor", "touch " + marker}, []string{"add", "f"}, []string{"commit", "--quiet", "-m", "c"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
@@ -95,6 +86,11 @@ func TestDefaultsAndErrors(t *testing.T) {
 	}
 	if _, err := g.RunEnv(ctx, dir, []string{"GIT_DIR=/nonexistent"}, "status"); err == nil {
 		t.Error("RunEnv must pass the extra environment")
+	}
+	if err := g.RunSteps(ctx, dir, []string{"nosuchcommand"}, []string{"init", "--quiet", "never"}); err == nil {
+		t.Error("RunSteps must stop at the first error")
+	} else if _, serr := os.Stat(filepath.Join(dir, "never")); !os.IsNotExist(serr) {
+		t.Errorf("RunSteps ran a step after an error: %v", serr)
 	}
 }
 

@@ -7,6 +7,7 @@ package gitx
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -85,28 +86,27 @@ func (g Git) RunInput(ctx context.Context, dir string, extra []string, stdin io.
 	return out.String(), nil
 }
 
+// RunSteps runs git commands in dir one after the other. It stops at the first error.
+func (g Git) RunSteps(ctx context.Context, dir string, steps ...[]string) error {
+	for _, args := range steps {
+		if _, err := g.Run(ctx, dir, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Args gives git's arguments with the safety options first, for a caller that starts git itself.
 func Args(args ...string) []string {
 	return append(append([]string{}, safety...), args...)
 }
 
 // Executable gives the git executable.
-func (g Git) Executable() string {
-	if g.Path == "" {
-		return "git"
-	}
-	return g.Path
-}
+func (g Git) Executable() string { return cmp.Or(g.Path, "git") }
 
 // Env gives the clean environment of every git command, for a caller that starts git itself.
 func (g Git) Env() []string {
-	name, email := g.Name, g.Email
-	if name == "" {
-		name = "switchboard"
-	}
-	if email == "" {
-		email = "switchboard@localhost"
-	}
+	name, email := cmp.Or(g.Name, "switchboard"), cmp.Or(g.Email, "switchboard@localhost")
 	return []string{
 		"PATH=" + os.Getenv("PATH"),
 		"HOME=/nonexistent",
@@ -158,13 +158,12 @@ func EnsureBare(ctx context.Context, g Git, dir string) error {
 		return fmt.Errorf("cache: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
-	if _, err := g.Run(ctx, tmp, "init", "--bare", "--quiet", "."); err != nil {
-		return err
-	}
+	steps := [][]string{{"init", "--bare", "--quiet", "."}}
 	for _, kv := range [][2]string{{"gc.auto", "0"}, {"gc.pruneExpire", "never"}, {"receive.denyNonFastForwards", "true"}, {"receive.denyDeletes", "true"}, {"core.logAllRefUpdates", "true"}} {
-		if _, err := g.Run(ctx, tmp, "config", kv[0], kv[1]); err != nil {
-			return err
-		}
+		steps = append(steps, []string{"config", kv[0], kv[1]})
+	}
+	if err := g.RunSteps(ctx, tmp, steps...); err != nil {
+		return err
 	}
 	// When the rename fails because another caller made the cache first, that cache serves.
 	if err := os.Rename(tmp, dir); err != nil && !isRepo(dir) {
