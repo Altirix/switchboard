@@ -19,17 +19,19 @@ func (p *Portal) changeRoutes(m *http.ServeMux, host string) {
 	m.HandleFunc("POST "+host+"/changes/resolve", p.resolveForm)
 }
 
-// sharedProject refuses a project whose kind does not have the shared capability.
-func (p *Portal) sharedProject(name string) error {
+// sharedProject refuses a project whose kind does not have the shared capability. It gives the stored name, so a
+// file path never holds the name from the request.
+func (p *Portal) sharedProject(name string) (string, error) {
 	pr, err := p.project(name)
 	if err == nil && !p.hasCapability(pr.Kind, sharedcap.Name) {
 		err = errNoProject
 	}
-	return err
+	return pr.Name, err
 }
 
-func (p *Portal) changesOf(project string) ([]sharedcap.Change, error) {
-	if err := p.sharedProject(project); err != nil {
+func (p *Portal) changesOf(name string) ([]sharedcap.Change, error) {
+	project, err := p.sharedProject(name)
+	if err != nil {
 		return nil, err
 	}
 	return p.opt.Changes.Changes(project)
@@ -41,8 +43,9 @@ func (p *Portal) apiChanges(w http.ResponseWriter, r *http.Request) {
 }
 
 // resolveChange resolves a change as the owner, audits it, and tells the session that asked.
-func (p *Portal) resolveChange(r *http.Request, project, id, status, note string) (sharedcap.Change, error) {
-	if err := p.sharedProject(project); err != nil {
+func (p *Portal) resolveChange(r *http.Request, name, id, status, note string) (sharedcap.Change, error) {
+	project, err := p.sharedProject(name)
+	if err != nil {
 		return sharedcap.Change{}, err
 	}
 	ch, err := p.opt.Changes.Resolve(project, id, status, note, "owner:"+user(r.Context()))
