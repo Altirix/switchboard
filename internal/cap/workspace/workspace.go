@@ -267,14 +267,17 @@ func (c *Capability) cache(ctx context.Context, s *gateway.Session) (string, err
 	return cache, nil
 }
 
-// requestSync asks the relay to fetch the remote into the cache, and waits for its report (docs/design.md,
-// section 8.2, step 1). A relay that does not answer in time is not fatal: the cache may be old.
+// requestSync asks the relay to fetch the remote into the cache, and waits for the report that answers this request
+// (docs/design.md, section 8.2, step 1). A report for an earlier request or a timed sync may come from a fetch that
+// started before the remote moved, so it does not count. A relay that does not answer in time is not fatal: the
+// cache may be old.
 func (c *Capability) requestSync(ctx context.Context, s *gateway.Session) {
-	seq := s.LastEvent()
-	s.Emit(gateway.Event{Type: gateway.EventSyncRequested})
+	req := s.Emit(gateway.Event{Type: gateway.EventSyncRequested})
 	ctx, cancel := context.WithTimeout(ctx, SyncWait)
 	defer cancel()
-	if _, err := s.WaitEvent(ctx, seq, func(e gateway.Event) bool { return e.Type == gateway.EventSynced }); err != nil {
+	if _, err := s.WaitEvent(ctx, req.Seq-1, func(e gateway.Event) bool {
+		return e.Type == gateway.EventSynced && e.Answers == req.Seq
+	}); err != nil {
 		s.Log().Warn("the relay did not sync the cache in time; the cache may be old", "error", err.Error())
 	}
 }
