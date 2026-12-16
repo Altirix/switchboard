@@ -15,13 +15,28 @@ let
 
   gatewayUnit = "switchboard-gateway";
   relayUnit = "switchboard-relay";
+  runnerUnit = "switchboard-runner";
+  runnerSocket = "/run/${runnerUnit}/runner.sock";
   credential = unit: name: "/run/credentials/${unit}.service/${name}";
 
   gatewaySettings = lib.recursiveUpdate cfg.gateway.settings (
     lib.optionalAttrs (cfg.gateway.relaySecretFile != null) {
       relay.secretFile = credential gatewayUnit "relay-secret";
     }
+    // lib.optionalAttrs cfg.runner.enable { runner.socket = runnerSocket; }
   );
+  # The runner's config (docs/nixos.md, section 4): each kind of the gateway, with its user and limits.
+  runnerSettings = {
+    socket = runnerSocket;
+    socketGroup = "switchboard";
+    inherit (cfg.gateway.settings) stateDir;
+    group = "switchboard";
+    systemdRun = "${config.systemd.package}/bin/systemd-run";
+    systemctl = "${config.systemd.package}/bin/systemctl";
+    kinds = lib.mapAttrs (name: _: { user = cfg.runner.user; } // (cfg.runner.kinds.${name} or { })) (
+      cfg.gateway.settings.kinds or { }
+    );
+  };
   relaySettings = cfg.relay.settings // {
     secretFile = credential relayUnit "relay-secret";
   };
@@ -93,6 +108,48 @@ in
       };
     };
 
+    runner = {
+      enable = lib.mkEnableOption ''
+        the Switchboard runner. It starts each session's server as a systemd unit, as its own user, with only its
+        own session folder in view
+      '';
+
+      user = lib.mkOption {
+        type = lib.types.str;
+        default = "switchboard-server";
+        description = "The user of each server. The module makes it, in the group switchboard.";
+      };
+
+      kinds = lib.mkOption {
+        type = lib.types.attrsOf (
+          lib.types.submodule {
+            options = {
+              user = lib.mkOption {
+                type = lib.types.nullOr lib.types.str;
+                default = null;
+                description = "The user of this kind's servers, instead of `runner.user`. You make it.";
+              };
+              memoryMax = lib.mkOption {
+                type = lib.types.nullOr lib.types.str;
+                default = null;
+                example = "2G";
+                description = "MemoryMax of each server's unit.";
+              };
+              tasksMax = lib.mkOption {
+                type = lib.types.nullOr lib.types.str;
+                default = null;
+                example = "512";
+                description = "TasksMax of each server's unit.";
+              };
+            };
+          }
+        );
+        default = { };
+        description = "Limits for each kind of the gateway, by name.";
+        apply = lib.mapAttrs (_: k: lib.filterAttrs (_: v: v != null) k);
+      };
+    };
+
     relay = {
       enable = lib.mkEnableOption "the Switchboard relay";
 
@@ -145,13 +202,15 @@ in
       };
       users.groups.switchboard = { };
 
-      # Trust: in this version, each session server runs in this unit, as the gateway's user. The gateway gives a
+      # Trust: without the runner, each session server runs in this unit, as the gateway's user. The gateway gives a
       # server its own process group only. So a server can read the relay-secret credential and the whole state
-      # directory, and send signals to the gateway. Session servers must be trusted code (docs/nixos.md, section 2).
+      # directory, and send signals to the gateway. Session servers must then be trusted code (docs/nixos.md,
+      # section 2). With the runner, each server runs in a unit of its own (section 4).
       systemd.services.${gatewayUnit} = {
         description = "Switchboard gateway";
         wantedBy = [ "multi-user.target" ];
-        after = [ "network-online.target" ];
+        after = [ "network-online.target" ] ++ lib.optional cfg.runner.enable "${runnerUnit}.service";
+        requires = lib.optional cfg.runner.enable "${runnerUnit}.service";
         wants = [ "network-online.target" ];
         path = [ pkgs.git ] ++ cfg.gateway.path;
         serviceConfig = hardening // {
@@ -161,6 +220,8 @@ in
           StateDirectory = lib.mkIf (cfg.gateway.settings.stateDir == "/var/lib/switchboard") "switchboard";
           StateDirectoryMode = "0700";
           ReadWritePaths = [ "-${cfg.gateway.settings.stateDir}" ];
+          # With the runner, the session folders are shared with the servers' group.
+          UMask = if cfg.runner.enable then "0007" else "0077";
           LoadCredential = lib.optional (
             cfg.gateway.relaySecretFile != null
           ) "relay-secret:${cfg.gateway.relaySecretFile}";
@@ -169,6 +230,45 @@ in
           # SIGTERM to the gateway only: it stops each session's server itself, after the WIP push.
           KillMode = "mixed";
           TimeoutStopSec = cfg.gateway.stopTimeout;
+        };
+      };
+    })
+
+    (lib.mkIf cfg.runner.enable {
+      assertions = [
+        {
+          assertion = cfg.gateway.enable;
+          message = "services.switchboard.runner needs the gateway on the same machine.";
+        }
+        {
+          assertion = cfg.runner.user != "root";
+          message = "services.switchboard.runner.user must not be root.";
+        }
+      ];
+
+      users.users.${cfg.runner.user} = {
+        isSystemUser = true;
+        group = "switchboard";
+      };
+
+      # The runner runs as root, so it can start units as another user. It takes requests only from the group
+      # switchboard, and sets each unit's user, limits and mounts from this config (docs/design.md, section 6.5).
+      systemd.services.${runnerUnit} = {
+        description = "Switchboard runner";
+        wantedBy = [ "multi-user.target" ];
+        serviceConfig = {
+          ExecStart = "${lib.getExe cfg.package} runner -config ${json.generate "runner.json" runnerSettings}";
+          RuntimeDirectory = runnerUnit;
+          RuntimeDirectoryMode = "0755";
+          UMask = "0077";
+          NoNewPrivileges = true;
+          ProtectSystem = "strict";
+          ProtectHome = true;
+          PrivateTmp = true;
+          RestrictAddressFamilies = [ "AF_UNIX" ];
+          IPAddressDeny = "any";
+          Restart = "on-failure";
+          RestartSec = "5s";
         };
       };
     })

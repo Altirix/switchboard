@@ -1,12 +1,17 @@
-# The VM test of the NixOS module (docs/nixos.md, section 6). One machine runs the gateway, the relay and a bare
-# repository that stands in for GitHub. A small MCP server writes files.
-{ pkgs, module }:
+# The VM test of the NixOS module (docs/nixos.md, section 7). One machine runs the gateway, the relay and a bare
+# repository that stands in for GitHub. A small MCP server writes files. With `runner`, the runner starts each
+# server in a unit of its own, and the script checks what the server can see.
+{
+  pkgs,
+  module,
+  runner ? false,
+}:
 
 let
   fakeMcp = pkgs.writeText "fake-mcp.py" (builtins.readFile ./fake-mcp.py);
 in
 pkgs.testers.runNixOSTest {
-  name = "switchboard";
+  name = if runner then "switchboard-runner" else "switchboard";
 
   nodes.machine =
     { lib, ... }:
@@ -43,6 +48,7 @@ pkgs.testers.runNixOSTest {
             };
           };
         };
+        runner.enable = runner;
         relay = {
           enable = true;
           secretFile = "/etc/switchboard-test/relay-secret";
@@ -66,5 +72,5 @@ pkgs.testers.runNixOSTest {
       ];
     };
 
-  testScript = builtins.readFile ./vm.py;
+  testScript = "RUNNER = ${if runner then "True" else "False"}\n" + builtins.readFile ./vm.py;
 }

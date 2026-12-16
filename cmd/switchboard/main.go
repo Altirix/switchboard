@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"os/user"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -23,6 +25,7 @@ import (
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/portal"
 	"github.com/Altirix/switchboard/internal/relay"
+	"github.com/Altirix/switchboard/internal/runner"
 )
 
 // capabilities are the capabilities that this build knows (docs/design.md, section 3).
@@ -41,6 +44,7 @@ var version = "dev"
 const usage = `usage:
   switchboard gateway -config <file>   run the MCP gateway
   switchboard relay -config <file>     run the relay that pushes session branches
+  switchboard runner -config <file>    run the root runner that starts servers as systemd units
   switchboard version                  print the version`
 
 // Times of the gateway process.
@@ -72,6 +76,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return gatewayCommand(ctx, args[1:], stderr)
 	case "relay":
 		return relayCommand(ctx, args[1:], stderr)
+	case "runner":
+		return runnerCommand(ctx, args[1:], stderr)
 	}
 	_, _ = fmt.Fprintln(stderr, usage)
 	return 2
@@ -109,6 +115,48 @@ func relayCommand(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	log.Info("relay stopped")
 	return 0
+}
+
+func runnerCommand(ctx context.Context, args []string, stderr io.Writer) int {
+	path, ok := configFlag("runner", args, stderr)
+	if !ok {
+		return 2
+	}
+	log := slog.New(slog.NewJSONHandler(stderr, nil))
+	cfg, err := runner.LoadConfig(path)
+	var l net.Listener
+	if err == nil {
+		l, err = runner.Listen(ctx, cfg, func(p string) error { return chownGroup(p, cfg.SocketGroup) })
+	}
+	if err != nil {
+		log.Error("cannot start", "error", err.Error())
+		return 1
+	}
+	stop := context.AfterFunc(ctx, func() { _ = l.Close() })
+	defer stop()
+	log.Info("runner running", "socket", cfg.Socket, "version", version)
+	if err := runner.NewServer(cfg, log).Serve(l); err != nil {
+		log.Error("runner stopped", "error", err.Error())
+		return 1
+	}
+	log.Info("runner stopped")
+	return 0
+}
+
+// chownGroup gives path to group, or leaves it when group is empty.
+func chownGroup(path, group string) error {
+	if group == "" {
+		return nil
+	}
+	g, err := user.LookupGroup(group)
+	if err != nil {
+		return err
+	}
+	gid, err := strconv.Atoi(g.Gid)
+	if err != nil {
+		return err
+	}
+	return os.Chown(path, -1, gid)
 }
 
 func gatewayCommand(ctx context.Context, args []string, stderr io.Writer) int {

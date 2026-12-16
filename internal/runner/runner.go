@@ -1,0 +1,204 @@
+// Package runner starts each session's server as a transient systemd unit (docs/design.md, section 6.5). The runner
+// runs as root and listens on a unix socket that only the gateway's group may reach. The gateway asks it to spawn
+// a server, and the connection then carries the server's standard input and output. The unit's user, limits and
+// mounts come from the runner's own config, never from the request: the unit sees its own session folder and the
+// project's samples, and nothing else of the state folder.
+package runner
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Ops of a Request.
+const (
+	OpSpawn  = "spawn"
+	OpSignal = "signal"
+)
+
+// Request is the first line that the gateway sends on a connection, as JSON.
+type Request struct {
+	Op string `json:"op"`
+	// Kind names the kind, for the unit's user and limits.
+	Kind string `json:"kind"`
+	// Project and Session name the session folder. A probe has no project: its folder is the kind's probe folder.
+	Project string `json:"project,omitempty"`
+	Session string `json:"session,omitempty"`
+	Probe   bool   `json:"probe,omitempty"`
+	// Command is the absolute path of the server, then its arguments.
+	Command []string `json:"command,omitempty"`
+	// Env is the whole environment of the server, as KEY=value.
+	Env []string `json:"env,omitempty"`
+	// Dir is the working folder. It must be the session folder or inside it.
+	Dir string `json:"dir,omitempty"`
+	// Grace is how long systemd waits after SIGTERM before SIGKILL, when the runner stops the unit.
+	Grace time.Duration `json:"grace,omitempty"`
+	// Unit and Signal are for OpSignal. Signal is TERM or KILL.
+	Unit   string `json:"unit,omitempty"`
+	Signal string `json:"signal,omitempty"`
+}
+
+// Response is the runner's answer, one line of JSON. After a spawn that worked, the connection carries the
+// server's standard input and output.
+type Response struct {
+	Unit  string `json:"unit,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+// maxLine is the longest request or response line.
+const maxLine = 1 << 20
+
+var (
+	nameRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	sessionRE = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
+	envKeyRE  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	unitRE    = regexp.MustCompile(`^switchboard-[a-z0-9-]+\.service$`)
+)
+
+// Signals that OpSignal may send.
+var Signals = []string{"TERM", "KILL"}
+
+// Spawn asks the runner at socket to start a server. On success, conn carries the server's standard input and
+// output: close its write side to close the server's input. Closing conn does not stop the unit: use Signal.
+func Spawn(ctx context.Context, socket string, req Request) (conn *net.UnixConn, unit string, err error) {
+	req.Op = OpSpawn
+	c, resp, err := roundTrip(ctx, socket, req)
+	if err != nil {
+		return nil, "", err
+	}
+	return c, resp.Unit, nil
+}
+
+// Signal asks the runner to send a signal to a unit that it started.
+func Signal(ctx context.Context, socket, unit, signal string) error {
+	c, _, err := roundTrip(ctx, socket, Request{Op: OpSignal, Unit: unit, Signal: signal})
+	if err != nil {
+		return err
+	}
+	return c.Close()
+}
+
+func roundTrip(ctx context.Context, socket string, req Request) (*net.UnixConn, Response, error) {
+	var d net.Dialer
+	nc, err := d.DialContext(ctx, "unix", socket)
+	if err != nil {
+		return nil, Response{}, fmt.Errorf("runner: %w", err)
+	}
+	c, ok := nc.(*net.UnixConn)
+	if !ok {
+		_ = nc.Close()
+		return nil, Response{}, errors.New("runner: not a unix socket")
+	}
+	if dl, ok := ctx.Deadline(); ok {
+		_ = c.SetDeadline(dl)
+	}
+	resp, err := exchange(c, req)
+	_ = c.SetDeadline(time.Time{})
+	if err == nil && resp.Error != "" {
+		err = errors.New(resp.Error)
+	}
+	if err != nil {
+		_ = c.Close()
+		return nil, Response{}, fmt.Errorf("runner: %w", err)
+	}
+	return c, resp, nil
+}
+
+func exchange(c net.Conn, req Request) (Response, error) {
+	b, err := json.Marshal(req)
+	if err != nil {
+		return Response{}, err
+	}
+	if _, err := c.Write(append(b, '\n')); err != nil {
+		return Response{}, err
+	}
+	line, err := readLine(c)
+	if err != nil {
+		return Response{}, err
+	}
+	var resp Response
+	if err := json.Unmarshal(line, &resp); err != nil {
+		return Response{}, fmt.Errorf("answer: %w", err)
+	}
+	return resp, nil
+}
+
+// readLine reads one line a byte at a time, so it never reads past the line: the server's output follows it.
+func readLine(r io.Reader) ([]byte, error) {
+	var line []byte
+	var b [1]byte
+	for len(line) < maxLine {
+		if _, err := io.ReadFull(r, b[:]); err != nil {
+			return nil, err
+		}
+		if b[0] == '\n' {
+			return line, nil
+		}
+		line = append(line, b[0])
+	}
+	return nil, errors.New("line too long")
+}
+
+// check refuses a request that is not well formed. It does not look at the file system.
+func (r *Request) check() error {
+	switch r.Op {
+	case OpSignal:
+		if !unitRE.MatchString(r.Unit) || !slices.Contains(Signals, r.Signal) {
+			return errors.New("signal: a switchboard unit and TERM or KILL are required")
+		}
+		return nil
+	case OpSpawn:
+	default:
+		return fmt.Errorf("op %q is not known", r.Op)
+	}
+	if !nameRE.MatchString(r.Kind) {
+		return fmt.Errorf("kind %q is not a name", r.Kind)
+	}
+	if !r.Probe && (!nameRE.MatchString(r.Project) || !sessionRE.MatchString(r.Session)) {
+		return errors.New("a project and a session id are required")
+	}
+	if len(r.Command) == 0 || !strings.HasPrefix(r.Command[0], "/") {
+		return errors.New("command must start with an absolute path")
+	}
+	for _, kv := range r.Env {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || !envKeyRE.MatchString(k) || strings.ContainsAny(v, "\n\x00") {
+			return fmt.Errorf("env %q is not KEY=value on one line", k)
+		}
+	}
+	for _, a := range r.Command {
+		if strings.ContainsRune(a, 0) {
+			return errors.New("command holds a zero byte")
+		}
+	}
+	return nil
+}
+
+// unitName is the unit of a request: switchboard-<session>.service, or switchboard-probe-<kind>.service.
+func (r *Request) unitName() string {
+	if r.Probe {
+		return "switchboard-probe-" + r.Kind + ".service"
+	}
+	return "switchboard-" + strings.ToLower(r.Session) + ".service"
+}
+
+// writeResponse writes one answer line.
+func writeResponse(w *bufio.Writer, resp Response) error {
+	b, err := json.Marshal(resp)
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(append(b, '\n')); err != nil {
+		return err
+	}
+	return w.Flush()
+}

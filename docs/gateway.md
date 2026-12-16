@@ -23,7 +23,7 @@ Version 0.1 holds most of phase 1. This table shows each part of phase 1 and its
 | Units and claims: claim on touch, `list_units`, `claim_unit`, `release_unit`, the gate's path check | Done. See section 11. |
 | Admission by memory, eviction of an idle session, drain | Done. See section 12. |
 | Crash recovery after a gateway restart | Done. See section 13. |
-| Runner with transient systemd units | Not started. The gateway starts each server as its own child process. |
+| Runner with transient systemd units | Done in 0.2. See section 15. Without it, the gateway starts each server as its own child process. |
 | Sidecars: more processes for each session, with a socket each | Done in 0.2. See section 4.1. |
 
 ## 2. Run it
@@ -76,6 +76,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `git` | `git` | The git executable |
 | `relay.listen` | None | The address of the relay API. Only the relay's host may reach it. |
 | `relay.secretFile` | None | An absolute path. The file holds the relay's shared secret, at least 16 characters. |
+| `runner.socket` | None | An absolute path: the runner's socket. With it, the runner starts each server. See section 15. |
 | `portal.listen` | None | The address of the portal. Only the edge may reach it. Without `portal`, there is no portal. |
 | `portal.trustedProxies` | Required | The addresses or CIDR prefixes of the edge |
 | `portal.host` | `local` | The name of this gateway in the portal's paths. It cannot be `api` or `static`, because the portal uses these paths. |
@@ -295,9 +296,8 @@ The store and the projects must be on one filesystem, because the views are hard
 | Tags | 1 to 40 of `a-z`, `0-9`, `-` and `_` |
 | Notes | At most 4000 characters |
 
-Today a session's server runs as the gateway's user. Thus it can write the samples folder and `samples.json` of its project.
-A runner with another user is not built yet.
-Until then, the gateway does not trust these files:
+Without the runner, a session's server runs as the gateway's user. Thus it can write the samples folder and `samples.json` of its project.
+With the runner, the server sees the samples read only. The gateway does not trust these files in either case:
 
 1. When the gateway reads `samples.json`, it drops each entry with a bad name or sha256, and logs a warning.
 2. The portal does not follow a link out of the project's samples folder.
@@ -437,3 +437,56 @@ These limits apply to each listener: the MCP listener, the relay API and the por
 | Open connections | 512 | More clients wait until a connection closes |
 
 The body limit applies only while the gateway reads a request body. A GET stream and a long call have no time limit. A sample upload of 1 GiB needs a rate of about 16 KiB each second or more.
+
+## 15. Runner
+
+The runner is a small root service. It starts each server in a transient systemd unit, as another user. The NixOS module sets it up. See [nixos.md](nixos.md), section 4.
+
+```bash
+switchboard runner -config /etc/switchboard/runner.json
+```
+
+```json
+{
+  "socket": "/run/switchboard-runner/runner.sock",
+  "socketGroup": "switchboard",
+  "stateDir": "/var/lib/switchboard",
+  "group": "switchboard",
+  "kinds": {
+    "firmware": {"user": "switchboard-server", "memoryMax": "2G", "tasksMax": "512"}
+  }
+}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `socket` | Required | An absolute path. The runner makes the socket. |
+| `socketGroup` | Required | Only this group may open the socket. Use the gateway's group. |
+| `stateDir` | Required | The gateway's `stateDir` |
+| `group` | Required | The group of each server. Use the gateway's group. |
+| `systemdRun`, `systemctl` | From `PATH` | The systemd tools |
+| `kinds.<name>.user` | Required | The user of this kind's servers. Do not use root or the gateway's user. |
+| `kinds.<name>.memoryMax`, `kinds.<name>.tasksMax` | None | The limits of each server's unit |
+
+The gateway sends one request for each server. The request names the kind, the project, the session, the command and the env. The runner refuses a request when:
+
+- The kind is not in its config
+- A name has characters outside its rules
+- The session folder or the working directory is not a real folder in the state directory
+- A unit with the same name is live
+
+The runner then runs `systemd-run --pipe`. The server's standard input and output are the gateway's connection. The unit has these properties:
+
+| Property | Value |
+|---|---|
+| `User`, `Group` | The kind's user, and `group` |
+| `TemporaryFileSystem` | The state directory. The server sees an empty folder. |
+| `BindPaths` | The session folder only |
+| `BindReadOnlyPaths` | The project's samples, when the folder is there |
+| Hardening | `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `ProtectProc=invisible`, no capabilities, and more |
+| `UMask` | `0007`. The gateway reads and changes the files through the group. |
+| `TimeoutStopSec` | The kind's stop grace |
+
+To stop a server, the gateway first closes the server's input. After the grace, it asks the runner for SIGTERM, then SIGKILL. The runner sends a signal only to a unit that it started.
+
+In this version, the runner does not work with sidecars. A config with `runner` and a kind with `sidecars` is refused.

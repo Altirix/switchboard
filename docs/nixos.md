@@ -55,13 +55,13 @@ The module sets `stateDir` to `/var/lib/switchboard` and `git` to the git of nix
 
 ### Warning: run only servers that you trust
 
-In this version, each session server runs in the gateway's service, as the user `switchboard`. The gateway puts each server in its own process group, and does nothing more to isolate it. Thus a server can do all that the gateway can do:
+Without the runner (section 4), each session server runs in the gateway's service, as the user `switchboard`. The gateway puts each server in its own process group, and does nothing more to isolate it. Thus a server can do all that the gateway can do:
 
 - Read the relay's secret in `/run/credentials/switchboard-gateway.service`, and call the relay API with it
 - Read and change the whole state directory: every project, session, workspace, sample and the audit log
 - Send signals to the gateway and to the servers of other sessions
 
-Thus a server must be trusted code. Do not use a server that runs code from an untrusted agent or repository. Isolation of each server under a separate user is not in this version.
+Thus a server must be trusted code. To run a server that you do not fully trust, turn on the runner.
 
 ## 3. The relay
 
@@ -88,26 +88,64 @@ Run the relay where the deploy keys are.
 | `relay.secretFile` | Required | A file outside the Nix store with the secret of the gateway's relay listener |
 | `relay.supplementaryGroups` | None | Groups of the relay's user, such as a group that may read the deploy keys |
 
-## 4. Secrets
+## 4. The runner
+
+The runner starts each session's server in a transient systemd unit of its own. Turn it on with the gateway:
+
+```nix
+{
+  services.switchboard.runner = {
+    enable = true;
+    kinds.firmware = {
+      memoryMax = "2G";
+      tasksMax = "512";
+    };
+  };
+}
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `runner.enable` | `false` | Runs the `switchboard-runner` service as root, and points the gateway at its socket |
+| `runner.user` | `switchboard-server` | The user of each server. The module makes it, in the group `switchboard`. |
+| `runner.kinds.<name>.user` | `runner.user` | The user of this kind's servers. You make this user, in the group `switchboard`. |
+| `runner.kinds.<name>.memoryMax` | None | `MemoryMax` of each server's unit |
+| `runner.kinds.<name>.tasksMax` | None | `TasksMax` of each server's unit |
+
+The gateway sends a small request on a unix socket. Only the group `switchboard` can open the socket. The runner checks each request against its config. The config comes from the module, not from the gateway. The runner then starts the unit `switchboard-<session>.service`:
+
+- The server runs as the user of its kind, not as the user `switchboard`.
+- The state directory is an empty tmpfs. The server sees only its own session folder and the samples, read only.
+- The unit has the usual systemd hardening, and no capabilities.
+- The gateway can stop the unit through the runner. The runner stops only the units that it started.
+
+Thus a server cannot read the relay's secret, other sessions, or the audit log. It cannot send signals to the gateway.
+
+The gateway sets `UMask` to `0007` with the runner. The gateway and the servers share the session folders through the group `switchboard`.
+
+The runner does not work with sidecars in this version. The gateway refuses a config with both.
+
+## 5. Secrets
 
 The module writes each config to the Nix store. Every user of the host can read the Nix store, so put no secret in `settings`. The module loads each secret file as a systemd credential. The config then names the credential's path in `/run/credentials`. A secret file must not be in the Nix store: the module refuses it.
 
-## 5. Stop and reset
+## 6. Stop and reset
 
 When the gateway stops, each live session makes a WIP commit and pushes it. Then the gateway stops each server. Before a host reset, drain the host in the portal. When the portal says "Safe to reset", no work is left on the host.
 
 When the gateway stops without its end path, the next start ends the orphaned sessions. See [gateway.md](gateway.md), section 13.
 
-## 6. The VM test
+## 7. The VM test
 
-`nix flake check` runs `checks.<system>.vm`. One VM runs the gateway, the relay and a bare repository for the remote.
+`nix flake check` runs `checks.<system>.vm` and `checks.<system>.vm-runner`. One VM runs the gateway, the relay and a bare repository for the remote. In `vm-runner`, the runner starts each server.
 
 | Step | Check |
 |---|---|
 | 1 | The portal API adds a project |
 | 2 | A save reaches the remote through the relay |
-| 3 | After a SIGKILL of the gateway, the restarted gateway pushes the orphan's work |
-| 4 | A drain ends the live session with a push, then says that the host is safe to reset |
-| 5 | The audit log has the owner's actions and the sessions |
+| 3 | Only in `vm-runner`: the server runs as `switchboard-server`, and sees only its own session folder |
+| 4 | After a SIGKILL of the gateway, the restarted gateway pushes the orphan's work |
+| 5 | A drain ends the live session with a push, then says that the host is safe to reset |
+| 6 | The audit log has the owner's actions and the sessions |
 
 The test needs KVM. On a host without KVM, it is very slow.

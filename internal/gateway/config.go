@@ -47,6 +47,8 @@ type Config struct {
 	// Relay is the listener for the relay (docs/design.md, section 8.4). Without it, no kind may use the relay
 	// capability.
 	Relay *RelayListener `json:"relay,omitempty"`
+	// Runner, when set, starts each server as a systemd unit through the runner (docs/design.md, section 6.5).
+	Runner *RunnerClient `json:"runner,omitempty"`
 	// Portal is the owner's web portal (docs/portal.md). Without it, there is no portal.
 	Portal *PortalListener `json:"portal,omitempty"`
 	// MemoryBudget is the memory, in bytes, that the sessions of all kinds may reserve together. Zero means no
@@ -103,6 +105,12 @@ type RelayListener struct {
 	Listen string `json:"listen"`
 	// SecretFile holds the shared secret that the relay sends as a bearer token. It is not in the Nix store.
 	SecretFile string `json:"secretFile"`
+}
+
+// RunnerClient is where the gateway reaches the runner.
+type RunnerClient struct {
+	// Socket is the runner's unix socket.
+	Socket string `json:"socket"`
 }
 
 // Kind is one kind of server and the capabilities it uses (docs/design.md, sections 3 and 14c).
@@ -316,6 +324,9 @@ func (c *Config) complete() error {
 		}
 		c.Kinds[name] = k
 	}
+	if c.Runner != nil && !filepath.IsAbs(c.Runner.Socket) {
+		return errors.New("runner: an absolute socket is required")
+	}
 	if c.Relay != nil && (c.Relay.Listen == "" || !filepath.IsAbs(c.Relay.SecretFile)) {
 		return errors.New("relay: listen and an absolute secretFile are required")
 	}
@@ -339,6 +350,9 @@ func (c *Config) completeKind(name string, k *Kind) error {
 	}
 	if k.Has("relay") && c.Relay == nil {
 		return errors.New("capability relay needs the relay listener")
+	}
+	if c.Runner != nil && len(k.Sidecars) > 0 {
+		return errors.New("sidecars do not work with the runner in this version")
 	}
 	return nil
 }

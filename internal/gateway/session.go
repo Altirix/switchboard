@@ -17,6 +17,7 @@ import (
 
 	"github.com/Altirix/switchboard/internal/child"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
+	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/sidecar"
 )
 
@@ -415,10 +416,15 @@ func (s *Session) prepare(ctx context.Context) error {
 	if locked(&s.mu, func() bool { return s.prepared }) {
 		return nil
 	}
-	for _, d := range []string{s.Dir(), filepath.Join(s.Dir(), "work"), s.Home(), s.PrivateDir()} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
+	// The server's folders are open to the group, so a server that the runner starts as another user of the group
+	// can use them. The gateway's umask decides: without the runner, it is 077.
+	for _, d := range []string{s.Dir(), filepath.Join(s.Dir(), "work"), s.Home()} {
+		if err := os.MkdirAll(d, 0o770); err != nil { //nolint:gosec // G301: see above.
 			return fmt.Errorf("session directory: %w", err)
 		}
+	}
+	if err := os.MkdirAll(s.PrivateDir(), 0o700); err != nil {
+		return fmt.Errorf("session directory: %w", err)
 	}
 	for name, p := range hooks[Preparer](s.project.kind.caps) {
 		if err := p.Prepare(ctx, s); err != nil {
@@ -441,7 +447,7 @@ func (s *Session) start(ctx context.Context) (*child.Process, error) {
 	if err := s.startSidecars(ctx, expand); err != nil {
 		return nil, err
 	}
-	proc, err := child.Start(child.Spec{
+	proc, err := s.srv.startServer(ctx, runner.Request{Kind: s.project.Kind, Project: s.project.Name, Session: s.id}, child.Spec{
 		Path:      s.project.kind.Server.Command[0],
 		Args:      s.project.kind.args(expand),
 		Dir:       s.Workdir(),
@@ -451,7 +457,7 @@ func (s *Session) start(ctx context.Context) (*child.Process, error) {
 		OnBadLine: func(line []byte) {
 			s.srv.opt.Log.Warn("server wrote a line that is not JSON-RPC", "session", s.id, "line", truncate(line))
 		},
-	})
+	}, s.grace())
 	if err != nil {
 		return nil, err
 	}
@@ -471,6 +477,17 @@ func (s *Session) start(ctx context.Context) (*child.Process, error) {
 		return nil, fmt.Errorf("initialize: %w", err)
 	}
 	return proc, nil
+}
+
+// startServer starts a server as a child process, or through the runner when the config has one. req names the
+// kind and the session, or the probe; startServer adds the command, env, folder and grace of spec.
+func (s *Server) startServer(ctx context.Context, req runner.Request, spec child.Spec, grace time.Duration) (*child.Process, error) {
+	if s.cfg.Runner == nil {
+		return child.Start(spec)
+	}
+	req.Command = append([]string{spec.Path}, spec.Args...)
+	req.Env, req.Dir, req.Grace = spec.Env, spec.Dir, grace
+	return runner.Start(ctx, s.cfg.Runner.Socket, req, spec)
 }
 
 // replayParams are the client's initialize params with the version that the gateway agreed with the client.

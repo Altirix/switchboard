@@ -116,8 +116,8 @@ func TestCallAndEnvironment(t *testing.T) {
 	if err := json.Unmarshal([]byte(toolText(t, call(t, p, "tools/call", `{"name":"whoami"}`))), &w); err != nil {
 		t.Fatal(err)
 	}
-	if w.Dir != p.cmd.Dir {
-		t.Errorf("dir = %q, want %q", w.Dir, p.cmd.Dir)
+	if w.Dir != p.backend.(*local).cmd.Dir {
+		t.Errorf("dir = %q, want %q", w.Dir, p.backend.(*local).cmd.Dir)
 	}
 	if len(w.Env) != 1 || w.Env["SWITCHBOARD_SESSION"] != "s1" {
 		t.Errorf("env = %v, want only SWITCHBOARD_SESSION=s1", w.Env)
@@ -314,8 +314,8 @@ func TestNilEnvironmentIsEmpty(t *testing.T) {
 	if !errors.As(p.Err(), &exit) || exit.ExitCode() != 97 {
 		t.Errorf("exit = %v, want code 97 from the recursion guard", p.Err())
 	}
-	if p.cmd.Env == nil || len(p.cmd.Env) != 0 {
-		t.Fatalf("Env = %v, want empty and not nil", p.cmd.Env)
+	if env := p.backend.(*local).cmd.Env; env == nil || len(env) != 0 {
+		t.Fatalf("Env = %v, want empty and not nil", env)
 	}
 }
 
