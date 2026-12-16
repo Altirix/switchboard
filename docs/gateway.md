@@ -18,7 +18,8 @@ Phase 1 is not complete. This table shows each part of phase 1 and its state.
 | `workspace_checkout`, `workspace_save`, `?branch=`, one writer per branch | Done |
 | WIP commit on the end path, parked session when it fails | Done |
 | Push to the remote through the relay, with the gate checks | Done. See [relay.md](relay.md). |
-| Sample store, portal, units, admission by memory, drain | Not started |
+| Sample store and `samples_list`. The gate refuses a push that holds a sample. | Done. See section 9. |
+| Portal, units, admission by memory, drain | Not started |
 | Crash recovery after a gateway restart | Not started |
 | Runner with transient systemd units | Not started. The gateway starts each server as its own child process. |
 
@@ -72,6 +73,8 @@ The config is one JSON file. The NixOS module will write it. An unknown field is
 | `git` | `git` | The git executable |
 | `relay.listen` | None | The address of the relay API. Only the relay's host may reach it. |
 | `relay.secretFile` | None | An absolute path. The file holds the relay's shared secret, at least 16 characters. |
+| `samples.maxFile` | 1 GiB | The largest sample, in bytes |
+| `samples.quota` | 50 GiB | The most that the samples of one project can use, in bytes. Each blob counts once. |
 | `kinds.<name>` | Required | 1 to 63 of `a-z`, `0-9` and `-` |
 | `capabilities` | None | The capabilities of the kind. See section 4. |
 | `workspace` | `scratch` | `scratch` or `git`. It needs the `workspace` capability. |
@@ -101,7 +104,7 @@ This table shows the capabilities that this version knows. A kind that names an 
 | `workspace` | Nothing | Done |
 | `relay` | `workspace` with `git` | Done. It needs the relay listener. |
 | `units` | `workspace` with `git` | Not started |
-| `store` | Nothing | Not started |
+| `store` | Nothing | Done. See section 9. |
 
 A `git` workspace needs `projects`, because a repository belongs to a project.
 
@@ -135,6 +138,7 @@ The gateway adds these variables to the kind's `env`:
 | `SWITCHBOARD_CLIENT` | The client's name from `clientInfo` |
 | `SWITCHBOARD_WORKDIR` | The work directory |
 | `SWITCHBOARD_HOME` | The home directory |
+| `SWITCHBOARD_SAMPLES` | The project's samples folder. Its files are read-only. |
 
 ### 6.1 Scratch
 
@@ -203,3 +207,27 @@ To stop a server, the gateway closes its input and waits for `stopGrace`. Then i
 | -32003 | The server did not start, or its workspace could not be made |
 | -32004 | The call took longer than `callTimeout` |
 | -32005 | The project has `maxSessions` sessions |
+
+## 9. Samples
+
+The owner adds samples to a project in the portal. Agents cannot add or delete samples. The `store` capability gives a kind's sessions the `samples_list` tool and the read-only folder `SWITCHBOARD_SAMPLES`.
+
+| Path | Holds |
+|---|---|
+| `<stateDir>/store/sha256/<aa>/<sha256>` | Each blob one time, read-only. Sessions do not see this folder. |
+| `<stateDir>/projects/<p>/samples/<name>` | A hardlink to the blob. This is the project's view. |
+| `<stateDir>/projects/<p>/samples.json` | The name, sha256, size, tags, notes and uploader of each sample |
+| `<stateDir>/trash/` | A blob that no project uses. The owner empties this folder. |
+
+The store and the projects must be on one filesystem, because the views are hardlinks.
+
+| Rule | Detail |
+|---|---|
+| Names | 1 to 200 characters. No `/`, `\`, or control characters. A name does not start with a dot. |
+| Same name, same content | The upload changes nothing |
+| Same name, other content | Refused. Delete the old sample first. |
+| Same content, other name | One blob. It does not use more quota. |
+| Tags | 1 to 40 of `a-z`, `0-9`, `-` and `_` |
+| Notes | At most 4000 characters |
+
+When a kind has the `store` and `relay` capabilities, the relay gets the sha256 of each sample in the policy. The gate then refuses a push that holds a file with the same content as a sample.

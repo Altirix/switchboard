@@ -41,6 +41,16 @@ type Config struct {
 	// Relay is the listener for the relay (docs/design.md, section 8.4). Without it, no kind may use the relay
 	// capability.
 	Relay *RelayListener `json:"relay,omitempty"`
+	// Samples are the limits of the sample store (docs/design.md, section 10.3). Zero means the default.
+	Samples SampleLimits `json:"samples,omitzero"`
+}
+
+// SampleLimits are the limits of the sample store, in bytes.
+type SampleLimits struct {
+	// MaxFile is the largest sample. The default is 1 GiB.
+	MaxFile int64 `json:"maxFile,omitempty"`
+	// Quota is the most that one project's samples may take, each blob counted once. The default is 50 GiB.
+	Quota int64 `json:"quota,omitempty"`
 }
 
 // RelayListener is where the relay reaches the gateway.

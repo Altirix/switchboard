@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/url"
+
+	"github.com/Altirix/switchboard/internal/gate"
 )
 
 // Capability is one module of docs/design.md, section 3. The core imports no capability. The command builds them
@@ -59,6 +61,11 @@ type StatusReporter interface {
 // CallChecker may refuse a tools/call of the server's own tools before it reaches the server.
 type CallChecker interface {
 	CheckCall(ctx context.Context, s *Session, tool string, args json.RawMessage) error
+}
+
+// PolicyProvider adds to the gate policy that the relay gets for a project's branch.
+type PolicyProvider interface {
+	Policy(p Project, pol *gate.Policy) error
 }
 
 // Tool is an injected tool (docs/design.md, section 6.4).

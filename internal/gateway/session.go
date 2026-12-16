@@ -434,6 +434,7 @@ func (s *Session) env(expand func(string) string) []string {
 	vars["SWITCHBOARD_CLIENT"] = s.client
 	vars["SWITCHBOARD_WORKDIR"] = s.Workdir()
 	vars["SWITCHBOARD_HOME"] = s.Home()
+	vars["SWITCHBOARD_SAMPLES"] = filepath.Join(s.ProjectDir(), "samples")
 	out := make([]string, 0, len(vars))
 	for k, v := range vars {
 		out = append(out, k+"="+v)
