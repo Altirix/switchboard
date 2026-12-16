@@ -119,6 +119,9 @@ func (m *Message) Kind() Kind {
 // validID accepts a string or a number. A response to a message that could not be read has a null id; the gateway
 // never receives such a response from a client, so null is not valid here.
 func validID(id json.RawMessage) bool {
+	if _, ok := plainID(id); ok {
+		return true
+	}
 	var v any
 	if json.Unmarshal(id, &v) != nil {
 		return false
@@ -134,6 +137,38 @@ func validID(id json.RawMessage) bool {
 // IDKey gives a string that is equal for two ids when the ids are equal. Use it as a map key. A string id and a
 // number id never share a key, and two spellings of one string (such as "&" and "\u0026") share one.
 func IDKey(id json.RawMessage) string {
+	if key, ok := plainID(id); ok {
+		return key
+	}
+	return decodedIDKey(id)
+}
+
+// plainID gives the key of the ids that clients send almost always: an integer of at most 15 digits, which a float64
+// holds exactly, with no sign but "-", no leading zero and no space, or a string of printable ASCII with no escape. Their key is their text, so they need no decoder.
+// For any other id it reports false. Then decode the id: plainID and decodedIDKey give the same key.
+func plainID(id []byte) (string, bool) {
+	if n := len(id); n >= 2 && id[0] == '"' && id[n-1] == '"' {
+		for _, c := range id[1 : n-1] {
+			if c < 0x20 || c > 0x7e || c == '"' || c == '\\' {
+				return "", false
+			}
+		}
+		return "s:" + string(id[1:n-1]), true
+	}
+	digits := bytes.TrimPrefix(id, []byte("-"))
+	if len(digits) == 0 || len(digits) > 15 || len(digits) > 1 && digits[0] == '0' {
+		return "", false
+	}
+	for _, c := range digits {
+		if c < '0' || c > '9' {
+			return "", false
+		}
+	}
+	return "n:" + string(id), true
+}
+
+// decodedIDKey is IDKey for any id: it decodes the id.
+func decodedIDKey(id json.RawMessage) string {
 	d := json.NewDecoder(bytes.NewReader(id))
 	d.UseNumber()
 	var v any

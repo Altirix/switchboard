@@ -182,3 +182,16 @@ func TestValidBranch(t *testing.T) {
 		}
 	}
 }
+
+// foldEqual gives the answer of strings.EqualFold for every pair of ASCII characters.
+func TestFoldEqualOnAllASCII(t *testing.T) {
+	t.Parallel()
+	for a := range 128 {
+		for b := range 128 {
+			x, y := string(rune(a))+"0", string(rune(b))+"0"
+			if got, want := foldEqual(x, y), strings.EqualFold(x, y); got != want {
+				t.Errorf("foldEqual(%q, %q) = %v, want %v", x, y, got, want)
+			}
+		}
+	}
+}

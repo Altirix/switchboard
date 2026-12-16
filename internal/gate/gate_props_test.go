@@ -147,3 +147,15 @@ func TestRefusalIsNeverSilent(t *testing.T) {
 		}
 	})
 }
+
+// foldEqual gives the same answer as strings.EqualFold.
+func TestPropFoldEqualIsEqualFold(t *testing.T) {
+	t.Parallel()
+	text := rapid.SampledFrom([]string{"ab", "AB", "aB", "k", "K", "\u212a", "ok", "o\u212a", "", "é", "É", "s", "\u017f", "[", "{", "Z", "z", "@", "`"})
+	rapid.Check(t, func(t *rapid.T) {
+		a, b := text.Draw(t, "a"), text.Draw(t, "b")
+		if got, want := foldEqual(a, b), strings.EqualFold(a, b); got != want {
+			t.Fatalf("foldEqual(%q, %q) = %v, want %v", a, b, got, want)
+		}
+	})
+}

@@ -25,3 +25,16 @@ func BenchmarkParse(b *testing.B) { benchParse(b, []byte(benchCall), 1) }
 func BenchmarkParseBatch(b *testing.B) {
 	benchParse(b, []byte("["+strings.TrimSuffix(strings.Repeat(benchCall+",", 32), ",")+"]"), 32)
 }
+
+// BenchmarkIDKey gives the key of the ids that clients send almost always, and of one that needs a decode.
+func BenchmarkIDKey(b *testing.B) {
+	for _, id := range []string{`17`, `"call-17"`, `"call\u002d17"`} {
+		b.Run(id, func(b *testing.B) {
+			raw := []byte(id)
+			b.ReportAllocs()
+			for b.Loop() {
+				IDKey(raw)
+			}
+		})
+	}
+}
