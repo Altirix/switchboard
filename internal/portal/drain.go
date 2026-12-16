@@ -53,7 +53,7 @@ func (p *Portal) drainPage(w http.ResponseWriter, r *http.Request) {
 
 // drainForm starts a drain when the owner typed the host name, or resumes.
 func (p *Portal) drainForm(w http.ResponseWriter, r *http.Request) {
-	back := "/" + p.cfg.Host + "/drain"
+	back := p.link("/drain")
 	if r.PostFormValue("action") == "resume" {
 		p.drain(r, false)
 		p.redirect(w, r, back, "resumed")

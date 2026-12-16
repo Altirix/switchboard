@@ -22,21 +22,6 @@ type unitRow struct {
 	Claim *unitscap.Claim `json:"claim,omitempty"`
 }
 
-// unitProjects are the projects whose kind has the units capability.
-func (p *Portal) unitProjects() []gateway.Project {
-	has := map[string]bool{}
-	for _, k := range p.srv.Kinds() {
-		has[k.Name] = k.Has("units")
-	}
-	var out []gateway.Project
-	for _, pr := range p.srv.Projects() {
-		if has[pr.Kind] {
-			out = append(out, pr)
-		}
-	}
-	return out
-}
-
 // unitRows gives the units of a project with their claims.
 func (p *Portal) unitRows(ctx context.Context, name string) ([]unitRow, error) {
 	pr, err := p.project(name)
@@ -70,11 +55,7 @@ func (p *Portal) unitRows(ctx context.Context, name string) ([]unitRow, error) {
 
 func (p *Portal) apiUnits(w http.ResponseWriter, r *http.Request) {
 	rows, err := p.unitRows(r.Context(), r.PathValue("project"))
-	if err != nil {
-		apiError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, rows)
+	answer(w, http.StatusOK, rows, err)
 }
 
 // breakClaim takes a unit from its holder, and audits it.
@@ -83,28 +64,15 @@ func (p *Portal) breakClaim(r *http.Request, project, unit string) error {
 		return err
 	}
 	c, err := p.opt.Units.Break(project, unit)
-	entry := gateway.AuditEntry{Project: project, Session: c.Session, Action: "unit.break", Target: unit}
-	if err != nil {
-		entry.Result, entry.Detail = "refused", err.Error()
-	}
-	p.audit(r, entry)
-	return err
+	return p.record(r, gateway.AuditEntry{Project: project, Session: c.Session, Action: "unit.break", Target: unit}, "refused", err)
 }
 
 func (p *Portal) apiBreak(w http.ResponseWriter, r *http.Request) {
-	if err := p.breakClaim(r, r.PathValue("project"), r.PathValue("unit")); err != nil {
-		apiError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	answer(w, http.StatusNoContent, nil, p.breakClaim(r, r.PathValue("project"), r.PathValue("unit")))
 }
 
 func (p *Portal) unitsPage(w http.ResponseWriter, r *http.Request) {
-	projects := p.unitProjects()
-	project := r.URL.Query().Get("project")
-	if project == "" && len(projects) > 0 {
-		project = projects[0].Name
-	}
+	projects, project := p.pickProject(r, "units")
 	data := map[string]any{"Projects": projects, "Project": project}
 	if project != "" {
 		rows, err := p.unitRows(r.Context(), project)
@@ -119,7 +87,7 @@ func (p *Portal) unitsPage(w http.ResponseWriter, r *http.Request) {
 
 func (p *Portal) breakForm(w http.ResponseWriter, r *http.Request) {
 	project := r.PostFormValue("project")
-	back := "/" + p.cfg.Host + "/units?project=" + url.QueryEscape(project)
+	back := p.link("/units?project=" + url.QueryEscape(project))
 	switch err := p.breakClaim(r, project, r.PostFormValue("unit")); {
 	case err == nil:
 		p.redirect(w, r, back, "claim-broken")

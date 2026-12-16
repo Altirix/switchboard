@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -82,9 +83,7 @@ func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) 
 	}
 	p := &Portal{srv: srv, cfg: *cfg.Portal, store: st, opt: opt, trusted: trusted, key: key, pages: pg}
 	for _, k := range cfg.Kinds {
-		if k.Has("store") {
-			p.samples = true
-		}
+		p.samples = p.samples || k.Has("store")
 	}
 	p.routes()
 	return p, nil
@@ -122,21 +121,13 @@ func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Portal) fromEdge(r *http.Request) bool {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return false
-	}
+	// A bad address gives an empty host, which does not parse.
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
 	a, err := netip.ParseAddr(host)
 	if err != nil {
 		return false
 	}
-	a = a.Unmap()
-	for _, pre := range p.trusted {
-		if pre.Contains(a) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(p.trusted, func(pre netip.Prefix) bool { return pre.Contains(a.Unmap()) })
 }
 
 // checkChange is the CSRF defence: the Origin, or else the Referer, must be the portal's own, and a change must
@@ -178,6 +169,20 @@ func (p *Portal) token(u string) string {
 func (p *Portal) audit(r *http.Request, e gateway.AuditEntry) {
 	e.Actor = user(r.Context())
 	p.srv.Audit(e)
+}
+
+// record audits e and gives err back. When err is not nil, the entry has the result and the error's text.
+func (p *Portal) record(r *http.Request, e gateway.AuditEntry, result string, err error) error {
+	if err != nil {
+		e.Result, e.Detail = result, err.Error()
+	}
+	p.audit(r, e)
+	return err
+}
+
+// link is a path of a page under the portal's host.
+func (p *Portal) link(path string) string {
+	return "/" + p.cfg.Host + path
 }
 
 // mcpAddress is the address that agents use for a project.

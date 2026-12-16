@@ -129,24 +129,31 @@ func (e *env) do(method, path string, body io.Reader, header map[string]string) 
 	return reply{StatusCode: resp.StatusCode, Header: resp.Header, Body: string(b)}
 }
 
-func text(_ *testing.T, r reply) string { return r.Body }
-
 // get fetches a page and checks its status.
 func (e *env) get(path string, status int) string {
 	e.t.Helper()
 	resp := e.do(http.MethodGet, path, nil, nil)
-	body := text(e.t, resp)
 	if resp.StatusCode != status {
-		e.t.Fatalf("GET %s = %d, want %d\n%s", path, resp.StatusCode, status, body)
+		e.t.Fatalf("GET %s = %d, want %d\n%s", path, resp.StatusCode, status, resp.Body)
 	}
-	return body
+	return resp.Body
 }
 
 // api sends a change through the API, with the portal's header.
 func (e *env) api(method, path, body string) (int, string) {
 	e.t.Helper()
 	resp := e.do(method, path, strings.NewReader(body), map[string]string{HeaderRequest: "1", "Content-Type": "application/json"})
-	return resp.StatusCode, text(e.t, resp)
+	return resp.StatusCode, resp.Body
+}
+
+// apiTo sends a change through the API and checks its status.
+func (e *env) apiTo(status int, method, path, body string) bool {
+	e.t.Helper()
+	got, reply := e.api(method, path, body)
+	if got != status {
+		e.t.Errorf("%s %s = %d, want %d\n%s", method, path, got, status, reply)
+	}
+	return got == status
 }
 
 // form posts a page form with the owner's token. It gives the status and the Location.
@@ -158,6 +165,15 @@ func (e *env) form(path string, values url.Values) (int, string) {
 	values.Set("csrf", e.portal.token(e.user))
 	resp := e.do(http.MethodPost, path, strings.NewReader(values.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Origin": e.web.URL})
 	return resp.StatusCode, resp.Header.Get("Location")
+}
+
+// formTo posts a page form and checks its Location. A want of "msg=..." checks only the end.
+func (e *env) formTo(want, path string, values url.Values) {
+	e.t.Helper()
+	_, loc := e.form(path, values)
+	if loc != want && (!strings.HasPrefix(want, "msg=") || !strings.HasSuffix(loc, want)) {
+		e.t.Errorf("POST %s = %s, want %s", path, loc, want)
+	}
 }
 
 func (e *env) addProject(name, kind string) {

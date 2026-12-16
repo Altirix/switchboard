@@ -136,10 +136,7 @@ var funcs = template.FuncMap{
 		if err != nil {
 			return "-"
 		}
-		d := (timeout - now.Sub(s.LastActive)).Round(time.Second)
-		if d < 0 {
-			d = 0
-		}
+		d := max(0, (timeout - now.Sub(s.LastActive)).Round(time.Second))
 		return fmt.Sprintf("%d:%02d", int(d.Minutes()), int(d.Seconds())%60)
 	},
 	"int64": func(n int) int64 { return int64(n) },

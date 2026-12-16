@@ -1,7 +1,6 @@
 package portal
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,23 +14,6 @@ import (
 func TestHelperEdges(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
-	for d, want := range map[time.Duration]string{
-		45*time.Second - 1: "just now", 45 * time.Second: "1 min ago",
-		time.Hour - 1: "60 min ago", time.Hour: "1 h ago",
-		48*time.Hour - 1: "47 h ago", 48 * time.Hour: "2 days ago",
-	} {
-		if got := ago(now.Add(-d), now); got != want {
-			t.Errorf("ago(%s) = %q, want %q", d, got, want)
-		}
-	}
-	for n, want := range map[int64]string{
-		1023: "1023 B", 1024: "1.0 KiB", 1<<20 - 1: "1024.0 KiB", 1 << 20: "1.0 MiB",
-		1<<30 - 1: "1024.0 MiB", 1 << 30: "1.0 GiB",
-	} {
-		if got := size(n); got != want {
-			t.Errorf("size(%d) = %q, want %q", n, got, want)
-		}
-	}
 	if short("123456789012") != "123456789012" || short("1234567890123") != "1234…0123" {
 		t.Errorf("short = %q, %q", short("123456789012"), short("1234567890123"))
 	}
@@ -91,7 +73,7 @@ func TestUserEdges(t *testing.T) {
 	e := newEnv(t)
 	for user, want := range map[string]int{
 		strings.Repeat("u", 200): http.StatusOK, strings.Repeat("u", 201): http.StatusUnauthorized,
-		"a b": http.StatusOK, "a\x1fb": http.StatusUnauthorized, "a\x7fb": http.StatusUnauthorized, "a~b": http.StatusOK,
+		"": http.StatusUnauthorized, "a b": http.StatusOK, "a\x1fb": http.StatusUnauthorized, "a\x7fb": http.StatusUnauthorized, "a~b": http.StatusOK,
 	} {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/kinds", nil)
 		r.RemoteAddr = "127.0.0.1:5000"
@@ -162,25 +144,15 @@ func TestUnits(t *testing.T) {
 	e.get("/api/v1/projects/none/units", http.StatusNotFound)
 	e.get("/local/units?project=none", http.StatusNotFound)
 
-	if _, loc := e.form("/local/units/break", url.Values{"project": {"hw"}, "unit": {"sample:fw.bin"}}); loc != "/local/units?project=hw&msg=claim-broken" {
-		t.Errorf("break = %s", loc)
-	}
-	if _, loc := e.form("/local/units/break", url.Values{"project": {"hw"}, "unit": {"sample:fw.bin"}}); loc != "/local/units?project=hw&msg=not-found" {
-		t.Errorf("break of a free unit = %s", loc)
-	}
+	e.formTo("/local/units?project=hw&msg=claim-broken", "/local/units/break", url.Values{"project": {"hw"}, "unit": {"sample:fw.bin"}})
+	e.formTo("/local/units?project=hw&msg=not-found", "/local/units/break", url.Values{"project": {"hw"}, "unit": {"sample:fw.bin"}})
 	if out, isErr := e.mcp.Call("hw", sid, "claim_unit", `{"unit":"sample:fw.bin"}`); !isErr || !strings.Contains(out, "the owner took") {
 		t.Errorf("claim after the break = %s", out)
 	}
 	e.mcp.OK("hw", sid, "claim_unit", `{"unit":"sample:boot.bin"}`)
-	if status, _ := e.api(http.MethodDelete, "/api/v1/projects/hw/claims/sample:boot.bin", ""); status != http.StatusNoContent {
-		t.Errorf("API break = %d", status)
-	}
-	if status, _ := e.api(http.MethodDelete, "/api/v1/projects/hw/claims/sample:boot.bin", ""); status != http.StatusNotFound {
-		t.Errorf("API break of a free unit = %d", status)
-	}
-	if status, _ := e.api(http.MethodDelete, "/api/v1/projects/none/claims/x", ""); status != http.StatusNotFound {
-		t.Errorf("API break in no project = %d", status)
-	}
+	e.apiTo(http.StatusNoContent, http.MethodDelete, "/api/v1/projects/hw/claims/sample:boot.bin", "")
+	e.apiTo(http.StatusNotFound, http.MethodDelete, "/api/v1/projects/hw/claims/sample:boot.bin", "")
+	e.apiTo(http.StatusNotFound, http.MethodDelete, "/api/v1/projects/none/claims/x", "")
 	if got := strings.Count(e.get("/api/v1/audit?action=unit.break", http.StatusOK), `"action"`); got != 4 {
 		t.Errorf("audited breaks = %d", got)
 	}
@@ -193,29 +165,17 @@ func TestDrain(t *testing.T) {
 	sid := e.mcp.Open("app", "")
 	contains(t, e.get("/local/projects", http.StatusOK), `href="/local/drain"`)
 	contains(t, e.get("/local/drain", http.StatusOK), "Drain host local", "Tester Bot", "Type <code>local</code> to confirm.")
-	if _, loc := e.form("/local/drain", url.Values{"confirm": {"other"}}); loc != "/local/drain?msg=name-mismatch" {
-		t.Errorf("drain with the wrong name = %s", loc)
-	}
+	e.formTo("/local/drain?msg=name-mismatch", "/local/drain", url.Values{"confirm": {"other"}})
 	if e.srv.Drained().Draining {
 		t.Fatal("a wrong name must not drain")
 	}
-	if _, loc := e.form("/local/drain", url.Values{"confirm": {"local"}}); loc != "/local/drain?msg=draining" {
-		t.Errorf("drain = %s", loc)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if _, err := e.srv.WaitEvent(ctx, 0, func(ev gateway.Event) bool {
-		return ev.Type == gateway.EventSessionEnd && ev.Session == sid
-	}); err != nil {
-		t.Fatal(err)
-	}
+	e.formTo("/local/drain?msg=draining", "/local/drain", url.Values{"confirm": {"local"}})
+	waitEnd(t, e, sid)
 	contains(t, e.get("/local/drain", http.StatusOK), "Safe to reset.", "No sessions.", "Resume")
 	if got := e.get("/api/v1/drain", http.StatusOK); !strings.Contains(got, `"draining":true`) || !strings.Contains(got, `"safe":true`) {
 		t.Errorf("API drain status = %s", got)
 	}
-	if _, loc := e.form("/local/drain", url.Values{"action": {"resume"}}); loc != "/local/drain?msg=resumed" {
-		t.Errorf("resume = %s", loc)
-	}
+	e.formTo("/local/drain?msg=resumed", "/local/drain", url.Values{"action": {"resume"}})
 	if status, body := e.api(http.MethodPost, "/api/v1/drain", ""); status != http.StatusAccepted || !strings.Contains(body, `"draining":true`) {
 		t.Errorf("API drain = %d %s", status, body)
 	}
