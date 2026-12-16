@@ -222,16 +222,12 @@ func isZeroID(id string) bool {
 func ValidBranch(b string) bool {
 	if b == "" || len(b) > 200 || strings.HasPrefix(b, "-") || strings.HasPrefix(b, "/") || strings.HasSuffix(b, "/") ||
 		strings.HasSuffix(b, ".") || strings.HasSuffix(b, ".lock") || strings.Contains(b, "..") ||
-		strings.Contains(b, "//") || strings.Contains(b, "@{") || b == "@" {
+		strings.Contains(b, "//") || strings.Contains(b, "@{") || b == "@" ||
+		strings.HasPrefix(b, ".") || strings.Contains(b, "/.") { // No part may start with a dot.
 		return false
 	}
 	for _, r := range b {
 		if r <= ' ' || r == 0x7f || strings.ContainsRune("~^:?*[\\", r) {
-			return false
-		}
-	}
-	for _, part := range strings.Split(b, "/") {
-		if strings.HasPrefix(part, ".") {
 			return false
 		}
 	}
