@@ -4,6 +4,8 @@
 [![CodeQL](https://github.com/Altirix/session-gateway/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/Altirix/session-gateway/actions/workflows/codeql.yml?query=branch%3Amain)
 [![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/Altirix/session-gateway/badges/coverage.json)](docs/developer-guide.md#5-coverage)
 [![Mutation score](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/Altirix/session-gateway/badges/mutation.json)](docs/developer-guide.md#6-deep-checks)
+[![Lighthouse performance](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/Altirix/session-gateway/badges/lighthouse-performance.json)](docs/developer-guide.md#11-browser-checks)
+[![Lighthouse accessibility](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/Altirix/session-gateway/badges/lighthouse-accessibility.json)](docs/developer-guide.md#11-browser-checks)
 [![Release](https://img.shields.io/github/v/release/Altirix/session-gateway?include_prereleases&sort=semver)](https://github.com/Altirix/session-gateway/releases)
 [![Go](https://img.shields.io/github/go-mod/go-version/Altirix/session-gateway)](go.mod)
 [![NixOS module](https://img.shields.io/badge/NixOS-module-5277C3?logo=nixos&logoColor=white)](docs/nixos.md)

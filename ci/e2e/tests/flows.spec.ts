@@ -1,0 +1,46 @@
+// The owner's flows of docs/portal.md, section 7, through the pages as a person uses them.
+import { expect, type Page, test } from '@playwright/test';
+import { host, open } from './support';
+
+/** The banner that a change shows after its redirect. */
+const banner = (page: Page) => page.locator('main .banner').first();
+
+// The flows change the demo data, so they run one after another.
+test.describe.configure({ mode: 'serial' });
+
+test('add a project, then remove it with its name typed', async ({ page }) => {
+  await open(page, `/${host}/projects/new`);
+  await page.getByLabel('Name').fill('scratchpad');
+  await page.getByLabel('Kind').selectOption('firmware');
+  await page.getByRole('button', { name: /create|add/i }).click();
+  await expect(banner(page)).toContainText('The project was added.');
+
+  await open(page, `/${host}/projects/scratchpad`);
+  await page.getByLabel('Project name').fill('wrong');
+  await page.getByRole('button', { name: 'Remove…' }).click();
+  await expect(banner(page)).toContainText('The typed name does not match.');
+  await page.getByLabel('Project name').fill('scratchpad');
+  await page.getByRole('button', { name: 'Remove…' }).click();
+  await expect(banner(page)).toContainText('The project was removed.');
+});
+
+test('break a claim', async ({ page }) => {
+  await open(page, `/${host}/units?project=mainboard`);
+  await expect(page.getByText('Held')).toBeVisible();
+  await page.getByRole('button', { name: 'Break claim' }).click();
+  await expect(banner(page)).toContainText('The claim was broken.');
+});
+
+test('drain the host, then resume', async ({ page }) => {
+  await open(page, `/${host}/projects`);
+  await page.getByRole('link', { name: 'Drain host…' }).click();
+  await page.getByLabel('Host name').fill(host);
+  await page.getByRole('button', { name: 'Drain host' }).click();
+  await expect(banner(page)).toContainText('The host drains.');
+  await expect(async () => {
+    await page.reload();
+    await expect(page.getByText('Safe to reset.')).toBeVisible();
+  }).toPass({ timeout: 60_000 });
+  await page.getByRole('button', { name: 'Resume' }).click();
+  await expect(banner(page)).toContainText('The host takes new sessions again.');
+});

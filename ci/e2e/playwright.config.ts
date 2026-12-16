@@ -1,0 +1,32 @@
+// Playwright config of the portal's browser checks (docs/developer-guide.md, section 11).
+// The web server is ci/cmd/portaldemo: a gateway and its portal with demo data.
+import { defineConfig } from '@playwright/test';
+
+const port = 8413;
+
+export default defineConfig({
+  testDir: 'tests',
+  fullyParallel: true,
+  forbidOnly: !!process.env.CI,
+  retries: 0,
+  reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
+  use: {
+    baseURL: `http://127.0.0.1:${port}`,
+    // The demo portal trusts 127.0.0.1 as its edge: the browser sends the signed-in user itself.
+    extraHTTPHeaders: { 'X-Forwarded-User': 'owner' },
+    launchOptions: process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {},
+    trace: 'retain-on-failure',
+  },
+  // The flows change the demo data (a drain ends every session), so they run after the page checks.
+  projects: [
+    { name: 'pages', testMatch: 'pages.spec.ts' },
+    { name: 'flows', testMatch: 'flows.spec.ts', dependencies: ['pages'] },
+  ],
+  webServer: {
+    command: `go run ./ci/cmd/portaldemo -listen 127.0.0.1:${port}`,
+    cwd: '../..',
+    url: `http://127.0.0.1:${port}/`,
+    timeout: 180_000,
+    reuseExistingServer: !process.env.CI,
+  },
+});

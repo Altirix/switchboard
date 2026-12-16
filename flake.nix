@@ -43,6 +43,9 @@
             pkgs.go
             pkgs.gnumake
             pkgs.git
+            pkgs.shellcheck
+            # The browser checks of ci/e2e.
+            pkgs.nodejs
           ];
           env.GOTOOLCHAIN = "local";
         };

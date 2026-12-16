@@ -108,9 +108,10 @@ A flaky test is a bug in the test or in the code. Fix it. Do not add retries.
 
 | Job | What it runs |
 |---|---|
-| `static` | `make fmt-check tidy-check lint deadcode vuln docs design` |
+| `static` | `make fmt-check tidy-check lint deadcode vuln docs design workflows shell` |
 | `test` | `make test floor`, and on a pull request `make diff-cover` |
-| `mutation-changed` | On a pull request: `make mutation-changed` |
+| `e2e` | `make e2e`: the browser checks of section 11 |
+| `mutation-changed` | On a pull request: `make mutation-changed`. It does nothing when no product Go file changed. |
 | `nix` | `nix flake check`: the package builds, its tests pass in the Nix sandbox, and the VM test of the NixOS module passes |
 
 `.github/workflows/codeql.yml` scans the Go code and the workflows for security problems. It runs once the repository is public.
@@ -128,6 +129,7 @@ A release is a run of the Release workflow. Open Actions, then Release, then Run
 | `version` | Checks the version format and that its tag does not exist |
 | `ci` | Runs every job of the CI workflow |
 | `mutation` | Mutation testing of all product code |
+| `lighthouse` | `make lighthouse`: Lighthouse on the main portal pages, see section 11 |
 | `fuzz` | Each fuzz target for `fuzz_time` |
 | `stress` | `make stress STRESS=50` and `make props RAPID=200000` |
 | `nix` | The flake checks, then a second build that must give the same bytes |
@@ -139,7 +141,7 @@ The mutation job can run on your own machine. Add a self-hosted runner with a la
 
 ## 10. Badges
 
-The badges at the top of `README.md` show the latest results on `main`. CI and CodeQL use the workflow badges of GitHub. Coverage and mutation score are shields.io endpoint badges, with no outside coverage service.
+The badges at the top of `README.md` show the latest results on `main`. CI and CodeQL use the workflow badges of GitHub. The others are shields.io endpoint badges, with no outside coverage service.
 
 The Badges workflow (`.github/workflows/badges.yml`) writes them. It runs after each CI run on `main` that passes, and after each Release run.
 
@@ -147,6 +149,7 @@ The Badges workflow (`.github/workflows/badges.yml`) writes them. It runs after 
 |---|---|---|
 | Coverage | The total of `coverage/cover.out` | CI on `main` |
 | Mutation score | `test_efficacy` in the Gremlins report `coverage/mutation.json` | Release |
+| Lighthouse performance, accessibility | The lowest median score of the pages in `ci/e2e/lighthouserc.json` | Release |
 
 `ci/cmd/badges` turns the reports into one JSON file for each badge. `ci/publish-badges.sh` commits the files to the `badges` branch. Labels and colour steps are in `ci/badges.json`. A report that is missing leaves its badge as it was.
 
@@ -155,3 +158,21 @@ To try the tool locally, run `make test`, then `make badges`. The files go to `c
 The `badges` branch holds only these files. Do not merge it into `main`.
 
 The shields.io badges need a public repository: shields.io cannot read a private one.
+
+## 11. Browser checks
+
+The portal is a web page, so CI also checks it in a browser. `ci/cmd/portaldemo` runs a gateway and its portal with demo data: two projects, samples, two live sessions and a held unit. The checks in `ci/e2e` run against it.
+
+| Check | Command | Fails when |
+|---|---|---|
+| Accessibility | `make e2e` | axe finds a WCAG 2.2 AA problem on a portal page, in light or dark mode. A page with a console error also fails. |
+| Owner flows | `make e2e` | Add and remove a project, break a claim, or drain and resume does not work through the pages |
+| Lighthouse | `make lighthouse` | A main page scores under 90 for performance or best practices, or under 95 for accessibility (`ci/e2e/lighthouserc.json`) |
+| Workflows | `make workflows` | actionlint finds a problem in a workflow. With shellcheck on `PATH`, it also checks the scripts in the workflows. |
+| Shell scripts | `make shell` | shellcheck finds a problem in a script of `ci/` |
+
+A new portal page gets a line in `ci/e2e/tests/pages.spec.ts`.
+
+The checks need Node and the packages of `ci/e2e/package-lock.json`. Run `make e2e-deps` once. `nix develop` gives Node and shellcheck. The flows change the demo data, so they run after the page checks.
+
+To run against a browser that you already have, set `CHROMIUM_PATH` for Playwright and `CHROME_PATH` for Lighthouse.

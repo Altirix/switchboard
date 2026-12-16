@@ -1,0 +1,15 @@
+{
+  "name": "switchboard-e2e",
+  "private": true,
+  "description": "Browser checks of the portal: Playwright with axe on each page, and Lighthouse (docs/developer-guide.md, section 11).",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "lighthouse": "lhci autorun"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@lhci/cli": "0.17.0",
+    "@playwright/test": "1.63.0"
+  }
+}

@@ -1,9 +1,9 @@
 name: Badges
 
 # Updates the badges of README.md (docs/developer-guide.md, section 10). After CI passes on main it publishes the
-# coverage. After a release run it publishes the mutation score. The badge files are shields.io endpoint files on the
-# badges branch, so no outside coverage service is needed. Pull request runs never reach this workflow: it reads only
-# the artifacts of runs on main, which run reviewed code.
+# coverage. After a release run it publishes the mutation score and the Lighthouse scores. The badge files are
+# shields.io endpoint files on the badges branch, so no outside coverage service is needed. Pull request runs never
+# reach this workflow: it reads only the artifacts of runs on main, which run reviewed code.
 
 on:
   workflow_run:
@@ -41,12 +41,15 @@ jobs:
       # A job that stopped early leaves no report: that badge keeps its value.
       - name: Download the reports
         run: |
-          name=$([ "$FROM_CI" = 'true' ] && echo coverage || echo mutation)
-          gh run download "$RUN_ID" --name "$name" --dir artifacts || echo "No $name report in run $RUN_ID."
+          if [ "$FROM_CI" = 'true' ]; then names='coverage'; else names='mutation lighthouse'; fi
+          for name in $names; do
+            gh run download "$RUN_ID" --name "$name" --dir "artifacts/$name" || echo "No $name report in run $RUN_ID."
+          done
 
       - name: Write the badge files
         run: |
-          go run ./ci/cmd/badges badges -coverage artifacts/cover.out -mutation artifacts/mutation.json \
+          go run ./ci/cmd/badges badges -coverage artifacts/coverage/cover.out \
+            -mutation artifacts/mutation/mutation.json -lighthouse artifacts/lighthouse/manifest.json \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Publish to the badges branch

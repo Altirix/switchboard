@@ -10,7 +10,14 @@ import (
 
 const testConfig = `{"branch":"badges","badges":{
 	"coverage":{"label":"coverage","colors":[[90,"brightgreen"],[70,"yellow"]]},
-	"mutation":{"label":"mutation score","colors":[[90,"brightgreen"],[0,"red"]]}}}`
+	"mutation":{"label":"mutation score","colors":[[90,"brightgreen"],[0,"red"]]},
+	"lighthouse-performance":{"label":"lighthouse performance","colors":[[90,"brightgreen"],[0,"red"]]},
+	"lighthouse-accessibility":{"label":"lighthouse accessibility","colors":[[95,"brightgreen"],[0,"red"]]}}}`
+
+const manifest = `[
+	{"url":"/a","isRepresentativeRun":true,"summary":{"performance":0.97,"accessibility":1}},
+	{"url":"/a","isRepresentativeRun":false,"summary":{"performance":0.5,"accessibility":0.5}},
+	{"url":"/b","isRepresentativeRun":true,"summary":{"performance":0.92,"accessibility":0.94}}]`
 
 // files writes the inputs of a run into a folder and gives its path.
 func files(t *testing.T, extra map[string]string) string {
@@ -72,6 +79,18 @@ func TestCoverageAndMutation(t *testing.T) {
 	}
 }
 
+func TestLighthouse(t *testing.T) {
+	t.Parallel()
+	dir := files(t, map[string]string{"manifest.json": manifest})
+	out, _, err := runIn(dir, "-lighthouse", filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "lighthouse-accessibility: 94.0% (red)\nlighthouse-performance: 92.0% (brightgreen)\n" {
+		t.Errorf("out = %q", out)
+	}
+}
+
 func TestMissingInputIsSkipped(t *testing.T) {
 	t.Parallel()
 	dir := files(t, nil)
@@ -98,13 +117,15 @@ func TestErrors(t *testing.T) {
 		args  []string
 	}{
 		"no out dir":        {args: nil},
-		"bad input flag":    {args: []string{"-lighthouse", "x"}},
+		"bad input flag":    {args: []string{"-lcov", "x"}},
 		"no efficacy":       {extra: map[string]string{"m.json": `{}`}, args: []string{"-mutation", "m.json"}},
 		"bad report":        {extra: map[string]string{"m.json": `{`}, args: []string{"-mutation", "m.json"}},
 		"bad profile":       {extra: map[string]string{"c.out": "nonsense"}, args: []string{"-coverage", "c.out"}},
 		"badge not in conf": {extra: map[string]string{"badges.json": `{"badges":{}}`}, args: []string{"-coverage", "cover.out"}},
 		"bad colour step":   {extra: map[string]string{"badges.json": `{"badges":{"coverage":{"colors":[[90]]}}}`}},
 		"bad colour value":  {extra: map[string]string{"badges.json": `{"badges":{"coverage":{"colors":[["x","y"]]}}}`}},
+		"no category":       {extra: map[string]string{"l.json": `[{"isRepresentativeRun":true,"summary":{"performance":1}}]`}, args: []string{"-lighthouse", "l.json"}},
+		"bad manifest":      {extra: map[string]string{"l.json": `{}`}, args: []string{"-lighthouse", "l.json"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

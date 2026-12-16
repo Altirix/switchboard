@@ -12,10 +12,12 @@ MUTATE   := ./internal/... ./cmd/...
 FUZZTIME ?= 5m
 STRESS   ?= 30
 RAPID    ?= 100000
+SHELLCHECK ?= shellcheck
+E2E      := cd ci/e2e &&
 
 .DEFAULT_GOAL := fast
-.PHONY: help fast fmt fmt-check tidy-check lint test floor cover deadcode vuln docs design check \
-	diff-cover mutation-changed mutation badges fuzz stress props nix release-check
+.PHONY: help fast fmt fmt-check tidy-check lint test floor cover deadcode vuln docs design workflows shell check \
+	diff-cover mutation-changed mutation badges e2e-deps e2e lighthouse fuzz stress props nix release-check
 
 help: ## List the targets.
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -58,7 +60,7 @@ docs: ## Writing rules of ci/docs-lint.json.
 design: ## Every board in design/screens.json has its picture.
 	$(GO) run ./ci/cmd/designmap
 
-check: fmt-check tidy-check lint cover deadcode vuln docs design ## Every pull request check, except the BASE ones.
+check: fmt-check tidy-check lint cover deadcode vuln docs design workflows shell ## Every pull request check, except the BASE ones.
 
 diff-cover: ## Coverage of the lines changed since BASE. Run after make test.
 	@$(GO) run ./ci/cmd/covercheck diff -profile $(COVER) -base $(BASE)
@@ -74,8 +76,24 @@ mutation: ## Mutation testing of all product code. The report is coverage/mutati
 	@mkdir -p coverage
 	$(TOOL) gremlins unleash -o coverage/mutation.json $(MUTATE)
 
+workflows: ## Lint the GitHub workflows with actionlint. With shellcheck on PATH, it checks their scripts too.
+	$(TOOL) actionlint
+
+shell: ## Lint the shell scripts of ci/ with shellcheck.
+	$(SHELLCHECK) ci/*.sh
+
+e2e-deps: ## Install the pinned packages of the browser checks, and Chromium for Playwright.
+	$(E2E) npm ci && npx playwright install chromium
+
+e2e: ## The browser checks of the portal: Playwright with axe on each page, in light and dark, and the owner's flows.
+	$(E2E) npx playwright test
+
+lighthouse: ## Lighthouse on the main portal pages. Set CHROME_PATH to a Chrome or Chromium.
+	$(E2E) npx lhci autorun
+
 badges: ## The README badge files from the last test and mutation runs, in coverage/badges.
-	@$(GO) run ./ci/cmd/badges coverage/badges -coverage $(COVER) -mutation coverage/mutation.json
+	@$(GO) run ./ci/cmd/badges coverage/badges -coverage $(COVER) -mutation coverage/mutation.json \
+		-lighthouse ci/e2e/reports/lighthouse/manifest.json
 
 fuzz: ## Every fuzz target for FUZZTIME.
 	GO="$(GO)" FUZZTIME=$(FUZZTIME) ci/fuzz.sh
@@ -91,4 +109,4 @@ nix: ## The Nix package and its checks, then a second build that must give the s
 	nix flake check -L
 	nix build -L .#switchboard --rebuild
 
-release-check: check mutation fuzz stress props nix ## Everything a release runs.
+release-check: check e2e mutation lighthouse fuzz stress props nix ## Everything a release runs.
