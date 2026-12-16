@@ -112,6 +112,7 @@ A flaky test is a bug in the test or in the code. Fix it. Do not add retries.
 | `test` | `make test floor`, and on a pull request `make diff-cover` |
 | `e2e` | `make e2e`: the browser checks of section 11 |
 | `mutation-changed` | On a pull request: `make mutation-changed`. It does nothing when no product Go file changed. |
+| `bench` | On a pull request: `make bench-compare`, the benchmark gate of section 12 |
 | `nix` | `nix flake check`: the package builds, its tests pass in the Nix sandbox, and the VM test of the NixOS module passes |
 
 `.github/workflows/codeql.yml` scans the Go code and the workflows for security problems. It runs once the repository is public.
@@ -132,6 +133,7 @@ A release is a run of the Release workflow. Open Actions, then Release, then Run
 | `lighthouse` | `make lighthouse`: Lighthouse on the main portal pages, see section 11 |
 | `fuzz` | Each fuzz target for `fuzz_time` |
 | `stress` | `make stress STRESS=50` and `make props RAPID=200000` |
+| `load` | `make load LOADTIME=10m`, the load run of section 12. The report is the `load` artifact. |
 | `nix` | The flake checks, then a second build that must give the same bytes |
 | `draft` | Builds static Linux binaries for amd64 and arm64 with `SHA256SUMS`. Opens a draft GitHub release with them and notes from the merged pull requests. |
 
@@ -176,3 +178,28 @@ A new portal page gets a line in `ci/e2e/tests/pages.spec.ts`.
 The checks need Node and the packages of `ci/e2e/package-lock.json`. Run `make e2e-deps` once. `nix develop` gives Node and shellcheck. The flows change the demo data, so they run after the page checks.
 
 To run against a browser that you already have, set `CHROMIUM_PATH` for Playwright and `CHROME_PATH` for Lighthouse.
+
+## 12. Performance tests
+
+Three kinds of tests check that the gateway stays correct and fast under load.
+
+| Check | Command | Fails when |
+|---|---|---|
+| Contention tests | `make test` | Many clients at the same time break the session cap, lose a reply, or make the gateway hang |
+| Benchmark gate | `make bench-compare BASE=origin/main` | A benchmark is slower, or uses more memory, than `ci/bench.json` allows |
+| Load run | `make load` | The load run of `ci/load.json` gets a wrong reply, is too slow, or leaves something behind |
+
+The contention tests are in `internal/gateway/contention_test.go`. They are normal tests, so they run in each loop and in `make stress`.
+
+`make bench` runs the benchmarks of this tree. `make bench-compare` also runs the benchmarks of `BASE` in a worktree. It then compares the medians with `ci/cmd/benchcheck`, and writes a benchstat report to `coverage/benchstat.txt`. Memory counts do not change from one machine to the next, so their limits are narrow. Time changes on shared CI machines, so its limit is wide. A benchmark that only one side has does not fail. A new benchmark goes in a `*_bench_test.go` file.
+
+`ci/cmd/loadtest` runs a gateway in its own process with the race detector. Workers open sessions, send calls, cancel slow calls, and delete or drop their sessions. The gateway refuses and evicts sessions at its cap, and drains once. When every session has ended, the run checks these:
+
+- No reply was wrong. A refusal at the cap and an end under the client are correct replies.
+- The 99th percentile of the echo calls is under its limit.
+- The goroutines, open files and heap are back near their counts from before the run.
+- No server process is still running, and no session folder is left.
+
+The release runs it for ten minutes. To run it for a different time, set `LOADTIME`, for example `make load LOADTIME=2m`. The report is `coverage/load.md`.
+
+Do not raise a limit to make a check pass. Find the cause first. If the change is correct and costs more, raise the limit in the same pull request and say why.

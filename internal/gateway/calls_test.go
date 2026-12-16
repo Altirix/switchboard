@@ -48,6 +48,32 @@ func TestClientCancelEndsTheCall(t *testing.T) {
 	}
 }
 
+// A call in flight when its session ends gets the code of an ending session, as docs/gateway.md says.
+func TestTheEndCancelsACallInFlight(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, nil)
+	sid := e.open()
+	e.tool(sid, "whoami")
+	got := make(chan reply, 1)
+	go func() {
+		r, _ := e.send(context.Background(), http.MethodPost, sid, `{"jsonrpc":"2.0","id":"slow-1","method":"tools/call","params":{"name":"slow"}}`)
+		got <- r
+	}()
+	s := e.session(sid)
+	waitFor(t, "the slow call", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return len(s.inflight) == 1 })
+	s.end("owner")
+	var r reply
+	select {
+	case r = <-got:
+	case <-time.After(wait):
+		t.Fatal("the call did not return")
+	}
+	if len(r.msgs) != 1 || r.msgs[0].Error == nil || r.msgs[0].Error.Code != CodeSessionEnding ||
+		!strings.Contains(r.msgs[0].Error.Message, "the session is ending: owner") {
+		t.Errorf("reply = %d %s", r.status, r.body)
+	}
+}
+
 func TestCallTimeout(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *Config, _ *Options) {

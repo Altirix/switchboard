@@ -38,6 +38,9 @@ const (
 
 var errClientCancelled = errors.New("the client cancelled the request")
 
+// errEnding is the cause of a call that the end of its session cancels.
+var errEnding = errors.New("the session is ending")
+
 // Session is one MCP session and, once bound, its server process.
 type Session struct {
 	srv      *Server
@@ -322,6 +325,9 @@ func (s *Session) forward(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 		if errors.Is(cause, context.DeadlineExceeded) {
 			return jsonrpc.NewError(m.ID, CodeCallTimeout, fmt.Sprintf("the call took longer than %s and was cancelled", time.Duration(s.project.kind.CallTimeout)))
 		}
+		if errors.Is(cause, errEnding) {
+			return jsonrpc.NewError(m.ID, CodeSessionEnding, "the call was cancelled: "+cause.Error()+"; initialize a new one")
+		}
 		return jsonrpc.NewError(m.ID, jsonrpc.CodeInternalError, "the call was cancelled: "+cause.Error())
 	}
 }
@@ -568,7 +574,7 @@ func (s *Session) startEnd(reason string) (*child.Process, chan []byte, bool) {
 	proc, stream := s.proc, s.stream
 	s.proc, s.stream = nil, nil
 	for _, cancel := range s.inflight {
-		cancel(errors.New("the session is ending: " + reason))
+		cancel(fmt.Errorf("%w: %s", errEnding, reason))
 	}
 	return proc, stream, true
 }

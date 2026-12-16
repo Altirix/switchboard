@@ -44,7 +44,7 @@ func (c *fakeClock) Add(d time.Duration) {
 }
 
 type env struct {
-	t     *testing.T
+	t     testing.TB
 	srv   *Server
 	http  *httptest.Server
 	url   string
@@ -52,14 +52,14 @@ type env struct {
 	cfg   Config
 }
 
-func testConfig(t *testing.T, mode string) Config {
-	t.Helper()
-	c, err := ParseConfig([]byte(`{"listen":"127.0.0.1:0","stateDir":` + quote(t.TempDir()) + `,
+func testConfig(tb testing.TB, mode string) Config {
+	tb.Helper()
+	c, err := ParseConfig([]byte(`{"listen":"127.0.0.1:0","stateDir":` + quote(tb.TempDir()) + `,
 		"allowedOrigins":["https://portal.example"],
 		"kinds":{"p":{"server":{"command":[` + quote(os.Args[0]) + `],
 			"env":{"` + testmcp.EnvVar + `":"` + mode + `","SWITCHBOARD_EXTRA":"x"}},"stopGrace":"5s"}}}`))
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	return c
 }
@@ -85,9 +85,9 @@ func quote(s string) string {
 	return string(b)
 }
 
-func newEnv(t *testing.T, change func(*Config, *Options)) *env {
-	t.Helper()
-	cfg := testConfig(t, testmcp.ModeServe)
+func newEnv(tb testing.TB, change func(*Config, *Options)) *env {
+	tb.Helper()
+	cfg := testConfig(tb, testmcp.ModeServe)
 	clock := &fakeClock{now: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
 	n := 0
 	var idMu sync.Mutex
@@ -100,16 +100,16 @@ func newEnv(t *testing.T, change func(*Config, *Options)) *env {
 	if change != nil {
 		change(&cfg, &opt)
 	}
-	srv := mustNew(t, cfg, opt)
+	srv := mustNew(tb, cfg, opt)
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	if err := srv.Probe(ctx); err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	ts := httptest.NewServer(srv)
-	t.Cleanup(ts.Close)
-	t.Cleanup(srv.Shutdown)
-	return &env{t: t, srv: srv, http: ts, url: ts.URL + "/p/mcp", clock: clock, cfg: cfg}
+	tb.Cleanup(ts.Close)
+	tb.Cleanup(srv.Shutdown)
+	return &env{t: tb, srv: srv, http: ts, url: ts.URL + "/p/mcp", clock: clock, cfg: cfg}
 }
 
 type reply struct {

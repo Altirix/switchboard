@@ -1,0 +1,36 @@
+{
+  "_doc": "Load and soak run of ci/cmd/loadtest (docs/developer-guide.md, section 12). Keys that start with an underscore are comments.",
+  "duration": "30s",
+  "_durationDoc": "How long the workers run. The release runs make load with LOADTIME=10m, which overrides this.",
+  "workers": 24,
+  "_workersDoc": "Clients that open sessions and send calls at the same time. Keep it well above kind.maxSessions, so that some starts are refused and some sessions are evicted.",
+  "callsPerSession": 40,
+  "_callsPerSessionDoc": "A session gets from 1 to this many calls before its client lets it go.",
+  "slowShare": 0.05,
+  "_slowShareDoc": "Share of the calls that use the slow tool. The client cancels each one after slowCancel, so the gateway must cancel the call on the server.",
+  "slowCancel": "50ms",
+  "endings": {
+    "delete": 0.5,
+    "drop": 0.5
+  },
+  "_endingsDoc": "How a client lets a session go: a DELETE, or it stops sending, so that the reaper ends the session after the kind's idleTimeout.",
+  "reapEvery": "250ms",
+  "drain": true,
+  "_drainDoc": "Drain the gateway once in the middle of the run, wait until no session is live, then resume.",
+  "kind": {
+    "maxSessions": 8,
+    "idleTimeout": "2s",
+    "evictAfterIdle": "500ms",
+    "stopGrace": "2s",
+    "callTimeout": "30s"
+  },
+  "_kindDoc": "The kind of the load project, in the form of a kind of the gateway config. loadtest adds the server command.",
+  "limits": {
+    "p99": "250ms",
+    "goroutines": 10,
+    "fds": 10,
+    "heapMiB": 32,
+    "settle": "20s"
+  },
+  "_limitsDoc": "The run fails over these. p99 is the 99th percentile of the echo calls. goroutines, fds and heapMiB are the most that each may grow from before the run to after it, when every session has ended. settle is how long the end waits for the counts to go down."
+}

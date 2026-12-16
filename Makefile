@@ -14,12 +14,19 @@ STRESS   ?= 30
 # The time for each package in make stress. 50 runs of a slow package take more than the 10m default of go test.
 STRESS_TIMEOUT ?= 90m
 RAPID    ?= 100000
+# Runs of each benchmark. ci/bench.json compares the medians.
+BENCH_COUNT ?= 6
+BENCH    := -run='^$$' -bench=. -benchmem -count=$(BENCH_COUNT) ./...
+# The worktree of BASE for make bench-compare. It is a separate module, so ./... of this tree does not hold it.
+BENCH_BASE := coverage/bench-base
+# The time of make load. Empty means the duration of ci/load.json.
+LOADTIME ?=
 SHELLCHECK ?= shellcheck
 E2E      := cd ci/e2e &&
 
 .DEFAULT_GOAL := fast
 .PHONY: help fast fmt fmt-check tidy-check lint test floor cover deadcode vuln docs design workflows shell check \
-	diff-cover mutation-changed mutation badges e2e-deps e2e lighthouse fuzz stress props nix release-check
+	diff-cover mutation-changed mutation bench bench-compare load badges e2e-deps e2e lighthouse fuzz stress props nix release-check
 
 help: ## List the targets.
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -74,6 +81,25 @@ mutation-changed: ## Mutation testing of the lines changed since BASE. Nothing t
 		$(TOOL) gremlins unleash --diff $(BASE) $(MUTATE); \
 	fi
 
+bench: ## Benchmarks of this tree. The output is coverage/bench.txt.
+	@mkdir -p coverage
+	$(GO) test $(BENCH) > coverage/bench.txt; status=$$?; cat coverage/bench.txt; exit $$status
+
+bench-compare: ## Benchmarks of BASE and of this tree, then the limits of ci/bench.json.
+	@mkdir -p coverage
+	-@git worktree remove --force $(BENCH_BASE) 2>/dev/null
+	git worktree add --detach $(BENCH_BASE) $(BASE)
+	cd $(BENCH_BASE) && $(GO) test $(BENCH) > ../bench-base.txt; status=$$?; \
+		cd - >/dev/null && git worktree remove --force $(BENCH_BASE) && exit $$status
+	$(GO) test $(BENCH) > coverage/bench.txt
+	$(TOOL) benchstat coverage/bench-base.txt coverage/bench.txt > coverage/benchstat.txt
+	@$(GO) run ./ci/cmd/benchcheck coverage/bench-base.txt coverage/bench.txt > coverage/benchcheck.md; status=$$?; \
+		cat coverage/benchcheck.md; exit $$status
+
+load: ## Load and soak run of ci/load.json, with the race detector. The report is coverage/load.md.
+	@mkdir -p coverage
+	$(GO) run -race ./ci/cmd/loadtest $(if $(LOADTIME),-duration $(LOADTIME)) -report coverage/load.md
+
 mutation: ## Mutation testing of all product code. The report is coverage/mutation.json.
 	@mkdir -p coverage
 	$(TOOL) gremlins unleash -o coverage/mutation.json $(MUTATE)
@@ -111,4 +137,4 @@ nix: ## The Nix package and its checks, then a second build that must give the s
 	nix flake check -L
 	nix build -L .#switchboard --rebuild
 
-release-check: check e2e mutation lighthouse fuzz stress props nix ## Everything a release runs.
+release-check: check e2e mutation lighthouse fuzz stress props load nix ## Everything a release runs.
