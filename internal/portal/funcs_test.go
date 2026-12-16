@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -279,4 +281,45 @@ func TestCache(t *testing.T) {
 		t.Error("a kind without the cache shows a cache")
 	}
 	e.formTo("msg=refused", "/"+e.cfg.Portal.Host+"/samples/"+y.SHA256+"/analyse?project=plain&name=b.bin", nil)
+}
+
+func TestChanges(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	contains(t, e.get("/local/changes", http.StatusOK), "No project has shared units.")
+	e.addProject("hw", "iface")
+	e.addProject("plain", "code")
+	state := `{"format":1,"next":3,"changes":[
+		{"id":"c1","target":"iface:a","from":"S1","branch":"agent/x","client":"Tester Bot","text":"swap pin 7","patch":"--- a","status":"open","created":"2026-01-01T00:00:00Z"},
+		{"id":"c2","target":"iface:a","from":"S1","text":"rename","status":"open","created":"2026-01-02T00:00:00Z"}]}`
+	if err := os.MkdirAll(filepath.Join(e.state, "projects", "hw"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.state, "projects", "hw", "shared.json"), []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.addProject("empty", "iface")
+	contains(t, e.get("/local/changes?project=empty", http.StatusOK), "Changes · empty", "No change requests yet.", ">Changes</a>")
+	contains(t, e.get("/local/changes?project=hw", http.StatusOK), "2 change requests", "swap pin 7", "Patch", "agent/x", "Resolve")
+	if got := e.get("/api/v1/projects/hw/changes", http.StatusOK); !strings.HasPrefix(got, `[{"id":"c2"`) {
+		t.Errorf("API changes = %s", got)
+	}
+	e.get("/api/v1/projects/plain/changes", http.StatusNotFound)
+	e.get("/local/changes?project=plain", http.StatusNotFound)
+	e.apiTo(http.StatusBadRequest, http.MethodPost, "/api/v1/projects/hw/changes/c2", `{"status":"done"}`)
+	e.apiTo(http.StatusBadRequest, http.MethodPost, "/api/v1/projects/hw/changes/c2", `{"x":1}`)
+	e.apiTo(http.StatusNotFound, http.MethodPost, "/api/v1/projects/hw/changes/c9", `{"status":"rejected"}`)
+	e.apiTo(http.StatusNotFound, http.MethodPost, "/api/v1/projects/plain/changes/c1", `{"status":"rejected"}`)
+	e.apiTo(http.StatusOK, http.MethodPost, "/api/v1/projects/hw/changes/c2", `{"status":"rejected","note":"no"}`)
+	e.formTo("/local/changes?project=hw&msg=change-resolved", "/local/changes/resolve", url.Values{"project": {"hw"}, "id": {"c1"}, "status": {"accepted"}, "note": {"done"}})
+	e.formTo("/local/changes?project=hw&msg=refused", "/local/changes/resolve", url.Values{"project": {"hw"}, "id": {"c1"}, "status": {"accepted"}})
+	e.formTo("/local/changes?project=hw&msg=not-found", "/local/changes/resolve", url.Values{"project": {"hw"}, "id": {"c9"}, "status": {"accepted"}})
+	body := e.get("/local/changes?project=hw", http.StatusOK)
+	contains(t, body, "Accepted", "by owner:owner", "done")
+	if strings.Contains(body, ">Resolve</button>") {
+		t.Error("a resolved change still has a Resolve button")
+	}
+	if got := strings.Count(e.get("/api/v1/audit?action=change.resolve", http.StatusOK), `"action"`); got != 6 {
+		t.Errorf("audited resolves = %d", got)
+	}
 }

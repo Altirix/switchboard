@@ -15,6 +15,7 @@ import (
 	"time"
 
 	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
+	sharedcap "github.com/Altirix/switchboard/internal/cap/shared"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
@@ -75,12 +76,13 @@ func newEnv(t *testing.T) *env {
 			"eda":{"capabilities":["workspace","store","units"],"workspace":"git","projects":true,
 				"units":{"samples":{"paths":["notes/{sha8}/"]}},` + server + `},
 			"re":{"capabilities":["store","cache"],"projects":true,"cache":` + string(builder) + `,` + server + `},
+			"iface":{"capabilities":["workspace","units","shared"],"workspace":"git","projects":true,"shared":{"units":["iface:*"]},` + server + `},
 			"notes":{` + server + `}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv, err := gateway.New(cfg, gateway.Options{Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, storecap.Name: storecap.New, unitscap.Name: unitscap.New, cachecap.Name: cachecap.New,
+		workspace.Name: workspace.New, storecap.Name: storecap.New, unitscap.Name: unitscap.New, cachecap.Name: cachecap.New, sharedcap.Name: sharedcap.New,
 		"relay": func(gateway.CapabilityEnv) (gateway.Capability, error) { return failingRelay{}, nil },
 	}})
 	if err != nil {
@@ -91,7 +93,7 @@ func newEnv(t *testing.T) *env {
 	if err := srv.Probe(ctx); err != nil {
 		t.Fatal(err)
 	}
-	p, err := New(srv, cfg, storecap.Open(&cfg), Options{Heartbeat: 50 * time.Millisecond, Units: unitscap.Open(&cfg), Cache: cachecap.Open(&cfg)})
+	p, err := New(srv, cfg, storecap.Open(&cfg), Options{Heartbeat: 50 * time.Millisecond, Units: unitscap.Open(&cfg), Cache: cachecap.Open(&cfg), Changes: sharedcap.OpenBook(&cfg)})
 	if err != nil {
 		t.Fatal(err)
 	}

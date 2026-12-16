@@ -232,6 +232,9 @@ func prepare(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Log
 			if k.Has(cachecap.Name) {
 				opt.Cache = cachecap.Open(&cfg)
 			}
+			if k.Has(sharedcap.Name) {
+				opt.Changes = sharedcap.OpenBook(&cfg)
+			}
 		}
 		pt, err := portal.New(srv, cfg, storecap.Open(&cfg), opt)
 		if err != nil {

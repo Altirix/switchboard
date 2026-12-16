@@ -13,6 +13,7 @@ import (
 	"strconv"
 
 	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
+	sharedcap "github.com/Altirix/switchboard/internal/cap/shared"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -47,6 +48,7 @@ func (p *Portal) routes() {
 		m.HandleFunc("GET /api/v1/projects/{project}/samples/{name}/content", p.download)
 	}
 	p.cacheRoutes(m)
+	p.changeRoutes(m, h)
 
 	if p.opt.Units != nil {
 		m.HandleFunc("GET /api/v1/projects/{project}/units", p.apiUnits)
@@ -130,7 +132,7 @@ func statusOf(err error) int {
 	var mbe *http.MaxBytesError
 	switch {
 	case errors.Is(err, gateway.ErrNoSession), errors.Is(err, store.ErrNotFound), errors.Is(err, errNoProject),
-		errors.Is(err, unitscap.ErrNotHeld):
+		errors.Is(err, unitscap.ErrNotHeld), errors.Is(err, sharedcap.ErrNoChange):
 		return http.StatusNotFound
 	case errors.Is(err, gateway.ErrProjectExists), errors.Is(err, gateway.ErrProjectBusy), errors.Is(err, store.ErrExists),
 		errors.Is(err, cachecap.ErrBuilding):

@@ -1,0 +1,32 @@
+{{define "content"}}{{$v := .}}{{$d := .Data}}
+<div class="page-head">
+  <div><h1>Changes{{with $d.Project}} · {{.}}{{end}}</h1>
+  <p class="sub">{{if $d.Project}}{{len $d.Changes}} change requests to shared units, newest first.{{else}}No project has shared units.{{end}}</p></div>
+</div>
+{{if $d.Projects}}
+<div class="chips" role="group" aria-label="Project">
+  {{range $d.Projects}}<a class="chip" href="/{{$v.Host}}/changes?project={{.Name}}"{{if eq .Name $d.Project}} aria-current="true"{{end}}>{{.Name}}</a>{{end}}
+</div>
+{{if $d.Changes}}
+<div class="card"><table class="list" data-cards>
+  <caption class="sr-only">Change requests of {{$d.Project}}</caption>
+  <thead><tr><th scope="col">Id</th><th scope="col">Target</th><th scope="col">From</th><th scope="col">Request</th><th scope="col">State</th><th scope="col" class="right">Action</th></tr></thead>
+  <tbody>{{range $d.Changes}}<tr>
+    <td data-label="Id" class="mono">{{.ID}}</td>
+    <td data-label="Target" class="mono">{{.Target}}</td>
+    <td data-label="From">{{or .Client "-"}} ({{short .From}}){{with .Branch}} <span class="mono muted small">{{.}}</span>{{end}}<div class="muted small"><time datetime="{{iso .Created}}" title="{{when .Created}}">{{ago .Created $v.Now}}</time></div></td>
+    <td data-label="Request" class="wrap">{{.Text}}{{with .Patch}}<details><summary>Patch</summary><pre class="mono small">{{.}}</pre></details>{{end}}</td>
+    <td data-label="State">{{if eq .Status "open"}}{{template "badge" (dict "Tone" "warn" "Mark" "●" "Word" "Open")}}{{else if eq .Status "accepted"}}{{template "badge" (dict "Tone" "ok" "Mark" "✔" "Word" "Accepted")}}{{else}}{{template "badge" (dict "Tone" "neutral" "Mark" "○" "Word" .Status)}}{{end}}{{with .Note}}<div class="muted small">{{.}}</div>{{end}}{{with .ResolvedBy}}<div class="muted small">by {{.}}</div>{{end}}</td>
+    <td data-label="Action" class="right">{{if eq .Status "open"}}<form method="post" action="/{{$v.Host}}/changes/resolve">{{template "csrf" $v.CSRF}}<input type="hidden" name="project" value="{{$d.Project}}"><input type="hidden" name="id" value="{{.ID}}">
+      <label><span class="sr-only">Decision for {{.ID}}</span><select name="status"><option value="accepted">Accept</option><option value="rejected">Reject</option><option value="superseded">Superseded</option></select></label>
+      <label><span class="sr-only">Note for {{.ID}}</span><input type="text" name="note" maxlength="4000" placeholder="Note"></label>
+      <button class="btn" type="submit">Resolve</button></form>{{end}}</td>
+  </tr>{{end}}</tbody>
+</table></div>
+{{else}}
+{{template "empty" (dict "Title" "No change requests yet." "Text" "Agents ask for changes to shared units with request_change.")}}
+{{end}}
+{{else}}
+{{template "empty" (dict "Title" "No project has shared units." "Text" "A project's kind needs the shared capability.")}}
+{{end}}
+{{end}}

@@ -66,6 +66,7 @@ type view struct {
 	CSRF    string
 	Samples bool
 	Units   bool
+	Changes bool
 	Banner  *banner
 	Now     time.Time
 	Data    any
@@ -102,6 +103,7 @@ var messages = map[string]banner{
 	"claim-broken":    {"ok", "The claim was broken.", "The unit is free. Its holder may not take it again, and the gate refuses its push of the unit's files."},
 	"lead-set":        {"ok", "The session is the lead.", "It may plan units, reserve them, hold more than one, and resolve any change request."},
 	"reviewed":        {"ok", "The unit is no longer marked ready.", "Its branch stays. Merge it on GitHub when the review is done."},
+	"change-resolved": {"ok", "The change request is resolved.", "The session that asked gets a notice."},
 	"lead-cleared":    {"ok", "The project has no lead.", "Workers still claim free units on touch."},
 	"cache-analyse":   {"ok", "The analysis started.", "Its cache is ready for every session of the project when the build ends."},
 	"cache-purge":     {"ok", "The cache was deleted.", "Analyse makes it again."},
@@ -111,7 +113,7 @@ func (p *Portal) render(w http.ResponseWriter, r *http.Request, status int, name
 	u := user(r.Context())
 	v := view{
 		Title: title, Nav: nav, Host: p.cfg.Host, User: u, SignOut: p.cfg.SignOutURL, CSRF: p.token(u),
-		Samples: len(p.stores) > 0, Units: p.opt.Units != nil, Now: p.opt.Now(), Data: data,
+		Samples: len(p.stores) > 0, Units: p.opt.Units != nil, Changes: p.opt.Changes != nil, Now: p.opt.Now(), Data: data,
 	}
 	if b, ok := messages[r.URL.Query().Get("msg")]; ok {
 		v.Banner = &b

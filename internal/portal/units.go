@@ -150,8 +150,11 @@ func (p *Portal) breakForm(w http.ResponseWriter, r *http.Request) {
 }
 
 // hasUnits reports whether a kind has the units capability.
-func (p *Portal) hasUnits(kind string) bool {
-	return slices.ContainsFunc(p.srv.Kinds(), func(k gateway.KindInfo) bool { return k.Name == kind && k.Has(unitscap.Name) })
+func (p *Portal) hasUnits(kind string) bool { return p.hasCapability(kind, unitscap.Name) }
+
+// hasCapability reports whether a kind has a capability.
+func (p *Portal) hasCapability(kind, capability string) bool {
+	return slices.ContainsFunc(p.srv.Kinds(), func(k gateway.KindInfo) bool { return k.Name == kind && k.Has(capability) })
 }
 
 // setLead makes a live session the lead of its project, or clears the lead when it is this session (docs/design.md,

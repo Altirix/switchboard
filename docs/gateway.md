@@ -386,9 +386,10 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/<host>/audit` | The audit log |
 | `/<host>/drain` | Drain the host before a reset. See section 12. |
 | `/api/v1/...` | The same data as JSON. `/api/v1/events` is a stream of server-sent events. |
+| `/<host>/changes` | Change requests to shared units, when a kind has the `shared` capability. You can resolve an open request. |
 | `/<host>/units` | Units and their holders, when a kind has the `units` capability. You can break a claim, and mark a ready unit as reviewed. |
 
-These screens of portal.md are not in this version: hosts, endpoints, views, changes, branches, evidence and resources. The deploy key panel and the access check are also not in this version.
+These screens of portal.md are not in this version: hosts, endpoints, views, branches, evidence and resources. The deploy key panel and the access check are also not in this version.
 
 ## 11. Units
 
@@ -469,6 +470,8 @@ A new version comes from a save:
 
 A save also removes a mark when the branch already has the latest version. `workspace_status` shows the stale marks and the open requests.
 
+The owner can also resolve a request on the portal's Changes page. The API is `POST /api/v1/projects/<p>/changes/<id>`, with `status` and `note`. The audit log records it. The session that asked gets a notice.
+
 A notice rides on the next result of any tool, as a text block that starts with `Switchboard notice:`. A session with a GET stream also gets it at once as `notifications/message`.
 
 The state is in `<stateDir>/projects/<p>/shared.json`. These limits apply:
@@ -482,7 +485,6 @@ The state is in `<stateDir>/projects/<p>/shared.json`. These limits apply:
 
 These parts of design.md section 9 are not in this version:
 
-- The portal does not show change requests. The owner cannot resolve them in the portal yet. The lead can (section 11.2).
 - The reducer of REA records
 
 ### 11.2 Lead and plan
