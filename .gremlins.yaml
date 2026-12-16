@@ -7,3 +7,4 @@ unleash:
   # Test support code: a mutant there tests the tests, not the product.
   exclude-files:
     - internal/testmcp/
+    - internal/mcptest/

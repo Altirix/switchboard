@@ -58,6 +58,7 @@ func TestRun(t *testing.T) {
 		{name: "extra arguments print the usage", args: []string{"version", "x"}, code: 2, wantError: usage + "\n"},
 		{name: "gateway without a config prints the usage", args: []string{"gateway"}, code: 2, wantError: usage + "\n"},
 		{name: "gateway with an extra argument", args: []string{"gateway", "-config", "c", "x"}, code: 2, wantError: usage + "\n"},
+		{name: "relay without a config prints the usage", args: []string{"relay"}, code: 2, wantError: usage + "\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -86,10 +87,36 @@ func TestGatewayBadFlag(t *testing.T) {
 
 func writeConfig(t *testing.T, listen, mode string) string {
 	t.Helper()
-	cfg := map[string]any{
+	return writeJSON(t, map[string]any{
 		"listen": listen, "stateDir": t.TempDir(),
 		"kinds": map[string]any{"p": map[string]any{"server": map[string]any{"command": []string{os.Args[0]}, "env": map[string]string{testmcp.EnvVar: mode}}}},
+	})
+}
+
+// writeRelayConfig writes a gateway config with a relay listener and a kind that uses the relay.
+func writeRelayConfig(t *testing.T, relayListen, secretFile string) string {
+	t.Helper()
+	return writeJSON(t, map[string]any{
+		"listen": "127.0.0.1:0", "stateDir": t.TempDir(),
+		"relay": map[string]any{"listen": relayListen, "secretFile": secretFile},
+		"kinds": map[string]any{"code": map[string]any{
+			"capabilities": []string{"workspace", "relay"}, "workspace": "git", "projects": true,
+			"server": map[string]any{"command": []string{os.Args[0]}, "env": map[string]string{testmcp.EnvVar: testmcp.ModeServe}},
+		}},
+	})
+}
+
+func writeSecret(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(path, []byte("a-secret-of-thirty-two-characters"), 0o600); err != nil {
+		t.Fatal(err)
 	}
+	return path
+}
+
+func writeJSON(t *testing.T, cfg map[string]any) string {
+	t.Helper()
 	b, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -107,6 +134,8 @@ func TestGatewayStartFailures(t *testing.T) {
 		"missing config": filepath.Join(t.TempDir(), "none.json"),
 		"bad address":    writeConfig(t, "256.0.0.1:x", testmcp.ModeServe),
 		"probe fails":    writeConfig(t, "127.0.0.1:0", testmcp.ModeBadInit),
+		"relay address":  writeRelayConfig(t, "256.0.0.1:x", writeSecret(t)),
+		"relay secret":   writeRelayConfig(t, "127.0.0.1:0", filepath.Join(t.TempDir(), "missing")),
 	}
 	for name, path := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -157,7 +186,7 @@ func TestServeAnswersAndEndsSessions(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, cfg, ln, slog.New(slog.DiscardHandler)) }()
+	go func() { done <- serve(ctx, cfg, ln, nil, slog.New(slog.DiscardHandler)) }()
 	url := "http://" + ln.Addr().String() + "/p/mcp"
 	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t"}}}`
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(body))
@@ -207,7 +236,58 @@ func TestServeReportsAListenerError(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = ln.Close()
-	if err := serve(context.Background(), cfg, ln, slog.New(slog.DiscardHandler)); err == nil {
+	if err := serve(context.Background(), cfg, ln, nil, slog.New(slog.DiscardHandler)); err == nil {
 		t.Fatal("serve on a closed listener must fail")
+	}
+}
+
+func TestRelayCommand(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.json")
+	noSecret := writeJSON(t, map[string]any{"gateway": "http://127.0.0.1:1", "secretFile": filepath.Join(dir, "none"), "stateDir": dir})
+	good := writeJSON(t, map[string]any{"gateway": "http://127.0.0.1:1", "secretFile": writeSecret(t), "stateDir": dir})
+	for name, path := range map[string]string{"missing config": missing, "missing secret": noSecret} {
+		var errOut bytes.Buffer
+		if code := run(context.Background(), []string{"relay", "-config", path}, io.Discard, &errOut); code != 1 {
+			t.Errorf("%s: code %d, stderr %s", name, code, errOut.String())
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	var errOut lockedBuffer
+	if code := run(ctx, []string{"relay", "-config", good}, io.Discard, &errOut); code != 0 {
+		t.Errorf("code %d, stderr %s", code, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "relay running") || !strings.Contains(errOut.String(), "relay stopped") {
+		t.Errorf("stderr %s", errOut.String())
+	}
+}
+
+func TestGatewayWithARelayListener(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	errOut := &lockedBuffer{}
+	done := make(chan int, 1)
+	go func() {
+		done <- run(ctx, []string{"gateway", "-config", writeRelayConfig(t, "127.0.0.1:0", writeSecret(t))}, io.Discard, errOut)
+	}()
+	deadline := time.Now().Add(wait)
+	for !strings.Contains(errOut.String(), "relay API listening") {
+		if time.Now().After(deadline) {
+			t.Fatalf("the relay API did not start: %s", errOut.String())
+		}
+		<-time.After(5 * time.Millisecond)
+	}
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("code %d: %s", code, errOut.String())
+	}
+}
+
+func TestHTTPServer(t *testing.T) {
+	t.Parallel()
+	if got := httpServer(http.NotFoundHandler()).ReadHeaderTimeout; got != 10*time.Second {
+		t.Errorf("ReadHeaderTimeout = %s", got)
 	}
 }

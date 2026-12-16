@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -94,5 +95,57 @@ func TestDefaultsAndErrors(t *testing.T) {
 	}
 	if _, err := g.RunEnv(ctx, dir, []string{"GIT_DIR=/nonexistent"}, "status"); err == nil {
 		t.Error("RunEnv must pass the extra environment")
+	}
+}
+
+func TestEnsureBare(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	g := Git{}
+	dir := filepath.Join(t.TempDir(), "c.git")
+	if err := EnsureBare(ctx, g, dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureBare(ctx, g, dir); err != nil {
+		t.Fatalf("second EnsureBare = %v", err)
+	}
+	for key, want := range map[string]string{"gc.auto": "0", "receive.denyNonFastForwards": "true", "receive.denyDeletes": "true", "core.bare": "true"} {
+		if got, err := g.Run(ctx, dir, "config", key); err != nil || strings.TrimSpace(got) != want {
+			t.Errorf("%s = %q, %v", key, got, err)
+		}
+	}
+	if err := EnsureBare(ctx, g, "/proc/switchboard-cannot-write/c.git"); err == nil {
+		t.Error("an unwritable folder must fail")
+	}
+	// A folder in the cache's place that is not a repository.
+	bad := filepath.Join(t.TempDir(), "c.git")
+	if err := os.MkdirAll(filepath.Join(bad, "junk"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureBare(ctx, g, bad); err == nil {
+		t.Error("a folder that is not a repository must fail")
+	}
+	if err := EnsureBare(ctx, Git{Path: "/nonexistent/git"}, filepath.Join(t.TempDir(), "c.git")); err == nil {
+		t.Error("a missing git must fail")
+	}
+	// Many callers at once: one makes the repository, and every one gets it.
+	many := filepath.Join(t.TempDir(), "c.git")
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for range 8 {
+		wg.Go(func() {
+			if err := EnsureBare(ctx, g, many); err != nil {
+				errs <- err
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+	entries, err := os.ReadDir(filepath.Dir(many))
+	if err != nil || len(entries) != 1 {
+		t.Errorf("temporary folders must go: %v, %v", entries, err)
 	}
 }

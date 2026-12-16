@@ -60,6 +60,7 @@ type Server struct {
 	kinds map[string]*kindState
 
 	events *eventLog
+	epoch  string
 	// base is the context of work that no request owns, such as the end steps of a session.
 	base context.Context
 
@@ -99,7 +100,7 @@ func New(cfg Config, opt Options) (*Server, error) {
 	if opt.Heartbeat <= 0 {
 		opt.Heartbeat = 25 * time.Second
 	}
-	s := &Server{cfg: cfg, opt: opt, kinds: map[string]*kindState{}, events: newEventLog(10000), base: context.Background(), projects: map[string]*project{}, sessions: map[string]*Session{}}
+	s := &Server{cfg: cfg, opt: opt, kinds: map[string]*kindState{}, events: newEventLog(10000), epoch: newSessionID(), base: context.Background(), projects: map[string]*project{}, sessions: map[string]*Session{}}
 	for _, name := range cfg.KindNames() {
 		k, err := s.newKind(name, cfg.Kinds[name])
 		if err != nil {
@@ -175,8 +176,10 @@ func (s *Server) AddProject(p Project) (Project, error) {
 		return Project{}, err
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.projects[p.Name].Project, nil
+	added := s.projects[p.Name].Project
+	s.mu.Unlock()
+	s.Emit(Event{Type: EventProjectAdded, Project: added.Name})
+	return added, nil
 }
 
 // ErrProjectBusy is returned when a project to remove has sessions.

@@ -1,0 +1,94 @@
+# Relay
+
+This document tells you how session branches reach the remote, and how to run the relay. The design is in [design.md](design.md), section 8.
+
+## 1. What it does
+
+The relay runs where the deploy keys are, as its own user. The gateway never holds a key. The relay pulls from the gateway: the gateway opens no connection to the relay.
+
+| Step | What happens |
+|---|---|
+| 1 | A session saves. The gateway moves the branch in the project's cache and makes a `branch_updated` event. |
+| 2 | The relay reads the event from the gateway's event stream. |
+| 3 | The relay fetches the branch into its own quarantine repository. Git checks every object that it fetches. |
+| 4 | The relay applies the gate rules of section 3. |
+| 5 | The relay pushes the branch to the remote. It never forces a push. |
+| 6 | The relay reports `branch_pushed` or `push_refused` to the gateway. |
+
+The relay also syncs each project. It fetches the remote and pushes the base branch and the protected branches into the gateway's cache. New sessions then start from current code. A sync happens at start, every `syncEvery`, when a project is added, and when a session starts.
+
+When the relay starts, or the gateway restarts, the relay looks at every session branch in each cache. It pushes each branch that the remote does not have. So no save is lost while the relay is down.
+
+## 2. Run it
+
+```bash
+switchboard relay -config /etc/switchboard/relay.json
+```
+
+The relay writes JSON log lines to standard error. SIGTERM or SIGINT stops it.
+
+```json
+{
+  "gateway": "http://10.0.0.5:8412",
+  "secretFile": "/run/secrets/switchboard-relay",
+  "stateDir": "/var/lib/switchboard-relay",
+  "sshCommand": "ssh -i /run/keys/deploy -o IdentitiesOnly=yes",
+  "sshCommands": {"firmware": "ssh -i /run/keys/firmware -o IdentitiesOnly=yes"},
+  "syncEvery": "5m"
+}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `gateway` | Required | The address of the gateway's relay listener, `http` or `https` |
+| `secretFile` | Required | An absolute path. The file holds the shared secret of the relay listener. |
+| `stateDir` | Required | An absolute path. It holds one quarantine repository for each project. |
+| `git` | `git` | The git executable |
+| `sshCommand` | None | The ssh command for the remotes. Without it, ssh remotes do not work. |
+| `sshCommands` | None | The ssh command of one project, for one deploy key for each repository |
+| `syncEvery` | 5m | The time between two syncs of every project |
+
+The project's `repo` is the remote. The relay reads the projects from the gateway.
+
+## 3. Gate rules
+
+The relay checks each push in this order. The first rule that fails refuses the push.
+
+| Rule | Refusal |
+|---|---|
+| Only branches under `refs/heads/` | `not-branch` |
+| Not a protected branch. The base branch is always protected. | `protected` |
+| No delete | `delete` |
+| Only a fast-forward of the remote's branch | `non-fast-forward` |
+| Only the session's branch | `wrong-branch` |
+| Only clean relative paths | `bad-path` |
+| Only the paths of the session's claim. In this version a session can change every path. | `path-not-allowed` |
+| No blob over 1 MiB | `blob-too-large` |
+| No blob that is a registered sample | `blob-is-sample` |
+
+A refused push stays in the gateway's cache. The session's end path then parks the session, so the clone stays.
+
+## 4. The gateway's relay API
+
+The gateway serves this API on `relay.listen`. Every request needs the header `Authorization: Bearer <secret>`.
+
+| Method and path | Use |
+|---|---|
+| `GET /v1/events?since=N` | The events after `N`. It waits up to 25 seconds for one. |
+| `GET /v1/projects` | The projects whose kind uses the relay |
+| `GET /v1/policy?project=P&branch=B` | The gate policy of a branch. HTTP 403 when no session may push it. |
+| `POST /v1/reports` | A report: `synced`, `branch_pushed` or `push_refused` |
+| `/v1/git/<project>/cache.git` | Git smart HTTP for the project's cache |
+
+The reply to `/v1/events` has an `epoch`. It changes when the gateway restarts, and the event numbers start again. The relay then looks at every branch again.
+
+The cache refuses deletes and updates that are not fast-forwards, also from the relay.
+
+## 5. Not done yet
+
+| Part | State |
+|---|---|
+| Claim paths in the policy | Phase 1, with units |
+| Sample hashes in the policy | Phase 1, with the sample store |
+| Per-session push socket and gate hook on the remote side | Phase 2 |
+| A token for pull requests | Not planned for phase 1. Use the compare link or the Actions template. |

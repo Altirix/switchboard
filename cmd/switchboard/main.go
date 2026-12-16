@@ -1,5 +1,5 @@
 // Command switchboard is the one binary of Switchboard. Its sub-commands are the roles of docs/design.md,
-// section 4. So far: "gateway" and "version".
+// section 4. So far: "gateway", "relay" and "version".
 package main
 
 import (
@@ -16,14 +16,17 @@ import (
 	"syscall"
 	"time"
 
+	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/relay"
 )
 
 // capabilities are the capabilities that this build knows (docs/design.md, section 3).
 func capabilities() map[string]gateway.Factory {
 	return map[string]gateway.Factory{
 		workspace.Name: workspace.New,
+		relaycap.Name:  relaycap.New,
 	}
 }
 
@@ -32,6 +35,7 @@ var version = "dev"
 
 const usage = `usage:
   switchboard gateway -config <file>   run the MCP gateway
+  switchboard relay -config <file>     run the relay that pushes session branches
   switchboard version                  print the version`
 
 // Times of the gateway process.
@@ -61,21 +65,54 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 	case "gateway":
 		return gatewayCommand(ctx, args[1:], stderr)
+	case "relay":
+		return relayCommand(ctx, args[1:], stderr)
 	}
 	_, _ = fmt.Fprintln(stderr, usage)
 	return 2
 }
 
-func gatewayCommand(ctx context.Context, args []string, stderr io.Writer) int {
-	fs := flag.NewFlagSet("gateway", flag.ContinueOnError)
+// configFlag reads the one flag of a role: -config.
+func configFlag(name string, args []string, stderr io.Writer) (string, bool) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	configPath := fs.String("config", "", "the gateway's config file (JSON)")
+	configPath := fs.String("config", "", "the config file (JSON)")
 	if err := fs.Parse(args); err != nil || *configPath == "" || fs.NArg() != 0 {
 		_, _ = fmt.Fprintln(stderr, usage)
+		return "", false
+	}
+	return *configPath, true
+}
+
+func relayCommand(ctx context.Context, args []string, stderr io.Writer) int {
+	path, ok := configFlag("relay", args, stderr)
+	if !ok {
 		return 2
 	}
 	log := slog.New(slog.NewJSONHandler(stderr, nil))
-	cfg, err := gateway.LoadConfig(*configPath)
+	cfg, err := relay.LoadConfig(path)
+	if err == nil {
+		var r *relay.Relay
+		if r, err = relay.New(cfg, log); err == nil {
+			log.Info("relay running", "gateway", cfg.Gateway, "version", version)
+			err = r.Run(ctx)
+		}
+	}
+	if err != nil {
+		log.Error("relay stopped", "error", err.Error())
+		return 1
+	}
+	log.Info("relay stopped")
+	return 0
+}
+
+func gatewayCommand(ctx context.Context, args []string, stderr io.Writer) int {
+	configPath, ok := configFlag("gateway", args, stderr)
+	if !ok {
+		return 2
+	}
+	log := slog.New(slog.NewJSONHandler(stderr, nil))
+	cfg, err := gateway.LoadConfig(configPath)
 	if err != nil {
 		log.Error("cannot start", "error", err.Error())
 		return 1
@@ -85,28 +122,56 @@ func gatewayCommand(ctx context.Context, args []string, stderr io.Writer) int {
 		log.Error("cannot listen", "error", err.Error())
 		return 1
 	}
-	if err := serve(ctx, cfg, ln, log); err != nil {
+	var relayLn net.Listener
+	if cfg.Relay != nil {
+		if relayLn, err = (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Relay.Listen); err != nil {
+			_ = ln.Close()
+			log.Error("cannot listen for the relay", "error", err.Error())
+			return 1
+		}
+	}
+	if err := serve(ctx, cfg, ln, relayLn, log); err != nil {
 		log.Error("gateway stopped", "error", err.Error())
 		return 1
 	}
 	return 0
 }
 
-// serve runs the gateway on ln until ctx ends, then ends every session.
-func serve(ctx context.Context, cfg gateway.Config, ln net.Listener, log *slog.Logger) error {
+// serve runs the gateway on ln, and its relay API on relayLn when that is not nil, until ctx ends. Then it ends every
+// session.
+func serve(ctx context.Context, cfg gateway.Config, ln, relayLn net.Listener, log *slog.Logger) error {
+	closeAll := func() {
+		_ = ln.Close()
+		if relayLn != nil {
+			_ = relayLn.Close()
+		}
+	}
 	srv, err := gateway.New(cfg, gateway.Options{Log: log, Capabilities: capabilities()})
 	if err != nil {
-		_ = ln.Close()
+		closeAll()
 		return err
+	}
+	var relayAPI *gateway.RelayAPI
+	if relayLn != nil {
+		if relayAPI, err = srv.NewRelayAPI(); err != nil {
+			closeAll()
+			return err
+		}
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	err = srv.Probe(probeCtx)
 	cancel()
 	if err != nil {
-		_ = ln.Close()
+		closeAll()
 		return err
 	}
-	hs := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second}
+	hs := httpServer(srv)
+	if relayLn != nil {
+		rs := httpServer(relayAPI)
+		go func() { _ = rs.Serve(relayLn) }()
+		defer func() { _ = rs.Close() }()
+		log.Info("relay API listening", "address", relayLn.Addr().String())
+	}
 	reapCtx, stopReaper := context.WithCancel(ctx)
 	defer stopReaper()
 	go srv.RunReaper(reapCtx, reapEvery)
@@ -132,4 +197,9 @@ func serve(ctx context.Context, cfg gateway.Config, ln net.Listener, log *slog.L
 	}
 	log.Info("gateway stopped")
 	return errors.Join(serveErr, shutErr)
+}
+
+// httpServer serves h. A client that does not send its headers in 10 seconds is cut off.
+func httpServer(h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
 }

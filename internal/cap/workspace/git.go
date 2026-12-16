@@ -186,10 +186,10 @@ func (c *Capability) commitAndPublish(ctx context.Context, s *gateway.Session, m
 	if err := c.publish(ctx, s, work, branch); err != nil {
 		return head, false, err
 	}
+	e := s.Emit(gateway.Event{Type: gateway.EventBranchUpdated, Branch: branch, Commit: head})
 	st.mu.Lock()
-	st.Published = head
+	st.Published, st.publishSeq = head, e.Seq
 	st.mu.Unlock()
-	s.Emit(gateway.Event{Type: gateway.EventBranchUpdated, Branch: branch, Commit: head})
 	return head, true, nil
 }
 

@@ -1,0 +1,378 @@
+package relay_test
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
+	"github.com/Altirix/switchboard/internal/cap/workspace"
+	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/gitx"
+	"github.com/Altirix/switchboard/internal/mcptest"
+	"github.com/Altirix/switchboard/internal/relay"
+	"github.com/Altirix/switchboard/internal/testmcp"
+)
+
+func TestMain(m *testing.M) {
+	testmcp.MainIfChild()
+	// A test that fails must not wait five minutes for a report in its cleanup.
+	relaycap.PushWait = 20 * time.Second
+	os.Exit(m.Run())
+}
+
+const (
+	wait   = 30 * time.Second
+	secret = "a-secret-of-thirty-two-characters"
+)
+
+var git = gitx.Git{}
+
+func run(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := git.Run(context.Background(), dir, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(out)
+}
+
+// switchable is a handler that a test can replace, for a gateway restart behind one address.
+type switchable struct{ h atomic.Pointer[http.Handler] }
+
+func (s *switchable) ServeHTTP(w http.ResponseWriter, r *http.Request) { (*s.h.Load()).ServeHTTP(w, r) }
+
+func (s *switchable) set(h http.Handler) { s.h.Store(&h) }
+
+// world is a gateway with its relay API, a relay, and a bare repository as the remote.
+type world struct {
+	t      *testing.T
+	srv    *gateway.Server
+	gwCfg  gateway.Config
+	mcpH   switchable
+	apiH   switchable
+	mcp    *mcptest.Client
+	api    *httptest.Server
+	remote string
+	seed   string
+	state  string
+	log    *mcptest.LogBuffer
+	cfg    relay.Config
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	dir := t.TempDir()
+	w := &world{t: t, remote: filepath.Join(dir, "remote.git"), seed: filepath.Join(dir, "seed"), state: filepath.Join(dir, "state"), log: &mcptest.LogBuffer{}}
+	run(t, dir, "init", "--quiet", "--bare", w.remote)
+	run(t, dir, "init", "--quiet", w.seed)
+	w.commitToRemote("README", "hello\n")
+	secretFile := filepath.Join(dir, "secret")
+	if err := os.WriteFile(secretFile, []byte(secret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":` + quote(w.state) + `,
+		"relay":{"listen":"y","secretFile":` + quote(secretFile) + `},
+		"kinds":{"code":{"capabilities":["workspace","relay"],"workspace":"git","projects":true,
+			"server":{"command":[` + quote(os.Args[0]) + `],"env":{"` + testmcp.EnvVar + `":"serve"}},"stopGrace":"5s"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.gwCfg = cfg
+	w.startGateway()
+	if _, err := w.srv.AddProject(gateway.Project{Name: "app", Kind: "code", Repo: w.remote}); err != nil {
+		t.Fatal(err)
+	}
+	w.api = httptest.NewServer(&w.apiH)
+	t.Cleanup(w.api.Close)
+	ts := httptest.NewServer(&w.mcpH)
+	t.Cleanup(ts.Close)
+	t.Cleanup(func() { w.srv.Shutdown() })
+	w.mcp = &mcptest.Client{T: t, Base: ts.URL, HTTP: ts.Client()}
+	w.cfg, err = relay.ParseConfig([]byte(`{"gateway":` + quote(w.api.URL) + `,"secretFile":` + quote(secretFile) + `,"stateDir":` + quote(filepath.Join(dir, "relay")) + `}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// startGateway starts a gateway on the world's config and puts it behind the world's addresses.
+func (w *world) startGateway() {
+	w.t.Helper()
+	srv, err := gateway.New(w.gwCfg, gateway.Options{Log: slog.New(slog.NewTextHandler(w.log, nil)), Capabilities: map[string]gateway.Factory{
+		workspace.Name: workspace.New, relaycap.Name: relaycap.New,
+	}})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	if err := srv.Probe(ctx); err != nil {
+		w.t.Fatal(err)
+	}
+	api, err := srv.NewRelayAPI()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	api.Poll = 200 * time.Millisecond
+	w.srv = srv
+	w.mcpH.set(srv)
+	w.apiH.set(api)
+}
+
+func quote(s string) string { return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"` }
+
+// startRelay runs a relay until the test ends.
+func (w *world) startRelay() {
+	w.t.Helper()
+	r, err := relay.New(w.cfg, slog.New(slog.NewTextHandler(w.log, nil)))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	r.Retry = 50 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+	w.t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			w.t.Error(err)
+		}
+	})
+}
+
+func (w *world) commitToRemote(file, content string) {
+	w.t.Helper()
+	if err := os.WriteFile(filepath.Join(w.seed, file), []byte(content), 0o600); err != nil {
+		w.t.Fatal(err)
+	}
+	run(w.t, w.seed, "add", file)
+	run(w.t, w.seed, "commit", "--quiet", "-m", "change "+file)
+	run(w.t, w.seed, "push", "--quiet", w.remote, "HEAD:refs/heads/main")
+}
+
+// remoteTip gives the remote's commit of a branch, or "".
+func (w *world) remoteTip(branch string) string {
+	w.t.Helper()
+	id, err := git.RevParse(context.Background(), w.remote, "refs/heads/"+branch)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return id
+}
+
+func (w *world) waitFor(what string, cond func() bool) {
+	w.t.Helper()
+	deadline := time.Now().Add(wait)
+	for !cond() {
+		if time.Now().After(deadline) {
+			w.t.Fatalf("timed out waiting for %s\nlog:\n%s", what, w.log.String())
+		}
+		<-time.After(20 * time.Millisecond)
+	}
+}
+
+func (w *world) sessionDir(sid string) string {
+	return filepath.Join(w.state, "projects", "app", "sessions", sid)
+}
+
+func TestSaveAndEndArePushed(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.startRelay()
+	sid := w.mcp.Open("app", "?branch=agent/feature")
+	w.mcp.OK("app", sid, "write", `{"path":"a.txt","content":"a"}`)
+	w.mcp.OK("app", sid, "workspace_save", `{"message":"add a"}`)
+	head := run(t, filepath.Join(w.sessionDir(sid), "work"), "rev-parse", "HEAD")
+	w.waitFor("the save on the remote", func() bool { return w.remoteTip("agent/feature") == head })
+	w.waitFor("the push report", func() bool { return w.mcp.Status("app", sid, "relay")["push"] == "pushed" })
+	w.mcp.OK("app", sid, "write", `{"path":"b.txt","content":"b"}`)
+	w.mcp.End("app", sid)
+	if got := run(t, w.remote, "show", "refs/heads/agent/feature:b.txt"); got != "b" {
+		t.Errorf("the WIP commit must be on the remote when the end path is done: b.txt = %q", got)
+	}
+	if _, err := os.Stat(w.sessionDir(sid)); !os.IsNotExist(err) {
+		t.Errorf("the session directory must go after the push: %v", err)
+	}
+	if got := run(t, w.remote, "log", "-1", "--format=%s", "refs/heads/agent/feature"); !strings.HasPrefix(got, "WIP: session ") {
+		t.Errorf("remote tip = %q", got)
+	}
+}
+
+func TestNewSessionsStartFromTheRemotesBase(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.startRelay()
+	first := w.mcp.Open("app", "")
+	w.mcp.OK("app", first, "whoami", `{}`)
+	// The session starts at main's commit, but it published nothing.
+	if got := w.mcp.Status("app", first, "relay")["push"]; got != "nothing published yet" {
+		t.Errorf("push = %v", got)
+	}
+	w.mcp.End("app", first)
+	w.commitToRemote("NEWS", "new\n")
+	seq := w.srv.LastEvent()
+	sid := w.mcp.Open("app", "")
+	w.mcp.OK("app", sid, "whoami", `{}`)
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	main := w.remoteTip("main")
+	if _, err := w.srv.WaitEvent(ctx, seq, func(e gateway.Event) bool { return e.Type == gateway.EventSynced && e.Commit == main }); err != nil {
+		t.Errorf("the relay must report main's new commit %s: %v\n%s", main, err, w.log.String())
+	}
+	if b, err := os.ReadFile(filepath.Join(w.sessionDir(sid), "work", "NEWS")); err != nil || string(b) != "new\n" {
+		t.Errorf("the session must start from the remote's new main: %q, %v", b, err)
+	}
+}
+
+func TestTheGateRefusesALargeBlob(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.startRelay()
+	sid := w.mcp.Open("app", "?branch=agent/big")
+	w.mcp.OK("app", sid, "write", `{"path":"big.bin","content":"`+strings.Repeat("x", 2<<20)+`"}`)
+	w.mcp.OK("app", sid, "workspace_save", `{"message":"big"}`)
+	w.waitFor("the refusal", func() bool {
+		push, _ := w.mcp.Status("app", sid, "relay")["push"].(string)
+		return strings.HasPrefix(push, "refused: push refused (blob-too-large)")
+	})
+	w.mcp.End("app", sid)
+	if tip := w.remoteTip("agent/big"); tip != "" {
+		t.Errorf("the remote must not have the branch: %s", tip)
+	}
+	if _, err := os.Stat(filepath.Join(w.sessionDir(sid), "work", "big.bin")); err != nil {
+		t.Errorf("a refused session is parked and keeps its clone: %v", err)
+	}
+}
+
+// Not parallel: it changes workspace.SyncWait, and parallel tests start only after it ends.
+//
+//nolint:paralleltest // See above.
+func TestARelayThatStartsLateFindsEveryBranch(t *testing.T) {
+	old := workspace.SyncWait
+	workspace.SyncWait = 100 * time.Millisecond
+	defer func() { workspace.SyncWait = old }()
+	w := newWorld(t)
+	// No relay yet: the save waits in the cache.
+	sid := w.mcp.Open("app", "?branch=agent/late")
+	w.mcp.OK("app", sid, "write", `{"path":"l.txt","content":"l"}`)
+	w.mcp.OK("app", sid, "workspace_save", `{"message":"late"}`)
+	if tip := w.remoteTip("agent/late"); tip != "" {
+		t.Fatalf("pushed without a relay: %s", tip)
+	}
+	w.startRelay()
+	head := run(t, filepath.Join(w.sessionDir(sid), "work"), "rev-parse", "HEAD")
+	w.waitFor("the late push", func() bool { return w.remoteTip("agent/late") == head })
+	w.waitFor("the push report", func() bool { return w.mcp.Status("app", sid, "relay")["push"] == "pushed" })
+}
+
+func TestAGatewayRestart(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.startRelay()
+	first := w.mcp.Open("app", "?branch=agent/before")
+	w.mcp.OK("app", first, "write", `{"path":"a.txt","content":"a"}`)
+	w.mcp.End("app", first)
+	w.srv.Shutdown()
+	w.startGateway()
+	sid := w.mcp.Open("app", "?branch=agent/after")
+	w.mcp.OK("app", sid, "write", `{"path":"b.txt","content":"b"}`)
+	w.mcp.OK("app", sid, "workspace_save", `{"message":"b"}`)
+	head := run(t, filepath.Join(w.sessionDir(sid), "work"), "rev-parse", "HEAD")
+	w.waitFor("the push after the restart", func() bool { return w.remoteTip("agent/after") == head })
+	w.waitFor("the push report", func() bool { return w.mcp.Status("app", sid, "relay")["push"] == "pushed" })
+	if !strings.Contains(w.log.String(), "the gateway restarted") {
+		t.Error("the relay must see the new epoch")
+	}
+}
+
+func TestADivergedRemoteBranchIsRefused(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	// The remote has agent/x with a commit that the session does not have.
+	run(t, w.seed, "checkout", "--quiet", "-b", "other")
+	if err := os.WriteFile(filepath.Join(w.seed, "other.txt"), []byte("o"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(t, w.seed, "add", "other.txt")
+	run(t, w.seed, "commit", "--quiet", "-m", "other")
+	other := run(t, w.seed, "rev-parse", "HEAD")
+	run(t, w.seed, "push", "--quiet", w.remote, other+":refs/heads/agent/x")
+	w.startRelay()
+	sid := w.mcp.Open("app", "?branch=agent/x")
+	w.mcp.OK("app", sid, "write", `{"path":"x.txt","content":"x"}`)
+	w.mcp.OK("app", sid, "workspace_save", `{"message":"x"}`)
+	w.waitFor("the refusal", func() bool {
+		push, _ := w.mcp.Status("app", sid, "relay")["push"].(string)
+		return strings.HasPrefix(push, "refused: push refused (non-fast-forward)")
+	})
+	if w.remoteTip("agent/x") != other {
+		t.Error("the remote branch must not move")
+	}
+}
+
+func TestARemoteThatRefusesThePush(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	run(t, w.remote, "config", "receive.maxInputSize", "10")
+	w.startRelay()
+	sid := w.mcp.Open("app", "?branch=agent/y")
+	w.mcp.OK("app", sid, "write", `{"path":"y.txt","content":"y"}`)
+	w.mcp.OK("app", sid, "workspace_save", `{"message":"y"}`)
+	w.waitFor("the failed push", func() bool {
+		push, _ := w.mcp.Status("app", sid, "relay")["push"].(string)
+		return strings.HasPrefix(push, "refused: git ") && strings.Contains(push, "push")
+	})
+}
+
+func TestAPolicyRefusalAndANewProject(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.cfg.SSHCommand = "ssh -o BatchMode=yes"
+	w.cfg.SSHCommands = map[string]string{"app": "ssh -o BatchMode=yes -o IdentitiesOnly=yes"}
+	if _, err := w.srv.AddProject(gateway.Project{Name: "locked", Kind: "code", Repo: w.remote, Protected: []string{"agent/locked"}}); err != nil {
+		t.Fatal(err)
+	}
+	// A branch in the cache that no session may push, as if written by hand.
+	cache := filepath.Join(w.state, "projects", "locked", "cache.git")
+	if err := gitx.EnsureBare(context.Background(), git, cache); err != nil {
+		t.Fatal(err)
+	}
+	run(t, cache, "fetch", "--quiet", w.remote, "refs/heads/main:refs/heads/agent/locked")
+	seq := w.srv.LastEvent()
+	w.startRelay()
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	ev, err := w.srv.WaitEvent(ctx, seq, func(e gateway.Event) bool { return e.Type == gateway.EventPushRefused && e.Project == "locked" })
+	if err != nil || !strings.Contains(ev.Detail, `no session may push "agent/locked"`) {
+		t.Errorf("refusal = %+v, %v", ev, err)
+	}
+	// A project added while the relay runs, without a repo: its sync fails, and the relay says so.
+	seq = w.srv.LastEvent()
+	if _, err := w.srv.AddProject(gateway.Project{Name: "empty", Kind: "code"}); err != nil {
+		t.Fatal(err)
+	}
+	ev, err = w.srv.WaitEvent(ctx, seq, func(e gateway.Event) bool { return e.Type == gateway.EventSynced && e.Project == "empty" })
+	if err != nil || !strings.Contains(ev.Detail, "failed: the project has no repo") {
+		t.Errorf("sync of a project without a repo = %+v, %v", ev, err)
+	}
+}
+
+func TestAWrongSecret(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	bad := filepath.Join(t.TempDir(), "bad")
+	if err := os.WriteFile(bad, []byte("not-the-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.cfg.SecretFile = bad
+	w.startRelay()
+	w.waitFor("the refusal in the log", func() bool { return strings.Contains(w.log.String(), "gateway: HTTP 401: unauthorized") })
+}

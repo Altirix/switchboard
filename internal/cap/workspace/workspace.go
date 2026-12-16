@@ -13,10 +13,10 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -73,7 +73,23 @@ type state struct {
 	Derived  bool   `json:"derived,omitempty"`
 	// Published is the last commit that reached the cache.
 	Published string `json:"published,omitempty"`
+	// publishSeq is the number of the branch_updated event of the last publish, or 0 when the session has not
+	// published.
+	publishSeq int64
 }
+
+// Published gives the branch and commit that the session published last, and the number of that event. ok is false
+// when the session published nothing.
+func Published(s *gateway.Session) (branch, commit string, seq int64, ok bool) {
+	st := get(s)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.Branch, st.Published, st.publishSeq, st.publishSeq > 0
+}
+
+// SyncWait is how long a session waits for the relay to bring the cache up to date before it starts from the cache
+// as it is.
+var SyncWait = 20 * time.Second
 
 type request struct {
 	Branch   string `json:"branch"`
@@ -105,39 +121,10 @@ func (c *Capability) cacheLock(project string) *sync.Mutex {
 	return m
 }
 
-// EnsureCache makes the project's bare cache when it does not exist. It turns off automatic gc: a prune could
-// remove objects that a session clone reads through alternates (docs/design.md, section 5.3).
+// EnsureCache makes the project's bare cache when it does not exist (docs/design.md, section 5.3).
 func EnsureCache(ctx context.Context, g gitx.Git, projectDir string) (string, error) {
 	cache := CacheDir(projectDir)
-	if isRepo(cache) {
-		return cache, nil
-	}
-	if err := os.MkdirAll(projectDir, 0o700); err != nil {
-		return "", fmt.Errorf("cache: %w", err)
-	}
-	tmp, err := os.MkdirTemp(projectDir, ".cache-*")
-	if err != nil {
-		return "", fmt.Errorf("cache: %w", err)
-	}
-	defer func() { _ = os.RemoveAll(tmp) }()
-	if _, err := g.Run(ctx, tmp, "init", "--bare", "--quiet", "."); err != nil {
-		return "", err
-	}
-	for _, kv := range [][2]string{{"gc.auto", "0"}, {"gc.pruneExpire", "never"}, {"receive.denyNonFastForwards", "true"}, {"receive.denyDeletes", "true"}, {"core.logAllRefUpdates", "true"}} {
-		if _, err := g.Run(ctx, tmp, "config", kv[0], kv[1]); err != nil {
-			return "", err
-		}
-	}
-	// When the rename fails because another session made the cache first, that cache serves.
-	if err := os.Rename(tmp, cache); err != nil && !isRepo(cache) {
-		return "", fmt.Errorf("cache: %w", err)
-	}
-	return cache, nil
-}
-
-func isRepo(dir string) bool {
-	_, err := os.Stat(filepath.Join(dir, "HEAD"))
-	return err == nil
+	return cache, gitx.EnsureBare(ctx, g, cache)
 }
 
 // Open reads ?branch= from the MCP address. It acts like an early workspace_checkout (docs/design.md, section 5.2).
@@ -238,7 +225,11 @@ func (c *Capability) cache(ctx context.Context, s *gateway.Session) (string, err
 	if err != nil {
 		return "", err
 	}
-	if c.direct && p.Repo != "" {
+	if !c.direct {
+		c.requestSync(ctx, s)
+		return cache, nil
+	}
+	if p.Repo != "" {
 		// No force and no prune: the cache also holds the sessions' branches, which the remote may not have yet. A
 		// branch that moved in a way that is not a fast-forward stays as it is, and the fetch reports it.
 		_, err := c.git.Run(ctx, cache, "-c", "protocol.https.allow=always", "fetch", "--quiet", "--no-tags",
@@ -248,6 +239,18 @@ func (c *Capability) cache(ctx context.Context, s *gateway.Session) (string, err
 		}
 	}
 	return cache, nil
+}
+
+// requestSync asks the relay to fetch the remote into the cache, and waits for its report (docs/design.md,
+// section 8.2, step 1). A relay that does not answer in time is not fatal: the cache may be old.
+func (c *Capability) requestSync(ctx context.Context, s *gateway.Session) {
+	seq := s.LastEvent()
+	s.Emit(gateway.Event{Type: gateway.EventSyncRequested})
+	ctx, cancel := context.WithTimeout(ctx, SyncWait)
+	defer cancel()
+	if _, err := s.WaitEvent(ctx, seq, func(e gateway.Event) bool { return e.Type == gateway.EventSynced }); err != nil {
+		s.Log().Warn("the relay did not sync the cache in time; the cache may be old", "error", err.Error())
+	}
 }
 
 // Tools gives workspace_checkout and workspace_save.
