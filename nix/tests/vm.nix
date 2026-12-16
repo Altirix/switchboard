@@ -1,4 +1,4 @@
-# The VM test of the NixOS module (docs/nixos.md, section 4). One machine runs the gateway, the relay and a bare
+# The VM test of the NixOS module (docs/nixos.md, section 6). One machine runs the gateway, the relay and a bare
 # repository that stands in for GitHub. A small MCP server writes files.
 { pkgs, module }:
 

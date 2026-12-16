@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Limits of each listener: the MCP listener, the relay API and the portal (docs/gateway.md, section 13).
+// Limits of each listener: the MCP listener, the relay API and the portal (docs/gateway.md, section 14).
 const (
 	// headerTimeout cuts off a client that does not send its headers in time.
 	headerTimeout = 10 * time.Second
