@@ -44,7 +44,11 @@ const (
 	CodeSessionLimit  = -32005
 	CodeNoMemory      = -32006
 	CodeDraining      = -32007
+	CodeReplyTooLarge = -32008
 )
+
+// maxBatch is the most messages in one POST.
+const maxBatch = 100
 
 // Options are the parts of the outside world that a test can replace.
 type Options struct {
@@ -303,6 +307,10 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request, p *project) {
 	msgs, batch, err := jsonrpc.Parse(body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, nil, jsonrpc.CodeParseError, err.Error())
+		return
+	}
+	if len(msgs) > maxBatch {
+		badRequest(w, fmt.Sprintf("a batch may hold at most %d messages", maxBatch))
 		return
 	}
 	sid := r.Header.Get(HeaderSession)

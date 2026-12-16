@@ -369,6 +369,8 @@ The gateway implements the Streamable HTTP server side that stateful clients use
 Requests with an unknown or ended session id get 404. Requests without one (not `initialize`) get 400.
 Batches are split and answered in order. The gateway keeps a request id map per session so cancellations and progress
 tokens reach the right child.
+A batch holds at most 100 messages. The replies of one POST stop at 16 MiB: the requests after that get an error.
+A second request with the id of a running call is refused, so each id names one call.
 
 Streams must pass unbuffered. The edge already sets this (`proxy_buffering off`, 1 h timeouts). The gateway sets
 `X-Accel-Buffering: no`.

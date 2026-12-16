@@ -62,8 +62,12 @@ type Session struct {
 	lastActive time.Time
 	running    int
 	inflight   map[string]context.CancelCauseFunc
-	stream     chan []byte
-	calls      []Call
+	// binding cancels the start of the server process while bind runs. The end path calls it.
+	binding context.CancelCauseFunc
+	stream  chan []byte
+	// streamBytes counts the bytes that wait in stream.
+	streamBytes int
+	calls       []Call
 }
 
 func newSession(srv *Server, p *project, id, client, version string, init json.RawMessage) *Session {
@@ -164,24 +168,47 @@ func (s *Session) leaving() bool {
 	return st == StateEnding || st == StateEnded || st == StateParked
 }
 
-// handleAll handles the messages of one POST in order and returns the responses to its requests.
+// maxReplyBytes bounds the replies of one POST. A batch of small requests must not make a reply of any size.
+const maxReplyBytes = 16 << 20
+
+// errReplyFull answers the requests of a POST after its replies reach maxReplyBytes. They do not run.
+var errReplyFull = &jsonrpc.Error{Code: CodeReplyTooLarge, Message: "the replies of this POST are over 16 MiB, so this request did not run; send it in a new POST"}
+
+// handleAll handles the messages of one POST in order and returns the responses to its requests. When the replies
+// reach maxReplyBytes, the requests that follow get errReplyFull and do not run.
 func (s *Session) handleAll(ctx context.Context, msgs []jsonrpc.Message) []jsonrpc.Message {
 	s.active(1)
 	defer s.active(-1)
 	var replies []jsonrpc.Message
+	size := 0
 	for _, m := range msgs {
 		switch m.Kind() {
 		case jsonrpc.Request:
-			replies = append(replies, s.request(ctx, m))
+			if size > maxReplyBytes {
+				replies = append(replies, replyError(m.ID, errReplyFull))
+				continue
+			}
+			r := s.request(ctx, m)
+			size += replySize(r)
+			replies = append(replies, r)
 		case jsonrpc.Notification:
-			s.notification(m)
+			s.notification(ctx, m)
 		case jsonrpc.Response:
-			s.toChild(m)
+			s.toChild(ctx, m)
 		default:
 			replies = append(replies, jsonrpc.NewError(nil, jsonrpc.CodeInvalidRequest, "not a valid JSON-RPC 2.0 message"))
 		}
 	}
 	return replies
+}
+
+// replySize is about the encoded size of a reply. It counts the parts that can be large.
+func replySize(m jsonrpc.Message) int {
+	n := len(m.ID) + len(m.Result)
+	if m.Error != nil {
+		n += len(m.Error.Message) + len(m.Error.Data)
+	}
+	return n
 }
 
 func (s *Session) request(ctx context.Context, m jsonrpc.Message) jsonrpc.Message {
@@ -209,7 +236,7 @@ func callOf(m, reply jsonrpc.Message, start, end time.Time) Call {
 	var p struct {
 		Name string `json:"name"`
 	}
-	_ = json.Unmarshal(m.Params, &p)
+	p.Name, _, _ = callParams(m.Params)
 	c := Call{Time: start.UTC(), Tool: bounded(p.Name, maxTool), Duration: end.Sub(start), Size: len(reply.Result), Result: "ok"}
 	if reply.Error != nil {
 		c.Result, c.Detail = "failed", bounded(reply.Error.Message, maxDetail)
@@ -224,7 +251,7 @@ func callOf(m, reply jsonrpc.Message, start, end time.Time) Call {
 	return c
 }
 
-func (s *Session) notification(m jsonrpc.Message) {
+func (s *Session) notification(ctx context.Context, m jsonrpc.Message) {
 	switch m.Method {
 	case "notifications/initialized":
 		// The gateway sends its own to the server when it binds.
@@ -241,13 +268,13 @@ func (s *Session) notification(m jsonrpc.Message) {
 		}
 		return
 	}
-	s.toChild(m)
+	s.toChild(ctx, m)
 }
 
 // toChild passes a message to the server when there is one, and drops it when there is none.
-func (s *Session) toChild(m jsonrpc.Message) {
+func (s *Session) toChild(ctx context.Context, m jsonrpc.Message) {
 	if proc := locked(&s.mu, func() *child.Process { return s.proc }); proc != nil {
-		_ = proc.Send(m)
+		_ = proc.Send(ctx, m)
 	}
 }
 
@@ -265,12 +292,13 @@ func (s *Session) forward(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 		}
 		return jsonrpc.NewError(m.ID, CodeServerStart, "the server did not start: "+err.Error())
 	}
-	childID, ch, err := proc.Begin(m.Method, m.Params)
-	if err != nil {
-		return replyError(m.ID, errStopped)
-	}
+	// The id is the key of notifications/cancelled. Two calls with one id would share it.
 	key := jsonrpc.IDKey(m.ID)
 	s.mu.Lock()
+	if _, dup := s.inflight[key]; dup {
+		s.mu.Unlock()
+		return jsonrpc.NewError(m.ID, jsonrpc.CodeInvalidRequest, "a request with this id is already running in this session")
+	}
 	s.inflight[key] = cancel
 	s.mu.Unlock()
 	defer func() {
@@ -278,6 +306,13 @@ func (s *Session) forward(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 		delete(s.inflight, key)
 		s.mu.Unlock()
 	}()
+	childID, ch, err := proc.Begin(ctx, m.Method, m.Params)
+	if err != nil {
+		if ctx.Err() != nil {
+			return s.cancelled(ctx, m.ID)
+		}
+		return replyError(m.ID, errStopped)
+	}
 	select {
 	case resp, ok := <-ch:
 		if !ok {
@@ -286,16 +321,21 @@ func (s *Session) forward(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 		resp.ID = m.ID
 		return resp
 	case <-ctx.Done():
-		cause := context.Cause(ctx)
-		_ = proc.Abandon(childID, cause.Error())
-		if errors.Is(cause, context.DeadlineExceeded) {
-			return jsonrpc.NewError(m.ID, CodeCallTimeout, fmt.Sprintf("the call took longer than %s and was cancelled", time.Duration(s.project.kind.CallTimeout)))
-		}
-		if errors.Is(cause, errEnding) {
-			return jsonrpc.NewError(m.ID, CodeSessionEnding, "the call was cancelled: "+cause.Error()+"; initialize a new one")
-		}
-		return jsonrpc.NewError(m.ID, jsonrpc.CodeInternalError, "the call was cancelled: "+cause.Error())
+		_ = proc.Abandon(ctx, childID, context.Cause(ctx).Error())
+		return s.cancelled(ctx, m.ID)
 	}
+}
+
+// cancelled is the reply to a call whose context ended.
+func (s *Session) cancelled(ctx context.Context, id json.RawMessage) jsonrpc.Message {
+	cause := context.Cause(ctx)
+	if errors.Is(cause, context.DeadlineExceeded) {
+		return jsonrpc.NewError(id, CodeCallTimeout, fmt.Sprintf("the call took longer than %s and was cancelled", time.Duration(s.project.kind.CallTimeout)))
+	}
+	if errors.Is(cause, errEnding) {
+		return jsonrpc.NewError(id, CodeSessionEnding, "the call was cancelled: "+cause.Error()+"; initialize a new one")
+	}
+	return jsonrpc.NewError(id, jsonrpc.CodeInternalError, "the call was cancelled: "+cause.Error())
 }
 
 // The errors of a session that cannot take a call.
@@ -333,15 +373,31 @@ func (s *Session) bind(ctx context.Context) (*child.Process, error) {
 	default:
 		return nil, errGone
 	}
-	proc, err := s.start(ctx)
-	if err != nil {
-		return nil, err
-	}
+	// The end path cancels the start through binding, so a server that hangs in initialize stops with the session.
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	s.mu.Lock()
 	if s.state != StateNew {
 		s.mu.Unlock()
+		return nil, errGone
+	}
+	s.binding = cancel
+	s.mu.Unlock()
+	proc, err := s.start(ctx)
+	s.mu.Lock()
+	s.binding = nil
+	if err == nil && s.state != StateNew {
+		s.mu.Unlock()
 		proc.Stop(s.grace())
 		return nil, errGone
+	}
+	if err != nil {
+		left := s.state != StateNew
+		s.mu.Unlock()
+		if left {
+			return nil, errGone
+		}
+		return nil, err
 	}
 	s.state, s.proc = StateBound, proc
 	s.mu.Unlock()
@@ -401,7 +457,7 @@ func (s *Session) start(ctx context.Context) (*child.Process, error) {
 		}
 	}
 	if err == nil {
-		err = proc.Send(jsonrpc.NewNotification("notifications/initialized", nil))
+		err = proc.Send(ctx, jsonrpc.NewNotification("notifications/initialized", nil))
 	}
 	if err != nil {
 		proc.Stop(s.grace())
@@ -479,18 +535,28 @@ func (s *Session) fromChild(m jsonrpc.Message) {
 		return
 	}
 	s.mu.Lock()
-	sent := false
+	sent, dropped := false, false
 	if s.stream != nil {
-		select {
-		case s.stream <- b:
-			sent = true
-		default:
+		if s.streamBytes+len(b) > streamMaxBytes {
+			// The client does not read its stream. Close it, so the client sees the loss and may open a new one.
+			close(s.stream)
+			s.stream, s.streamBytes, dropped = nil, 0, true
+		} else {
+			select {
+			case s.stream <- b:
+				s.streamBytes += len(b)
+				sent = true
+			default:
+			}
 		}
 	}
 	proc := s.proc
 	s.mu.Unlock()
+	if dropped {
+		s.Log().Warn("GET stream closed: the client did not read it and its buffer is full", "limit", streamMaxBytes)
+	}
 	if !sent && m.Kind() == jsonrpc.Request && proc != nil {
-		_ = proc.Send(jsonrpc.NewError(m.ID, jsonrpc.CodeMethodNotFound, "the client has no open stream for server requests"))
+		_ = proc.Send(s.srv.base, jsonrpc.NewError(m.ID, jsonrpc.CodeMethodNotFound, "the client has no open stream for server requests"))
 	}
 }
 
@@ -529,14 +595,18 @@ func (s *Session) end(reason string) {
 func (s *Session) startEnd(reason string) (*child.Process, chan []byte, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.state == StateEnding || s.state == StateEnded {
+	if s.state == StateEnding || s.state == StateEnded || s.state == StateParked {
 		return nil, nil, false
 	}
 	s.state = StateEnding
 	proc, stream := s.proc, s.stream
-	s.proc, s.stream = nil, nil
+	s.proc, s.stream, s.streamBytes = nil, nil, 0
+	cause := fmt.Errorf("%w: %s", errEnding, reason)
 	for _, cancel := range s.inflight {
-		cancel(fmt.Errorf("%w: %s", errEnding, reason))
+		cancel(cause)
+	}
+	if s.binding != nil {
+		s.binding(cause)
 	}
 	return proc, stream, true
 }
@@ -549,6 +619,9 @@ func (s *Session) finishEnd(reason string, proc *child.Process, stream chan []by
 	if proc != nil {
 		proc.Stop(s.grace())
 	}
+	// Wait for a bind that runs: it stops the process that it started, so no server outlives the session.
+	s.bindLock.Lock()
+	s.bindLock.Unlock() //nolint:staticcheck // SA2001: the lock is a wait for bind, not a guard.
 	final := StateEnded
 	if err := s.runEnders(reason); err != nil {
 		final = StateParked

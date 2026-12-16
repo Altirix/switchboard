@@ -246,9 +246,14 @@ func TestStreamOfAnEndingSession(t *testing.T) {
 	e := newEnv(t, nil)
 	sid := e.open()
 	s := e.srv.session(sid)
-	setState(s, StateEnding)
-	if r := e.do(http.MethodGet, sid, ``, "Accept", "text/event-stream"); r.status != http.StatusNotFound {
-		t.Errorf("GET: %d", r.status)
+	// e.stream gives the status at once, so a GET that wrongly opens a stream fails and does not hang.
+	for _, st := range []State{StateEnding, StateEnded, StateParked} {
+		setState(s, st)
+		ctx, cancel := context.WithCancel(context.Background())
+		if status, _, _ := e.stream(ctx, sid); status != http.StatusNotFound {
+			t.Errorf("GET of a session that is %s: %d", st, status)
+		}
+		cancel()
 	}
 	setState(s, StateNew)
 }
@@ -302,8 +307,8 @@ func TestNewSessionID(t *testing.T) {
 // The codes are part of the documented contract (docs/gateway.md, section 6).
 func TestErrorCodes(t *testing.T) {
 	t.Parallel()
-	got := []int{CodeSessionEnding, CodeServerStopped, CodeServerStart, CodeCallTimeout, CodeSessionLimit, CodeNoMemory, CodeDraining}
-	if want := []int{-32001, -32002, -32003, -32004, -32005, -32006, -32007}; !slices.Equal(got, want) {
+	got := []int{CodeSessionEnding, CodeServerStopped, CodeServerStart, CodeCallTimeout, CodeSessionLimit, CodeNoMemory, CodeDraining, CodeReplyTooLarge}
+	if want := []int{-32001, -32002, -32003, -32004, -32005, -32006, -32007, -32008}; !slices.Equal(got, want) {
 		t.Errorf("codes = %v, want %v", got, want)
 	}
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -11,9 +13,9 @@ import (
 const benchCall = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"x":1}}}`
 
 // benchSend sends one call. It reports a bad reply with Errorf, as RunParallel calls it on other goroutines.
-func benchSend(b *testing.B, e *env, sid string) {
+func benchSend(b *testing.B, e *env, sid, body string) {
 	b.Helper()
-	r, err := e.send(context.Background(), http.MethodPost, sid, benchCall)
+	r, err := e.send(context.Background(), http.MethodPost, sid, body)
 	if err != nil || r.status != http.StatusOK || len(r.msgs) != 1 || r.msgs[0].Error != nil {
 		b.Errorf("call = %d %s, %v", r.status, r.body, err)
 	}
@@ -25,7 +27,7 @@ func BenchmarkToolCall(b *testing.B) {
 	sid := e.open()
 	b.ReportAllocs()
 	for b.Loop() {
-		benchSend(b, e, sid)
+		benchSend(b, e, sid, benchCall)
 	}
 }
 
@@ -34,9 +36,12 @@ func BenchmarkToolCallParallel(b *testing.B) {
 	e := newEnv(b, nil)
 	sid := e.open()
 	b.ReportAllocs()
+	var clients atomic.Int64
 	b.RunParallel(func(pb *testing.PB) {
+		// Each client has its own id: the gateway refuses a second call with the id of a running one.
+		body := strings.Replace(benchCall, `"id":1`, fmt.Sprintf(`"id":%d`, clients.Add(1)), 1)
 		for pb.Next() {
-			benchSend(b, e, sid)
+			benchSend(b, e, sid, body)
 		}
 	})
 }

@@ -10,6 +10,9 @@ import (
 // streamBuffer is how many messages wait for a slow GET stream. More are dropped.
 const streamBuffer = 64
 
+// streamMaxBytes bounds the bytes that wait for a slow GET stream. A message that would pass it closes the stream.
+const streamMaxBytes = 8 << 20
+
 // get serves the GET stream: notifications and requests from the server to the client (docs/design.md, section
 // 6.2). A session has at most one. The stream is not activity: it does not keep a session from going idle.
 func (s *Server) get(w http.ResponseWriter, r *http.Request, p *project) {
@@ -25,7 +28,7 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request, p *project) {
 	ch := make(chan []byte, streamBuffer)
 	sess.mu.Lock()
 	switch {
-	case sess.state == StateEnding || sess.state == StateEnded:
+	case sess.state == StateEnding || sess.state == StateEnded || sess.state == StateParked:
 		sess.mu.Unlock()
 		badStatus(w, http.StatusNotFound)
 		return
@@ -34,12 +37,12 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request, p *project) {
 		http.Error(w, "this session already has a GET stream", http.StatusConflict)
 		return
 	}
-	sess.stream = ch
+	sess.stream, sess.streamBytes = ch, 0
 	sess.mu.Unlock()
 	defer func() {
 		sess.mu.Lock()
 		if sess.stream == ch {
-			sess.stream = nil
+			sess.stream, sess.streamBytes = nil, 0
 		}
 		sess.mu.Unlock()
 	}()
@@ -63,6 +66,11 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request, p *project) {
 			if !ok {
 				return
 			}
+			sess.mu.Lock()
+			if sess.stream == ch {
+				sess.streamBytes -= len(b)
+			}
+			sess.mu.Unlock()
 			_, err = fmt.Fprintf(w, "event: message\ndata: %s\n\n", b)
 		case <-beat.C:
 			_, err = fmt.Fprint(w, ": keep-alive\n\n")

@@ -52,3 +52,32 @@ func FuzzPost(f *testing.F) {
 		}
 	})
 }
+
+// FuzzCallParams checks the scanner of callParams against encoding/json. Params that it accepts have each key once
+// and no key like "name" or "arguments" but those two, so encoding/json must read the same name and arguments.
+func FuzzCallParams(f *testing.F) {
+	for _, s := range []string{
+		`{"name":"a","arguments":{"x":[1,"}"]},"_meta":{"progressToken":1}}`,
+		` { "name" : "a\"b" , "arguments" : null } `,
+		`{"name":"é","x":true,"y":-1.5e3,"z":[{}]}`,
+		`{"name":null}`, `{"name":1}`, `{"name":"a","Name":"b"}`, `{"a":1,"a":2}`, `[]`, `{`, ``,
+	} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, params []byte) {
+		name, args, err := callParams(params)
+		if err != nil {
+			return
+		}
+		var want struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		}
+		if e := json.Unmarshal(params, &want); e != nil {
+			t.Fatalf("callParams took %q, encoding/json did not: %v", params, e)
+		}
+		if name != want.Name || !bytes.Equal(args, want.Arguments) {
+			t.Fatalf("%q: callParams gave %q %s, encoding/json %q %s", params, name, args, want.Name, want.Arguments)
+		}
+	})
+}

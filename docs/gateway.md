@@ -199,6 +199,13 @@ The end path makes a commit `WIP: session <id> (<reason>)` when files changed, t
 | Client `notifications/cancelled` | The gateway cancels the call in the server and answers the waiting request with an error |
 | The client closes a POST | The gateway cancels the call in the server |
 | A notification or request from the server | It goes to the session's GET stream. A request with no stream gets an error at once. |
+| The client does not read its GET stream | At most 8 MiB waits for the stream. Then the gateway closes it. The client can open a new one. |
+| A batch of more than 100 messages | HTTP 400. Nothing runs. |
+| The replies of one POST pass 16 MiB | The requests that follow do not run. They get error -32008. Send them in a new POST. |
+| A request with the id of a call that still runs in the session | Error -32600 |
+| `tools/call` params with a key two times, or a key such as `Name` or `ARGUMENTS` | Error -32602. The capabilities must read the same tool name and arguments as the server. |
+| The server does not read its input | A write waits until the call's time ends, and at most 30 seconds. When a write starts but does not finish, the gateway kills the server. The session is then broken. |
+| The session ends while its server starts | The gateway stops the server before the end path continues |
 | The server exits | The session is broken. Calls get error -32002. `workspace_restart` starts a new server. |
 | `DELETE`, idle timeout, shutdown | The end path: stop the server, run the end steps, delete the session directory, remove the session |
 
@@ -208,7 +215,7 @@ To stop a server, the gateway closes its input and waits for `stopGrace`. Then i
 
 | HTTP status | Cause |
 |---|---|
-| 400 | No `Mcp-Session-Id`, a body that is not JSON, an unsupported `Mcp-Protocol-Version`, a bad `initialize`, or a bad `?branch=` |
+| 400 | No `Mcp-Session-Id`, a body that is not JSON, an unsupported `Mcp-Protocol-Version`, a bad `initialize`, or a bad `?branch=`. Also a batch of more than 100 messages. |
 | 403 | An `Origin` that is not in `allowedOrigins` |
 | 404 | An unknown project or session. Send `initialize` again. |
 | 406 | A GET without `text/event-stream` in `Accept` |
@@ -226,6 +233,7 @@ To stop a server, the gateway closes its input and waits for `stopGrace`. Then i
 | -32005 | The project has `maxSessions` sessions |
 | -32006 | The sessions reserve all of `memoryBudget` |
 | -32007 | The gateway drains before a reset |
+| -32008 | The replies of the POST passed 16 MiB, so this request did not run |
 
 ## 9. Samples
 
