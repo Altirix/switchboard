@@ -201,7 +201,7 @@ func (p *Portal) overview(w http.ResponseWriter, r *http.Request) {
 	rows := p.projectRows()
 	for _, pr := range rows {
 		capacity += pr.MaxSessions
-		if pr.MaxSessions > 0 && pr.Live >= pr.MaxSessions {
+		if pr.Live >= pr.MaxSessions { // A project always has a limit.
 			needs = append(needs, need{
 				Tone: "warn", Label: "At cap", Title: fmt.Sprintf("%s: %d of %d sessions", pr.Name, pr.Live, pr.MaxSessions),
 				Text: "New sessions get HTTP 503 until one ends.", Link: "/" + p.cfg.Host + "/sessions?project=" + url.QueryEscape(pr.Name), LinkText: "Sessions",

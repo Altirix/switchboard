@@ -53,10 +53,8 @@ func (c *Capability) list(_ context.Context, s *gateway.Session, args json.RawMe
 	var r struct {
 		Tag string `json:"tag"`
 	}
-	if len(args) > 0 {
-		if err := json.Unmarshal(args, &r); err != nil {
-			return "", err
-		}
+	if err := json.Unmarshal(args, &r); err != nil {
+		return "", err
 	}
 	list, err := c.store.List(s.Project().Name)
 	if err != nil {

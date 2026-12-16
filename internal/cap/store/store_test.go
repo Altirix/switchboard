@@ -156,3 +156,12 @@ func TestThePolicyHasTheHashes(t *testing.T) {
 		t.Errorf("policy with a broken list = %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestNoLimitsKeepTheDefaults(t *testing.T) {
+	t.Parallel()
+	cfg := gateway.Config{StateDir: t.TempDir()}
+	st := store.Open(&cfg)
+	if st.MaxFile != 1<<30 || st.Quota != 50<<30 {
+		t.Errorf("limits = %d, %d", st.MaxFile, st.Quota)
+	}
+}

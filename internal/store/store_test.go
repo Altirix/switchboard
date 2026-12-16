@@ -319,3 +319,16 @@ func TestConcurrentPuts(t *testing.T) {
 		t.Errorf("list = %v", list)
 	}
 }
+
+func TestTagEdges(t *testing.T) {
+	t.Parallel()
+	for tag, want := range map[string]bool{
+		"a": true, "z": true, "0": true, "9": true, "-": true, "_": true, "a0-_z9": true,
+		"`": false, "{": false, "/": false, ":": false, "A": false, " ": false, "": false,
+		strings.Repeat("a", 40): true, strings.Repeat("a", 41): false,
+	} {
+		if got := validTag(tag); got != want {
+			t.Errorf("validTag(%q) = %v, want %v", tag, got, want)
+		}
+	}
+}

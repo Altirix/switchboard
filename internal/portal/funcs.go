@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"slices"
 	"strings"
 	"time"
 
@@ -98,13 +99,13 @@ func dict(kv ...any) (map[string]any, error) {
 	if len(kv)%2 != 0 {
 		return nil, errors.New("dict needs pairs")
 	}
-	m := make(map[string]any, len(kv)/2)
-	for i := 0; i+1 < len(kv); i += 2 {
-		k, ok := kv[i].(string)
+	m := map[string]any{}
+	for pair := range slices.Chunk(kv, 2) {
+		k, ok := pair[0].(string)
 		if !ok {
 			return nil, errors.New("dict keys are strings")
 		}
-		m[k] = kv[i+1]
+		m[k] = pair[1]
 	}
 	return m, nil
 }
