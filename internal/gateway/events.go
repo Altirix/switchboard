@@ -148,5 +148,9 @@ func (s *Session) WaitEvent(ctx context.Context, seq int64, match func(Event) bo
 // Emit records an event of this session.
 func (s *Session) Emit(e Event) Event {
 	e.Project, e.Session = s.project.Name, s.id
-	return s.srv.Emit(e)
+	e = s.srv.Emit(e)
+	for _, o := range hooks[Observer](s.project.kind.caps) {
+		o.Observe(s, e)
+	}
+	return e
 }

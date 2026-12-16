@@ -85,6 +85,31 @@ func TestCheck(t *testing.T) {
 			policy: func(p *Policy) { p.AllPaths = true; p.DeniedPaths = []string{"boards/power/"} },
 			update: func(u *Update) { u.Paths = []string{"boards/power2/x", "boards/power"} },
 		},
+		{
+			name: "a denied shared file passes with the published content",
+			policy: func(p *Policy) {
+				p.AllPaths, p.DeniedPaths, p.Shared = true, []string{"interfaces/"}, map[string]string{"interfaces/a.yaml": "AB12"}
+			},
+			update: func(u *Update) {
+				u.Paths, u.IDs = []string{"interfaces/a.yaml"}, map[string]string{"interfaces/a.yaml": "ab12"}
+			},
+		},
+		{
+			name: "a denied shared file with other content is refused",
+			policy: func(p *Policy) {
+				p.AllPaths, p.DeniedPaths, p.Shared = true, []string{"interfaces/"}, map[string]string{"interfaces/a.yaml": "ab12"}
+			},
+			update: func(u *Update) {
+				u.Paths, u.IDs = []string{"interfaces/a.yaml"}, map[string]string{"interfaces/a.yaml": "cd34"}
+			},
+			want: PathNotAllowed,
+		},
+		{
+			name:   "an empty published id allows nothing",
+			policy: func(p *Policy) { p.DeniedPaths, p.Shared = []string{"x"}, map[string]string{"x": ""} },
+			update: func(u *Update) { u.Paths = []string{"x"} },
+			want:   PathNotAllowed,
+		},
 		{name: "a path that climbs out is refused", update: func(u *Update) { u.Paths = []string{"boards/main/../../secrets"} }, want: BadPath},
 		{name: "an absolute path is refused", update: func(u *Update) { u.Paths = []string{"/etc/passwd"} }, want: BadPath},
 		{name: "a path of dot-dot is refused", update: func(u *Update) { u.Paths = []string{"../x"} }, want: BadPath},

@@ -58,6 +58,10 @@ type Policy struct {
 	MaxBlobSize int64 `json:"maxBlobSize,omitempty"`
 	// SampleHashes lists the sha256 sums, in hex, of the registered samples. A blob with one of these sums is refused.
 	SampleHashes []string `json:"sampleHashes,omitempty"`
+	// Shared maps a file of a shared unit to the object id of its published version (docs/design.md, section 9.3).
+	// A path in DeniedPaths may change to exactly this content: a session that holds a unit that needs the shared unit
+	// may take the owner's version.
+	Shared map[string]string `json:"shared,omitempty"`
 }
 
 // Update is one ref update of a push, with what git says about it.
@@ -70,6 +74,8 @@ type Update struct {
 	FastForward bool
 	// Paths lists every path that changed between Old and New.
 	Paths []string
+	// IDs gives the object id of each changed path at New. A deleted path has an id of only zeros.
+	IDs map[string]string
 	// Blobs lists every new blob that the push brings.
 	Blobs []Blob
 	// Symlinks lists every symbolic link that is new or changed between Old and New, with its target.
@@ -130,7 +136,7 @@ func Check(p Policy, u Update) *Refusal {
 	if r := checkRef(p, u); r != nil {
 		return r
 	}
-	if r := checkPaths(p, u.Paths); r != nil {
+	if r := checkPaths(p, u); r != nil {
 		return r
 	}
 	if r := checkSymlinks(u.Symlinks); r != nil {
@@ -159,10 +165,13 @@ func checkRef(p Policy, u Update) *Refusal {
 	return nil
 }
 
-func checkPaths(p Policy, paths []string) *Refusal {
-	for _, changed := range paths {
+func checkPaths(p Policy, u Update) *Refusal {
+	for _, changed := range u.Paths {
 		if !validPath(changed) {
 			return &Refusal{BadPath, fmt.Sprintf("%q is not a clean relative path", changed)}
+		}
+		if id, ok := p.Shared[changed]; ok && id != "" && foldEqual(id, u.IDs[changed]) {
+			continue
 		}
 		if Covered(p.DeniedPaths, changed) {
 			return &Refusal{PathNotAllowed, fmt.Sprintf("%q is in a unit that this branch does not hold", changed)}

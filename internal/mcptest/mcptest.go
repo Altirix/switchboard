@@ -69,12 +69,19 @@ func (c *Client) Open(project, query string) string {
 // Call runs a tool and gives its text and whether it is an error.
 func (c *Client) Call(project, sid, tool, args string) (string, bool) {
 	c.T.Helper()
+	texts, isErr := c.CallAll(project, sid, tool, args)
+	return texts[0], isErr
+}
+
+// CallAll runs a tool and gives the text of each content block, such as the gateway's notices after the tool's own.
+func (c *Client) CallAll(project, sid, tool, args string) ([]string, bool) {
+	c.T.Helper()
 	_, _, msgs := c.Post(project, "", sid, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tool+`","arguments":`+args+`}}`)
 	if len(msgs) != 1 {
 		c.T.Fatalf("%s: %d replies", tool, len(msgs))
 	}
 	if msgs[0].Error != nil {
-		return msgs[0].Error.Message, true
+		return []string{msgs[0].Error.Message}, true
 	}
 	var r struct {
 		Content []struct {
@@ -85,7 +92,11 @@ func (c *Client) Call(project, sid, tool, args string) (string, bool) {
 	if err := json.Unmarshal(msgs[0].Result, &r); err != nil || len(r.Content) == 0 {
 		c.T.Fatalf("%s: result %s", tool, msgs[0].Result)
 	}
-	return r.Content[0].Text, r.IsError
+	texts := make([]string, len(r.Content))
+	for i, b := range r.Content {
+		texts[i] = b.Text
+	}
+	return texts, r.IsError
 }
 
 // OK runs a tool that must succeed, and gives its text.

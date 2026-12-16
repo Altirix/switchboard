@@ -1,0 +1,336 @@
+package shared
+
+import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	unitscap "github.com/Altirix/switchboard/internal/cap/units"
+	"github.com/Altirix/switchboard/internal/cap/workspace"
+	"github.com/Altirix/switchboard/internal/gate"
+	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/gitx"
+	"github.com/Altirix/switchboard/internal/mcptest"
+	"github.com/Altirix/switchboard/internal/testmcp"
+	"github.com/Altirix/switchboard/internal/units"
+)
+
+func TestMain(m *testing.M) {
+	testmcp.MainIfChild()
+	workspace.SyncWait = 10 * time.Millisecond
+	os.Exit(m.Run())
+}
+
+type env struct {
+	state string
+	cap   *Capability
+	mcp   *mcptest.Client
+}
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := (gitx.Git{}).Run(t.Context(), dir, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(out)
+}
+
+// remote makes the project's "GitHub": two boards and two interfaces on main.
+func remote(t *testing.T, dir string) string {
+	t.Helper()
+	bare, seed := filepath.Join(dir, "remote.git"), filepath.Join(dir, "seed")
+	git(t, dir, "init", "--quiet", "--bare", bare)
+	git(t, dir, "init", "--quiet", seed)
+	for _, f := range []string{"boards/main/main.kicad_pcb", "boards/io/io.kicad_pcb", "interfaces/a.yaml", "interfaces/b.yaml"} {
+		if err := os.MkdirAll(filepath.Join(seed, filepath.Dir(f)), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(seed, f), []byte(f+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(t, seed, "add", "-A")
+	git(t, seed, "commit", "--quiet", "-m", "first")
+	git(t, seed, "push", "--quiet", bare, "HEAD:refs/heads/main")
+	return bare
+}
+
+const kindConfig = `"units":{"discover":[
+		{"match":"boards/*/*.kicad_pcb","id":"board:{stem}","paths":["{dir}/"]},
+		{"match":"interfaces/*.yaml","id":"iface:{stem}","paths":["{dir}/{name}"]}],
+		"claims":[{"tool":"write","arg":"path","kind":"path"}]},
+	"shared":{"units":["iface:*"],"requires":[{"unit":"board:*","needs":["iface:*"]}]}`
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state")
+	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + state + `",
+		"kinds":{"eda":{"capabilities":["workspace","units","shared"],"workspace":"git","projects":true,` + kindConfig + `,
+			"server":{"command":["` + os.Args[0] + `"],"env":{"` + testmcp.EnvVar + `":"serve"}},"stopGrace":"5s"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var capability *Capability
+	srv, err := gateway.New(cfg, gateway.Options{Capabilities: map[string]gateway.Factory{
+		workspace.Name: workspace.New, unitscap.Name: unitscap.New,
+		Name: func(env gateway.CapabilityEnv) (gateway.Capability, error) {
+			c, err := New(env)
+			capability, _ = c.(*Capability)
+			return c, err
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "eda", Repo: remote(t, dir)}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := srv.Probe(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	t.Cleanup(srv.Shutdown)
+	return &env{state: state, cap: capability, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: ts.Client()}}
+}
+
+func (e *env) open() string {
+	sid := e.mcp.Open("app", "")
+	e.mcp.OK("app", sid, "whoami", `{}`)
+	return sid
+}
+
+func (e *env) refused(sid, tool, args, want string) {
+	e.mcp.T.Helper()
+	out, isErr := e.mcp.Call("app", sid, tool, args)
+	if !isErr || !strings.Contains(out, want) {
+		e.mcp.T.Errorf("%s %s = %q, %v; want an error with %q", tool, args, out, isErr, want)
+	}
+}
+
+// notices gives the notices that ride on the next call of a session.
+func (e *env) notices(sid string) []string {
+	e.mcp.T.Helper()
+	texts, isErr := e.mcp.CallAll("app", sid, "whoami", `{}`)
+	if isErr {
+		e.mcp.T.Fatalf("whoami: %v", texts)
+	}
+	return texts[1:]
+}
+
+func (e *env) workdir(sid string) string {
+	e.mcp.T.Helper()
+	var who testmcp.Whoami
+	if err := json.Unmarshal([]byte(e.mcp.OK("app", sid, "whoami", `{}`)), &who); err != nil {
+		e.mcp.T.Fatal(err)
+	}
+	return who.Dir
+}
+
+func hasNotice(notes []string, want string) bool {
+	return slices.ContainsFunc(notes, func(n string) bool { return strings.HasPrefix(n, "Switchboard notice: ") && strings.Contains(n, want) })
+}
+
+func TestChangeRequestsAndStaleUnits(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	owner, worker, late := e.open(), e.open(), e.open()
+	e.mcp.OK("app", owner, "write", `{"path":"interfaces/a.yaml","content":"pin 7: SPI_CLK\n"}`)
+	e.mcp.OK("app", worker, "write", `{"path":"boards/io/x.txt","content":"x"}`)
+
+	if out := e.mcp.OK("app", worker, "request_change", `{"target":"iface:a","text":"swap pin 7"}`); !strings.Contains(out, "Change c1 is open. The holder of iface:a has a notice.") {
+		t.Errorf("request_change = %q", out)
+	}
+	if notes := e.notices(owner); !hasNotice(notes, `change c1 asks for a change to iface:a, which you hold: "swap pin 7"`) {
+		t.Errorf("the owner's notices = %q", notes)
+	}
+	if notes := e.notices(owner); len(notes) != 0 {
+		t.Errorf("a notice comes once: %q", notes)
+	}
+	if out := e.mcp.OK("app", worker, "request_change", `{"target":"iface:b","text":"rename"}`); !strings.Contains(out, "No live session holds iface:b") {
+		t.Errorf("a change to a free unit = %q", out)
+	}
+	e.refused(owner, "request_change", `{"target":"iface:a","text":"x"}`, "you hold iface:a")
+	e.refused(worker, "request_change", `{"target":"board:main","text":"x"}`, "board:main is not a shared unit")
+	e.refused(worker, "request_change", `{"target":"nothing","text":"x"}`, "nothing is not a unit")
+	e.refused(worker, "request_change", `{"target":"iface:a","text":" "}`, "text must have")
+	e.refused(worker, "request_change", `{"target":"iface:a","text":"x","patch":"`+strings.Repeat("p", maxPatch+1)+`"}`, "patch must be")
+	e.refused(worker, "request_change", `{"target":"iface:a","txt":"x"}`, "unknown field")
+
+	checkRequests(t, e, owner, worker, late)
+	checkVersions(t, e, owner, worker, late)
+}
+
+// checkRequests checks the open request c1 from worker to owner.
+func checkRequests(t *testing.T, e *env, owner, worker, late string) {
+	t.Helper()
+	var listed changeList
+	if err := json.Unmarshal([]byte(e.mcp.OK("app", late, "list_changes", `{"target":"iface:a","status":"open"}`)), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Changes) != 1 || listed.Changes[0].ID != "c1" || listed.Changes[0].From != worker || !strings.HasPrefix(listed.Changes[0].Branch, "agent/") {
+		t.Errorf("list_changes = %+v", listed.Changes)
+	}
+	e.refused(worker, "resolve_change", `{"id":"c1","status":"accepted"}`, "only the holder of iface:a")
+	e.refused(owner, "resolve_change", `{"id":"c9","status":"accepted"}`, "there is no change c9")
+	e.refused(owner, "resolve_change", `{"id":"c1","status":"done"}`, "status must be")
+	if st := e.mcp.Status("app", owner, Name); !slices.Equal(toStrings(st["changesToYou"]), []string{"c1"}) {
+		t.Errorf("the owner's status = %v", st)
+	}
+	if st := e.mcp.Status("app", worker, Name); !slices.Equal(toStrings(st["changesFromYou"]), []string{"c1", "c2"}) {
+		t.Errorf("the worker's status = %v", st)
+	}
+}
+
+// checkVersions saves version 1 of iface:a, resolves c1, and takes the version in the other sessions.
+func checkVersions(t *testing.T, e *env, owner, worker, late string) {
+	t.Helper()
+	// The owner saves: version 1 of iface:a. The board that the worker holds goes stale.
+	e.mcp.OK("app", owner, "workspace_save", `{"message":"swap pin 7"}`)
+	if notes := e.notices(worker); !hasNotice(notes, "iface:a changed from version 0 to 1 on branch agent/") || !hasNotice(notes, "Your unit board:io needs it") {
+		t.Errorf("the worker's notices = %q", notes)
+	}
+	st := e.mcp.Status("app", worker, Name)
+	if b, _ := json.Marshal(st["stale"]); string(b) != `{"board:io":[{"from":0,"shared":"iface:a","to":1}]}` {
+		t.Errorf("stale = %s", b)
+	}
+	e.mcp.OK("app", owner, "workspace_save", `{"message":"nothing new"}`)
+	var pol gate.Policy
+	if err := e.cap.Policy(gateway.Project{Name: "app"}, "agent/x", &pol); err != nil {
+		t.Fatal(err)
+	}
+	blob := git(t, e.workdir(owner), "hash-object", "interfaces/a.yaml")
+	if len(pol.Shared) != 1 || pol.Shared["interfaces/a.yaml"] != blob {
+		t.Errorf("policy = %v, the blob is %s", pol.Shared, blob)
+	}
+
+	if out := e.mcp.OK("app", owner, "resolve_change", `{"id":"c1","status":"accepted","note":"done"}`); out != "Change c1 is accepted." {
+		t.Errorf("resolve_change = %q", out)
+	}
+	if notes := e.notices(worker); !hasNotice(notes, `your change c1 to iface:a is accepted. Note: "done".`) {
+		t.Errorf("the worker's notices = %q", notes)
+	}
+	e.refused(owner, "resolve_change", `{"id":"c1","status":"rejected"}`, "change c1 is accepted already")
+
+	// The worker takes the new version.
+	if out := e.mcp.OK("app", worker, "sync_shared", `{"unit":"iface:a"}`); !strings.Contains(out, "iface:a version 1") || !strings.Contains(out, ": 1 files") {
+		t.Errorf("sync_shared = %q", out)
+	}
+	if b, err := os.ReadFile(filepath.Join(e.workdir(worker), "interfaces", "a.yaml")); err != nil || string(b) != "pin 7: SPI_CLK\n" {
+		t.Errorf("the synced file = %q, %v", b, err)
+	}
+	if st := e.mcp.Status("app", worker, Name); len(st["stale"].(map[string]any)) != 0 {
+		t.Errorf("after the sync, stale = %v", st["stale"])
+	}
+	e.refused(worker, "sync_shared", `{"unit":"iface:b"}`, "iface:b has no published version")
+	e.refused(worker, "sync_shared", `{"unit":"board:main"}`, "not a shared unit")
+
+	// A session that already has the version clears the mark when it saves.
+	e.mcp.OK("app", late, "sync_shared", `{"unit":"iface:a"}`)
+	e.mcp.OK("app", late, "write", `{"path":"boards/main/y.txt","content":"y"}`)
+	if st := e.mcp.Status("app", late, Name); len(st["stale"].(map[string]any)) != 1 {
+		t.Errorf("board:main is stale before the save: %v", st["stale"])
+	}
+	e.mcp.OK("app", late, "workspace_save", `{"message":"board main"}`)
+	if st := e.mcp.Status("app", late, Name); len(st["stale"].(map[string]any)) != 0 {
+		t.Errorf("after the save, stale = %v", st["stale"])
+	}
+
+	var list changeList
+	if err := json.Unmarshal([]byte(e.mcp.OK("app", late, "list_changes", `{}`)), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Changes) != 2 || list.Changes[0].ID != "c2" || list.Changes[1].Status != StatusAccepted || list.Changes[1].ResolvedBy != owner {
+		t.Errorf("list_changes = %+v", list.Changes)
+	}
+	b, err := os.ReadFile(filepath.Join(e.state, "projects", "app", "shared.json"))
+	if err != nil || !strings.Contains(string(b), `"format": 1`) {
+		t.Errorf("shared.json = %s, %v", b, err)
+	}
+}
+
+type changeList struct {
+	Changes []Change `json:"changes"`
+}
+
+func toStrings(v any) []string {
+	var out []string
+	for _, x := range v.([]any) {
+		out = append(out, x.(string))
+	}
+	return out
+}
+
+func TestWriteStaysInTheWorkTree(t *testing.T) {
+	t.Parallel()
+	dir, outside := t.TempDir(), t.TempDir()
+	git(t, dir, "init", "--quiet", "--bare", "c.git")
+	cache := filepath.Join(dir, "c.git")
+	id := strings.TrimSpace(git(t, dir, "--git-dir", cache, "hash-object", "-w", "--stdin"))
+	work := filepath.Join(dir, "work")
+	if err := os.MkdirAll(work, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(work, "interfaces")); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	files := map[string]entry{"interfaces/sub/a.yaml": {id: id}}
+	if err := write(t.Context(), gitx.Git{}, cache, root, []string{"interfaces/sub/"}, files); err == nil {
+		t.Error("a write through a link out of the work tree must fail")
+	}
+	if names, _ := os.ReadDir(outside); len(names) != 0 {
+		t.Errorf("the write left %v outside", names)
+	}
+}
+
+func TestPublishKeepsGoneFiles(t *testing.T) {
+	t.Parallel()
+	c := &Capability{Now: time.Now}
+	st := &State{Format: 1, Next: 1}
+	u := units.Unit{ID: "iface:a", Paths: []string{"i/"}}
+	base := func(units.Unit) map[string]entry { return map[string]entry{"i/a": {id: "1"}, "i/b": {id: "2"}} }
+	ev := gateway.Event{Branch: "agent/x", Commit: strings.Repeat("f", 40)}
+	if _, ok := c.publish(st, u, map[string]entry{"i/a": {id: "1"}, "i/b": {id: "2"}}, ev, base); ok {
+		t.Error("the base branch's files are no new version")
+	}
+	n, ok := c.publish(st, u, map[string]entry{"i/a": {id: "3"}}, ev, base)
+	if !ok || n != (Stale{Shared: "iface:a", From: 0, To: 1}) || !slices.Equal(st.Units["iface:a"].Gone, []string{"i/b"}) {
+		t.Errorf("version 1 = %+v, %+v", n, st.Units["iface:a"])
+	}
+	n, ok = c.publish(st, u, map[string]entry{"i/b": {id: "4"}}, ev, base)
+	if !ok || n.To != 2 || !slices.Equal(st.Units["iface:a"].Gone, []string{"i/a"}) {
+		t.Errorf("version 2 = %+v, %+v", n, st.Units["iface:a"])
+	}
+	var pol gate.Policy
+	s := open(t.TempDir())
+	s.states["app"] = st
+	if err := (&Capability{store: s}).Policy(gateway.Project{Name: "app"}, "agent/y", &pol); err != nil {
+		t.Fatal(err)
+	}
+	if pol.Shared["i/b"] != "4" || pol.Shared["i/a"] != strings.Repeat("0", 40) {
+		t.Errorf("policy = %v", pol.Shared)
+	}
+	st.mark("board:x", "iface:a", 0, 1)
+	st.mark("board:x", "iface:a", 1, 2)
+	if st.Stale["board:x"][0] != (Stale{Shared: "iface:a", From: 0, To: 2}) {
+		t.Errorf("a second mark keeps From: %+v", st.Stale)
+	}
+	if !st.clear("board:x", "iface:a") || st.clear("board:x", "iface:a") || st.Stale["board:x"] != nil {
+		t.Errorf("clear: %+v", st.Stale)
+	}
+}

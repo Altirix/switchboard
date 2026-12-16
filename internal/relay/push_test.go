@@ -93,13 +93,14 @@ func TestPathsReadsTheLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &Relay{git: g}
-	paths, links, err := r.paths(ctx, dir, strings.TrimSpace(empty), "HEAD")
+	paths, ids, links, err := r.paths(ctx, dir, strings.TrimSpace(empty), "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Join(paths, ",") != "a.txt,edge,in,long,out" {
 		t.Errorf("paths = %v", paths)
 	}
+	checkID(t, g, dir, ids, len(paths))
 	want := []gate.Symlink{
 		{Path: "edge", Target: strings.Repeat("x/", gate.MaxSymlinkTarget/2), Size: gate.MaxSymlinkTarget},
 		{Path: "in", Target: "a.txt", Size: 5},
@@ -116,10 +117,10 @@ func TestPathsReadsTheLinks(t *testing.T) {
 	if err := g.RunSteps(ctx, dir, []string{"add", "a.txt"}, []string{"commit", "--quiet", "-m", "d"}); err != nil {
 		t.Fatal(err)
 	}
-	if paths, links, err := r.paths(ctx, dir, "HEAD~1", "HEAD"); err != nil || !slices.Equal(paths, []string{"a.txt"}) || links != nil {
+	if paths, _, links, err := r.paths(ctx, dir, "HEAD~1", "HEAD"); err != nil || !slices.Equal(paths, []string{"a.txt"}) || links != nil {
 		t.Errorf("one change: %v, %v, %v", paths, links, err)
 	}
-	if _, _, err := r.paths(ctx, dir, "HEAD", "nothing"); err == nil {
+	if _, _, _, err := r.paths(ctx, dir, "HEAD", "nothing"); err == nil {
 		t.Error("a diff with a missing commit must fail")
 	}
 	if _, err := r.symlink(ctx, dir, "x", strings.Repeat("0", 40)); err == nil {
@@ -181,4 +182,13 @@ func relayRun(t *testing.T, events string) int {
 	mu.Lock()
 	defer mu.Unlock()
 	return projects
+}
+
+// checkID checks the object id of a.txt, and that each path has an id.
+func checkID(t *testing.T, g gitx.Git, dir string, ids map[string]string, paths int) {
+	t.Helper()
+	blob, err := g.Run(t.Context(), dir, "rev-parse", "HEAD:a.txt")
+	if err != nil || ids["a.txt"] != strings.TrimSpace(blob) || len(ids) != paths {
+		t.Errorf("ids = %v, a.txt is %s (%v)", ids, blob, err)
+	}
 }

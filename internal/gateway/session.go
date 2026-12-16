@@ -73,6 +73,8 @@ type Session struct {
 	// streamBytes counts the bytes that wait in stream.
 	streamBytes int
 	calls       []Call
+	// notices wait for the next tools/call result (notices.go).
+	notices []string
 }
 
 func newSession(srv *Server, p *project, id, client, version string, init json.RawMessage) *Session {
@@ -231,7 +233,7 @@ func (s *Session) request(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 		start := s.srv.opt.Now()
 		reply := s.call(ctx, m)
 		s.recordCall(callOf(m, reply, start, s.srv.opt.Now()))
-		return reply
+		return s.withNotices(reply)
 	}
 	return s.forward(ctx, m)
 }

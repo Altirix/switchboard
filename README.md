@@ -43,6 +43,7 @@ Then use the server's tools as usual. Your session gets its own copy of the serv
 | `workspace_checkout` | Moves your session to another branch |
 | `workspace_restart` | Restarts the server, and keeps the workspace |
 | `list_units`, `claim_unit`, `release_unit` | Shows which parts of the project are free, and claims or frees one |
+| `request_change`, `list_changes`, `resolve_change`, `sync_shared` | Asks the owner of a shared part, such as an interface, for a change, and takes its new version |
 | `samples_list` | Lists the project's samples, which are read-only |
 
 Add `?branch=agent/<name>` to the address to start on a branch of your choice. Only one session can write to a branch at a time.
@@ -112,7 +113,7 @@ A release also runs mutation testing, fuzzing, stress runs and a load run. It al
 
 - **Kinds in Nix.** A kind is one type of MCP server: its command, its environment, and the capabilities it uses.
 - **Projects as data.** Add a project from the portal, with a repository and a base branch. It is live at once, with no deploy.
-- **Capabilities.** A kind turns on only what it needs: `workspace`, `relay`, `units`, `store` or `sidecars`.
+- **Capabilities.** A kind turns on only what it needs: `workspace`, `relay`, `units`, `shared`, `store` or `sidecars`.
 
 <p align="center">
   <img src="docs/screenshots/new-project.png" width="400" alt="The new project form">

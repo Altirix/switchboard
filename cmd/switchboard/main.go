@@ -19,6 +19,7 @@ import (
 	"time"
 
 	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
+	sharedcap "github.com/Altirix/switchboard/internal/cap/shared"
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
@@ -35,6 +36,7 @@ func capabilities() map[string]gateway.Factory {
 		relaycap.Name:  relaycap.New,
 		storecap.Name:  storecap.New,
 		unitscap.Name:  unitscap.New,
+		sharedcap.Name: sharedcap.New,
 	}
 }
 
