@@ -1,0 +1,14 @@
+{
+  "_doc": "Benchmark gate (docs/developer-guide.md, section 12). Read by ci/cmd/benchcheck, which compares the medians of a pull request with those of BASE. Keys that start with an underscore are comments.",
+  "limits": {
+    "ns/op": 50,
+    "B/op": 10,
+    "allocs/op": 10
+  },
+  "_limitsDoc": "Largest increase in percent of the median, for each unit. Time is noisy on shared CI runners, so its limit is wide. Memory does not depend on the machine, so its limits are narrow.",
+  "slack": {
+    "B/op": 256,
+    "allocs/op": 2
+  },
+  "_slackDoc": "An increase of this much or less always passes, so that a small value does not fail on one extra allocation."
+}

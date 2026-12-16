@@ -133,6 +133,25 @@ jobs:
       - name: Deep property tests
         run: make props RAPID=200000
 
+  # Ten minutes of load on the gateway with the race detector, then checks that it cleaned up after itself.
+  load:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: Load and soak run
+        run: make load LOADTIME=10m | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: load
+          path: coverage/load.md
+          retention-days: 30
+          if-no-files-found: ignore
+
   # The Nix package and its checks, then a second build that must give the same bytes.
   nix:
     needs: version
@@ -147,7 +166,7 @@ jobs:
         run: make nix
 
   draft:
-    needs: [version, ci, mutation, lighthouse, fuzz, stress, nix]
+    needs: [version, ci, mutation, lighthouse, fuzz, stress, load, nix]
     if: ${{ !inputs.checks_only }}
     runs-on: ubuntu-24.04
     permissions:
