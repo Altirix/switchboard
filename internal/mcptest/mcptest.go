@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -23,15 +24,18 @@ type Client struct {
 	HTTP *http.Client
 }
 
-// Post sends a body to /<project>/mcp plus query, with the session id when it is not empty.
-func (c *Client) Post(project, query, sid, body string) (int, http.Header, []jsonrpc.Message) {
+// do sends a request to /<project>/mcp plus query, with the session id when it is not empty. A request with a
+// body sends it as JSON.
+func (c *Client) do(method, project, query, sid string, body io.Reader) *http.Response {
 	c.T.Helper()
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, c.Base+"/"+project+"/mcp"+query, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(context.Background(), method, c.Base+"/"+project+"/mcp"+query, body)
 	if err != nil {
 		c.T.Fatal(err)
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+	}
 	if sid != "" {
 		req.Header.Set("Mcp-Session-Id", sid)
 	}
@@ -39,10 +43,16 @@ func (c *Client) Post(project, query, sid, body string) (int, http.Header, []jso
 	if err != nil {
 		c.T.Fatal(err)
 	}
+	return resp
+}
+
+// Post sends a body to /<project>/mcp plus query, with the session id when it is not empty.
+func (c *Client) Post(project, query, sid, body string) (int, http.Header, []jsonrpc.Message) {
+	c.T.Helper()
+	resp := c.do(http.MethodPost, project, query, sid, strings.NewReader(body))
 	defer resp.Body.Close()
-	var buf bytes.Buffer
-	_, _ = buf.ReadFrom(resp.Body)
-	msgs, _, _ := jsonrpc.Parse(buf.Bytes())
+	b, _ := io.ReadAll(resp.Body)
+	msgs, _, _ := jsonrpc.Parse(b)
 	return resp.StatusCode, resp.Header, msgs
 }
 
@@ -91,16 +101,7 @@ func (c *Client) OK(project, sid, tool, args string) string {
 // End deletes a session. The gateway answers when the end path is done.
 func (c *Client) End(project, sid string) {
 	c.T.Helper()
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodDelete, c.Base+"/"+project+"/mcp", nil)
-	if err != nil {
-		c.T.Fatal(err)
-	}
-	req.Header.Set("Mcp-Session-Id", sid)
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		c.T.Fatal(err)
-	}
-	_ = resp.Body.Close()
+	_ = c.do(http.MethodDelete, project, "", sid, nil).Body.Close()
 }
 
 // Status gives a capability's part of workspace_status.

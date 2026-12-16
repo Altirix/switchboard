@@ -11,11 +11,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/mcptest"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
@@ -25,24 +25,6 @@ func TestMain(m *testing.M) {
 }
 
 const wait = 30 * time.Second
-
-// lockedBuffer is a buffer that two goroutines may use.
-type lockedBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (l *lockedBuffer) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.Write(p)
-}
-
-func (l *lockedBuffer) String() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.String()
-}
 
 func TestRun(t *testing.T) {
 	t.Parallel()
@@ -148,18 +130,17 @@ func TestGatewayStartFailures(t *testing.T) {
 	}
 }
 
-func TestGatewayRunsUntilTheContextEnds(t *testing.T) {
-	t.Parallel()
+// runGateway runs the gateway command until its log says started, then ends it. The command must exit with 0.
+func runGateway(t *testing.T, config, started string) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	errOut := &lockedBuffer{}
+	errOut := &mcptest.LogBuffer{}
 	done := make(chan int, 1)
-	go func() {
-		done <- run(ctx, []string{"gateway", "-config", writeConfig(t, "127.0.0.1:0", testmcp.ModeServe)}, io.Discard, errOut)
-	}()
+	go func() { done <- run(ctx, []string{"gateway", "-config", config}, io.Discard, errOut) }()
 	deadline := time.Now().Add(wait)
-	for !strings.Contains(errOut.String(), "gateway listening") {
+	for !strings.Contains(errOut.String(), started) {
 		if time.Now().After(deadline) {
-			t.Fatalf("the gateway did not start: %s", errOut.String())
+			t.Fatalf("no %q: %s", started, errOut.String())
 		}
 		<-time.After(5 * time.Millisecond)
 	}
@@ -174,8 +155,14 @@ func TestGatewayRunsUntilTheContextEnds(t *testing.T) {
 	}
 }
 
-func TestServeAnswersAndEndsSessions(t *testing.T) {
+func TestGatewayRunsUntilTheContextEnds(t *testing.T) {
 	t.Parallel()
+	runGateway(t, writeConfig(t, "127.0.0.1:0", testmcp.ModeServe), "gateway listening")
+}
+
+// serveSetup gives a config with a fake server and a listener for serve.
+func serveSetup(t *testing.T) (gateway.Config, net.Listener) {
+	t.Helper()
 	cfg, err := gateway.LoadConfig(writeConfig(t, "127.0.0.1:0", testmcp.ModeServe))
 	if err != nil {
 		t.Fatal(err)
@@ -184,6 +171,12 @@ func TestServeAnswersAndEndsSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return cfg, ln
+}
+
+func TestServeAnswersAndEndsSessions(t *testing.T) {
+	t.Parallel()
+	cfg, ln := serveSetup(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- serve(ctx, cfg, listeners{mcp: ln}, slog.New(slog.DiscardHandler)) }()
@@ -227,14 +220,7 @@ func TestServeAnswersAndEndsSessions(t *testing.T) {
 
 func TestServeReportsAListenerError(t *testing.T) {
 	t.Parallel()
-	cfg, err := gateway.LoadConfig(writeConfig(t, "127.0.0.1:0", testmcp.ModeServe))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg, ln := serveSetup(t)
 	_ = ln.Close()
 	if err := serve(context.Background(), cfg, listeners{mcp: ln}, slog.New(slog.DiscardHandler)); err == nil {
 		t.Fatal("serve on a closed listener must fail")
@@ -255,7 +241,7 @@ func TestRelayCommand(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	var errOut lockedBuffer
+	var errOut mcptest.LogBuffer
 	if code := run(ctx, []string{"relay", "-config", good}, io.Discard, &errOut); code != 0 {
 		t.Errorf("code %d, stderr %s", code, errOut.String())
 	}
@@ -266,23 +252,7 @@ func TestRelayCommand(t *testing.T) {
 
 func TestGatewayWithARelayListener(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	errOut := &lockedBuffer{}
-	done := make(chan int, 1)
-	go func() {
-		done <- run(ctx, []string{"gateway", "-config", writeRelayConfig(t, "127.0.0.1:0", writeSecret(t))}, io.Discard, errOut)
-	}()
-	deadline := time.Now().Add(wait)
-	for !strings.Contains(errOut.String(), "relay API listening") {
-		if time.Now().After(deadline) {
-			t.Fatalf("the relay API did not start: %s", errOut.String())
-		}
-		<-time.After(5 * time.Millisecond)
-	}
-	cancel()
-	if code := <-done; code != 0 {
-		t.Fatalf("code %d: %s", code, errOut.String())
-	}
+	runGateway(t, writeRelayConfig(t, "127.0.0.1:0", writeSecret(t)), "relay API listening")
 }
 
 func TestHTTPServer(t *testing.T) {

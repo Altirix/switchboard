@@ -218,16 +218,7 @@ func (r *Relay) forkPoint(ctx context.Context, dir string, p gateway.RelayProjec
 
 func (r *Relay) paths(ctx context.Context, dir, from, to string) ([]string, error) {
 	out, err := r.git.Run(ctx, dir, "diff", "--name-only", "-z", "--no-renames", "--end-of-options", from, to)
-	if err != nil {
-		return nil, err
-	}
-	var paths []string
-	for _, p := range strings.Split(out, "\x00") {
-		if p != "" {
-			paths = append(paths, p)
-		}
-	}
-	return paths, nil
+	return strings.FieldsFunc(out, func(c rune) bool { return c == 0 }), err
 }
 
 // blobs lists the blobs that commit brings and the remote does not have, with their sizes and object ids. The

@@ -15,10 +15,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -114,27 +116,26 @@ func New(cfg Config, log *slog.Logger) (*Relay, error) {
 
 // Run relays until ctx ends.
 func (r *Relay) Run(ctx context.Context) error {
-	retry := r.Retry
 	epoch, last := "", int64(0)
-	nextSync := time.Time{}
+	var nextSync time.Time
 	for ctx.Err() == nil {
 		if epoch == "" {
 			// A new gateway run: start from its newest event, then look at every branch, so nothing is missed.
 			ev, err := r.events(ctx, 1<<62)
 			if err != nil {
-				r.wait(ctx, retry, "cannot reach the gateway", err)
+				r.wait(ctx, "cannot reach the gateway", err)
 				continue
 			}
 			epoch, last = ev.Epoch, ev.Last
 			nextSync = time.Time{}
 		}
 		if time.Now().After(nextSync) {
-			r.syncAll(ctx, true)
+			r.syncAll(ctx)
 			nextSync = time.Now().Add(time.Duration(r.cfg.SyncEvery))
 		}
 		ev, err := r.events(ctx, last)
 		if err != nil {
-			r.wait(ctx, retry, "cannot read events", err)
+			r.wait(ctx, "cannot read events", err)
 			continue
 		}
 		if ev.Epoch != epoch {
@@ -150,14 +151,14 @@ func (r *Relay) Run(ctx context.Context) error {
 	return nil
 }
 
-func (r *Relay) wait(ctx context.Context, d time.Duration, msg string, err error) {
+func (r *Relay) wait(ctx context.Context, msg string, err error) {
 	if ctx.Err() != nil {
 		return
 	}
 	r.log.Warn(msg, "error", err.Error())
 	select {
 	case <-ctx.Done():
-	case <-time.After(d):
+	case <-time.After(r.Retry):
 	}
 }
 
@@ -176,17 +177,14 @@ func (r *Relay) handle(ctx context.Context, e gateway.Event) {
 	}
 }
 
-// syncAll syncs every project. With scan, it also pushes every session branch that the remote does not have.
-func (r *Relay) syncAll(ctx context.Context, scan bool) {
+// syncAll syncs every project. It also pushes every session branch that the remote does not have.
+func (r *Relay) syncAll(ctx context.Context) {
 	if err := r.refresh(ctx); err != nil {
 		r.log.Warn("cannot read the projects", "error", err.Error())
 		return
 	}
 	for _, p := range r.projectList() {
 		r.syncReport(ctx, p.Name, 0)
-		if !scan {
-			continue
-		}
 		branches, err := r.sessionBranches(ctx, p)
 		if err != nil {
 			r.log.Warn("cannot list the session branches", "project", p.Name, "error", err.Error())
@@ -201,11 +199,7 @@ func (r *Relay) syncAll(ctx context.Context, scan bool) {
 func (r *Relay) projectList() []gateway.RelayProject {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]gateway.RelayProject, 0, len(r.projects))
-	for _, p := range r.projects {
-		out = append(out, p)
-	}
-	return out
+	return slices.Collect(maps.Values(r.projects))
 }
 
 func (r *Relay) project(name string) (gateway.RelayProject, bool) {
@@ -248,13 +242,11 @@ func (r *Relay) syncReport(ctx context.Context, name string, answers int64) {
 
 func (r *Relay) pushReport(ctx context.Context, name, branch string) {
 	p, ok := r.project(name)
+	if !ok && r.refresh(ctx) == nil {
+		p, ok = r.project(name)
+	}
 	if !ok {
-		if err := r.refresh(ctx); err != nil {
-			return
-		}
-		if p, ok = r.project(name); !ok {
-			return
-		}
+		return
 	}
 	commit, refusal, err := r.push(ctx, p, branch)
 	switch {
@@ -320,10 +312,7 @@ func (r *Relay) events(ctx context.Context, since int64) (gateway.Events, error)
 }
 
 func (r *Relay) report(ctx context.Context, rep gateway.Report) {
-	b, err := json.Marshal(rep)
-	if err != nil {
-		return
-	}
+	b, _ := json.Marshal(rep) // A Report holds only strings and numbers, so it always encodes.
 	resp, err := r.do(ctx, http.MethodPost, "/v1/reports", bytes.NewReader(b))
 	if err != nil {
 		r.log.Warn("cannot report to the gateway", "type", rep.Type, "project", rep.Project, "error", err.Error())

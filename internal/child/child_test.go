@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -44,6 +45,13 @@ func (c *collector) onBadLine(b []byte) {
 	c.bad = append(c.bad, b)
 	c.mu.Unlock()
 	c.got <- struct{}{}
+}
+
+// snapshot gives copies of what the collector got so far.
+func (c *collector) snapshot() ([]jsonrpc.Message, [][]byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.msgs), slices.Clone(c.bad)
 }
 
 func (c *collector) next(t *testing.T) {
@@ -120,6 +128,10 @@ func TestCallAndEnvironment(t *testing.T) {
 	if m := call(t, p, "nothing", `{}`); m.Error == nil || m.Error.Code != jsonrpc.CodeMethodNotFound {
 		t.Errorf("unknown method = %+v", m)
 	}
+	bad := json.RawMessage(`{`)
+	if p.Send(jsonrpc.Message{ID: bad}) == nil || p.Abandon(bad, "x") == nil {
+		t.Error("an id that is not JSON must fail")
+	}
 }
 
 func TestNotificationsAndRequestsGoToOnMessage(t *testing.T) {
@@ -135,9 +147,7 @@ func TestNotificationsAndRequestsGoToOnMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.next(t)
-	c.mu.Lock()
-	msgs := append([]jsonrpc.Message(nil), c.msgs...)
-	c.mu.Unlock()
+	msgs, _ := c.snapshot()
 	if len(msgs) != 2 || msgs[0].Method != "notifications/message" || msgs[1].Method != "roots/list" || msgs[1].Kind() != jsonrpc.Request {
 		t.Fatalf("messages = %+v", msgs)
 	}
@@ -207,6 +217,9 @@ func TestExitEndsWaitingCalls(t *testing.T) {
 	if _, _, err := p.Begin("ping", nil); !errors.Is(err, ErrExited) {
 		t.Errorf("Begin after exit: %v", err)
 	}
+	if _, err := p.Call(ctx, "ping", nil); !errors.Is(err, ErrExited) {
+		t.Errorf("Call after exit: %v", err)
+	}
 	if err := p.Send(jsonrpc.NewNotification("x", nil)); err == nil {
 		t.Error("Send after exit must fail")
 	}
@@ -217,10 +230,7 @@ func TestBadLines(t *testing.T) {
 	c := newCollector()
 	p := start(t, testmcp.ModeNoise, c)
 	c.next(t)
-	c.mu.Lock()
-	bad := c.bad
-	c.mu.Unlock()
-	if len(bad) != 1 || string(bad[0]) != "starting up, not JSON" {
+	if _, bad := c.snapshot(); len(bad) != 1 || string(bad[0]) != "starting up, not JSON" {
 		t.Fatalf("bad lines = %q", bad)
 	}
 	// Lines that parse but are not single valid messages.
@@ -228,11 +238,8 @@ func TestBadLines(t *testing.T) {
 		p.handleLine([]byte(line))
 		c.next(t)
 	}
-	c.mu.Lock()
-	n := len(c.bad)
-	c.mu.Unlock()
-	if n != 3 {
-		t.Errorf("%d bad lines, want 3", n)
+	if _, bad := c.snapshot(); len(bad) != 3 {
+		t.Errorf("%d bad lines, want 3", len(bad))
 	}
 	// A response for an id that nobody waits for is dropped.
 	p.handleLine([]byte(`{"jsonrpc":"2.0","id":99,"result":{}}`))

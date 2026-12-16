@@ -76,7 +76,7 @@ func newWorld(t *testing.T) *world {
 	w := &world{t: t, remote: filepath.Join(dir, "remote.git"), seed: filepath.Join(dir, "seed"), state: filepath.Join(dir, "state"), log: &mcptest.LogBuffer{}}
 	run(t, dir, "init", "--quiet", "--bare", w.remote)
 	run(t, dir, "init", "--quiet", w.seed)
-	w.commitToRemote("README", "hello\n")
+	w.commitToRemote("main", "README", "hello\n")
 	secretFile := filepath.Join(dir, "secret")
 	if err := os.WriteFile(secretFile, []byte(secret+"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -152,14 +152,16 @@ func (w *world) startRelay() {
 	})
 }
 
-func (w *world) commitToRemote(file, content string) {
+// commitToRemote commits one file in the seed and pushes it to a branch of the remote. It gives the commit.
+func (w *world) commitToRemote(branch, file, content string) string {
 	w.t.Helper()
 	if err := os.WriteFile(filepath.Join(w.seed, file), []byte(content), 0o600); err != nil {
 		w.t.Fatal(err)
 	}
 	run(w.t, w.seed, "add", file)
 	run(w.t, w.seed, "commit", "--quiet", "-m", "change "+file)
-	run(w.t, w.seed, "push", "--quiet", w.remote, "HEAD:refs/heads/main")
+	run(w.t, w.seed, "push", "--quiet", w.remote, "HEAD:refs/heads/"+branch)
+	return run(w.t, w.seed, "rev-parse", "HEAD")
 }
 
 // remoteTip gives the remote's commit of a branch, or "".
@@ -183,6 +185,26 @@ func (w *world) waitFor(what string, cond func() bool) {
 	}
 }
 
+// save opens a session on branch, writes one file and saves it. It gives the session id.
+func (w *world) save(branch, path, content string) string {
+	w.t.Helper()
+	sid := w.mcp.Open("app", "?branch="+branch)
+	w.mcp.OK("app", sid, "write", `{"path":"`+path+`","content":"`+content+`"}`)
+	w.mcp.OK("app", sid, "workspace_save", `{"message":"save `+path+`"}`)
+	return sid
+}
+
+// waitPush waits until the relay's push status of a session satisfies ok.
+func (w *world) waitPush(what, sid string, ok func(push string) bool) {
+	w.t.Helper()
+	w.waitFor(what, func() bool {
+		push, _ := w.mcp.Status("app", sid, "relay")["push"].(string)
+		return ok(push)
+	})
+}
+
+func pushed(push string) bool { return push == "pushed" }
+
 func (w *world) sessionDir(sid string) string {
 	return filepath.Join(w.state, "projects", "app", "sessions", sid)
 }
@@ -191,12 +213,10 @@ func TestSaveAndEndArePushed(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.startRelay()
-	sid := w.mcp.Open("app", "?branch=agent/feature")
-	w.mcp.OK("app", sid, "write", `{"path":"a.txt","content":"a"}`)
-	w.mcp.OK("app", sid, "workspace_save", `{"message":"add a"}`)
+	sid := w.save("agent/feature", "a.txt", "a")
 	head := run(t, filepath.Join(w.sessionDir(sid), "work"), "rev-parse", "HEAD")
 	w.waitFor("the save on the remote", func() bool { return w.remoteTip("agent/feature") == head })
-	w.waitFor("the push report", func() bool { return w.mcp.Status("app", sid, "relay")["push"] == "pushed" })
+	w.waitPush("the push report", sid, pushed)
 	w.mcp.OK("app", sid, "write", `{"path":"b.txt","content":"b"}`)
 	w.mcp.End("app", sid)
 	if got := run(t, w.remote, "show", "refs/heads/agent/feature:b.txt"); got != "b" {
@@ -221,7 +241,7 @@ func TestNewSessionsStartFromTheRemotesBase(t *testing.T) {
 		t.Errorf("push = %v", got)
 	}
 	w.mcp.End("app", first)
-	w.commitToRemote("NEWS", "new\n")
+	w.commitToRemote("main", "NEWS", "new\n")
 	seq := w.srv.LastEvent()
 	sid := w.mcp.Open("app", "")
 	w.mcp.OK("app", sid, "whoami", `{}`)
@@ -240,13 +260,8 @@ func TestTheGateRefusesALargeBlob(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.startRelay()
-	sid := w.mcp.Open("app", "?branch=agent/big")
-	w.mcp.OK("app", sid, "write", `{"path":"big.bin","content":"`+strings.Repeat("x", 2<<20)+`"}`)
-	w.mcp.OK("app", sid, "workspace_save", `{"message":"big"}`)
-	w.waitFor("the refusal", func() bool {
-		push, _ := w.mcp.Status("app", sid, "relay")["push"].(string)
-		return strings.HasPrefix(push, "refused: push refused (blob-too-large)")
-	})
+	sid := w.save("agent/big", "big.bin", strings.Repeat("x", 2<<20))
+	w.waitPush("the refusal", sid, func(push string) bool { return strings.HasPrefix(push, "refused: push refused (blob-too-large)") })
 	w.mcp.End("app", sid)
 	if tip := w.remoteTip("agent/big"); tip != "" {
 		t.Errorf("the remote must not have the branch: %s", tip)
@@ -265,16 +280,14 @@ func TestARelayThatStartsLateFindsEveryBranch(t *testing.T) {
 	defer func() { workspace.SyncWait = old }()
 	w := newWorld(t)
 	// No relay yet: the save waits in the cache.
-	sid := w.mcp.Open("app", "?branch=agent/late")
-	w.mcp.OK("app", sid, "write", `{"path":"l.txt","content":"l"}`)
-	w.mcp.OK("app", sid, "workspace_save", `{"message":"late"}`)
+	sid := w.save("agent/late", "l.txt", "l")
 	if tip := w.remoteTip("agent/late"); tip != "" {
 		t.Fatalf("pushed without a relay: %s", tip)
 	}
 	w.startRelay()
 	head := run(t, filepath.Join(w.sessionDir(sid), "work"), "rev-parse", "HEAD")
 	w.waitFor("the late push", func() bool { return w.remoteTip("agent/late") == head })
-	w.waitFor("the push report", func() bool { return w.mcp.Status("app", sid, "relay")["push"] == "pushed" })
+	w.waitPush("the push report", sid, pushed)
 }
 
 func TestAGatewayRestart(t *testing.T) {
@@ -286,12 +299,10 @@ func TestAGatewayRestart(t *testing.T) {
 	w.mcp.End("app", first)
 	w.srv.Shutdown()
 	w.startGateway()
-	sid := w.mcp.Open("app", "?branch=agent/after")
-	w.mcp.OK("app", sid, "write", `{"path":"b.txt","content":"b"}`)
-	w.mcp.OK("app", sid, "workspace_save", `{"message":"b"}`)
+	sid := w.save("agent/after", "b.txt", "b")
 	head := run(t, filepath.Join(w.sessionDir(sid), "work"), "rev-parse", "HEAD")
 	w.waitFor("the push after the restart", func() bool { return w.remoteTip("agent/after") == head })
-	w.waitFor("the push report", func() bool { return w.mcp.Status("app", sid, "relay")["push"] == "pushed" })
+	w.waitPush("the push report", sid, pushed)
 	if !strings.Contains(w.log.String(), "the gateway restarted") {
 		t.Error("the relay must see the new epoch")
 	}
@@ -302,21 +313,10 @@ func TestADivergedRemoteBranchIsRefused(t *testing.T) {
 	w := newWorld(t)
 	// The remote has agent/x with a commit that the session does not have.
 	run(t, w.seed, "checkout", "--quiet", "-b", "other")
-	if err := os.WriteFile(filepath.Join(w.seed, "other.txt"), []byte("o"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	run(t, w.seed, "add", "other.txt")
-	run(t, w.seed, "commit", "--quiet", "-m", "other")
-	other := run(t, w.seed, "rev-parse", "HEAD")
-	run(t, w.seed, "push", "--quiet", w.remote, other+":refs/heads/agent/x")
+	other := w.commitToRemote("agent/x", "other.txt", "o")
 	w.startRelay()
-	sid := w.mcp.Open("app", "?branch=agent/x")
-	w.mcp.OK("app", sid, "write", `{"path":"x.txt","content":"x"}`)
-	w.mcp.OK("app", sid, "workspace_save", `{"message":"x"}`)
-	w.waitFor("the refusal", func() bool {
-		push, _ := w.mcp.Status("app", sid, "relay")["push"].(string)
-		return strings.HasPrefix(push, "refused: push refused (non-fast-forward)")
-	})
+	sid := w.save("agent/x", "x.txt", "x")
+	w.waitPush("the refusal", sid, func(push string) bool { return strings.HasPrefix(push, "refused: push refused (non-fast-forward)") })
 	if w.remoteTip("agent/x") != other {
 		t.Error("the remote branch must not move")
 	}
@@ -327,11 +327,8 @@ func TestARemoteThatRefusesThePush(t *testing.T) {
 	w := newWorld(t)
 	run(t, w.remote, "config", "receive.maxInputSize", "10")
 	w.startRelay()
-	sid := w.mcp.Open("app", "?branch=agent/y")
-	w.mcp.OK("app", sid, "write", `{"path":"y.txt","content":"y"}`)
-	w.mcp.OK("app", sid, "workspace_save", `{"message":"y"}`)
-	w.waitFor("the failed push", func() bool {
-		push, _ := w.mcp.Status("app", sid, "relay")["push"].(string)
+	sid := w.save("agent/y", "y.txt", "y")
+	w.waitPush("the failed push", sid, func(push string) bool {
 		return strings.HasPrefix(push, "refused: git ") && strings.Contains(push, "push")
 	})
 }
@@ -388,13 +385,8 @@ func TestASampleIsNotPushed(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.startRelay()
-	sid := w.mcp.Open("app", "?branch=agent/leak")
-	w.mcp.OK("app", sid, "write", `{"path":"copy.bin","content":"secret firmware"}`)
-	w.mcp.OK("app", sid, "workspace_save", `{"message":"copy"}`)
-	w.waitFor("the refusal", func() bool {
-		push, _ := w.mcp.Status("app", sid, "relay")["push"].(string)
-		return strings.Contains(push, `"copy.bin" is a registered sample`)
-	})
+	sid := w.save("agent/leak", "copy.bin", "secret firmware")
+	w.waitPush("the refusal", sid, func(push string) bool { return strings.Contains(push, `"copy.bin" is a registered sample`) })
 	if w.remoteTip("agent/leak") != "" {
 		t.Error("the sample reached the remote")
 	}
@@ -411,11 +403,8 @@ func TestAnotherBranchsUnitIsNotPushed(t *testing.T) {
 	w.mcp.OK("app", holder, "claim_unit", `{"unit":"sample:fw.bin"}`)
 	w.mcp.OK("app", holder, "write", `{"path":"notes/c3bf47ea/names.jsonl","content":"{}"}`)
 	w.mcp.OK("app", holder, "workspace_save", `{"message":"names"}`)
-	other := w.mcp.Open("app", "?branch=agent/other")
-	w.mcp.OK("app", other, "write", `{"path":"notes/c3bf47ea/mine.jsonl","content":"{}"}`)
-	w.mcp.OK("app", other, "workspace_save", `{"message":"names too"}`)
-	w.waitFor("the refusal", func() bool {
-		push, _ := w.mcp.Status("app", other, "relay")["push"].(string)
+	other := w.save("agent/other", "notes/c3bf47ea/mine.jsonl", "{}")
+	w.waitPush("the refusal", other, func(push string) bool {
 		return strings.Contains(push, `"notes/c3bf47ea/mine.jsonl" is in a unit that this branch does not hold`)
 	})
 	if w.remoteTip("agent/other") != "" {

@@ -129,9 +129,8 @@ func validID(id json.RawMessage) bool {
 	switch v.(type) {
 	case string, float64:
 		return true
-	default:
-		return false
 	}
+	return false
 }
 
 // IDKey gives a string that is equal for two ids when the ids are equal. Use it as a map key. A string id and a
@@ -172,17 +171,14 @@ func decodedIDKey(id json.RawMessage) string {
 	d := json.NewDecoder(bytes.NewReader(id))
 	d.UseNumber()
 	var v any
-	if d.Decode(&v) != nil {
-		return "raw:" + string(id)
-	}
+	_ = d.Decode(&v) // On an error v stays nil: the id gets a raw key.
 	switch v := v.(type) {
 	case string:
 		return "s:" + v
 	case json.Number:
 		return "n:" + v.String()
-	default:
-		return "raw:" + string(id)
 	}
+	return "raw:" + string(id)
 }
 
 // NewRequest makes a request with a numeric id.
