@@ -13,6 +13,7 @@ import (
 	"time"
 
 	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
+	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
@@ -80,7 +81,7 @@ func newWorld(t *testing.T) *world {
 	}
 	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":` + quote(w.state) + `,
 		"relay":{"listen":"y","secretFile":` + quote(secretFile) + `},
-		"kinds":{"code":{"capabilities":["workspace","relay"],"workspace":"git","projects":true,
+		"kinds":{"code":{"capabilities":["workspace","relay","store"],"workspace":"git","projects":true,
 			"server":{"command":[` + quote(os.Args[0]) + `],"env":{"` + testmcp.EnvVar + `":"serve"}},"stopGrace":"5s"}}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +108,7 @@ func newWorld(t *testing.T) *world {
 func (w *world) startGateway() {
 	w.t.Helper()
 	srv, err := gateway.New(w.gwCfg, gateway.Options{Log: slog.New(slog.NewTextHandler(w.log, nil)), Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, relaycap.Name: relaycap.New,
+		workspace.Name: workspace.New, relaycap.Name: relaycap.New, storecap.Name: storecap.New,
 	}})
 	if err != nil {
 		w.t.Fatal(err)
@@ -375,4 +376,23 @@ func TestAWrongSecret(t *testing.T) {
 	w.cfg.SecretFile = bad
 	w.startRelay()
 	w.waitFor("the refusal in the log", func() bool { return strings.Contains(w.log.String(), "gateway: HTTP 401: unauthorized") })
+}
+
+func TestASampleIsNotPushed(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	if _, _, err := storecap.Open(&w.gwCfg).Put("app", "fw.bin", "owner", strings.NewReader("secret firmware")); err != nil {
+		t.Fatal(err)
+	}
+	w.startRelay()
+	sid := w.mcp.Open("app", "?branch=agent/leak")
+	w.mcp.OK("app", sid, "write", `{"path":"copy.bin","content":"secret firmware"}`)
+	w.mcp.OK("app", sid, "workspace_save", `{"message":"copy"}`)
+	w.waitFor("the refusal", func() bool {
+		push, _ := w.mcp.Status("app", sid, "relay")["push"].(string)
+		return strings.Contains(push, `"copy.bin" is a registered sample`)
+	})
+	if w.remoteTip("agent/leak") != "" {
+		t.Error("the sample reached the remote")
+	}
 }

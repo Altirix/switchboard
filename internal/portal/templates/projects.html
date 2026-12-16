@@ -1,0 +1,24 @@
+{{define "content"}}{{$v := .}}{{$d := .Data}}
+<div class="page-head">
+  <div><h1>Projects</h1><p class="sub">Host {{.Host}}. A project is data: add one here, no deploy needed.</p></div>
+  <div class="actions"><a class="btn" href="/api/v1/projects" download="projects.json">Export</a><a class="btn primary" href="/{{.Host}}/projects/new">New project</a></div>
+</div>
+{{if $d.Projects}}
+<div class="card"><table class="list" data-cards>
+  <caption class="sr-only">Projects</caption>
+  <thead><tr><th scope="col">Project</th><th scope="col">Kind</th><th scope="col">Sessions</th><th scope="col">Repository</th><th scope="col">Base branch</th>{{if .Samples}}<th scope="col">Samples</th>{{end}}<th scope="col">State</th></tr></thead>
+  <tbody>{{range $d.Projects}}<tr>
+    <td data-label="Project"><a href="/{{$v.Host}}/projects/{{.Name}}">{{.Name}}</a></td>
+    <td data-label="Kind">{{.Kind}}</td>
+    <td data-label="Sessions">{{.Live}} of {{.MaxSessions}}</td>
+    <td data-label="Repository" class="mono clip" title="{{.Repo}}">{{or .Repo "-"}}</td>
+    <td data-label="Base branch" class="mono">{{.BaseBranch}}</td>
+    {{if $v.Samples}}<td data-label="Samples">{{.Samples}}</td>{{end}}
+    <td data-label="State">{{if .Parked}}<span class="status tone-warn"><span aria-hidden="true">⚠</span> {{.Parked}} parked</span>{{else}}<span class="status tone-ok"><span aria-hidden="true">✔</span> OK</span>{{end}}</td>
+  </tr>{{end}}</tbody>
+  <tfoot><tr><td colspan="7" class="muted">{{len $d.Projects}} projects. Export saves them as JSON.</td></tr></tfoot>
+</table></div>
+{{else}}
+{{template "empty" (dict "Title" "No projects yet." "Text" "A project gives agents an MCP address for one repository.")}}
+{{end}}
+{{end}}

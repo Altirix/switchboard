@@ -166,6 +166,14 @@ func (a *RelayAPI) policy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("no session may push %q", branch), http.StatusForbidden)
 		return
 	}
+	for _, c := range p.kind.caps {
+		if pp, ok := c.(PolicyProvider); ok {
+			if err := pp.Policy(p.Project, &pol); err != nil {
+				http.Error(w, "policy: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, pol)
 }
 

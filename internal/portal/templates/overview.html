@@ -1,0 +1,62 @@
+{{define "content"}}{{$v := .}}{{$d := .Data}}
+<div class="page-head"><div>
+  <h1>Overview</h1>
+  <p class="sub">Host {{.Host}}: {{$d.Live}} sessions, {{len $d.Projects}} projects, {{$d.Kinds}} kinds</p>
+</div></div>
+
+<section aria-labelledby="needs-h">
+  <div class="section-head"><h2 id="needs-h">Needs you <span class="count" aria-live="polite">{{len $d.Needs}}</span></h2></div>
+  {{if $d.Needs}}
+  <div class="card"><table class="list">
+    <caption class="sr-only">Items that wait for you</caption>
+    <tbody>
+    {{range $d.Needs}}<tr>
+      <td class="w-badge"><span class="badge tone-{{.Tone}}"><span aria-hidden="true">⚠</span> {{.Label}}</span></td>
+      <td><div>{{.Title}}</div><div class="muted small">{{.Text}}</div></td>
+      <td class="mono">{{$v.Host}}</td>
+      <td>{{if not .Since.IsZero}}<time datetime="{{iso .Since}}" title="{{when .Since}}">{{ago .Since $v.Now}}</time>{{end}}</td>
+      <td class="right"><a href="{{.Link}}">{{.LinkText}}</a></td>
+    </tr>{{end}}
+    </tbody>
+  </table></div>
+  {{else}}{{template "empty" (dict "Title" "Nothing needs you.")}}{{end}}
+</section>
+
+<div class="tiles">
+  <div class="tile"><p class="tile-label">Sessions</p><p class="tile-value">{{$d.Live}} of {{$d.Capacity}}</p>
+    <meter class="meter" min="0" max="100" value="{{percent (int64 $d.Live) (int64 $d.Capacity)}}" aria-label="{{$d.Live}} of {{$d.Capacity}} sessions"></meter>
+    <p class="muted small">The sum of the projects' session limits</p></div>
+  <div class="tile"><p class="tile-label">Projects</p><p class="tile-value">{{len $d.Projects}}</p><p class="muted small">On host {{.Host}}</p></div>
+  <div class="tile"><p class="tile-label">Kinds</p><p class="tile-value">{{$d.Kinds}}</p><p class="muted small">Managed by Nix</p></div>
+</div>
+
+<div class="two">
+<section aria-labelledby="projects-h">
+  <div class="section-head"><h2 id="projects-h">Projects</h2><a href="/{{.Host}}/projects">All projects</a></div>
+  {{if $d.Projects}}
+  <div class="card"><table class="list">
+    <thead><tr><th scope="col">Project</th><th scope="col">Kind</th><th scope="col">Sessions</th><th scope="col">State</th></tr></thead>
+    <tbody>{{range $d.Projects}}<tr>
+      <td><a href="/{{$v.Host}}/projects/{{.Name}}">{{.Name}}</a></td>
+      <td>{{.Kind}}</td>
+      <td>{{.Live}} of {{.MaxSessions}}</td>
+      <td>{{if .Parked}}<span class="status tone-warn"><span aria-hidden="true">⚠</span> {{.Parked}} parked</span>{{else}}<span class="status tone-ok"><span aria-hidden="true">✔</span> OK</span>{{end}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>
+  {{else}}{{template "empty" (dict "Title" "No projects yet." "Text" "Add one in Projects. A project is data, no deploy needed.")}}{{end}}
+</section>
+
+<section aria-labelledby="recent-h">
+  <div class="section-head"><h2 id="recent-h">Recent</h2><a href="/{{.Host}}/audit">Audit</a></div>
+  {{if $d.Recent}}
+  <div class="card"><table class="list">
+    <caption class="sr-only">The last five audit entries</caption>
+    <tbody>{{range $d.Recent}}<tr>
+      <td class="mono muted"><time datetime="{{iso .Time}}" title="{{when .Time}}">{{clock .Time}}</time></td>
+      <td>{{.Actor}} {{.Action}}{{with .Target}} {{.}}{{end}}{{with .Project}} in {{.}}{{end}}{{if ne .Result "ok"}}: {{.Result}}{{end}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>
+  {{else}}{{template "empty" (dict "Title" "Nothing yet." "Text" "Owner actions show here.")}}{{end}}
+</section>
+</div>
+{{end}}

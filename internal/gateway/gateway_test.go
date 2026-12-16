@@ -136,6 +136,7 @@ func TestFirstCallBindsWithTheSessionsDirectoryAndEnvironment(t *testing.T) {
 	want := map[string]string{
 		"SWITCHBOARD_SESSION": sid, "SWITCHBOARD_PROJECT": "p", "SWITCHBOARD_CLIENT": "tester",
 		"SWITCHBOARD_WORKDIR": work, "SWITCHBOARD_HOME": filepath.Join(dir, "home"), "SWITCHBOARD_EXTRA": "x",
+		"SWITCHBOARD_SAMPLES": filepath.Join(e.cfg.StateDir, "projects", "p", "samples"),
 	}
 	if len(w.Env) != len(want) {
 		t.Errorf("env = %v, want %v", w.Env, want)

@@ -1,0 +1,70 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Switchboard</title>
+<link rel="stylesheet" href="/static/theme.css">
+<link rel="stylesheet" href="/static/portal.css">
+<script src="/static/portal.js" defer></script>
+</head>
+<body data-csrf="{{.CSRF}}">
+{{template "header" .}}
+<div class="shell">
+{{template "nav" .}}
+<main id="main" tabindex="-1">
+{{with .Banner}}{{template "banner" .}}{{end}}
+{{template "content" .}}
+</main>
+</div>
+</body>
+</html>{{end}}
+
+{{define "header"}}<header class="app-header">
+  <button class="menu-button" type="button" aria-controls="nav" aria-expanded="false" data-menu>Menu</button>
+  <a class="product" href="/">Switchboard</a>
+  <label class="host-switch"><span class="muted">Host</span>
+    <select name="host" aria-label="Host" data-host-switch>
+      <option value="/{{.Host}}/sessions" selected>{{.Host}}</option>
+    </select>
+  </label>
+  <span class="live" id="live" data-state="off" role="status"><span class="dot" aria-hidden="true">○</span> <span data-live-word>not live</span> <a href="" data-refresh>Refresh</a></span>
+  <details class="owner-menu">
+    <summary class="btn">{{.User}} ▾</summary>
+    <div class="menu">
+      <p class="muted">Signed in as {{.User}}</p>
+      {{if .SignOut}}<a href="{{.SignOut}}">Sign out</a>{{end}}
+    </div>
+  </details>
+</header>{{end}}
+
+{{define "nav"}}<nav class="side-nav" id="nav" aria-label="Pages">
+  <h2 class="nav-group">Lab</h2>
+  <ul>
+    <li><a href="/"{{if eq .Nav "overview"}} aria-current="page"{{end}}>Overview</a></li>
+  </ul>
+  <h2 class="nav-group">Host {{.Host}}</h2>
+  <ul>
+    <li><a href="/{{.Host}}/sessions"{{if eq .Nav "sessions"}} aria-current="page"{{end}}>Sessions</a></li>
+    <li><a href="/{{.Host}}/projects"{{if eq .Nav "projects"}} aria-current="page"{{end}}>Projects</a></li>
+    <li><a href="/{{.Host}}/kinds"{{if eq .Nav "kinds"}} aria-current="page"{{end}}>Kinds</a></li>
+    {{if .Samples}}<li><a href="/{{.Host}}/samples"{{if eq .Nav "samples"}} aria-current="page"{{end}}>Samples</a></li>{{end}}
+    <li><a href="/{{.Host}}/audit"{{if eq .Nav "audit"}} aria-current="page"{{end}}>Audit</a></li>
+  </ul>
+</nav>{{end}}
+
+{{define "banner"}}<div class="banner tone-{{.Tone}}" role="status">
+  <strong>{{.Title}}</strong>{{if .Text}} <span>{{.Text}}</span>{{end}}
+</div>{{end}}
+
+{{define "badge"}}<span class="badge tone-{{.Tone}}"><span aria-hidden="true">{{.Mark}}</span> {{.Word}}</span>{{end}}
+
+{{define "statebadge"}}{{template "badge" .}}{{end}}
+
+{{define "empty"}}<div class="empty">
+  <p class="empty-title">{{.Title}}</p>
+  {{if .Text}}<p class="muted">{{.Text}}</p>{{end}}
+  {{range .Codes}}<p><code class="copy">{{.}}</code> <button class="btn quiet" type="button" data-copy="{{.}}">Copy</button></p>{{end}}
+</div>{{end}}
+
+{{define "csrf"}}<input type="hidden" name="csrf" value="{{.}}">{{end}}

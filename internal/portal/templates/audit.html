@@ -1,0 +1,27 @@
+{{define "content"}}{{$d := .Data}}
+<div class="page-head"><div><h1>Audit</h1><p class="sub">Owner actions on host {{.Host}}, newest first. The file audit/audit.jsonl keeps all.</p></div>
+<div class="actions"><a class="btn" href="/api/v1/audit?limit=1000" download="audit.json">Export</a></div></div>
+<form class="filter-bar" method="get" action="/{{.Host}}/audit">
+  <label class="field-inline">Project <input name="project" value="{{$d.Project}}" size="12"></label>
+  <label class="field-inline">Actor <input name="actor" value="{{$d.Actor}}" size="12"></label>
+  <label class="field-inline">Action <input name="action" value="{{$d.Action}}" size="16" placeholder="sample.upload"></label>
+  <button class="btn" type="submit">Filter</button>
+</form>
+{{if $d.Entries}}
+<div class="card"><table class="list" data-cards>
+  <caption class="sr-only">Audit entries</caption>
+  <thead><tr><th scope="col">Time</th><th scope="col">Actor</th><th scope="col">Project</th><th scope="col">Session</th><th scope="col">Action</th><th scope="col">Target</th><th scope="col">Result</th></tr></thead>
+  <tbody>{{range $d.Entries}}<tr>
+    <td data-label="Time" class="mono"><time datetime="{{iso .Time}}" title="{{when .Time}}">{{when .Time}}</time></td>
+    <td data-label="Actor">{{.Actor}}</td>
+    <td data-label="Project">{{.Project}}</td>
+    <td data-label="Session" class="mono">{{.Session}}</td>
+    <td data-label="Action" class="mono">{{.Action}}</td>
+    <td data-label="Target" class="clip" title="{{.Target}}">{{.Target}}</td>
+    <td data-label="Result">{{if eq .Result "ok"}}<span class="status tone-ok">ok</span>{{else}}<span class="status tone-danger">{{.Result}}</span>{{with .Detail}}<div class="muted small">{{.}}</div>{{end}}{{end}}</td>
+  </tr>{{end}}</tbody>
+</table></div>
+{{else}}
+{{template "empty" (dict "Title" "No entries." "Text" "Owner actions show here.")}}
+{{end}}
+{{end}}

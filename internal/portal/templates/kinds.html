@@ -1,0 +1,17 @@
+{{define "content"}}{{$v := .}}
+<div class="page-head"><div><h1>Kinds · {{.Host}}</h1><p class="sub">What can run behind this gateway.</p></div><span class="tag">Managed by Nix</span></div>
+<div class="card"><table class="list" data-cards>
+  <caption class="sr-only">Kinds</caption>
+  <thead><tr><th scope="col">Kind</th><th scope="col">Capabilities</th><th scope="col">Workspace</th><th scope="col">Address</th><th scope="col">Tools</th><th scope="col">Limit</th><th scope="col">Live</th></tr></thead>
+  <tbody>{{range .Data.Kinds}}<tr>
+    <td data-label="Kind">{{.Name}}</td>
+    <td data-label="Capabilities">{{with .Capabilities}}{{join . " "}}{{else}}-{{end}}</td>
+    <td data-label="Workspace">{{.Workspace}}</td>
+    <td data-label="Address" class="mono">{{if .Projects}}/&lt;project&gt;/mcp{{else}}/{{.Name}}/mcp{{end}}</td>
+    <td data-label="Tools">{{.Tools}}</td>
+    <td data-label="Limit">{{.MaxSessions}} sessions, idle end {{.IdleTimeout}}</td>
+    <td data-label="Live">{{.Live}}</td>
+  </tr>{{end}}</tbody>
+</table></div>
+<p class="muted small">To add a kind, add it to the gateway's Nix config (docs/design.md, section 14c).</p>
+{{end}}

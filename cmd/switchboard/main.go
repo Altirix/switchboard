@@ -17,8 +17,10 @@ import (
 	"time"
 
 	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
+	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/portal"
 	"github.com/Altirix/switchboard/internal/relay"
 )
 
@@ -27,6 +29,7 @@ func capabilities() map[string]gateway.Factory {
 	return map[string]gateway.Factory{
 		workspace.Name: workspace.New,
 		relaycap.Name:  relaycap.New,
+		storecap.Name:  storecap.New,
 	}
 }
 
@@ -122,55 +125,79 @@ func gatewayCommand(ctx context.Context, args []string, stderr io.Writer) int {
 		log.Error("cannot listen", "error", err.Error())
 		return 1
 	}
-	var relayLn net.Listener
+	l := listeners{mcp: ln}
 	if cfg.Relay != nil {
-		if relayLn, err = (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Relay.Listen); err != nil {
-			_ = ln.Close()
+		if l.relay, err = (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Relay.Listen); err != nil {
+			l.close()
 			log.Error("cannot listen for the relay", "error", err.Error())
 			return 1
 		}
 	}
-	if err := serve(ctx, cfg, ln, relayLn, log); err != nil {
+	if cfg.Portal != nil {
+		if l.portal, err = (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Portal.Listen); err != nil {
+			l.close()
+			log.Error("cannot listen for the portal", "error", err.Error())
+			return 1
+		}
+	}
+	if err := serve(ctx, cfg, l, log); err != nil {
 		log.Error("gateway stopped", "error", err.Error())
 		return 1
 	}
 	return 0
 }
 
-// serve runs the gateway on ln, and its relay API on relayLn when that is not nil, until ctx ends. Then it ends every
-// session.
-func serve(ctx context.Context, cfg gateway.Config, ln, relayLn net.Listener, log *slog.Logger) error {
-	closeAll := func() {
-		_ = ln.Close()
-		if relayLn != nil {
-			_ = relayLn.Close()
+// listeners are the gateway's listeners. relay and portal are nil when the config has none.
+type listeners struct {
+	mcp, relay, portal net.Listener
+}
+
+func (l listeners) close() {
+	for _, ln := range []net.Listener{l.mcp, l.relay, l.portal} {
+		if ln != nil {
+			_ = ln.Close()
 		}
 	}
+}
+
+// serve runs the gateway on its listeners until ctx ends. Then it ends every session.
+func serve(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Logger) error {
 	srv, err := gateway.New(cfg, gateway.Options{Log: log, Capabilities: capabilities()})
 	if err != nil {
-		closeAll()
+		l.close()
 		return err
 	}
-	var relayAPI *gateway.RelayAPI
-	if relayLn != nil {
-		if relayAPI, err = srv.NewRelayAPI(); err != nil {
-			closeAll()
+	side := map[net.Listener]http.Handler{}
+	if l.relay != nil {
+		api, err := srv.NewRelayAPI()
+		if err != nil {
+			l.close()
 			return err
 		}
+		side[l.relay] = api
+	}
+	if l.portal != nil {
+		pt, err := portal.New(srv, cfg, storecap.Open(&cfg), portal.Options{Log: log})
+		if err != nil {
+			l.close()
+			return err
+		}
+		side[l.portal] = pt
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	err = srv.Probe(probeCtx)
 	cancel()
 	if err != nil {
-		closeAll()
+		l.close()
 		return err
 	}
 	hs := httpServer(srv)
-	if relayLn != nil {
-		rs := httpServer(relayAPI)
-		go func() { _ = rs.Serve(relayLn) }()
-		defer func() { _ = rs.Close() }()
-		log.Info("relay API listening", "address", relayLn.Addr().String())
+	ln := l.mcp
+	for sl, h := range side {
+		hsSide := httpServer(h)
+		go func() { _ = hsSide.Serve(sl) }()
+		defer func() { _ = hsSide.Close() }()
+		log.Info(map[bool]string{true: "relay API listening", false: "portal listening"}[sl == l.relay], "address", sl.Addr().String())
 	}
 	reapCtx, stopReaper := context.WithCancel(ctx)
 	defer stopReaper()

@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -41,6 +43,51 @@ type Config struct {
 	// Relay is the listener for the relay (docs/design.md, section 8.4). Without it, no kind may use the relay
 	// capability.
 	Relay *RelayListener `json:"relay,omitempty"`
+	// Portal is the owner's web portal (docs/portal.md). Without it, there is no portal.
+	Portal *PortalListener `json:"portal,omitempty"`
+	// Samples are the limits of the sample store (docs/design.md, section 10.3). Zero means the default.
+	Samples SampleLimits `json:"samples,omitzero"`
+}
+
+// PortalListener is where the edge reaches the portal (docs/design.md, section 12.3).
+type PortalListener struct {
+	// Listen is the address, such as "127.0.0.1:8413". Only the edge may reach it.
+	Listen string `json:"listen"`
+	// TrustedProxies are the addresses or CIDR prefixes of the edge. Only they may call the portal, and the portal
+	// takes the signed-in user from their X-Forwarded-User header.
+	TrustedProxies []string `json:"trustedProxies"`
+	// Host names this gateway in the portal's paths, such as "rea". The default is "local".
+	Host string `json:"host,omitempty"`
+	// MCPBase is the address that agents use for this gateway, such as "https://edge.example/rea". The portal shows
+	// <MCPBase>/<project>/mcp.
+	MCPBase string `json:"mcpBase,omitempty"`
+	// SignOutURL is the edge's sign-out address.
+	SignOutURL string `json:"signOutURL,omitempty"`
+}
+
+// Prefixes parses TrustedProxies.
+func (p *PortalListener) Prefixes() ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, s := range p.TrustedProxies {
+		if pre, err := netip.ParsePrefix(s); err == nil {
+			out = append(out, pre.Masked())
+			continue
+		}
+		a, err := netip.ParseAddr(s)
+		if err != nil {
+			return nil, fmt.Errorf("trusted proxy %q is not an address or a CIDR prefix", s)
+		}
+		out = append(out, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+	}
+	return out, nil
+}
+
+// SampleLimits are the limits of the sample store, in bytes.
+type SampleLimits struct {
+	// MaxFile is the largest sample. The default is 1 GiB.
+	MaxFile int64 `json:"maxFile,omitempty"`
+	// Quota is the most that one project's samples may take, each blob counted once. The default is 50 GiB.
+	Quota int64 `json:"quota,omitempty"`
 }
 
 // RelayListener is where the relay reaches the gateway.
@@ -97,6 +144,9 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 func (d Duration) MarshalJSON() ([]byte, error) {
 	return json.Marshal(time.Duration(d).String())
 }
+
+// String writes the duration as Go does, such as "30m0s".
+func (d Duration) String() string { return time.Duration(d).String() }
 
 var nameRule = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
@@ -168,6 +218,9 @@ func (c *Config) complete() error {
 	}
 	if c.Relay != nil && (c.Relay.Listen == "" || !filepath.IsAbs(c.Relay.SecretFile)) {
 		return errors.New("relay: listen and an absolute secretFile are required")
+	}
+	if c.Portal != nil {
+		return c.Portal.complete()
 	}
 	return nil
 }
@@ -245,4 +298,21 @@ func setDefault(d *Duration, v time.Duration) {
 	if *d <= 0 {
 		*d = Duration(v)
 	}
+}
+
+func (p *PortalListener) complete() error {
+	if p.Listen == "" || len(p.TrustedProxies) == 0 {
+		return errors.New("portal: listen and trustedProxies are required")
+	}
+	if _, err := p.Prefixes(); err != nil {
+		return fmt.Errorf("portal: %w", err)
+	}
+	if p.Host == "" {
+		p.Host = "local"
+	}
+	if !ValidName(p.Host) {
+		return fmt.Errorf("portal: host %q: use 1 to 63 of a-z, 0-9 and -", p.Host)
+	}
+	p.MCPBase = strings.TrimSuffix(p.MCPBase, "/")
+	return nil
 }

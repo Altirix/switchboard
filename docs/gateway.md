@@ -18,7 +18,9 @@ Phase 1 is not complete. This table shows each part of phase 1 and its state.
 | `workspace_checkout`, `workspace_save`, `?branch=`, one writer per branch | Done |
 | WIP commit on the end path, parked session when it fails | Done |
 | Push to the remote through the relay, with the gate checks | Done. See [relay.md](relay.md). |
-| Sample store, portal, units, admission by memory, drain | Not started |
+| Sample store and `samples_list`. The gate refuses a push that holds a sample. | Done. See section 9. |
+| Portal: projects, sessions, kinds, samples, audit, live updates | Done. See section 10. |
+| Units, admission by memory, drain | Not started |
 | Crash recovery after a gateway restart | Not started |
 | Runner with transient systemd units | Not started. The gateway starts each server as its own child process. |
 
@@ -72,6 +74,13 @@ The config is one JSON file. The NixOS module will write it. An unknown field is
 | `git` | `git` | The git executable |
 | `relay.listen` | None | The address of the relay API. Only the relay's host may reach it. |
 | `relay.secretFile` | None | An absolute path. The file holds the relay's shared secret, at least 16 characters. |
+| `portal.listen` | None | The address of the portal. Only the edge may reach it. Without `portal`, there is no portal. |
+| `portal.trustedProxies` | Required | The addresses or CIDR prefixes of the edge |
+| `portal.host` | `local` | The name of this gateway in the portal's paths |
+| `portal.mcpBase` | None | The address that agents use for this gateway. The portal shows `<mcpBase>/<project>/mcp`. |
+| `portal.signOutURL` | None | The edge's sign-out address |
+| `samples.maxFile` | 1 GiB | The largest sample, in bytes |
+| `samples.quota` | 50 GiB | The most that the samples of one project can use, in bytes. Each blob counts once. |
 | `kinds.<name>` | Required | 1 to 63 of `a-z`, `0-9` and `-` |
 | `capabilities` | None | The capabilities of the kind. See section 4. |
 | `workspace` | `scratch` | `scratch` or `git`. It needs the `workspace` capability. |
@@ -101,7 +110,7 @@ This table shows the capabilities that this version knows. A kind that names an 
 | `workspace` | Nothing | Done |
 | `relay` | `workspace` with `git` | Done. It needs the relay listener. |
 | `units` | `workspace` with `git` | Not started |
-| `store` | Nothing | Not started |
+| `store` | Nothing | Done. See section 9. |
 
 A `git` workspace needs `projects`, because a repository belongs to a project.
 
@@ -135,6 +144,7 @@ The gateway adds these variables to the kind's `env`:
 | `SWITCHBOARD_CLIENT` | The client's name from `clientInfo` |
 | `SWITCHBOARD_WORKDIR` | The work directory |
 | `SWITCHBOARD_HOME` | The home directory |
+| `SWITCHBOARD_SAMPLES` | The project's samples folder. Its files are read-only. |
 
 ### 6.1 Scratch
 
@@ -203,3 +213,51 @@ To stop a server, the gateway closes its input and waits for `stopGrace`. Then i
 | -32003 | The server did not start, or its workspace could not be made |
 | -32004 | The call took longer than `callTimeout` |
 | -32005 | The project has `maxSessions` sessions |
+
+## 9. Samples
+
+The owner adds samples to a project in the portal. Agents cannot add or delete samples. The `store` capability gives a kind's sessions the `samples_list` tool and the read-only folder `SWITCHBOARD_SAMPLES`.
+
+| Path | Holds |
+|---|---|
+| `<stateDir>/store/sha256/<aa>/<sha256>` | Each blob one time, read-only. Sessions do not see this folder. |
+| `<stateDir>/projects/<p>/samples/<name>` | A hardlink to the blob. This is the project's view. |
+| `<stateDir>/projects/<p>/samples.json` | The name, sha256, size, tags, notes and uploader of each sample |
+| `<stateDir>/trash/` | A blob that no project uses. The owner empties this folder. |
+
+The store and the projects must be on one filesystem, because the views are hardlinks.
+
+| Rule | Detail |
+|---|---|
+| Names | 1 to 200 characters. No `/`, `\`, or control characters. A name does not start with a dot. |
+| Same name, same content | The upload changes nothing |
+| Same name, other content | Refused. Delete the old sample first. |
+| Same content, other name | One blob. It does not use more quota. |
+| Tags | 1 to 40 of `a-z`, `0-9`, `-` and `_` |
+| Notes | At most 4000 characters |
+
+When a kind has the `store` and `relay` capabilities, the relay gets the sha256 of each sample in the policy. The gate then refuses a push that holds a file with the same content as a sample.
+
+## 10. Portal
+
+The portal is the owner's web page. [portal.md](portal.md) gives its design. The gateway serves it on `portal.listen`. Put an edge with single sign-on in front of it.
+
+| Rule | Detail |
+|---|---|
+| The edge | The portal answers only requests from `portal.trustedProxies`. Other requests get HTTP 403. |
+| The user | The edge sends the signed-in user in `X-Forwarded-User`. A request without it gets HTTP 401. |
+| Changes from the API | A change needs the `X-Portal-Request: 1` header. Its `Origin` or `Referer` must name the portal's host. |
+| Changes from a page | A form sends a token for the user. Its `Origin` or `Referer` must name the portal's host. |
+| Audit | Each change goes to `<stateDir>/audit/audit.jsonl`, one JSON object on each line |
+
+| Path | Gives |
+|---|---|
+| `/` | The overview, and what needs you |
+| `/<host>/sessions` and `/<host>/sessions/<id>` | Sessions. You can end, restart or discard a session. |
+| `/<host>/projects` and `/<host>/projects/new` | Projects. You can add and remove a project. |
+| `/<host>/kinds` | Kinds, read-only |
+| `/<host>/samples` | Samples, when a kind has the `store` capability |
+| `/<host>/audit` | The audit log |
+| `/api/v1/...` | The same data as JSON. `/api/v1/events` is a stream of server-sent events. |
+
+These screens of portal.md are not in this version: hosts, endpoints, views, units, changes, branches, evidence and resources. The deploy key panel and the access check are also not in this version.

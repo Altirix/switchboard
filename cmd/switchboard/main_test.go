@@ -186,7 +186,7 @@ func TestServeAnswersAndEndsSessions(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, cfg, ln, nil, slog.New(slog.DiscardHandler)) }()
+	go func() { done <- serve(ctx, cfg, listeners{mcp: ln}, slog.New(slog.DiscardHandler)) }()
 	url := "http://" + ln.Addr().String() + "/p/mcp"
 	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t"}}}`
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(body))
@@ -236,7 +236,7 @@ func TestServeReportsAListenerError(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = ln.Close()
-	if err := serve(context.Background(), cfg, ln, nil, slog.New(slog.DiscardHandler)); err == nil {
+	if err := serve(context.Background(), cfg, listeners{mcp: ln}, slog.New(slog.DiscardHandler)); err == nil {
 		t.Fatal("serve on a closed listener must fail")
 	}
 }
