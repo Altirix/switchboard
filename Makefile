@@ -63,8 +63,12 @@ check: fmt-check tidy-check lint cover deadcode vuln docs design ## Every pull r
 diff-cover: ## Coverage of the lines changed since BASE. Run after make test.
 	@$(GO) run ./ci/cmd/covercheck diff -profile $(COVER) -base $(BASE)
 
-mutation-changed: ## Mutation testing of the lines changed since BASE.
-	$(TOOL) gremlins unleash --diff $(BASE) $(MUTATE)
+mutation-changed: ## Mutation testing of the lines changed since BASE. Nothing to do when no product Go file changed.
+	@if git diff --quiet $(BASE) -- 'internal/*.go' 'cmd/*.go' ':!*_test.go'; then \
+		echo "No product Go file changed since $(BASE): no mutants."; \
+	else \
+		$(TOOL) gremlins unleash --diff $(BASE) $(MUTATE); \
+	fi
 
 mutation: ## Mutation testing of all product code. The report is coverage/mutation.json.
 	@mkdir -p coverage
