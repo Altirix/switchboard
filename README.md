@@ -43,6 +43,22 @@ Status: version 0.1. The gateway runs one server process for each MCP session, e
 | Git relay | Pushes session branches through a gate. Deploy keys stay on the key-holding host. |
 | Portal | Server-rendered web UI behind the edge's single sign-on. |
 
+## Screenshots
+
+The portal with the demo data of `ci/cmd/portaldemo`. Run `make screenshots` to make them again.
+
+| Overview | Overview, dark |
+|---|---|
+| ![Overview](docs/screenshots/overview.png) | ![Overview in dark mode](docs/screenshots/overview-dark.png) |
+| **Session** | **Project** |
+| ![Session details](docs/screenshots/session.png) | ![Project details](docs/screenshots/project.png) |
+
+<img src="docs/screenshots/phone.png" alt="Overview on a phone" width="240" align="right">
+
+More pages are in [docs/screenshots](docs/screenshots): sessions, projects, new project, kinds, samples, units, drain and audit. The picture at the right is the overview on a phone, 360 pixels wide.
+
+<br clear="right">
+
 ## Layout
 
 | Path | Content |

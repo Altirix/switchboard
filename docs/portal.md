@@ -178,7 +178,7 @@ Lab pages have no host in the path. Host pages start with the host: `/<host>`. T
 
 ## 6. Screens
 
-The wireframes are first sketches. The boards (section 8) win where they differ.
+The wireframes are first sketches. The boards (section 8) win where they differ. Pictures of the pages as they are now are in [screenshots](screenshots). `make screenshots` makes them again from the demo data.
 
 ### a. Overview (PF01)
 

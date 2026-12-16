@@ -194,6 +194,8 @@ The checks need Node and the packages of `ci/e2e/package-lock.json`. Run `make e
 
 To run against a browser that you already have, set `CHROMIUM_PATH` for Playwright and `CHROME_PATH` for Lighthouse.
 
+`make screenshots` makes the pictures in `docs/screenshots` from the demo data. `ci/e2e/screenshots.json` lists each picture: its page, its size and its colour scheme. Run it after a change to a page, and compare the pictures with the boards before review. Each run changes the files a little: the demo data has a random folder and the time of the run.
+
 ## 12. Performance tests
 
 Three kinds of tests check that the gateway stays correct and fast under load.
