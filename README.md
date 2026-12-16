@@ -172,7 +172,7 @@ Switchboard runs any MCP server that speaks stdio. It starts the server from an 
 
 | Topic | What to expect |
 |---|---|
-| Trust | Each server runs as the gateway's user, in its own process group only. Run only servers that you trust. See [NixOS module](docs/nixos.md#warning-run-only-servers-that-you-trust). |
+| Trust | Without the runner, each server runs as the gateway's user. Turn on the runner to give each server its own user and unit. See [NixOS module](docs/nixos.md#4-the-runner). |
 | Sign in | The portal has no login of its own. Put it behind a proxy with single sign-on. |
 | Hosts | The portal shows one host in this version: `local`. |
 | NixOS only | The project ships a NixOS module. There is no container image. |
@@ -199,7 +199,7 @@ The gateway speaks Streamable HTTP to the clients and stdio to the servers. It k
 
 | Path | Content |
 |---|---|
-| `cmd/switchboard` | The one binary, with the `gateway` and `relay` sub-commands. Later: `runner`. |
+| `cmd/switchboard` | The one binary, with the `gateway`, `runner` and `relay` sub-commands. |
 | `internal/` | The product code: `gateway`, `child` (the stdio bridge), `jsonrpc`, `gate`, `relay`, `portal`, `store`, `units`, and the capabilities in `cap/`. `testmcp` is a fake server for tests. |
 | `ci/` | The check programs that CI runs |
 | `tools/` | The pinned versions of the check tools |

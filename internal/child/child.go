@@ -51,14 +51,32 @@ type Spec struct {
 	OnBadLine func(line []byte)
 }
 
+// Input is the child's standard input: a pipe or a socket, which take a write deadline.
+type Input interface {
+	io.Writer
+	SetWriteDeadline(t time.Time) error
+}
+
+// Backend is how a child runs: a local process, or a unit that the runner started (docs/design.md, section 6.5).
+type Backend interface {
+	// CloseInput closes the child's standard input.
+	CloseInput() error
+	// Terminate asks the child to stop: SIGTERM to its process group or unit.
+	Terminate()
+	// Kill ends the child at once.
+	Kill()
+	// Wait waits for the child to exit, after its output has ended, and gives its exit error.
+	Wait() error
+}
+
 // Process is one running child.
 type Process struct {
-	cmd  *exec.Cmd
-	spec Spec
+	backend Backend
+	spec    Spec
 
 	// writing holds one token: the right to write to stdin. A channel, not a mutex, so a writer can stop waiting.
 	writing chan struct{}
-	stdin   *os.File
+	stdin   Input
 
 	mu      sync.Mutex
 	nextID  int64
@@ -94,13 +112,32 @@ func Start(spec Spec) (*Process, error) {
 		_ = stdin.Close()
 		return nil, fmt.Errorf("child: start %s: %w", spec.Path, err)
 	}
+	return Attach(&local{cmd: cmd, stdin: stdin}, stdin, stdout, spec), nil
+}
+
+// Attach speaks to a child that runs elsewhere: in through stdin, out through stdout. Spec's Path, Args, Dir, Env
+// and Stderr are not used.
+func Attach(b Backend, stdin Input, stdout io.Reader, spec Spec) *Process {
+	spec.MaxMessage = cmp.Or(spec.MaxMessage, DefaultMaxMessage)
+	spec.WriteTimeout = cmp.Or(spec.WriteTimeout, DefaultWriteTimeout)
 	p := &Process{
-		cmd: cmd, spec: spec, stdin: stdin, writing: make(chan struct{}, 1), pending: map[string]chan jsonrpc.Message{},
+		backend: b, spec: spec, stdin: stdin, writing: make(chan struct{}, 1), pending: map[string]chan jsonrpc.Message{},
 		done: make(chan struct{}),
 	}
 	go p.readLoop(stdout)
-	return p, nil
+	return p
 }
+
+// local is a child process of the gateway, in its own process group.
+type local struct {
+	cmd   *exec.Cmd
+	stdin *os.File
+}
+
+func (l *local) CloseInput() error { return l.stdin.Close() }
+func (l *local) Terminate()        { _ = syscall.Kill(-l.cmd.Process.Pid, syscall.SIGTERM) }
+func (l *local) Kill()             { _ = syscall.Kill(-l.cmd.Process.Pid, syscall.SIGKILL) }
+func (l *local) Wait() error       { return l.cmd.Wait() }
 
 func (p *Process) readLoop(stdout io.Reader) {
 	sc := bufio.NewScanner(stdout)
@@ -113,7 +150,7 @@ func (p *Process) readLoop(stdout io.Reader) {
 		p.kill()
 	}
 	_, _ = io.Copy(io.Discard, stdout)
-	err := p.cmd.Wait()
+	err := p.backend.Wait()
 	p.mu.Lock()
 	p.waitErr = err
 	p.exited = true
@@ -282,11 +319,11 @@ func (p *Process) Err() error {
 // child's input and waits up to grace. Then it sends SIGTERM to the process group and waits up to grace again.
 // Then it sends SIGKILL. Stop returns when the child has exited.
 func (p *Process) Stop(grace time.Duration) {
-	_ = p.stdin.Close()
+	_ = p.backend.CloseInput()
 	if p.waitFor(grace) {
 		return
 	}
-	_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGTERM)
+	p.backend.Terminate()
 	if p.waitFor(grace) {
 		return
 	}
@@ -304,6 +341,4 @@ func (p *Process) waitFor(d time.Duration) bool {
 	}
 }
 
-func (p *Process) kill() {
-	_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
-}
+func (p *Process) kill() { p.backend.Kill() }

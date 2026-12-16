@@ -1,7 +1,9 @@
-"""A small MCP server for the VM test: one tool, "write", that writes a file in the work directory."""
+"""A small MCP server for the VM tests. "write" writes a file in the work directory. "look" gives the user, the
+working directory and the names in a folder, or null when the folder cannot be read."""
 
 import json
 import os
+import pwd
 import sys
 
 TOOLS = [
@@ -13,8 +15,21 @@ TOOLS = [
             "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
             "required": ["path", "content"],
         },
-    }
+    },
+    {
+        "name": "look",
+        "description": "Give the user, the working directory and the names in a folder.",
+        "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
+    },
 ]
+
+
+def look(path):
+    try:
+        names = sorted(os.listdir(path))
+    except OSError:
+        names = None
+    return {"user": pwd.getpwuid(os.getuid()).pw_name, "cwd": os.getcwd(), "names": names}
 
 
 def answer(msg):
@@ -35,6 +50,9 @@ def answer(msg):
         with open(path, "w", encoding="utf-8") as f:
             f.write(args["content"])
         return {"content": [{"type": "text", "text": "wrote " + path}]}
+    if method == "tools/call" and params.get("name") == "look":
+        text = json.dumps(look((params.get("arguments") or {})["path"]))
+        return {"content": [{"type": "text", "text": text}]}
     if method == "ping":
         return {}
     return None

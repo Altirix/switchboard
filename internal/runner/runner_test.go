@@ -1,0 +1,301 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Altirix/switchboard/internal/child"
+	"github.com/Altirix/switchboard/internal/runnertest"
+	"github.com/Altirix/switchboard/internal/testmcp"
+)
+
+func TestMain(m *testing.M) {
+	runnertest.RunIfFake()
+	testmcp.MainIfChild()
+	os.Exit(m.Run())
+}
+
+const wait = 30 * time.Second
+
+type env struct {
+	cfg     Config
+	srv     *Server
+	fakeDir string
+}
+
+// shortDir is a temporary folder with a short path, as a socket path must be short. t.TempDir holds the test's name.
+func shortDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "rn") //nolint:usetesting // t.TempDir holds the test's name: too long for a socket path.
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+func script(t *testing.T, dir, mode, fakeDir string) string {
+	t.Helper()
+	path, err := runnertest.Script(dir, mode, fakeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	dir := shortDir(t)
+	fake := filepath.Join(dir, "fake")
+	state := filepath.Join(dir, "state")
+	for _, d := range []string{fake, filepath.Join(state, "projects", "app", "sessions", "S1", "work"), filepath.Join(state, "probe", "code")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := Config{
+		Socket: filepath.Join(dir, "r.sock"), StateDir: state, Group: "switchboard",
+		SystemdRun: script(t, dir, "systemd-run", fake), Systemctl: script(t, dir, "systemctl", fake),
+		Kinds: map[string]Kind{"code": {User: "switchboard-server", MemoryMax: "1G", TasksMax: "64"}},
+	}
+	if err := cfg.complete(); err != nil {
+		t.Fatal(err)
+	}
+	l, err := Listen(context.Background(), cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(cfg, slog.New(slog.DiscardHandler))
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = l.Close() })
+	return &env{cfg: cfg, srv: srv, fakeDir: fake}
+}
+
+func (e *env) request(mode string) Request {
+	work := filepath.Join(e.cfg.StateDir, "projects", "app", "sessions", "S1", "work")
+	return Request{
+		Kind: "code", Project: "app", Session: "S1", Dir: work, Grace: 2 * time.Second,
+		Command: []string{os.Args[0]}, Env: []string{testmcp.EnvVar + "=" + mode, "SWITCHBOARD_SESSION=S1"},
+	}
+}
+
+func ctx(t *testing.T) context.Context {
+	t.Helper()
+	c, cancel := context.WithTimeout(context.Background(), wait)
+	t.Cleanup(cancel)
+	return c
+}
+
+func whoami(t *testing.T, p *child.Process) testmcp.Whoami {
+	t.Helper()
+	if _, err := p.Call(ctx(t), "initialize", json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	m, err := p.Call(ctx(t), "tools/call", json.RawMessage(`{"name":"whoami"}`))
+	if err != nil || m.Error != nil {
+		t.Fatalf("whoami: %v %+v", err, m.Error)
+	}
+	var r struct {
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	var w testmcp.Whoami
+	if err := json.Unmarshal(m.Result, &r); err != nil || json.Unmarshal([]byte(r.Content[0].Text), &w) != nil {
+		t.Fatalf("whoami result %s", m.Result)
+	}
+	return w
+}
+
+func TestSpawnRunsTheServerThroughSystemdRun(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	req := e.request(testmcp.ModeServe)
+	p, err := Start(ctx(t), e.cfg.Socket, req, child.Spec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := whoami(t, p)
+	if w.Dir != req.Dir || w.Env["SWITCHBOARD_SESSION"] != "S1" {
+		t.Fatalf("whoami = %+v", w)
+	}
+	b, err := os.ReadFile(filepath.Join(e.fakeDir, "switchboard-s1.service.args"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(string(b), "\n")
+	session := filepath.Join(e.cfg.StateDir, "projects", "app", "sessions", "S1")
+	for _, want := range []string{
+		"--pipe", "--property=User=switchboard-server", "--property=Group=switchboard",
+		"--property=TemporaryFileSystem=" + e.cfg.StateDir, "--property=BindPaths=" + session,
+		"--property=BindReadOnlyPaths=-" + filepath.Join(e.cfg.StateDir, "projects", "app", "samples"),
+		"--property=MemoryMax=1G", "--property=TasksMax=64", "--property=TimeoutStopSec=2000ms", "--property=NoNewPrivileges=yes",
+	} {
+		if !slices.Contains(args, want) {
+			t.Errorf("no %s in %v", want, args)
+		}
+	}
+	// A second spawn of the same session is refused while the first runs.
+	if _, _, err := Spawn(ctx(t), e.cfg.Socket, req); err == nil || !strings.Contains(err.Error(), "runs already") {
+		t.Errorf("second spawn: %v", err)
+	}
+	p.Stop(2 * time.Second)
+	if p.Err() != nil {
+		t.Errorf("err = %v", p.Err())
+	}
+}
+
+func TestTerminateAndKillGoThroughSystemctl(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	p, err := Start(ctx(t), e.cfg.Socket, e.request(testmcp.ModeStubborn), child.Spec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	whoami(t, p) // The stubborn fake handles SIGTERM by now.
+	start := time.Now()
+	p.Stop(100 * time.Millisecond)
+	if time.Since(start) > wait {
+		t.Fatal("not stopped")
+	}
+	// The unit has ended, so a signal for it is refused.
+	if err := Signal(ctx(t), e.cfg.Socket, "switchboard-s1.service", "TERM"); err == nil || !strings.Contains(err.Error(), "not started by this runner") {
+		t.Errorf("signal after the end: %v", err)
+	}
+}
+
+func TestProbe(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	dir := filepath.Join(e.cfg.StateDir, "probe", "code")
+	p, err := Start(ctx(t), e.cfg.Socket, Request{
+		Kind: "code", Probe: true, Dir: dir, Command: []string{os.Args[0]},
+		Env: []string{testmcp.EnvVar + "=" + testmcp.ModeServe},
+	}, child.Spec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := whoami(t, p); w.Dir != dir {
+		t.Fatalf("dir = %s", w.Dir)
+	}
+	p.Stop(time.Second)
+	if _, err := os.Stat(filepath.Join(e.fakeDir, "switchboard-probe-code.service.args")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	session := filepath.Join(e.cfg.StateDir, "projects", "app", "sessions")
+	if err := os.Symlink(filepath.Join(session, "S1"), filepath.Join(session, "S2")); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(r *Request){
+		"not in the runner":       func(r *Request) { r.Kind = "other" },
+		"not inside the session":  func(r *Request) { r.Dir = e.cfg.StateDir },
+		"goes through a symlink":  func(r *Request) { r.Session = "S2"; r.Dir = filepath.Join(session, "S2") },
+		"no such file":            func(r *Request) { r.Session = "S3"; r.Dir = filepath.Join(session, "S3") },
+		"absolute path":           func(r *Request) { r.Command = []string{"sh"} },
+		"is not KEY=value":        func(r *Request) { r.Env = []string{"A-B=1"} },
+		"a project and a session": func(r *Request) { r.Project = "../x" },
+		"is not a name":           func(r *Request) { r.Kind = "Code" },
+		"zero byte":               func(r *Request) { r.Command = append(r.Command, "a\x00b") },
+		"is not a folder":         func(r *Request) { r.Dir = filepath.Join(session, "S1", "work", "file") },
+	} {
+		req := e.request(testmcp.ModeServe)
+		change(&req)
+		if name == "is not a folder" {
+			if err := os.WriteFile(req.Dir, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, _, err := Spawn(ctx(t), e.cfg.Socket, req); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	for _, r := range []Request{{Op: "other"}, {Op: OpSignal, Unit: "sshd.service", Signal: "TERM"}, {Op: OpSignal, Unit: "switchboard-x.service", Signal: "HUP"}} {
+		c, _, err := roundTrip(ctx(t), e.cfg.Socket, r)
+		if err == nil {
+			_ = c.Close()
+			t.Errorf("%+v was not refused", r)
+		}
+	}
+	// A line that is not JSON.
+	var d net.Dialer
+	c, err := d.DialContext(ctx(t), "unix", e.cfg.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.Write([]byte("not json\n")); err != nil {
+		t.Fatal(err)
+	}
+	if line, err := readLine(c); err != nil || !strings.Contains(string(line), "error") {
+		t.Errorf("answer = %s, %v", line, err)
+	}
+}
+
+func TestUnitArgsWithoutLimits(t *testing.T) {
+	t.Parallel()
+	args := UnitArgs(UnitSpec{Unit: "u", User: "x", Group: "g", StateDir: "/s", SessionDir: "/s/a", Workdir: "/s/a", Env: []string{"B=2", "A=1"}, Command: []string{"/bin/x", "y"}})
+	if slices.ContainsFunc(args, func(a string) bool {
+		return strings.Contains(a, "MemoryMax") || strings.Contains(a, "TasksMax") || strings.Contains(a, "TimeoutStopSec")
+	}) {
+		t.Errorf("limits in %v", args)
+	}
+	tail := args[len(args)-5:]
+	if !slices.Equal(tail, []string{"--setenv=A=1", "--setenv=B=2", "--", "/bin/x", "y"}) {
+		t.Errorf("tail = %v", tail)
+	}
+}
+
+func TestConfig(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write := func(body string) string {
+		p := filepath.Join(dir, "c.json")
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	c, err := LoadConfig(write(`{"socket":"/r.sock","stateDir":"/s","group":"g","kinds":{"a":{"user":"u"}}}`))
+	if err != nil || c.SystemdRun != "systemd-run" || c.Systemctl != "systemctl" {
+		t.Fatalf("config = %+v, %v", c, err)
+	}
+	for body, want := range map[string]string{
+		`{"socket":"r.sock","stateDir":"/s","group":"g","kinds":{"a":{"user":"u"}}}`:     "absolute socket",
+		`{"socket":"/r.sock","stateDir":"/s","group":"g"}`:                               "no kinds",
+		`{"socket":"/r.sock","stateDir":"/s","group":"g","kinds":{"a":{"user":"root"}}}`: "not root",
+		`{"socket":"/r.sock","stateDir":"/s","group":"g","kinds":{},"extra":1}`:          "unknown field",
+	} {
+		if _, err := LoadConfig(write(body)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v", body, err)
+		}
+	}
+	if _, err := LoadConfig(filepath.Join(dir, "none.json")); err == nil {
+		t.Error("a missing file was read")
+	}
+}
+
+func TestListenFailsWhenTheGroupCannotBeSet(t *testing.T) {
+	t.Parallel()
+	dir := shortDir(t)
+	cfg := Config{Socket: filepath.Join(dir, "r.sock")}
+	_, err := Listen(context.Background(), cfg, func(string) error { return os.ErrPermission })
+	if err == nil || !strings.Contains(err.Error(), "socket mode") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := Listen(context.Background(), Config{Socket: filepath.Join(dir, "none", "r.sock")}, nil); err == nil {
+		t.Fatal("listen in a missing folder worked")
+	}
+}

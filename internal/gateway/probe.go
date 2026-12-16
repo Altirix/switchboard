@@ -11,6 +11,7 @@ import (
 
 	"github.com/Altirix/switchboard/internal/child"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
+	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/sidecar"
 )
 
@@ -49,7 +50,7 @@ func (s *Server) probeKind(ctx context.Context, k *kindState) (probeResult, erro
 	dir := filepath.Join(s.cfg.StateDir, "probe", k.name)
 	work, home := filepath.Join(dir, "work"), filepath.Join(dir, "home")
 	for _, d := range []string{work, home} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
+		if err := os.MkdirAll(d, 0o770); err != nil { //nolint:gosec // G301: as for a session's folders.
 			return probeResult{}, fmt.Errorf("probe directory: %w", err)
 		}
 	}
@@ -68,10 +69,10 @@ func (s *Server) probeKind(ctx context.Context, k *kindState) (probeResult, erro
 	for key, v := range k.Server.Env {
 		env = append(env, key+"="+expand(v))
 	}
-	proc, err := child.Start(child.Spec{
+	proc, err := s.startServer(ctx, runner.Request{Kind: k.name, Probe: true}, child.Spec{
 		Path: k.Server.Command[0], Args: k.args(expand), Dir: work, Env: env,
 		Stderr: &logWriter{log: s.opt.Log, session: "probe-" + k.name},
-	})
+	}, time.Duration(k.StopGrace))
 	if err != nil {
 		return probeResult{}, err
 	}

@@ -1,4 +1,5 @@
-# The script of the VM test (nix/tests/vm.nix). `machine` and `start_all` come from the NixOS test driver.
+# The script of the VM test (nix/tests/vm.nix). `machine` and `start_all` come from the NixOS test driver. vm.nix
+# sets RUNNER.
 import json
 import shlex
 
@@ -72,6 +73,18 @@ with subtest("a save reaches the remote through the relay"):
     assert "Saved" in call(sid, "workspace_save", {"message": "add a"})
     machine.wait_until_succeeds("git --git-dir=/srv/remote.git rev-parse --verify agent/vm", timeout=60)
     assert remote_file("agent/vm", "a.txt") == "one"
+
+if RUNNER:
+    with subtest("the runner: the server has its own user and sees only its own session folder"):
+        seen = json.loads(call(sid, "look", {"path": "/var/lib/switchboard/projects/app"}))
+        assert seen["user"] == "switchboard-server", seen
+        assert seen["cwd"].endswith(f"/sessions/{sid}/work"), seen
+        assert seen["names"] == ["sessions"], seen
+        seen = json.loads(call(sid, "look", {"path": "/var/lib/switchboard/projects/app/sessions"}))
+        assert seen["names"] == [sid], seen
+        seen = json.loads(call(sid, "look", {"path": "/var/lib/switchboard"}))
+        assert seen["names"] == ["projects"], seen
+        machine.succeed(f"systemctl is-active switchboard-{sid.lower()}.service")
 
 with subtest("a crash: the restarted gateway pushes the orphan's work"):
     call(sid, "write", {"path": "b.txt", "content": "two"})
