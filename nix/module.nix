@@ -145,21 +145,27 @@ in
       };
       users.groups.switchboard = { };
 
+      # Trust: in this version, each session server runs in this unit, as the gateway's user. The gateway gives a
+      # server its own process group only. So a server can read the relay-secret credential and the whole state
+      # directory, and send signals to the gateway. Session servers must be trusted code (docs/nixos.md, section 2).
       systemd.services.${gatewayUnit} = {
         description = "Switchboard gateway";
         wantedBy = [ "multi-user.target" ];
-        after = [ "network.target" ];
+        after = [ "network-online.target" ];
+        wants = [ "network-online.target" ];
         path = [ pkgs.git ] ++ cfg.gateway.path;
         serviceConfig = hardening // {
           ExecStart = "${lib.getExe cfg.package} gateway -config ${json.generate "gateway.json" gatewaySettings}";
           User = "switchboard";
           Group = "switchboard";
           StateDirectory = lib.mkIf (cfg.gateway.settings.stateDir == "/var/lib/switchboard") "switchboard";
+          StateDirectoryMode = "0700";
           ReadWritePaths = [ "-${cfg.gateway.settings.stateDir}" ];
           LoadCredential = lib.optional (
             cfg.gateway.relaySecretFile != null
           ) "relay-secret:${cfg.gateway.relaySecretFile}";
           Restart = "on-failure";
+          RestartSec = "5s";
           # SIGTERM to the gateway only: it stops each session's server itself, after the WIP push.
           KillMode = "mixed";
           TimeoutStopSec = cfg.gateway.stopTimeout;
@@ -204,6 +210,7 @@ in
           StateDirectory = lib.mkIf (
             cfg.relay.settings.stateDir == "/var/lib/switchboard-relay"
           ) "switchboard-relay";
+          StateDirectoryMode = "0700";
           ReadWritePaths = [ "-${cfg.relay.settings.stateDir}" ];
           LoadCredential = [ "relay-secret:${cfg.relay.secretFile}" ];
           Restart = "on-failure";
