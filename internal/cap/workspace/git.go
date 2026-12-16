@@ -163,6 +163,7 @@ func (c *Capability) choose(ctx context.Context, s *gateway.Session, cache strin
 	if other, held := c.writers[leaseKey(p.Name, b.branch)]; held && other != s.ID() {
 		// Another live session writes the branch. This one starts from its last published commit, on a branch of
 		// its own.
+		// checkRequest keeps the asked branch short enough that the derived name is a valid branch.
 		b.base, b.branch, b.derived = b.branch, b.branch+"+"+shortID(s.ID()), true
 	}
 	c.writers[leaseKey(p.Name, b.branch)] = s.ID()

@@ -145,6 +145,22 @@ func TestEndParksARefusedPush(t *testing.T) {
 	}
 }
 
+// The relay refuses a branch name with no commit. The refusal answers the session's last commit.
+func TestARefusedBranchNameParksAtOnce(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	sid := e.mcp.Open("app", "?branch=agent/n")
+	e.save(sid, "one")
+	e.srv.Emit(gateway.Event{Type: gateway.EventPushRefused, Project: "app", Branch: "agent/n", Detail: "bad name"})
+	if got := e.push(sid); got != "refused: bad name" {
+		t.Errorf("refused: %q", got)
+	}
+	e.mcp.End("app", sid)
+	if got := e.srv.Sessions("app"); len(got) != 1 || !strings.Contains(got[0].Error, "refused") || !strings.Contains(got[0].Error, "bad name") {
+		t.Errorf("sessions = %+v", got)
+	}
+}
+
 func (e *env) lastCommit() string {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

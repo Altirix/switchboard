@@ -20,6 +20,9 @@ const AgentPrefix = "agent/"
 
 const branchRefPrefix = "refs/heads/"
 
+// MaxBranchLen is the longest branch name in bytes that ValidBranch accepts.
+const MaxBranchLen = 200
+
 // Reason names the rule that refused an update.
 type Reason string
 
@@ -220,7 +223,7 @@ func isZeroID(id string) bool {
 // ValidBranch accepts a plain branch name, without "refs/heads/": the rules of git check-ref-format, made stricter so a name is also
 // safe as a single command argument.
 func ValidBranch(b string) bool {
-	if b == "" || len(b) > 200 || strings.HasPrefix(b, "-") || strings.HasPrefix(b, "/") || strings.HasSuffix(b, "/") ||
+	if b == "" || len(b) > MaxBranchLen || strings.HasPrefix(b, "-") || strings.HasPrefix(b, "/") || strings.HasSuffix(b, "/") ||
 		strings.HasSuffix(b, ".") || strings.HasSuffix(b, ".lock") || strings.Contains(b, "..") ||
 		strings.Contains(b, "//") || strings.Contains(b, "@{") || b == "@" ||
 		strings.HasPrefix(b, ".") || strings.Contains(b, "/.") { // No part may start with a dot.

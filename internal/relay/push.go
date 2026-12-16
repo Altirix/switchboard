@@ -115,10 +115,11 @@ func (r *Relay) sessionBranches(ctx context.Context, p gateway.RelayProject) ([]
 
 // push takes one session branch from the gateway to the remote (docs/design.md, section 8.4, steps 2 to 4). It gives
 // the commit, and a refusal or an error. A branch that the remote already has at that commit gives no refusal and
-// no error, so the gateway gets its report again.
+// no error, so the gateway gets its report again. A branch name that no session may push is refused before git
+// runs, with no commit.
 func (r *Relay) push(ctx context.Context, p gateway.RelayProject, branch string) (string, string, error) {
 	if !gate.ValidBranch(branch) || !strings.HasPrefix(branch, gate.AgentPrefix) {
-		return "", "", nil
+		return "", fmt.Sprintf("push refused (%s): %q is not a branch that a session may push", gate.WrongBranch, branch), nil
 	}
 	dir, err := r.repo(ctx, p)
 	if err != nil {

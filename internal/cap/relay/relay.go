@@ -36,9 +36,7 @@ func (Capability) End(ctx context.Context, s *gateway.Session, _ string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, PushWait)
 	defer cancel()
-	e, err := s.WaitEvent(ctx, seq, func(e gateway.Event) bool {
-		return (e.Type == gateway.EventBranchPushed || e.Type == gateway.EventPushRefused) && e.Branch == branch && e.Commit == commit
-	})
+	e, err := s.WaitEvent(ctx, seq, func(e gateway.Event) bool { return answers(e, branch, commit) })
 	if err != nil {
 		return fmt.Errorf("no report from the relay on %s of branch %s: %w", short(commit), branch, err)
 	}
@@ -55,6 +53,18 @@ func (Capability) Status(s *gateway.Session) any {
 		return map[string]any{"push": "nothing published yet"}
 	}
 	return map[string]any{"push": pushState(s, branch, commit)}
+}
+
+// answers reports whether e is the relay's report on commit of branch. A refusal with no commit refuses the branch
+// name itself, so it answers every commit of the branch.
+func answers(e gateway.Event, branch, commit string) bool {
+	switch e.Type {
+	case gateway.EventBranchPushed:
+		return e.Branch == branch && e.Commit == commit
+	case gateway.EventPushRefused:
+		return e.Branch == branch && (e.Commit == commit || e.Commit == "")
+	}
+	return false
 }
 
 func pushState(s *gateway.Session, branch, commit string) string {
@@ -77,7 +87,7 @@ func pushState(s *gateway.Session, branch, commit string) string {
 
 func describe(e gateway.Event, commit string) string {
 	switch {
-	case e.Type == gateway.EventPushRefused && e.Commit == commit:
+	case e.Type == gateway.EventPushRefused && (e.Commit == commit || e.Commit == ""):
 		return "refused: " + e.Detail
 	case e.Type == gateway.EventPushRefused:
 		return "an older commit was refused; waiting for the relay"

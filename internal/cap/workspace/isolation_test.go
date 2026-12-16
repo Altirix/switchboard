@@ -89,3 +89,22 @@ func TestRecoverTrustsOnlyThePrivateState(t *testing.T) {
 		t.Errorf("sessions = %+v", parked)
 	}
 }
+
+// A second writer of a long branch would get a derived name that is too long for the gate. The request is refused.
+func TestALongBranchIsRefused(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, remote(t))
+	long := "agent/" + strings.Repeat("a", 194)
+	sid := e.mcp.Open("app", "")
+	if out, isErr := e.mcp.Call("app", sid, "workspace_checkout", `{"branch":"`+long+`","create":true}`); !isErr || !strings.Contains(out, "at most 193") {
+		t.Errorf("checkout of %d characters = %q", len(long), out)
+	}
+	fits := long[:193]
+	first := e.mcp.Open("app", "?branch="+fits)
+	e.mcp.OK("app", first, "write", `{"path":"a.txt","content":"1"}`)
+	second := e.mcp.Open("app", "?branch="+fits)
+	e.mcp.OK("app", second, "write", `{"path":"b.txt","content":"2"}`)
+	if out := e.mcp.OK("app", second, "workspace_save", `{"message":"m"}`); !strings.Contains(out, fits+"+") {
+		t.Errorf("save of the derived branch = %q", out)
+	}
+}

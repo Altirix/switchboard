@@ -66,6 +66,8 @@ The relay checks each push in this order. The first rule that fails refuses the 
 | No blob over 1 MiB | `blob-too-large` |
 | No blob that is a registered sample | `blob-is-sample` |
 
+A branch name that the gate does not accept is refused with `wrong-branch` before git runs. That report has no commit, so it answers every commit of the branch.
+
 A refused push stays in the gateway's cache. The session's end path then parks the session, so the clone stays.
 
 ## 4. The gateway's relay API

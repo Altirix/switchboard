@@ -178,6 +178,7 @@ A session works on one branch. It chooses the branch before its server starts:
 |---|---|
 | A branch that does not start with `agent/` | Refused. Use `readonly` to read it. |
 | A protected branch | Refused. Use `readonly` to read it. |
+| A branch to write with more than 193 characters | Refused. A derived name adds 7 characters, and the gate takes at most 200. |
 | A branch that another live session writes | The session gets a new branch, `<branch>+<id>`, from the last save of the other session |
 | `workspace_checkout` after the server started | Refused. Start a new session. |
 

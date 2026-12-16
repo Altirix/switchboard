@@ -185,10 +185,17 @@ func (c *Capability) ask(ctx context.Context, s *gateway.Session, r request) err
 	return nil
 }
 
+// maxWritable is the longest branch that a session may write. A second writer gets "+" and six characters more,
+// and the derived name must still pass gate.ValidBranch.
+const maxWritable = gate.MaxBranchLen - len("+") - 6
+
 // checkRequest checks the names in a request, without git.
 func checkRequest(p gateway.Project, r request) error {
 	if err := checkBranch(p, r.Branch, r.ReadOnly); err != nil {
 		return err
+	}
+	if !r.ReadOnly && len(r.Branch) > maxWritable {
+		return fmt.Errorf("a branch that a session writes has at most %d characters", maxWritable)
 	}
 	if r.Base != "" && !gate.ValidBranch(r.Base) {
 		return fmt.Errorf("base %q is not a valid branch name", r.Base)

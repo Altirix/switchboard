@@ -4,18 +4,21 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
 )
 
-func TestPushIgnoresOtherBranches(t *testing.T) {
+// A branch name that the gate does not accept gets a refusal, so the session that waits for a report gets one.
+func TestPushRefusesOtherBranches(t *testing.T) {
 	t.Parallel()
 	state := t.TempDir()
 	r := &Relay{cfg: Config{StateDir: state}}
-	for _, b := range []string{"main", "agent/../x", "release/1"} {
-		if commit, refusal, err := r.push(context.Background(), gateway.RelayProject{Name: "app"}, b); commit != "" || refusal != "" || err != nil {
+	for _, b := range []string{"main", "agent/../x", "release/1", "agent/" + strings.Repeat("a", 195) + "+abcdef"} {
+		commit, refusal, err := r.push(context.Background(), gateway.RelayProject{Name: "app"}, b)
+		if commit != "" || !strings.Contains(refusal, "(wrong-branch)") || err != nil {
 			t.Errorf("push(%q) = %q, %q, %v", b, commit, refusal, err)
 		}
 	}
