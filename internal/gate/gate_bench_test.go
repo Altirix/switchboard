@@ -1,9 +1,13 @@
 package gate
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"testing"
 )
+
+// sum gives a sha256 sum in hex, as git and the sample store give it.
+func sum(i int) string { return fmt.Sprintf("%x", sha256.Sum256(fmt.Append(nil, i))) }
 
 // BenchmarkCheck checks a large push that the gate allows, so that every path and blob is read.
 func BenchmarkCheck(b *testing.B) {
@@ -13,7 +17,7 @@ func BenchmarkCheck(b *testing.B) {
 		p.DeniedPaths = append(p.DeniedPaths, fmt.Sprintf("boards/b%02d/locked/", i))
 	}
 	for i := range 200 {
-		p.SampleHashes = append(p.SampleHashes, fmt.Sprintf("%064x", i))
+		p.SampleHashes = append(p.SampleHashes, sum(i))
 	}
 	u := baseUpdate()
 	u.Paths, u.Blobs = nil, nil
@@ -21,7 +25,7 @@ func BenchmarkCheck(b *testing.B) {
 		path := fmt.Sprintf("boards/b%02d/f%03d.kicad_sch", i%50, i)
 		u.Paths = append(u.Paths, path)
 		if i%5 == 0 {
-			u.Blobs = append(u.Blobs, Blob{Path: path, Size: small, SHA256: fmt.Sprintf("%064x", 1000+i)})
+			u.Blobs = append(u.Blobs, Blob{Path: path, Size: small, SHA256: sum(1000 + i)})
 		}
 	}
 	if r := Check(p, u); r != nil {

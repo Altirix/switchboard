@@ -1,6 +1,7 @@
 package jsonrpc
 
 import (
+	"encoding/json"
 	"testing"
 )
 
@@ -53,4 +54,24 @@ func difference(a, b Message) string {
 		return "error changed"
 	}
 	return ""
+}
+
+// FuzzPlainID checks that the fast path of IDKey and validID agrees with a full decode of the id.
+func FuzzPlainID(f *testing.F) {
+	for _, s := range []string{`1`, `-1`, `0`, `-0`, `007`, `1.0`, `1e3`, `"a"`, `""`, `"a\"b"`, `"&"`, `"é"`, `"a` + "\x01" + `"`, `1 2`, `-`, `"`, `null`} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, id []byte) {
+		key, ok := plainID(id)
+		if !ok {
+			return
+		}
+		if want := decodedIDKey(id); key != want {
+			t.Fatalf("plainID(%q) = %q, a decode gives %q", id, key, want)
+		}
+		var v any
+		if err := json.Unmarshal(id, &v); err != nil {
+			t.Fatalf("plainID accepts %q, which is not JSON: %v", id, err)
+		}
+	})
 }

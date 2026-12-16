@@ -42,27 +42,38 @@ func (s *Server) admit(sess *Session) (int, error) {
 	}
 }
 
-// overLimit reports which limit a new session of p would break, and the sessions that hold it. It needs s.mu.
+// overLimit reports which limit a new session of p would break, and the sessions that hold it. It needs s.mu. It
+// counts first, and lists the sessions only when a limit breaks, so that a start under the limits makes no list.
 func (s *Server) overLimit(p *project) (int, []*Session) {
-	var mine, all []*Session
+	var mine int
 	var reserved int64
 	for _, sess := range s.sessions {
 		if sess.leaving() {
 			continue
 		}
-		all = append(all, sess)
 		reserved += sess.project.kind.MemoryReserve
 		if sess.project == p {
-			mine = append(mine, sess)
+			mine++
 		}
 	}
 	switch {
-	case len(mine) >= p.MaxSessions:
-		return CodeSessionLimit, mine
+	case mine >= p.MaxSessions:
+		return CodeSessionLimit, s.holding(func(sess *Session) bool { return sess.project == p })
 	case s.cfg.MemoryBudget > 0 && reserved+p.kind.MemoryReserve > s.cfg.MemoryBudget:
-		return CodeNoMemory, all
+		return CodeNoMemory, s.holding(func(*Session) bool { return true })
 	}
 	return 0, nil
+}
+
+// holding lists the sessions that are not leaving and that keep accepts. It needs s.mu.
+func (s *Server) holding(keep func(*Session) bool) []*Session {
+	var out []*Session
+	for _, sess := range s.sessions {
+		if !sess.leaving() && keep(sess) {
+			out = append(out, sess)
+		}
+	}
+	return out
 }
 
 // idlest gives the session idle longest among those idle longer than their kind's evictAfterIdle, or nil.

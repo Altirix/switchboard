@@ -123,9 +123,10 @@ func (p *Process) handleLine(line []byte) {
 	m := msgs[0]
 	switch m.Kind() {
 	case jsonrpc.Response:
+		key := jsonrpc.IDKey(m.ID)
 		p.mu.Lock()
-		ch, ok := p.pending[jsonrpc.IDKey(m.ID)]
-		delete(p.pending, jsonrpc.IDKey(m.ID))
+		ch, ok := p.pending[key]
+		delete(p.pending, key)
 		p.mu.Unlock()
 		if ok {
 			ch <- m

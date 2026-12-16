@@ -9,6 +9,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // DefaultMaxBlobSize is the blob size limit when a Policy sets none: 1 MiB (docs/design.md, section 12.8).
@@ -163,19 +164,35 @@ func checkBlobs(p Policy, blobs []Blob) *Refusal {
 		if b.Size > limit {
 			return &Refusal{BlobTooLarge, fmt.Sprintf("%q is %d bytes, the limit is %d", b.Path, b.Size, limit)}
 		}
-		if slices.ContainsFunc(p.SampleHashes, func(h string) bool { return strings.EqualFold(h, b.SHA256) }) {
+		if slices.ContainsFunc(p.SampleHashes, func(h string) bool { return foldEqual(h, b.SHA256) }) {
 			return &Refusal{BlobIsSample, fmt.Sprintf("%q is a registered sample", b.Path)}
 		}
 	}
 	return nil
 }
 
+// foldEqual is strings.EqualFold, with a quick refusal when the first bytes differ. Two ASCII characters are equal
+// by EqualFold only when their lower cases are equal. Sums in hex differ in the first byte almost always.
+func foldEqual(a, b string) bool {
+	if a != "" && b != "" && a[0] < utf8.RuneSelf && b[0] < utf8.RuneSelf && lower(a[0]) != lower(b[0]) {
+		return false
+	}
+	return strings.EqualFold(a, b)
+}
+
+func lower(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
+}
+
 // Covered reports whether a path is in a list of entries. An entry that ends in "/" covers the folder and everything
 // below it. Any other entry covers that one file.
 func Covered(entries []string, changed string) bool {
 	for _, entry := range entries {
-		if folder, ok := strings.CutSuffix(entry, "/"); ok {
-			if strings.HasPrefix(changed, folder+"/") {
+		if strings.HasSuffix(entry, "/") {
+			if strings.HasPrefix(changed, entry) {
 				return true
 			}
 		} else if changed == entry {
