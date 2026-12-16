@@ -33,6 +33,17 @@ func TestParseConfigKeepsValues(t *testing.T) {
 	}
 }
 
+// A reserve may fill the whole budget, and with no budget it has no limit.
+func TestReserveUpToTheBudget(t *testing.T) {
+	t.Parallel()
+	for _, budget := range []string{"", `"memoryBudget":1024,`, `"memoryBudget":2048,`} {
+		_, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s",` + budget + `"kinds":{"k":{"server":{"command":["/x"]},"memoryReserve":1024}}}`))
+		if err != nil {
+			t.Errorf("budget %q: %v", budget, err)
+		}
+	}
+}
+
 func TestParseConfigErrors(t *testing.T) {
 	t.Parallel()
 	kind := func(body string) string { return `{"listen":"x","stateDir":"/s","kinds":{"k":` + body + `}}` }
@@ -61,6 +72,15 @@ func TestParseConfigErrors(t *testing.T) {
 		"relay, no address":   `{"listen":"x","stateDir":"/s","relay":{"secretFile":"/s"},"kinds":{"k":{` + cmd + `}}}`,
 		"relay, relative":     `{"listen":"x","stateDir":"/s","relay":{"listen":"y","secretFile":"s"},"kinds":{"k":{` + cmd + `}}}`,
 		"units, no cap":       kind(`{` + cmd + `,"units":{}}`),
+		"negative maxBody":    `{"listen":"x","stateDir":"/s","maxBody":-1,"kinds":{"k":{` + cmd + `}}}`,
+		"negative maxFile":    `{"listen":"x","stateDir":"/s","samples":{"maxFile":-1},"kinds":{"k":{` + cmd + `}}}`,
+		"negative quota":      `{"listen":"x","stateDir":"/s","samples":{"quota":-1},"kinds":{"k":{` + cmd + `}}}`,
+		"negative idle":       kind(`{` + cmd + `,"idleTimeout":"-1m"}`),
+		"negative call":       kind(`{` + cmd + `,"callTimeout":"-1m"}`),
+		"negative grace":      kind(`{` + cmd + `,"stopGrace":"-1s"}`),
+		"negative evict":      kind(`{` + cmd + `,"evictAfterIdle":"-1s"}`),
+		"negative sessions":   kind(`{` + cmd + `,"maxSessions":-1}`),
+		"reserve over budget": `{"listen":"x","stateDir":"/s","memoryBudget":1024,"kinds":{"k":{` + cmd + `,"memoryReserve":2048}}}`,
 		"unit samples, no store": kind(`{` + cmd + `,"capabilities":["workspace","units"],"workspace":"git","projects":true,
 			"units":{"samples":{}}}`),
 		"a bad unit rule": kind(`{` + cmd + `,"capabilities":["workspace","units"],"workspace":"git","projects":true,

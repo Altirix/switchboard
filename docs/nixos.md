@@ -53,6 +53,16 @@ This document tells you how to run the gateway and the relay on NixOS. The flake
 
 The module sets `stateDir` to `/var/lib/switchboard` and `git` to the git of nixpkgs. You can change both.
 
+### Warning: run only servers that you trust
+
+In this version, each session server runs in the gateway's service, as the user `switchboard`. The gateway puts each server in its own process group, and does nothing more to isolate it. Thus a server can do all that the gateway can do:
+
+- Read the relay's secret in `/run/credentials/switchboard-gateway.service`, and call the relay API with it
+- Read and change the whole state directory: every project, session, workspace, sample and the audit log
+- Send signals to the gateway and to the servers of other sessions
+
+Thus a server must be trusted code. Do not use a server that runs code from an untrusted agent or repository. Isolation of each server under a separate user is not in this version.
+
 ## 3. The relay
 
 Run the relay where the deploy keys are.

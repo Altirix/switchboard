@@ -24,6 +24,12 @@ func (s *Server) admit(sess *Session) (int, error) {
 		s.mu.Unlock()
 		return CodeDraining, errDraining
 	}
+	// A reserve above the whole budget never fits. Refuse before the loop, which would evict idle sessions for nothing.
+	if k := sess.project.kind; s.cfg.MemoryBudget > 0 && k.MemoryReserve > s.cfg.MemoryBudget {
+		s.mu.Unlock()
+		return CodeNoMemory, fmt.Errorf("kind %s reserves %d MiB, above the whole memory budget of %d MiB. Ask the owner to fix the config",
+			k.name, k.MemoryReserve>>20, s.cfg.MemoryBudget>>20)
+	}
 	for {
 		code, scope := s.overLimit(sess.project)
 		if code == 0 {
@@ -102,6 +108,10 @@ func (s *Server) refusal(code int, p *project, scope []*Session) error {
 	what := fmt.Sprintf("project %s has its limit of %d sessions", p.Name, p.MaxSessions)
 	if code == CodeNoMemory {
 		what = fmt.Sprintf("the sessions reserve the memory budget of %d MiB", s.cfg.MemoryBudget>>20)
+	}
+	if len(scope) == 0 {
+		// No session holds the place, so no eviction can free it, and there is no time to name.
+		return fmt.Errorf("%s. No live session holds it. Ask the owner to check the limits", what)
 	}
 	return fmt.Errorf("%s. Live: %s. Try again in %s, or ask the owner to end a session",
 		what, strings.Join(live, "; "), max(retry, time.Second).Round(time.Second))

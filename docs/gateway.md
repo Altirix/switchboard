@@ -95,7 +95,9 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `stopGrace` | 10s | The time for each stop step, see section 7 |
 | `maxSessions` | 3 | More sessions get HTTP 503. A project can set a lower limit. |
 | `evictAfterIdle` | 5m | At a limit, a new session ends the session that is idle longest, if it is idle for this time |
-| `memoryReserve` | 0 | The memory that one session of the kind reserves, in bytes |
+| `memoryReserve` | 0 | The memory that one session of the kind reserves, in bytes. It must not be more than `memoryBudget`. |
+
+A size, a time or a limit that is below zero is an error, and the gateway does not start. Zero gives the default.
 
 The command, its arguments and the `env` values can hold these templates:
 
@@ -349,3 +351,16 @@ The gateway writes `session.json` in the session's directory when the session is
 | Has no `session.json`, a bad one, or its project is gone | Parked, with the reason `orphaned`. The directory stays for the owner. |
 
 The audit log has `session.start` and `session.end` for each session, with the client as the actor.
+
+## 14. Connection limits
+
+These limits apply to each listener: the MCP listener, the relay API and the portal. They are fixed in this version.
+
+| Limit | Value | Result |
+|---|---|---|
+| Headers | 10 seconds | A client that does not send its headers in this time is cut off |
+| Body | 30 seconds, plus 1 second for each 16 KiB read | A client that sends its body slower than this is cut off |
+| Idle connection | 2 minutes | A kept-alive connection with no new request closes |
+| Open connections | 512 | More clients wait until a connection closes |
+
+The body limit applies only while the gateway reads a request body. A GET stream and a long call have no time limit. A sample upload of 1 GiB needs a rate of about 16 KiB each second or more.

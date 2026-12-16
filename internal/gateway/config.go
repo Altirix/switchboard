@@ -257,7 +257,10 @@ func (c *Config) complete() error {
 	if !filepath.IsAbs(c.StateDir) {
 		return fmt.Errorf("stateDir %q is not an absolute path", c.StateDir)
 	}
-	if c.MaxBody <= 0 {
+	if err := c.checkSizes(); err != nil {
+		return err
+	}
+	if c.MaxBody == 0 {
 		c.MaxBody = DefaultMaxBody
 	}
 	if c.Git == "" {
@@ -266,13 +269,14 @@ func (c *Config) complete() error {
 	if len(c.Kinds) == 0 {
 		return errors.New("no kinds")
 	}
-	if c.MemoryBudget < 0 {
-		return errors.New("memoryBudget is below zero")
-	}
 	for _, name := range c.KindNames() {
 		k := c.Kinds[name]
 		if err := k.complete(name); err != nil {
 			return fmt.Errorf("kind %s: %w", name, err)
+		}
+		// A reserve above the budget can never be admitted, and each try would evict idle sessions for nothing.
+		if c.MemoryBudget > 0 && k.MemoryReserve > c.MemoryBudget {
+			return fmt.Errorf("kind %s: memoryReserve %d is above memoryBudget %d", name, k.MemoryReserve, c.MemoryBudget)
 		}
 		if k.Has("relay") && c.Relay == nil {
 			return fmt.Errorf("kind %s: capability relay needs the relay listener", name)
@@ -284,6 +288,20 @@ func (c *Config) complete() error {
 	}
 	if c.Portal != nil {
 		return c.Portal.complete()
+	}
+	return nil
+}
+
+// checkSizes refuses a size below zero. Zero means the default or no limit, but a negative size is a mistake: it
+// must not become the default in silence.
+func (c *Config) checkSizes() error {
+	for _, f := range []struct {
+		name string
+		v    int64
+	}{{"maxBody", c.MaxBody}, {"memoryBudget", c.MemoryBudget}, {"samples.maxFile", c.Samples.MaxFile}, {"samples.quota", c.Samples.Quota}} {
+		if f.v < 0 {
+			return fmt.Errorf("%s %d is below zero", f.name, f.v)
+		}
 	}
 	return nil
 }
@@ -303,6 +321,9 @@ func (k *Kind) complete(name string) error {
 	if err := k.checkCapabilities(); err != nil {
 		return err
 	}
+	if err := k.checkNotNegative(); err != nil {
+		return err
+	}
 	setDefault(&k.IdleTimeout, DefaultIdleTimeout)
 	setDefault(&k.CallTimeout, DefaultCallTimeout)
 	setDefault(&k.StopGrace, DefaultStopGrace)
@@ -310,8 +331,25 @@ func (k *Kind) complete(name string) error {
 	if k.MemoryReserve < 0 {
 		return errors.New("memoryReserve is below zero")
 	}
-	if k.MaxSessions <= 0 {
+	if k.MaxSessions == 0 {
 		k.MaxSessions = DefaultMaxSessions
+	}
+	return nil
+}
+
+// checkNotNegative refuses a negative limit. Zero means the default, but a negative value is a mistake: it must not
+// become the default in silence.
+func (k *Kind) checkNotNegative() error {
+	for _, f := range []struct {
+		name string
+		d    Duration
+	}{{"idleTimeout", k.IdleTimeout}, {"callTimeout", k.CallTimeout}, {"stopGrace", k.StopGrace}, {"evictAfterIdle", k.EvictAfterIdle}} {
+		if f.d < 0 {
+			return fmt.Errorf("%s %s is below zero", f.name, f.d)
+		}
+	}
+	if k.MaxSessions < 0 {
+		return fmt.Errorf("maxSessions %d is below zero", k.MaxSessions)
 	}
 	return nil
 }
