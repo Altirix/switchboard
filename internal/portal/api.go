@@ -37,7 +37,7 @@ func (p *Portal) routes() {
 	m.HandleFunc("GET /api/v1/drain", p.apiDrainStatus)
 	m.HandleFunc("POST /api/v1/drain", p.apiDrain)
 	m.HandleFunc("DELETE /api/v1/drain", p.apiResume)
-	if p.samples {
+	if len(p.stores) > 0 {
 		m.HandleFunc("GET /api/v1/projects/{project}/samples", p.apiSamples)
 		m.HandleFunc("PUT /api/v1/projects/{project}/samples/{name}", p.apiUpload)
 		m.HandleFunc("PATCH /api/v1/projects/{project}/samples/{name}", p.apiUpdateSample)
@@ -70,7 +70,7 @@ func (p *Portal) routes() {
 	m.HandleFunc("POST "+h+"/drain", p.drainForm)
 	m.HandleFunc("GET "+h+"/kinds", p.kindsPage)
 	m.HandleFunc("GET "+h+"/audit", p.auditPage)
-	if p.samples {
+	if len(p.stores) > 0 {
 		m.HandleFunc("GET "+h+"/samples", p.samplesPage)
 		m.HandleFunc("POST "+h+"/samples", p.uploadForm)
 		m.HandleFunc("GET "+h+"/samples/{sha}", p.samplePage)
@@ -197,8 +197,13 @@ func (p *Portal) apiAddProject(w http.ResponseWriter, r *http.Request) {
 	answer(w, http.StatusCreated, ProjectInfo{Project: added, MCPAddress: p.mcpAddress(added.Name)}, err)
 }
 
+// removeProjectNamed removes a project, then its samples, so that a new project with the same name starts empty.
 func (p *Portal) removeProjectNamed(r *http.Request, name string) error {
-	err := p.record(r, gateway.AuditEntry{Project: name, Action: "project.remove"}, "refused", p.srv.RemoveProject(name))
+	err := p.srv.RemoveProject(name)
+	if err == nil {
+		err = p.store.RemoveProject(name)
+	}
+	err = p.record(r, gateway.AuditEntry{Project: name, Action: "project.remove"}, "refused", err)
 	return badRequestUnless(err, gateway.ErrProjectBusy)
 }
 
@@ -307,11 +312,20 @@ func (p *Portal) apiEvents(w http.ResponseWriter, r *http.Request) {
 
 func (p *Portal) apiSamples(w http.ResponseWriter, r *http.Request) {
 	list, err := p.samplesOf(r.PathValue("project"))
-	answer(w, http.StatusOK, list, err)
+	answer(w, http.StatusOK, orEmpty(list), err)
+}
+
+// storeProject checks that a project exists and that its kind has the store capability.
+func (p *Portal) storeProject(name string) error {
+	pr, err := p.project(name)
+	if err == nil && !p.stores[pr.Kind] {
+		err = fmt.Errorf("%w with samples: the kind %s has no store", errNoProject, pr.Kind)
+	}
+	return err
 }
 
 func (p *Portal) samplesOf(project string) ([]store.Sample, error) {
-	if _, err := p.project(project); err != nil {
+	if err := p.storeProject(project); err != nil {
 		return nil, err
 	}
 	return p.store.List(project)
@@ -319,7 +333,7 @@ func (p *Portal) samplesOf(project string) ([]store.Sample, error) {
 
 // sampleChange runs fn on a sample of a known project, and audits it.
 func (p *Portal) sampleChange(r *http.Request, project, action, name string, fn func() error) error {
-	if _, err := p.project(project); err != nil {
+	if err := p.storeProject(project); err != nil {
 		return err
 	}
 	return p.record(r, gateway.AuditEntry{Project: project, Action: action, Target: name}, "refused", fn())
@@ -327,7 +341,7 @@ func (p *Portal) sampleChange(r *http.Request, project, action, name string, fn 
 
 // upload streams a body into the store and audits it.
 func (p *Portal) upload(r *http.Request, project, name string, body io.Reader) (store.Sample, []string, error) {
-	if _, err := p.project(project); err != nil {
+	if err := p.storeProject(project); err != nil {
 		return store.Sample{}, nil, err
 	}
 	x, same, err := p.store.Put(project, name, user(r.Context()), body)
@@ -376,7 +390,7 @@ func (p *Portal) apiDeleteSample(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Portal) verify(r *http.Request, project, name string) (bool, error) {
-	if _, err := p.project(project); err != nil {
+	if err := p.storeProject(project); err != nil {
 		return false, err
 	}
 	ok, err := p.store.Verify(project, name)
@@ -396,7 +410,7 @@ func (p *Portal) apiVerify(w http.ResponseWriter, r *http.Request) {
 // question 14). Each download is in the audit.
 func (p *Portal) download(w http.ResponseWriter, r *http.Request) {
 	project, name := r.PathValue("project"), r.PathValue("name")
-	if _, err := p.project(project); err != nil {
+	if err := p.storeProject(project); err != nil {
 		apiError(w, err)
 		return
 	}

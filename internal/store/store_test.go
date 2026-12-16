@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -322,6 +323,47 @@ func TestAListFromASessionStaysInItsFolder(t *testing.T) {
 	if f, _, err := s.Open("app", "fw.bin"); err == nil {
 		_ = f.Close()
 		t.Error("Open must not follow a link out of the project's folder")
+	}
+}
+
+func TestRemoveProject(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	for _, put := range [][2]string{{"app", "fw.bin"}, {"app", "copy.bin"}, {"lib", "fw.bin"}, {"app", "own.bin"}} {
+		content := "shared"
+		if put[1] == "own.bin" {
+			content = "only app"
+		}
+		if _, _, err := s.Put(put[0], put[1], "", strings.NewReader(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.RemoveProject("app"); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := s.List("app"); err != nil || len(list) != 0 {
+		t.Errorf("app after remove = %+v, %v", list, err)
+	}
+	if _, err := os.Stat(s.Dir("app")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the samples folder must go: %v", err)
+	}
+	if ok, err := s.Verify("lib", "fw.bin"); !ok || err != nil {
+		t.Errorf("lib keeps its sample: %v, %v", ok, err)
+	}
+	if _, err := os.Stat(s.blobPath(sum("only app"))); !errors.Is(err, fs.ErrNotExist) {
+		t.Error("an unused blob goes to the trash")
+	}
+	if err := s.RemoveProject("none"); err != nil {
+		t.Errorf("a project without samples: %v", err)
+	}
+	if err := os.WriteFile(s.listPath("lib"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveProject("lib"); err != nil {
+		t.Errorf("a broken list: %v", err)
+	}
+	if _, err := os.Stat(s.listPath("lib")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a broken list must go: %v", err)
 	}
 }
 

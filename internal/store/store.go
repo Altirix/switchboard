@@ -411,6 +411,27 @@ func (s *Store) Delete(project, name string) error {
 	return s.trashIfUnused(x.SHA256)
 }
 
+// RemoveProject removes every sample of a project that the owner removed, so that a new project with the same name
+// starts empty. Each blob that no project links any more moves to the trash, as Delete does. A broken list goes
+// too; its blobs stay in the store.
+func (s *Store) RemoveProject(project string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, _ := s.load(project)
+	if err := os.RemoveAll(s.Dir(project)); err != nil {
+		return err
+	}
+	if err := os.Remove(s.listPath(project)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, x := range m {
+		if err := s.trashIfUnused(x.SHA256); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Store) trashIfUnused(sum string) error {
 	blob := s.blobPath(sum)
 	info, err := os.Stat(blob)

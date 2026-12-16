@@ -137,6 +137,7 @@ A project is user data, not setup. The gateway keeps projects in `<stateDir>/pro
 | `maxSessions` | The kind's limit | It can lower the kind's limit, but not raise it |
 
 A project cannot use the name of another project or of a kind. You cannot remove a project while it has sessions.
+When the portal removes a project, it also removes the project's samples. Thus a new project with the same name starts empty.
 
 ## 6. Workspaces
 
@@ -225,14 +226,14 @@ To stop a server, the gateway closes its input and waits for `stopGrace`. Then i
 
 ## 9. Samples
 
-The owner adds samples to a project in the portal. Agents cannot add or delete samples. The `store` capability gives a kind's sessions the `samples_list` tool and the read-only folder `SWITCHBOARD_SAMPLES`.
+The owner adds samples to a project in the portal. Only a project whose kind has the `store` capability takes samples. Agents cannot add or delete samples. The `store` capability gives a kind's sessions the `samples_list` tool and the read-only folder `SWITCHBOARD_SAMPLES`.
 
 | Path | Holds |
 |---|---|
 | `<stateDir>/store/sha256/<aa>/<sha256>` | Each blob one time, read-only. Sessions do not see this folder. |
 | `<stateDir>/projects/<p>/samples/<name>` | A hardlink to the blob. This is the project's view. |
 | `<stateDir>/projects/<p>/samples.json` | The name, sha256, size, tags, notes and uploader of each sample |
-| `<stateDir>/trash/` | A blob that no project uses. The owner empties this folder. |
+| `<stateDir>/trash/` | A blob that no project uses, after a delete or after the owner removes a project. The owner empties this folder. |
 
 The store and the projects must be on one filesystem, because the views are hardlinks.
 

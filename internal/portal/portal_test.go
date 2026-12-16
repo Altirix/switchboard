@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -282,6 +284,42 @@ func TestSamplesThroughTheAPI(t *testing.T) {
 		t.Errorf("list = %+v, %v", list, err)
 	}
 	e.get("/api/v1/projects/none/samples", http.StatusNotFound)
+}
+
+// A project whose kind has no store takes no samples, as the samples page shows.
+func TestNoSamplesForAKindWithoutStore(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addProject("fw", "flaky")
+	if status, body := upload(t, e, "fw", "x.bin", "hello"); status != http.StatusNotFound || !strings.Contains(body, "has no store") {
+		t.Errorf("upload = %d %s", status, body)
+	}
+	e.get("/api/v1/projects/fw/samples", http.StatusNotFound)
+	e.apiTo(http.StatusNotFound, http.MethodDelete, "/api/v1/projects/fw/samples/x.bin", "")
+	if _, err := os.Stat(filepath.Join(e.state, "projects", "fw", "samples.json")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the store must not change: %v", err)
+	}
+}
+
+// A project that the owner removes takes its samples, so a new project with the same name starts empty.
+func TestARemovedProjectTakesItsSamples(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addProject("app", "code")
+	if status, body := upload(t, e, "app", "secret.bin", "hello"); status != http.StatusCreated {
+		t.Fatalf("upload = %d %s", status, body)
+	}
+	sid := e.mcp.Open("app", "")
+	e.apiTo(http.StatusConflict, http.MethodDelete, "/api/v1/projects/app", "")
+	if got := e.get("/api/v1/projects/app/samples", http.StatusOK); !strings.Contains(got, "secret.bin") {
+		t.Errorf("a refused remove keeps the samples: %s", got)
+	}
+	e.mcp.End("app", sid)
+	e.apiTo(http.StatusNoContent, http.MethodDelete, "/api/v1/projects/app", "")
+	e.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/projects", `{"name":"app","kind":"code"}`)
+	if got := e.get("/api/v1/projects/app/samples", http.StatusOK); strings.TrimSpace(got) != "[]" {
+		t.Errorf("after re-create: %s", got)
+	}
 }
 
 func TestSampleChangesThroughTheAPI(t *testing.T) {
