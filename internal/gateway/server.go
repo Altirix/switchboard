@@ -67,6 +67,8 @@ type Server struct {
 	mu       sync.Mutex
 	projects map[string]*project
 	sessions map[string]*Session
+	parked   map[string]SessionInfo
+	audit    *auditLog
 }
 
 // kindState is a kind with what the gateway made for it: the probe result, its capabilities and its tools.
@@ -100,7 +102,13 @@ func New(cfg Config, opt Options) (*Server, error) {
 	if opt.Heartbeat <= 0 {
 		opt.Heartbeat = 25 * time.Second
 	}
-	s := &Server{cfg: cfg, opt: opt, kinds: map[string]*kindState{}, events: newEventLog(10000), epoch: newSessionID(), base: context.Background(), projects: map[string]*project{}, sessions: map[string]*Session{}}
+	s := &Server{
+		cfg: cfg, opt: opt, kinds: map[string]*kindState{}, events: newEventLog(10000), epoch: newSessionID(), base: context.Background(), projects: map[string]*project{}, sessions: map[string]*Session{},
+		parked: map[string]SessionInfo{}, audit: &auditLog{path: filepath.Join(cfg.StateDir, "audit", "audit.jsonl")},
+	}
+	if err := s.audit.load(); err != nil {
+		return nil, err
+	}
 	for _, name := range cfg.KindNames() {
 		k, err := s.newKind(name, cfg.Kinds[name])
 		if err != nil {

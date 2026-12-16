@@ -59,6 +59,7 @@ type Session struct {
 	running    int
 	inflight   map[string]context.CancelCauseFunc
 	stream     chan []byte
+	calls      []Call
 }
 
 func newSession(srv *Server, p *project, id, client, version string, init json.RawMessage) *Session {
@@ -194,14 +195,42 @@ func (s *Session) request(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 	case "tools/list":
 		return s.toolsList(ctx, m)
 	case "tools/call":
-		if reply, ok := s.injectedCall(ctx, m); ok {
-			return reply
-		}
-		if err := s.checkCall(ctx, m); err != nil {
-			return textResult(m.ID, err.Error(), true)
-		}
+		start := s.srv.opt.Now()
+		reply := s.call(ctx, m)
+		s.recordCall(callOf(m, reply, start, s.srv.opt.Now()))
+		return reply
 	}
 	return s.forward(ctx, m)
+}
+
+func (s *Session) call(ctx context.Context, m jsonrpc.Message) jsonrpc.Message {
+	if reply, ok := s.injectedCall(ctx, m); ok {
+		return reply
+	}
+	if err := s.checkCall(ctx, m); err != nil {
+		return textResult(m.ID, err.Error(), true)
+	}
+	return s.forward(ctx, m)
+}
+
+// callOf describes a tools/call and its reply for the portal, without the arguments.
+func callOf(m, reply jsonrpc.Message, start, end time.Time) Call {
+	var p struct {
+		Name string `json:"name"`
+	}
+	_ = json.Unmarshal(m.Params, &p)
+	c := Call{Time: start.UTC(), Tool: p.Name, Duration: end.Sub(start), Size: len(reply.Result), Result: "ok"}
+	if reply.Error != nil {
+		c.Result, c.Detail = "failed", reply.Error.Message
+		return c
+	}
+	var r struct {
+		IsError bool `json:"isError"`
+	}
+	if json.Unmarshal(reply.Result, &r) == nil && r.IsError {
+		c.Result = "error"
+	}
+	return c
 }
 
 func (s *Session) notification(m jsonrpc.Message) {
@@ -529,6 +558,7 @@ func (s *Session) end(reason string) {
 	if err := s.runEnders(reason); err != nil {
 		final = StateParked
 		s.Log().Error("session parked: an end step failed; the directory stays", "reason", reason, "error", err.Error())
+		s.srv.park(s, reason, err)
 	} else if err := os.RemoveAll(s.dir()); err != nil {
 		s.Log().Error("cannot remove the session directory", "error", err.Error())
 	}

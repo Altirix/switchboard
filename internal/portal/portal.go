@@ -1,0 +1,186 @@
+// Package portal is the owner's web portal (docs/portal.md, docs/design.md section 12). It serves server-rendered
+// pages and the JSON API that the pages use, on a listener of its own behind the edge's SSO.
+package portal
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/store"
+)
+
+// Headers of the portal's trust and CSRF rules (docs/design.md, section 12.3).
+const (
+	HeaderUser    = "X-Forwarded-User"
+	HeaderRequest = "X-Portal-Request"
+)
+
+// Options are the parts that a test can replace.
+type Options struct {
+	Log *slog.Logger
+	Now func() time.Time
+	// Heartbeat is the time between two keep-alive comments on the event stream.
+	Heartbeat time.Duration
+}
+
+// Portal is the portal's HTTP handler.
+type Portal struct {
+	srv     *gateway.Server
+	cfg     gateway.PortalListener
+	store   *store.Store
+	opt     Options
+	trusted []netip.Prefix
+	key     []byte
+	mux     *http.ServeMux
+	pages   *pages
+	// samples is true when a kind has the store capability.
+	samples bool
+}
+
+// New makes the portal of a gateway. cfg.Portal must be set.
+func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) (*Portal, error) {
+	if cfg.Portal == nil {
+		return nil, errors.New("portal: no portal in the config")
+	}
+	trusted, err := cfg.Portal.Prefixes()
+	if err != nil {
+		return nil, err
+	}
+	if opt.Log == nil {
+		opt.Log = slog.New(slog.DiscardHandler)
+	}
+	if opt.Now == nil {
+		opt.Now = time.Now
+	}
+	if opt.Heartbeat <= 0 {
+		opt.Heartbeat = 20 * time.Second
+	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	pg, err := loadPages()
+	if err != nil {
+		return nil, err
+	}
+	p := &Portal{srv: srv, cfg: *cfg.Portal, store: st, opt: opt, trusted: trusted, key: key, pages: pg}
+	for _, k := range cfg.Kinds {
+		if k.Has("store") {
+			p.samples = true
+		}
+	}
+	p.routes()
+	return p, nil
+}
+
+type userKey struct{}
+
+func user(ctx context.Context) string {
+	u, _ := ctx.Value(userKey{}).(string)
+	return u
+}
+
+// ServeHTTP checks where the request comes from, who sent it and, for a change, that the portal's own page sent it.
+func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !p.fromEdge(r) {
+		http.Error(w, "The portal answers only the edge. Open it through the edge's address.", http.StatusForbidden)
+		return
+	}
+	u := strings.TrimSpace(r.Header.Get(HeaderUser))
+	if u == "" || len(u) > 200 || strings.ContainsFunc(u, func(c rune) bool { return c < ' ' || c == 0x7f }) {
+		http.Error(w, "No signed-in user. The edge must set "+HeaderUser+".", http.StatusUnauthorized)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		if err := p.checkChange(r, u); err != nil {
+			http.Error(w, "Refused: "+err.Error(), http.StatusForbidden)
+			return
+		}
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Referrer-Policy", "same-origin")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
+	p.mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey{}, u)))
+}
+
+func (p *Portal) fromEdge(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	a, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	a = a.Unmap()
+	for _, pre := range p.trusted {
+		if pre.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkChange is the CSRF defence: the Origin, or else the Referer, must be the portal's own, and a change must
+// carry the X-Portal-Request header (API) or the form token (pages).
+func (p *Portal) checkChange(r *http.Request, u string) error {
+	src := r.Header.Get("Origin")
+	if src == "" {
+		src = r.Header.Get("Referer")
+	}
+	if src != "" {
+		o, err := url.Parse(src)
+		if err != nil || o.Host != r.Host {
+			return fmt.Errorf("the request came from another site (%s)", src)
+		}
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		if r.Header.Get(HeaderRequest) != "1" {
+			return errors.New("a change through the API needs the header " + HeaderRequest + ": 1")
+		}
+		return nil
+	}
+	tok := r.URL.Query().Get("csrf")
+	if tok == "" && strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+		tok = r.PostFormValue("csrf")
+	}
+	if !hmac.Equal([]byte(tok), []byte(p.token(u))) {
+		return errors.New("the form is old or from another site. Reload the page and try again")
+	}
+	return nil
+}
+
+// token is the form token of a user. It changes when the portal restarts.
+func (p *Portal) token(u string) string {
+	m := hmac.New(sha256.New, p.key)
+	m.Write([]byte(u))
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+func (p *Portal) audit(r *http.Request, e gateway.AuditEntry) {
+	e.Actor = user(r.Context())
+	p.srv.Audit(e)
+}
+
+// mcpAddress is the address that agents use for a project.
+func (p *Portal) mcpAddress(project string) string {
+	base := p.cfg.MCPBase
+	if base == "" {
+		base = "https://<edge>/" + p.cfg.Host
+	}
+	return base + "/" + project + "/mcp"
+}

@@ -1,0 +1,173 @@
+package portal
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	storecap "github.com/Altirix/switchboard/internal/cap/store"
+	"github.com/Altirix/switchboard/internal/cap/workspace"
+	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/mcptest"
+	"github.com/Altirix/switchboard/internal/testmcp"
+)
+
+func TestMain(m *testing.M) {
+	testmcp.MainIfChild()
+	workspace.SyncWait = 10 * time.Millisecond
+	os.Exit(m.Run())
+}
+
+type env struct {
+	t      *testing.T
+	cfg    gateway.Config
+	srv    *gateway.Server
+	portal *Portal
+	web    *httptest.Server
+	mcp    *mcptest.Client
+	state  string
+	user   string
+}
+
+// failingRelay parks every session of its kind: its end step fails.
+type failingRelay struct{}
+
+func (failingRelay) Name() string { return "relay" }
+func (failingRelay) End(context.Context, *gateway.Session, string) error {
+	return errors.New("GitHub refused the branch")
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	dir := t.TempDir()
+	secret := filepath.Join(dir, "secret")
+	if err := os.WriteFile(secret, []byte("a-secret-of-thirty-two-characters"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(dir, "state")
+	server := `"server":{"command":["` + os.Args[0] + `"],"env":{"` + testmcp.EnvVar + `":"serve"}},"stopGrace":"5s"`
+	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + state + `",
+		"relay":{"listen":"y","secretFile":"` + secret + `"},
+		"portal":{"listen":"z","trustedProxies":["127.0.0.1","::1/128"],"mcpBase":"https://edge.example/lab/","signOutURL":"https://sso.example/out"},
+		"samples":{"maxFile":1000,"quota":5000},
+		"kinds":{
+			"code":{"capabilities":["workspace","store"],"projects":true,"maxSessions":2,` + server + `},
+			"flaky":{"capabilities":["workspace","relay"],"workspace":"git","projects":true,` + server + `},
+			"notes":{` + server + `}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := gateway.New(cfg, gateway.Options{Capabilities: map[string]gateway.Factory{
+		workspace.Name: workspace.New, storecap.Name: storecap.New,
+		"relay": func(gateway.CapabilityEnv) (gateway.Capability, error) { return failingRelay{}, nil },
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := srv.Probe(ctx); err != nil {
+		t.Fatal(err)
+	}
+	p, err := New(srv, cfg, storecap.Open(&cfg), Options{Heartbeat: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := httptest.NewServer(p)
+	mcpSrv := httptest.NewServer(srv)
+	t.Cleanup(func() {
+		web.Close()
+		mcpSrv.Close()
+		srv.Shutdown()
+	})
+	return &env{t: t, cfg: cfg, srv: srv, portal: p, web: web, mcp: &mcptest.Client{T: t, Base: mcpSrv.URL, HTTP: mcpSrv.Client()}, state: state, user: "owner"}
+}
+
+// reply is a read response.
+type reply struct {
+	StatusCode int
+	Header     http.Header
+	Body       string
+}
+
+// do sends a request as the signed-in owner and reads the response. It does not follow redirects.
+func (e *env) do(method, path string, body io.Reader, header map[string]string) reply {
+	e.t.Helper()
+	req, err := http.NewRequestWithContext(context.Background(), method, e.web.URL+path, body)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if e.user != "" {
+		req.Header.Set(HeaderUser, e.user)
+	}
+	for k, v := range header {
+		req.Header.Set(k, v)
+	}
+	c := *e.web.Client()
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := c.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return reply{StatusCode: resp.StatusCode, Header: resp.Header, Body: string(b)}
+}
+
+func text(_ *testing.T, r reply) string { return r.Body }
+
+// get fetches a page and checks its status.
+func (e *env) get(path string, status int) string {
+	e.t.Helper()
+	resp := e.do(http.MethodGet, path, nil, nil)
+	body := text(e.t, resp)
+	if resp.StatusCode != status {
+		e.t.Fatalf("GET %s = %d, want %d\n%s", path, resp.StatusCode, status, body)
+	}
+	return body
+}
+
+// api sends a change through the API, with the portal's header.
+func (e *env) api(method, path, body string) (int, string) {
+	e.t.Helper()
+	resp := e.do(method, path, strings.NewReader(body), map[string]string{HeaderRequest: "1", "Content-Type": "application/json"})
+	return resp.StatusCode, text(e.t, resp)
+}
+
+// form posts a page form with the owner's token. It gives the status and the Location.
+func (e *env) form(path string, values url.Values) (int, string) {
+	e.t.Helper()
+	if values == nil {
+		values = url.Values{}
+	}
+	values.Set("csrf", e.portal.token(e.user))
+	resp := e.do(http.MethodPost, path, strings.NewReader(values.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Origin": e.web.URL})
+	return resp.StatusCode, resp.Header.Get("Location")
+}
+
+func (e *env) addProject(name, kind string) {
+	e.t.Helper()
+	if _, err := e.srv.AddProject(gateway.Project{Name: name, Kind: kind}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func contains(t *testing.T, body string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(body, w) {
+			t.Errorf("the page does not hold %q", w)
+		}
+	}
+}

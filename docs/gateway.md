@@ -19,7 +19,8 @@ Phase 1 is not complete. This table shows each part of phase 1 and its state.
 | WIP commit on the end path, parked session when it fails | Done |
 | Push to the remote through the relay, with the gate checks | Done. See [relay.md](relay.md). |
 | Sample store and `samples_list`. The gate refuses a push that holds a sample. | Done. See section 9. |
-| Portal, units, admission by memory, drain | Not started |
+| Portal: projects, sessions, kinds, samples, audit, live updates | Done. See section 10. |
+| Units, admission by memory, drain | Not started |
 | Crash recovery after a gateway restart | Not started |
 | Runner with transient systemd units | Not started. The gateway starts each server as its own child process. |
 
@@ -73,6 +74,11 @@ The config is one JSON file. The NixOS module will write it. An unknown field is
 | `git` | `git` | The git executable |
 | `relay.listen` | None | The address of the relay API. Only the relay's host may reach it. |
 | `relay.secretFile` | None | An absolute path. The file holds the relay's shared secret, at least 16 characters. |
+| `portal.listen` | None | The address of the portal. Only the edge may reach it. Without `portal`, there is no portal. |
+| `portal.trustedProxies` | Required | The addresses or CIDR prefixes of the edge |
+| `portal.host` | `local` | The name of this gateway in the portal's paths |
+| `portal.mcpBase` | None | The address that agents use for this gateway. The portal shows `<mcpBase>/<project>/mcp`. |
+| `portal.signOutURL` | None | The edge's sign-out address |
 | `samples.maxFile` | 1 GiB | The largest sample, in bytes |
 | `samples.quota` | 50 GiB | The most that the samples of one project can use, in bytes. Each blob counts once. |
 | `kinds.<name>` | Required | 1 to 63 of `a-z`, `0-9` and `-` |
@@ -231,3 +237,27 @@ The store and the projects must be on one filesystem, because the views are hard
 | Notes | At most 4000 characters |
 
 When a kind has the `store` and `relay` capabilities, the relay gets the sha256 of each sample in the policy. The gate then refuses a push that holds a file with the same content as a sample.
+
+## 10. Portal
+
+The portal is the owner's web page. [portal.md](portal.md) gives its design. The gateway serves it on `portal.listen`. Put an edge with single sign-on in front of it.
+
+| Rule | Detail |
+|---|---|
+| The edge | The portal answers only requests from `portal.trustedProxies`. Other requests get HTTP 403. |
+| The user | The edge sends the signed-in user in `X-Forwarded-User`. A request without it gets HTTP 401. |
+| Changes from the API | A change needs the `X-Portal-Request: 1` header. Its `Origin` or `Referer` must name the portal's host. |
+| Changes from a page | A form sends a token for the user. Its `Origin` or `Referer` must name the portal's host. |
+| Audit | Each change goes to `<stateDir>/audit/audit.jsonl`, one JSON object on each line |
+
+| Path | Gives |
+|---|---|
+| `/` | The overview, and what needs you |
+| `/<host>/sessions` and `/<host>/sessions/<id>` | Sessions. You can end, restart or discard a session. |
+| `/<host>/projects` and `/<host>/projects/new` | Projects. You can add and remove a project. |
+| `/<host>/kinds` | Kinds, read-only |
+| `/<host>/samples` | Samples, when a kind has the `store` capability |
+| `/<host>/audit` | The audit log |
+| `/api/v1/...` | The same data as JSON. `/api/v1/events` is a stream of server-sent events. |
+
+These screens of portal.md are not in this version: hosts, endpoints, views, units, changes, branches, evidence and resources. The deploy key panel and the access check are also not in this version.

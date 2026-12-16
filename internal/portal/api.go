@@ -1,0 +1,464 @@
+package portal
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+
+	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/store"
+)
+
+func (p *Portal) routes() {
+	m := http.NewServeMux()
+	h := "/" + p.cfg.Host
+
+	m.HandleFunc("GET /api/v1/projects", p.apiProjects)
+	m.HandleFunc("POST /api/v1/projects", p.apiAddProject)
+	m.HandleFunc("DELETE /api/v1/projects/{project}", p.apiRemoveProject)
+	m.HandleFunc("GET /api/v1/projects/{project}/sessions", p.apiSessions)
+	m.HandleFunc("GET /api/v1/sessions", p.apiSessions)
+	m.HandleFunc("GET /api/v1/sessions/{id}", p.apiSession)
+	m.HandleFunc("POST /api/v1/sessions/{id}/end", p.apiEnd)
+	m.HandleFunc("POST /api/v1/sessions/{id}/restart", p.apiRestart)
+	m.HandleFunc("DELETE /api/v1/sessions/{id}", p.apiDiscard)
+	m.HandleFunc("GET /api/v1/kinds", p.apiKinds)
+	m.HandleFunc("GET /api/v1/audit", p.apiAudit)
+	m.HandleFunc("GET /api/v1/events", p.apiEvents)
+	if p.samples {
+		m.HandleFunc("GET /api/v1/projects/{project}/samples", p.apiSamples)
+		m.HandleFunc("PUT /api/v1/projects/{project}/samples/{name}", p.apiUpload)
+		m.HandleFunc("PATCH /api/v1/projects/{project}/samples/{name}", p.apiUpdateSample)
+		m.HandleFunc("DELETE /api/v1/projects/{project}/samples/{name}", p.apiDeleteSample)
+		m.HandleFunc("POST /api/v1/projects/{project}/samples/{name}/verify", p.apiVerify)
+		m.HandleFunc("GET /api/v1/projects/{project}/samples/{name}/content", p.download)
+	}
+
+	m.HandleFunc("GET /static/{file}", p.static)
+	m.HandleFunc("GET /{$}", p.overview)
+	m.HandleFunc("GET /sessions", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, h+"/sessions?"+r.URL.RawQuery, http.StatusSeeOther) //nolint:gosec // The path is the portal's own; only the query is the client's.
+	})
+	m.HandleFunc("GET "+h+"/{$}", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/", http.StatusSeeOther) })
+	m.HandleFunc("GET "+h+"/sessions", p.sessionsPage)
+	m.HandleFunc("GET "+h+"/sessions/{id}", p.sessionPage)
+	m.HandleFunc("POST "+h+"/sessions/{id}/{action}", p.sessionAction)
+	m.HandleFunc("GET "+h+"/projects", p.projectsPage)
+	m.HandleFunc("GET "+h+"/projects/new", p.newProjectPage)
+	m.HandleFunc("POST "+h+"/projects", p.createProject)
+	m.HandleFunc("GET "+h+"/projects/{project}", p.projectPage)
+	m.HandleFunc("POST "+h+"/projects/{project}/remove", p.removeProject)
+	m.HandleFunc("GET "+h+"/kinds", p.kindsPage)
+	m.HandleFunc("GET "+h+"/audit", p.auditPage)
+	if p.samples {
+		m.HandleFunc("GET "+h+"/samples", p.samplesPage)
+		m.HandleFunc("POST "+h+"/samples", p.uploadForm)
+		m.HandleFunc("GET "+h+"/samples/{sha}", p.samplePage)
+		m.HandleFunc("POST "+h+"/samples/{sha}/{action}", p.sampleAction)
+	}
+	m.HandleFunc("/", p.notFound)
+	p.mux = m
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// apiError writes {"error": ...} with the status that fits err.
+func apiError(w http.ResponseWriter, err error) {
+	writeJSON(w, statusOf(err), map[string]string{"error": err.Error()})
+}
+
+func statusOf(err error) int {
+	var mbe *http.MaxBytesError
+	switch {
+	case errors.Is(err, gateway.ErrNoSession), errors.Is(err, store.ErrNotFound), errors.Is(err, errNoProject):
+		return http.StatusNotFound
+	case errors.Is(err, gateway.ErrProjectExists), errors.Is(err, gateway.ErrProjectBusy), errors.Is(err, store.ErrExists):
+		return http.StatusConflict
+	case errors.Is(err, store.ErrTooLarge), errors.Is(err, store.ErrQuota), errors.As(err, &mbe):
+		return http.StatusRequestEntityTooLarge
+	case errors.Is(err, errNoDownload):
+		return http.StatusForbidden
+	case errors.Is(err, store.ErrName), errors.Is(err, store.ErrBadTags), errors.Is(err, store.ErrNotesSize), errors.Is(err, errBadRequest):
+		return http.StatusBadRequest
+	}
+	return http.StatusInternalServerError
+}
+
+var (
+	errNoProject  = errors.New("no such project")
+	errBadRequest = errors.New("bad request")
+)
+
+func badRequest(format string, a ...any) error {
+	return fmt.Errorf("%w: %s", errBadRequest, fmt.Sprintf(format, a...))
+}
+
+// ProjectInfo is a project as the API gives it.
+type ProjectInfo struct {
+	gateway.Project
+	Live       int    `json:"live"`
+	MCPAddress string `json:"mcpAddress"`
+}
+
+func (p *Portal) projectInfos() []ProjectInfo {
+	out := []ProjectInfo{}
+	for _, pr := range p.srv.Projects() {
+		out = append(out, ProjectInfo{Project: pr, Live: p.srv.Live(pr.Name), MCPAddress: p.mcpAddress(pr.Name)})
+	}
+	return out
+}
+
+func (p *Portal) project(name string) (gateway.Project, error) {
+	for _, pr := range p.srv.Projects() {
+		if pr.Name == name {
+			return pr, nil
+		}
+	}
+	return gateway.Project{}, errNoProject
+}
+
+func (p *Portal) apiProjects(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, p.projectInfos())
+}
+
+func (p *Portal) addProject(r *http.Request, pr gateway.Project) (gateway.Project, error) {
+	added, err := p.srv.AddProject(pr)
+	e := gateway.AuditEntry{Project: pr.Name, Action: "project.create", Target: pr.Kind}
+	if err != nil {
+		e.Result, e.Detail = "refused", err.Error()
+		if !errors.Is(err, gateway.ErrProjectExists) {
+			err = fmt.Errorf("%w: %s", errBadRequest, err.Error())
+		}
+	}
+	p.audit(r, e)
+	return added, err
+}
+
+func (p *Portal) apiAddProject(w http.ResponseWriter, r *http.Request) {
+	var pr gateway.Project
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&pr); err != nil {
+		apiError(w, badRequest("project: %s", err.Error()))
+		return
+	}
+	added, err := p.addProject(r, pr)
+	if err != nil {
+		apiError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, ProjectInfo{Project: added, MCPAddress: p.mcpAddress(added.Name)})
+}
+
+func (p *Portal) removeProjectNamed(r *http.Request, name string) error {
+	err := p.srv.RemoveProject(name)
+	e := gateway.AuditEntry{Project: name, Action: "project.remove"}
+	if err != nil {
+		e.Result, e.Detail = "refused", err.Error()
+		if !errors.Is(err, gateway.ErrProjectBusy) {
+			err = fmt.Errorf("%w: %s", errBadRequest, err.Error())
+		}
+	}
+	p.audit(r, e)
+	return err
+}
+
+func (p *Portal) apiRemoveProject(w http.ResponseWriter, r *http.Request) {
+	if err := p.removeProjectNamed(r, r.PathValue("project")); err != nil {
+		apiError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (p *Portal) apiSessions(w http.ResponseWriter, r *http.Request) {
+	project := r.PathValue("project")
+	if project == "" {
+		project = r.URL.Query().Get("project")
+	}
+	list := p.srv.Sessions(project)
+	if list == nil {
+		list = []gateway.SessionInfo{}
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (p *Portal) apiSession(w http.ResponseWriter, r *http.Request) {
+	s, err := p.srv.SessionByID(r.PathValue("id"))
+	if err != nil {
+		apiError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s)
+}
+
+// sessionDo runs one action on a session and audits it.
+func (p *Portal) sessionDo(r *http.Request, id, action string) error {
+	s, err := p.srv.SessionByID(id)
+	if err != nil {
+		return err
+	}
+	switch action {
+	case "end":
+		err = p.srv.EndSession(id, "ended in the portal by "+user(r.Context()))
+	case "restart":
+		err = p.srv.RestartSession(id)
+	case "discard":
+		if s.State != gateway.StateParked {
+			return badRequest("only a parked session can be discarded; end it first")
+		}
+		err = p.srv.DiscardParked(id)
+	default:
+		return badRequest("no action %q", action)
+	}
+	e := gateway.AuditEntry{Project: s.Project, Session: id, Action: "session." + action, Target: s.Branch()}
+	if err != nil {
+		e.Result, e.Detail = "failed", err.Error()
+	}
+	p.audit(r, e)
+	return err
+}
+
+func (p *Portal) apiEnd(w http.ResponseWriter, r *http.Request)     { p.apiSessionDo(w, r, "end") }
+func (p *Portal) apiRestart(w http.ResponseWriter, r *http.Request) { p.apiSessionDo(w, r, "restart") }
+
+func (p *Portal) apiDiscard(w http.ResponseWriter, r *http.Request) { p.apiSessionDo(w, r, "discard") }
+
+func (p *Portal) apiSessionDo(w http.ResponseWriter, r *http.Request, action string) {
+	if err := p.sessionDo(r, r.PathValue("id"), action); err != nil {
+		apiError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func (p *Portal) apiKinds(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, p.srv.Kinds())
+}
+
+func auditFilter(r *http.Request) func(gateway.AuditEntry) bool {
+	q := r.URL.Query()
+	project, actor, action := q.Get("project"), q.Get("actor"), q.Get("action")
+	return func(e gateway.AuditEntry) bool {
+		return (project == "" || e.Project == project) && (actor == "" || e.Actor == actor) && (action == "" || e.Action == action)
+	}
+}
+
+func (p *Portal) apiAudit(w http.ResponseWriter, r *http.Request) {
+	n, err := strconv.Atoi(r.URL.Query().Get("limit"))
+	if err != nil || n <= 0 || n > 1000 {
+		n = 100
+	}
+	list := p.srv.AuditTail(n, auditFilter(r))
+	if list == nil {
+		list = []gateway.AuditEntry{}
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+// apiEvents streams the gateway's events as server-sent events (docs/portal.md, PD03). The pages reload their
+// content when one comes.
+func (p *Portal) apiEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming is not supported", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, "retry: 3000\n\n")
+	flusher.Flush()
+	last := p.srv.LastEvent()
+	for {
+		ctx, cancel := context.WithTimeout(r.Context(), p.opt.Heartbeat)
+		events := p.srv.EventsSince(ctx, last)
+		cancel()
+		if r.Context().Err() != nil {
+			return
+		}
+		if len(events) == 0 {
+			if last > p.srv.LastEvent() {
+				// The gateway restarted under the stream: start again from now.
+				last = p.srv.LastEvent()
+			}
+			_, _ = io.WriteString(w, ": keep-alive\n\n")
+		}
+		for _, e := range events {
+			b, _ := json.Marshal(e)
+			_, _ = fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", e.Seq, e.Type, b)
+			last = e.Seq
+		}
+		flusher.Flush()
+	}
+}
+
+func (p *Portal) apiSamples(w http.ResponseWriter, r *http.Request) {
+	list, err := p.samplesOf(r.PathValue("project"))
+	if err != nil {
+		apiError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (p *Portal) samplesOf(project string) ([]store.Sample, error) {
+	if _, err := p.project(project); err != nil {
+		return nil, err
+	}
+	return p.store.List(project)
+}
+
+// upload streams a body into the store and audits it.
+func (p *Portal) upload(r *http.Request, project, name string, body io.Reader) (store.Sample, []string, error) {
+	if _, err := p.project(project); err != nil {
+		return store.Sample{}, nil, err
+	}
+	x, same, err := p.store.Put(project, name, user(r.Context()), body)
+	e := gateway.AuditEntry{Project: project, Action: "sample.upload", Target: name}
+	if err != nil {
+		e.Result, e.Detail = "refused", err.Error()
+	} else {
+		e.Detail = fmt.Sprintf("sha256 %s, %d bytes", x.SHA256, x.Size)
+	}
+	p.audit(r, e)
+	return x, same, err
+}
+
+func (p *Portal) apiUpload(w http.ResponseWriter, r *http.Request) {
+	x, same, err := p.upload(r, r.PathValue("project"), r.PathValue("name"), r.Body)
+	if err != nil {
+		apiError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"sample": x, "sameContent": same})
+}
+
+// sampleUpdate is the body of a PATCH: a field that is missing is kept.
+type sampleUpdate struct {
+	Tags  []string `json:"tags"`
+	Notes *string  `json:"notes"`
+}
+
+func (p *Portal) updateSample(r *http.Request, project, name string, u sampleUpdate) (store.Sample, error) {
+	if _, err := p.project(project); err != nil {
+		return store.Sample{}, err
+	}
+	x, err := p.store.Update(project, name, u.Tags, u.Notes)
+	e := gateway.AuditEntry{Project: project, Action: "sample.tag", Target: name}
+	if err != nil {
+		e.Result, e.Detail = "refused", err.Error()
+	}
+	p.audit(r, e)
+	return x, err
+}
+
+func (p *Portal) apiUpdateSample(w http.ResponseWriter, r *http.Request) {
+	var u sampleUpdate
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&u); err != nil {
+		apiError(w, badRequest("sample: %s", err.Error()))
+		return
+	}
+	x, err := p.updateSample(r, r.PathValue("project"), r.PathValue("name"), u)
+	if err != nil {
+		apiError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, x)
+}
+
+func (p *Portal) deleteSample(r *http.Request, project, name string) error {
+	if _, err := p.project(project); err != nil {
+		return err
+	}
+	err := p.store.Delete(project, name)
+	e := gateway.AuditEntry{Project: project, Action: "sample.delete", Target: name}
+	if err != nil {
+		e.Result, e.Detail = "refused", err.Error()
+	}
+	p.audit(r, e)
+	return err
+}
+
+func (p *Portal) apiDeleteSample(w http.ResponseWriter, r *http.Request) {
+	if err := p.deleteSample(r, r.PathValue("project"), r.PathValue("name")); err != nil {
+		apiError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (p *Portal) verify(r *http.Request, project, name string) (bool, error) {
+	if _, err := p.project(project); err != nil {
+		return false, err
+	}
+	ok, err := p.store.Verify(project, name)
+	e := gateway.AuditEntry{Project: project, Action: "sample.verify", Target: name}
+	switch {
+	case err != nil:
+		e.Result, e.Detail = "failed", err.Error()
+	case !ok:
+		e.Result, e.Detail = "mismatch", "the file no longer matches its sha256"
+	}
+	p.audit(r, e)
+	return ok, err
+}
+
+func (p *Portal) apiVerify(w http.ResponseWriter, r *http.Request) {
+	ok, err := p.verify(r, r.PathValue("project"), r.PathValue("name"))
+	if err != nil {
+		apiError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"matches": ok})
+}
+
+// download sends a sample's content. A sample tagged no-download is refused (docs/design.md, section 17,
+// question 14). Each download is in the audit.
+func (p *Portal) download(w http.ResponseWriter, r *http.Request) {
+	project, name := r.PathValue("project"), r.PathValue("name")
+	if _, err := p.project(project); err != nil {
+		apiError(w, err)
+		return
+	}
+	f, x, err := p.store.Open(project, name)
+	if err != nil {
+		apiError(w, err)
+		return
+	}
+	defer func() { _ = f.Close() }()
+	e := gateway.AuditEntry{Project: project, Action: "sample.download", Target: name}
+	if hasTag(x.Tags, "no-download") {
+		e.Result, e.Detail = "refused", "the sample is tagged no-download"
+		p.audit(r, e)
+		apiError(w, fmt.Errorf("%w: the sample is tagged no-download", errNoDownload))
+		return
+	}
+	p.audit(r, e)
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(name))
+	http.ServeContent(w, r, "", x.Uploaded, f)
+}
+
+var errNoDownload = errors.New("download refused")
+
+func hasTag(tags []string, t string) bool {
+	for _, x := range tags {
+		if x == t {
+			return true
+		}
+	}
+	return false
+}

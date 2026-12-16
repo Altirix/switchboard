@@ -1,0 +1,57 @@
+{{define "content"}}{{$v := .}}{{$s := .Data.S}}{{$st := state $s .Now}}
+<p class="back"><a href="/{{.Host}}/sessions">← Sessions</a></p>
+<div class="page-head">
+  <div>
+    <h1><span class="mono">{{or $s.Branch $s.Session}}</span> {{template "badge" $st}}</h1>
+    <p class="sub">{{$s.Project}} · host {{.Host}} · client {{$s.Client}} · kind {{$s.Kind}} · started <time datetime="{{iso $s.Created}}" title="{{when $s.Created}}">{{clock $s.Created}}</time></p>
+  </div>
+  <div class="actions">
+  {{if eq $st.Key "parked"}}
+  {{else if ne $st.Key "ending"}}
+    <form method="post" action="/{{.Host}}/sessions/{{$s.Session}}/end">{{template "csrf" .CSRF}}<button class="btn" type="submit">End with WIP push</button></form>
+    {{if or (eq $st.Key "active") (eq $st.Key "idle") (eq $st.Key "broken")}}<form method="post" action="/{{.Host}}/sessions/{{$s.Session}}/restart">{{template "csrf" .CSRF}}<button class="btn" type="submit">Restart</button></form>{{end}}
+  {{end}}
+  </div>
+</div>
+
+{{if eq $st.Key "parked"}}
+<div class="banner tone-warn" role="status"><strong>Parked: an end step failed. The work is kept.</strong> <span>{{$s.Error}}</span>
+<details><summary>Details</summary><p>Ended <time datetime="{{iso $s.Ended}}">{{when $s.Ended}}</time>: {{$s.Reason}}.</p></details></div>
+{{end}}
+
+<section aria-labelledby="calls-h">
+  <div class="section-head"><h2 id="calls-h">Tool calls</h2><span class="muted small">last 50</span></div>
+  {{if $s.Calls}}
+  <div class="card"><table class="list">
+    <thead><tr><th scope="col">Time</th><th scope="col">Tool</th><th scope="col" class="right">Duration</th><th scope="col" class="right">Size</th><th scope="col">Result</th></tr></thead>
+    <tbody>{{range $s.Calls}}<tr>
+      <td class="mono"><time datetime="{{iso .Time}}">{{clock .Time}}</time></td>
+      <td class="mono">{{.Tool}}</td>
+      <td class="right">{{dur .Duration}}</td>
+      <td class="right">{{size (int64 .Size)}}</td>
+      <td>{{if eq .Result "ok"}}<span class="status tone-ok"><span aria-hidden="true">✔</span> ok</span>{{else}}<span class="status tone-danger"><span aria-hidden="true">✖</span> {{.Result}}</span>{{with .Detail}}<div class="muted small">{{.}}</div>{{end}}{{end}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>
+  {{else}}{{template "empty" (dict "Title" "No tool calls yet.")}}{{end}}
+</section>
+
+<section aria-labelledby="ws-h">
+  <div class="section-head"><h2 id="ws-h">Session</h2></div>
+  <div class="card"><dl class="kv">
+    <div><dt>Session id</dt><dd class="mono">{{$s.Session}}</dd></div>
+    <div><dt>Protocol</dt><dd class="mono">{{$s.ProtocolVersion}}</dd></div>
+    <div><dt>Last call</dt><dd><time datetime="{{iso $s.LastActive}}">{{when $s.LastActive}}</time></dd></div>
+    <div><dt>Idle end after</dt><dd>{{$s.IdleTimeout}}</dd></div>
+    {{range $name, $c := $s.Capabilities}}<div><dt>{{$name}}</dt><dd><dl class="kv inner">{{range $k, $val := $c}}<div><dt>{{$k}}</dt><dd class="mono">{{$val}}</dd></div>{{end}}</dl></dd></div>{{end}}
+  </dl></div>
+</section>
+
+{{if eq $st.Key "parked"}}
+<div class="danger-zone">
+  <div><strong>Discard</strong><p>Deletes the session's folder and the work in it. Push it by hand first if you need it. Type <code>{{$s.Session}}</code> to confirm.</p></div>
+  <form method="post" action="/{{.Host}}/sessions/{{$s.Session}}/discard">{{template "csrf" .CSRF}}
+    <label><span class="sr-only">Session id</span><input name="confirm" required autocomplete="off" placeholder="{{$s.Session}}"></label>
+    <button class="btn danger" type="submit">Discard…</button></form>
+</div>
+{{end}}
+{{end}}
