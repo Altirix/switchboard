@@ -37,7 +37,7 @@ func (s *Server) admit(sess *Session) (int, error) {
 			return code, s.refusal(code, sess.project, scope)
 		}
 		if proc, stream, ok := victim.startEnd("evicted"); ok {
-			go victim.finishEnd("evicted", proc, stream)
+			s.ending.Go(func() { victim.finishEnd("evicted", proc, stream) })
 		}
 	}
 }
@@ -123,7 +123,7 @@ func (s *Server) Drain() {
 	s.mu.Unlock()
 	for _, sess := range s.all() {
 		if proc, stream, ok := sess.startEnd("drain"); ok {
-			go sess.finishEnd("drain", proc, stream)
+			s.ending.Go(func() { sess.finishEnd("drain", proc, stream) })
 		}
 	}
 }

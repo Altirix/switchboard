@@ -67,6 +67,8 @@ type Server struct {
 	epoch  string
 	// base is the context of work that no request owns, such as the end steps of a session.
 	base context.Context
+	// ending counts the end paths that run in the background, so that Shutdown waits for them too.
+	ending sync.WaitGroup
 
 	mu       sync.Mutex
 	projects map[string]*project
@@ -470,8 +472,11 @@ func (s *Server) RunReaper(ctx context.Context, every time.Duration) {
 	}
 }
 
-// Shutdown ends every session and returns when they have ended.
-func (s *Server) Shutdown() { s.endAll("shutdown", func(*Session) bool { return true }) }
+// Shutdown ends every session and returns when they have ended, with the end paths that run in the background.
+func (s *Server) Shutdown() {
+	s.endAll("shutdown", func(*Session) bool { return true })
+	s.ending.Wait()
+}
 
 // endAll ends the sessions that keep accepts, at the same time, and returns when they have ended.
 func (s *Server) endAll(reason string, keep func(*Session) bool) {
