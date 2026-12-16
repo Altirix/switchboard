@@ -34,9 +34,10 @@ Use the fast loop while you work. CI runs the full check on each pull request. T
 |---|---|---|---|
 | Fast | `make fast` | Seconds | Build, vet, tests in short mode |
 | Pull request | `make check` | A few minutes | Format, lint, all tests with the race detector, coverage, dead code, vulnerabilities, docs, design map |
-| Pull request, compared with the base | `make diff-cover mutation-changed BASE=origin/main` | Minutes | Coverage and mutation testing of the changed lines |
+| Pull request, compared with the base | `make diff-cover BASE=origin/main` | Seconds | Coverage of the changed lines |
+| Before a large change merges | `make mutation-changed bench-compare nix BASE=origin/main` | Minutes | Mutation testing of the changed lines, the benchmark gate and the Nix checks. CI runs these only in a release. |
 | Audits | `nix develop .#audit --command make audit` | A minute | Nix lint, workflow security, secrets, known vulnerabilities of every dependency |
-| Release | `make release-check` | Hours | All of the above, then full mutation testing, fuzzing, stress runs, deep property tests and the Nix build |
+| Release | `make release-check` | Hours | All of the above, then full mutation testing, benchmarks, fuzzing, stress runs, deep property tests and the Nix build |
 
 `make help` lists every target. Each CI step runs one target, so you can run a failed step on your machine.
 
@@ -121,9 +122,8 @@ A flaky test is a bug in the test or in the code. Fix it. Do not add retries.
 | `test` | `make test floor`, and on a pull request `make diff-cover` |
 | `e2e` | `make e2e-types e2e`: the type checks and the browser checks of section 11 |
 | `audit` | `make audit` in the flake's audit shell: the audits of section 13 |
-| `mutation-changed` | On a pull request: `make mutation-changed`. It does nothing when no product Go file changed. |
-| `bench` | On a pull request: `make bench-compare`, the benchmark gate of section 12 |
-| `nix` | `nix flake check`: the package builds, its tests pass in the Nix sandbox, and the VM test of the NixOS module passes |
+
+A pull request runs only the checks that take a few minutes or less. Mutation testing, the benchmark gate and the Nix checks take longer, so only the release runs them (section 9). Run them on your machine before a large change merges.
 
 `.github/workflows/codeql.yml` scans the Go code and the workflows for security problems. It runs once the repository is public.
 
@@ -144,7 +144,8 @@ A release is a run of the Release workflow. Open Actions, then Release, then Run
 | `fuzz` | Each fuzz target for `fuzz_time` |
 | `stress` | `make stress STRESS=50` and `make props RAPID=200000` |
 | `load` | `make load LOADTIME=10m`, the load run of section 12. The report is the `load` artifact. |
-| `nix` | The flake checks, then a second build that must give the same bytes |
+| `bench` | `make bench-compare` against the last release tag, the benchmark gate of section 12. With no earlier release, `make bench` only. |
+| `nix` | The flake checks, then a second build that must give the same bytes. The flake checks build the package and run its tests and the VM test of the NixOS module. |
 | `draft` | Builds static Linux binaries for amd64 and arm64 with `SHA256SUMS`. Opens a draft GitHub release with them and notes from the merged pull requests. |
 
 Read the draft notes, then publish the draft. Publishing creates the tag `v<version>` on the commit that was checked. Tick "Run the checks only" to run every check with no draft.
@@ -200,7 +201,7 @@ Three kinds of tests check that the gateway stays correct and fast under load.
 | Check | Command | Fails when |
 |---|---|---|
 | Contention tests | `make test` | Many clients at the same time break the session cap, lose a reply, or make the gateway hang |
-| Benchmark gate | `make bench-compare BASE=origin/main` | A benchmark is slower, or uses more memory, than `ci/bench.json` allows |
+| Benchmark gate | `make bench-compare BASE=origin/main` | A benchmark is slower, or uses more memory, than `ci/bench.json` allows. The release compares with the last release. |
 | Load run | `make load` | The load run of `ci/load.json` gets a wrong reply, is too slow, or leaves something behind |
 
 The contention tests are in `internal/gateway/contention_test.go`. They are normal tests, so they run in each loop and in `make stress`.

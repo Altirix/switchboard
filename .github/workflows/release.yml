@@ -169,6 +169,36 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
+  # The benchmarks of this release against the last one, with the limits of ci/bench.json.
+  bench:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The last release tag is the base.
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - name: Benchmarks against the last release
+        run: |
+          base=$(git describe --tags --abbrev=0 --match 'v*' 2> /dev/null || true)
+          if [ -z "$base" ]; then
+            echo 'No earlier release: the benchmarks run with nothing to compare.' | tee -a "$GITHUB_STEP_SUMMARY"
+            make bench
+          else
+            make bench-compare BASE="$base" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload the benchmark outputs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench
+          path: coverage/bench*.txt
+          retention-days: 30
+          if-no-files-found: ignore
+
   # The Nix package and its checks, then a second build that must give the same bytes.
   nix:
     needs: version
@@ -185,7 +215,7 @@ jobs:
         run: make nix
 
   draft:
-    needs: [version, ci, mutation, lighthouse, fuzz, stress, load, nix]
+    needs: [version, ci, mutation, lighthouse, fuzz, stress, load, bench, nix]
     # A release comes only from reviewed code: a run from another branch does the checks only.
     if: ${{ !inputs.checks_only && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04

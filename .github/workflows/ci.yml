@@ -103,41 +103,7 @@ jobs:
           path: ci/e2e/playwright-report/
           retention-days: 14
 
-  # Mutation testing of the product code lines that this pull request changes. The whole runs before a release.
-  mutation-changed:
-    if: ${{ github.event_name == 'pull_request' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - uses: ./.github/actions/setup
-      - name: Mutation testing of the changed lines
-        run: make mutation-changed BASE=HEAD^1
 
-  # The benchmarks of this pull request against its base, with the limits of ci/bench.json.
-  bench:
-    if: ${{ github.event_name == 'pull_request' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - uses: ./.github/actions/setup
-      - name: Benchmarks against the base
-        run: make bench-compare BASE=HEAD^1 | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Upload the benchmark outputs
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: bench
-          path: coverage/bench*.txt
-          retention-days: 14
-          if-no-files-found: ignore
 
   # Nix lint, workflow security, secrets in the whole history, and known vulnerabilities of every dependency.
   # The tools come from the flake's audit shell, at the versions of flake.lock.
@@ -158,17 +124,3 @@ jobs:
           # zizmor asks GitHub whether each pinned SHA is a real commit of its action.
           GH_TOKEN: ${{ github.token }}
         run: nix develop .#audit --command make audit
-
-  # The Nix package, which builds the binary and runs the Go tests in the Nix sandbox.
-  nix:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-        with:
-          github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Flake checks
-        run: nix flake check -L
