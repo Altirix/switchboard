@@ -2,11 +2,17 @@ package relay
 
 import (
 	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -99,5 +105,44 @@ func TestPathsReadsTheLinks(t *testing.T) {
 	}
 	if _, err := r.symlink(ctx, dir, "x", strings.Repeat("0", 40)); err == nil {
 		t.Error("a missing blob must fail")
+	}
+}
+
+// A relay that falls behind the gateway's event log sees a gap in the numbers, and looks at every branch again.
+func TestARelayThatFallsBehindSyncsEverything(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var mu sync.Mutex
+	projects := 0
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/v1/projects":
+			mu.Lock()
+			projects++
+			mu.Unlock()
+			_, _ = io.WriteString(w, "[]")
+		case "/v1/events":
+			switch req.URL.Query().Get("since") {
+			case "5":
+				// The log holds events from 20 on: 6 to 19 are gone.
+				_, _ = io.WriteString(w, `{"epoch":"e","events":[{"seq":20,"type":"other"}],"last":20}`)
+			case "20":
+				cancel()
+				_, _ = io.WriteString(w, `{"epoch":"e","events":[],"last":20}`)
+			default:
+				_, _ = io.WriteString(w, `{"epoch":"e","events":[],"last":5}`)
+			}
+		}
+	}))
+	defer ts.Close()
+	r := &Relay{cfg: Config{Gateway: ts.URL, SyncEvery: gateway.Duration(time.Hour)}, http: ts.Client(), log: slog.New(slog.DiscardHandler), projects: map[string]gateway.RelayProject{}}
+	if err := r.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if projects != 2 {
+		t.Errorf("the relay read the projects %d times: at start and after the gap", projects)
 	}
 }

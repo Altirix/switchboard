@@ -60,12 +60,14 @@ The relay checks each push in this order. The first rule that fails refuses the 
 | Not a protected branch. The base branch is always protected. | `protected` |
 | No delete | `delete` |
 | Only a fast-forward of the remote's branch | `non-fast-forward` |
-| Only the session's branch | `wrong-branch` |
+| Only the branch of the policy: a valid branch under `agent/` | `wrong-branch` |
 | Only clean relative paths | `bad-path` |
 | No path of a unit that the branch does not hold. See gateway.md, section 11. | `path-not-allowed` |
 | No new symbolic link that leaves the tree: an absolute target, a `..` part, or over 4096 bytes | `bad-symlink` |
 | No blob over 1 MiB | `blob-too-large` |
 | No blob that is a registered sample | `blob-is-sample` |
+
+The policy names the branch that the relay asks about. The gateway gives a policy for any valid branch under `agent/` that is not protected. The gateway, not the gate, keeps a session on its own branch. It gives one writer to each branch, and the cache takes only fast-forwards.
 
 A branch name that the gate does not accept is refused with `wrong-branch` before git runs. That report has no commit, so it answers every commit of the branch.
 
@@ -85,7 +87,7 @@ The gateway serves this API on `relay.listen`. Every request needs the header `A
 
 A new session of a project asks for a fetch with a `sync_requested` event. The `synced` report that answers it gives the event's number in `answers`. The session waits only for that report. An older report can come from a fetch that started before the remote moved. A sync that no session asked for has no `answers`. The gateway coalesces the requests of a project: the sessions that ask while one request waits share the next one.
 
-The reply to `/v1/events` has an `epoch`. It changes when the gateway restarts, and the event numbers start again. The relay then looks at every branch again.
+The reply to `/v1/events` has an `epoch`. It changes when the gateway restarts, and the event numbers start again. The relay then looks at every branch again. The gateway keeps the last 10000 events. When the relay falls behind, it sees a gap in the numbers. It then also looks at every branch again.
 
 The cache refuses deletes and updates that are not fast-forwards, also from the relay.
 
