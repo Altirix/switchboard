@@ -2,8 +2,10 @@ package workspace
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -36,8 +38,46 @@ func (c *Capability) Prepare(ctx context.Context, s *gateway.Session) error {
 	st.mu.Lock()
 	st.Branch, st.Base, st.ReadOnly, st.Derived, st.Published = b.branch, b.base, b.readOnly, b.derived, b.start
 	st.capability = c
+	saved := st.saved()
 	st.mu.Unlock()
 	s.Log().Info("workspace ready", "branch", b.branch, "start", b.start, "readOnly", b.readOnly, "derived", b.derived)
+	return gateway.WriteFileAtomic(filepath.Join(s.Dir(), stateFile), saved)
+}
+
+// stateFile keeps the workspace's state of a session for crash recovery.
+const stateFile = "workspace.json"
+
+// saved gives the state as JSON. It needs st.mu.
+func (st *state) saved() []byte {
+	b, _ := json.Marshal(st) // only strings and booleans: it cannot fail
+	return append(b, '\n')
+}
+
+// Recover reads the state of an orphaned session back, and takes its branch's writer lease again, so that its end
+// path can make the WIP commit and publish it (docs/design.md, section 5.6).
+func (c *Capability) Recover(s *gateway.Session) error {
+	if c.mode != ModeGit {
+		return nil
+	}
+	b, err := os.ReadFile(filepath.Join(s.Dir(), stateFile))
+	if err != nil {
+		return err
+	}
+	st := get(s)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if err := json.Unmarshal(b, st); err != nil {
+		return err
+	}
+	if st.Branch == "" {
+		return errors.New("the saved state names no branch")
+	}
+	st.capability = c
+	if !st.ReadOnly {
+		c.mu.Lock()
+		c.writers[leaseKey(s.Project().Name, st.Branch)] = s.ID()
+		c.mu.Unlock()
+	}
 	return nil
 }
 

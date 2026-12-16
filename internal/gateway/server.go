@@ -40,6 +40,8 @@ const (
 	CodeServerStart   = -32003
 	CodeCallTimeout   = -32004
 	CodeSessionLimit  = -32005
+	CodeNoMemory      = -32006
+	CodeDraining      = -32007
 )
 
 // Options are the parts of the outside world that a test can replace.
@@ -68,6 +70,7 @@ type Server struct {
 	projects map[string]*project
 	sessions map[string]*Session
 	parked   map[string]SessionInfo
+	draining bool
 	audit    *auditLog
 }
 
@@ -385,28 +388,18 @@ func (s *Server) initialize(w http.ResponseWriter, r *http.Request, p *project, 
 		return
 	}
 	version := negotiate(params.ProtocolVersion)
-	s.mu.Lock()
-	n := 0
-	for _, sess := range s.sessions {
-		if sess.project == p {
-			n++
-		}
-	}
-	if n >= p.MaxSessions {
-		s.mu.Unlock()
-		writeMessages(w, http.StatusServiceUnavailable, []jsonrpc.Message{jsonrpc.NewError(m.ID, CodeSessionLimit,
-			"the project has its limit of sessions; end one and try again")}, false)
+	sess := newSession(s, p, s.opt.NewID(), params.ClientInfo.Name, version, m.Params)
+	if code, err := s.admit(sess); err != nil {
+		writeMessages(w, http.StatusServiceUnavailable, []jsonrpc.Message{jsonrpc.NewError(m.ID, code, err.Error())}, false)
 		return
 	}
-	sess := newSession(s, p, s.opt.NewID(), params.ClientInfo.Name, version, m.Params)
-	s.sessions[sess.id] = sess
-	s.mu.Unlock()
 	if err := s.open(sess, r.URL.Query()); err != nil {
 		writeMessages(w, http.StatusBadRequest, []jsonrpc.Message{jsonrpc.NewError(m.ID, jsonrpc.CodeInvalidParams, err.Error())}, false)
 		return
 	}
 	s.opt.Log.Info("session start", "session", sess.id, "project", p.Name, "client", sess.client, "version", version)
 	sess.Emit(Event{Type: EventSessionStart, Detail: sess.client})
+	s.Audit(AuditEntry{Actor: sess.client, Project: p.Name, Session: sess.id, Action: "session.start"})
 
 	probe := p.kind.probe
 	result := map[string]any{"protocolVersion": version, "capabilities": probe.Capabilities, "serverInfo": probe.ServerInfo}

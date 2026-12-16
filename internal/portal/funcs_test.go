@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -182,5 +183,49 @@ func TestUnits(t *testing.T) {
 	}
 	if got := strings.Count(e.get("/api/v1/audit?action=unit.break", http.StatusOK), `"action"`); got != 4 {
 		t.Errorf("audited breaks = %d", got)
+	}
+}
+
+func TestDrain(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addProject("app", "code")
+	sid := e.mcp.Open("app", "")
+	contains(t, e.get("/local/projects", http.StatusOK), `href="/local/drain"`)
+	contains(t, e.get("/local/drain", http.StatusOK), "Drain host local", "Tester Bot", "Type <code>local</code> to confirm.")
+	if _, loc := e.form("/local/drain", url.Values{"confirm": {"other"}}); loc != "/local/drain?msg=name-mismatch" {
+		t.Errorf("drain with the wrong name = %s", loc)
+	}
+	if e.srv.Drained().Draining {
+		t.Fatal("a wrong name must not drain")
+	}
+	if _, loc := e.form("/local/drain", url.Values{"confirm": {"local"}}); loc != "/local/drain?msg=draining" {
+		t.Errorf("drain = %s", loc)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := e.srv.WaitEvent(ctx, 0, func(ev gateway.Event) bool {
+		return ev.Type == gateway.EventSessionEnd && ev.Session == sid
+	}); err != nil {
+		t.Fatal(err)
+	}
+	contains(t, e.get("/local/drain", http.StatusOK), "Safe to reset.", "No sessions.", "Resume")
+	if got := e.get("/api/v1/drain", http.StatusOK); !strings.Contains(got, `"draining":true`) || !strings.Contains(got, `"safe":true`) {
+		t.Errorf("API drain status = %s", got)
+	}
+	if _, loc := e.form("/local/drain", url.Values{"action": {"resume"}}); loc != "/local/drain?msg=resumed" {
+		t.Errorf("resume = %s", loc)
+	}
+	if status, body := e.api(http.MethodPost, "/api/v1/drain", ""); status != http.StatusAccepted || !strings.Contains(body, `"draining":true`) {
+		t.Errorf("API drain = %d %s", status, body)
+	}
+	if status, body := e.api(http.MethodDelete, "/api/v1/drain", ""); status != http.StatusOK || !strings.Contains(body, `"draining":false`) {
+		t.Errorf("API resume = %d %s", status, body)
+	}
+	if got := strings.Count(e.get("/api/v1/audit?action=drain", http.StatusOK), `"action"`); got != 2 {
+		t.Errorf("audited drains = %d", got)
+	}
+	if got := strings.Count(e.get("/api/v1/audit?action=drain.resume", http.StatusOK), `"action"`); got != 2 {
+		t.Errorf("audited resumes = %d", got)
 	}
 }

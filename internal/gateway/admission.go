@@ -1,0 +1,138 @@
+package gateway
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"time"
+)
+
+// This file is admission control and drain (docs/design.md, sections 11.2 and 5.7).
+
+// errDraining refuses a new session while the gateway drains.
+var errDraining = errors.New("the gateway is draining before a reset; no new session starts until the owner resumes it")
+
+// admit adds a new session when the project's cap and the memory budget allow it. At the cap, it ends the session
+// that has been idle longest, if it has been idle longer than its kind's evictAfterIdle. Otherwise it refuses, and the
+// error names the live sessions.
+func (s *Server) admit(sess *Session) (int, error) {
+	s.mu.Lock()
+	if s.draining {
+		s.mu.Unlock()
+		return CodeDraining, errDraining
+	}
+	for {
+		code, scope := s.overLimit(sess.project)
+		if code == 0 {
+			s.sessions[sess.id] = sess
+			s.mu.Unlock()
+			return 0, nil
+		}
+		victim := s.idlest(scope)
+		if victim == nil {
+			s.mu.Unlock()
+			return code, s.refusal(code, sess.project, scope)
+		}
+		if proc, stream, ok := victim.startEnd("evicted"); ok {
+			go victim.finishEnd("evicted", proc, stream)
+		}
+	}
+}
+
+// overLimit reports which limit a new session of p would break, and the sessions that hold it. It needs s.mu.
+func (s *Server) overLimit(p *project) (int, []*Session) {
+	var mine, all []*Session
+	var reserved int64
+	for _, sess := range s.sessions {
+		if sess.currentState() == StateEnding {
+			continue
+		}
+		all = append(all, sess)
+		reserved += sess.project.kind.MemoryReserve
+		if sess.project == p {
+			mine = append(mine, sess)
+		}
+	}
+	switch {
+	case len(mine) >= p.MaxSessions:
+		return CodeSessionLimit, mine
+	case s.cfg.MemoryBudget > 0 && reserved+p.kind.MemoryReserve > s.cfg.MemoryBudget:
+		return CodeNoMemory, all
+	}
+	return 0, nil
+}
+
+// idlest gives the session idle longest among those idle longer than their kind's evictAfterIdle, or nil.
+func (s *Server) idlest(scope []*Session) *Session {
+	now := s.opt.Now()
+	idle := slices.DeleteFunc(slices.Clone(scope), func(sess *Session) bool {
+		return sess.idleFor(now) < time.Duration(sess.project.kind.EvictAfterIdle)
+	})
+	if len(idle) == 0 {
+		return nil
+	}
+	return slices.MaxFunc(idle, func(a, b *Session) int { return cmp.Compare(a.idleFor(now), b.idleFor(now)) })
+}
+
+// refusal says why a new session cannot start, which sessions hold the place, and when to try again.
+func (s *Server) refusal(code int, p *project, scope []*Session) error {
+	now := s.opt.Now()
+	slices.SortFunc(scope, func(a, b *Session) int { return cmp.Compare(a.idleFor(now), b.idleFor(now)) })
+	var live []string
+	retry := time.Duration(math.MaxInt64)
+	for _, sess := range scope {
+		idle := sess.idleFor(now)
+		live = append(live, fmt.Sprintf("%s on %s (idle %s)", sess.client, cmp.Or(sess.branch(), sess.project.Name), idle.Round(time.Second)))
+		retry = min(retry, time.Duration(sess.project.kind.EvictAfterIdle)-idle)
+	}
+	what := fmt.Sprintf("project %s has its limit of %d sessions", p.Name, p.MaxSessions)
+	if code == CodeNoMemory {
+		what = fmt.Sprintf("the sessions reserve the memory budget of %d MiB", s.cfg.MemoryBudget>>20)
+	}
+	return fmt.Errorf("%s. Live: %s. Try again in %s, or ask the owner to end a session",
+		what, strings.Join(live, "; "), max(retry, time.Second).Round(time.Second))
+}
+
+// branch gives the session's branch from the workspace status, or "".
+func (s *Session) branch() string { return s.info().Branch() }
+
+// DrainStatus is what the portal shows while the gateway drains.
+type DrainStatus struct {
+	Draining bool `json:"draining"`
+	// Live counts the sessions that have not ended yet, and Parked the sessions whose end step failed.
+	Live   int `json:"live"`
+	Parked int `json:"parked"`
+}
+
+// Drain stops new sessions and ends every live session with its WIP push (docs/design.md, section 5.7). It returns
+// at once. Resume undoes it.
+func (s *Server) Drain() {
+	s.mu.Lock()
+	s.draining = true
+	s.mu.Unlock()
+	for _, sess := range s.all() {
+		if proc, stream, ok := sess.startEnd("drain"); ok {
+			go sess.finishEnd("drain", proc, stream)
+		}
+	}
+}
+
+// Resume lets new sessions start again after a drain.
+func (s *Server) Resume() {
+	s.mu.Lock()
+	s.draining = false
+	s.mu.Unlock()
+}
+
+// Safe reports whether the host can reset: it drains, and no session is live or parked.
+func (d DrainStatus) Safe() bool { return d.Draining && d.Live == 0 && d.Parked == 0 }
+
+// Drained gives the drain's state.
+func (s *Server) Drained() DrainStatus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return DrainStatus{Draining: s.draining, Live: len(s.sessions), Parked: len(s.parked)}
+}

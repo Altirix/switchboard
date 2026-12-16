@@ -24,6 +24,8 @@ const (
 	DefaultStopGrace   = 10 * time.Second
 	DefaultMaxBody     = 4 << 20
 	DefaultMaxSessions = 3
+	// DefaultEvictAfterIdle is how long a session must be idle before a new session may end it (section 11.2).
+	DefaultEvictAfterIdle = 5 * time.Minute
 )
 
 // Config is the gateway's config file, written by the NixOS module (docs/gateway.md). It holds setup only.
@@ -47,6 +49,9 @@ type Config struct {
 	Relay *RelayListener `json:"relay,omitempty"`
 	// Portal is the owner's web portal (docs/portal.md). Without it, there is no portal.
 	Portal *PortalListener `json:"portal,omitempty"`
+	// MemoryBudget is the memory, in bytes, that the sessions of all kinds may reserve together. Zero means no
+	// memory admission (docs/design.md, section 11.1).
+	MemoryBudget int64 `json:"memoryBudget,omitempty"`
 	// Samples are the limits of the sample store (docs/design.md, section 10.3). Zero means the default.
 	Samples SampleLimits `json:"samples,omitzero"`
 }
@@ -114,6 +119,10 @@ type Kind struct {
 	CallTimeout Duration `json:"callTimeout,omitempty"`
 	StopGrace   Duration `json:"stopGrace,omitempty"`
 	MaxSessions int      `json:"maxSessions,omitempty"`
+	// EvictAfterIdle is how long a session must be idle before a new session at the cap may end it.
+	EvictAfterIdle Duration `json:"evictAfterIdle,omitempty"`
+	// MemoryReserve is the memory, in bytes, that each session of the kind reserves against MemoryBudget.
+	MemoryReserve int64 `json:"memoryReserve,omitempty"`
 	// Units says how the units capability finds units and checks claims (docs/design.md, section 9).
 	Units *UnitsConfig `json:"units,omitempty"`
 }
@@ -257,6 +266,9 @@ func (c *Config) complete() error {
 	if len(c.Kinds) == 0 {
 		return errors.New("no kinds")
 	}
+	if c.MemoryBudget < 0 {
+		return errors.New("memoryBudget is below zero")
+	}
 	for _, name := range c.KindNames() {
 		k := c.Kinds[name]
 		if err := k.complete(name); err != nil {
@@ -299,6 +311,10 @@ func (k *Kind) complete(name string) error {
 	setDefault(&k.IdleTimeout, DefaultIdleTimeout)
 	setDefault(&k.CallTimeout, DefaultCallTimeout)
 	setDefault(&k.StopGrace, DefaultStopGrace)
+	setDefault(&k.EvictAfterIdle, DefaultEvictAfterIdle)
+	if k.MemoryReserve < 0 {
+		return errors.New("memoryReserve is below zero")
+	}
 	if k.MaxSessions <= 0 {
 		k.MaxSessions = DefaultMaxSessions
 	}

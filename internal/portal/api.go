@@ -32,6 +32,9 @@ func (p *Portal) routes() {
 	m.HandleFunc("GET /api/v1/kinds", p.apiKinds)
 	m.HandleFunc("GET /api/v1/audit", p.apiAudit)
 	m.HandleFunc("GET /api/v1/events", p.apiEvents)
+	m.HandleFunc("GET /api/v1/drain", p.apiDrainStatus)
+	m.HandleFunc("POST /api/v1/drain", p.apiDrain)
+	m.HandleFunc("DELETE /api/v1/drain", p.apiResume)
 	if p.samples {
 		m.HandleFunc("GET /api/v1/projects/{project}/samples", p.apiSamples)
 		m.HandleFunc("PUT /api/v1/projects/{project}/samples/{name}", p.apiUpload)
@@ -61,6 +64,8 @@ func (p *Portal) routes() {
 	m.HandleFunc("POST "+h+"/projects", p.createProject)
 	m.HandleFunc("GET "+h+"/projects/{project}", p.projectPage)
 	m.HandleFunc("POST "+h+"/projects/{project}/remove", p.removeProject)
+	m.HandleFunc("GET "+h+"/drain", p.drainPage)
+	m.HandleFunc("POST "+h+"/drain", p.drainForm)
 	m.HandleFunc("GET "+h+"/kinds", p.kindsPage)
 	m.HandleFunc("GET "+h+"/audit", p.auditPage)
 	if p.samples {

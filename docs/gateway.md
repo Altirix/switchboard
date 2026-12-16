@@ -21,8 +21,8 @@ Phase 1 is not complete. This table shows each part of phase 1 and its state.
 | Sample store and `samples_list`. The gate refuses a push that holds a sample. | Done. See section 9. |
 | Portal: projects, sessions, kinds, samples, audit, live updates | Done. See section 10. |
 | Units and claims: claim on touch, `list_units`, `claim_unit`, `release_unit`, the gate's path check | Done. See section 11. |
-| Admission by memory, drain | Not started |
-| Crash recovery after a gateway restart | Not started |
+| Admission by memory, eviction of an idle session, drain | Done. See section 12. |
+| Crash recovery after a gateway restart | Done. See section 13. |
 | Runner with transient systemd units | Not started. The gateway starts each server as its own child process. |
 
 ## 2. Run it
@@ -82,6 +82,7 @@ The config is one JSON file. The NixOS module will write it. An unknown field is
 | `portal.signOutURL` | None | The edge's sign-out address |
 | `samples.maxFile` | 1 GiB | The largest sample, in bytes |
 | `samples.quota` | 50 GiB | The most that the samples of one project can use, in bytes. Each blob counts once. |
+| `memoryBudget` | None | The memory that all sessions can reserve, in bytes. See section 12. |
 | `units` | None | How the `units` capability finds units and checks claims. See section 11. |
 | `kinds.<name>` | Required | 1 to 63 of `a-z`, `0-9` and `-` |
 | `capabilities` | None | The capabilities of the kind. See section 4. |
@@ -93,6 +94,8 @@ The config is one JSON file. The NixOS module will write it. An unknown field is
 | `callTimeout` | 1h | A longer call is cancelled |
 | `stopGrace` | 10s | The time for each stop step, see section 7 |
 | `maxSessions` | 3 | More sessions get HTTP 503. A project can set a lower limit. |
+| `evictAfterIdle` | 5m | At a limit, a new session ends the session that is idle longest, if it is idle for this time |
+| `memoryReserve` | 0 | The memory that one session of the kind reserves, in bytes |
 
 The command, its arguments and the `env` values can hold these templates:
 
@@ -206,7 +209,7 @@ To stop a server, the gateway closes its input and waits for `stopGrace`. Then i
 | 409 | A second GET stream for one session |
 | 413 | A body over `maxBody` |
 | 415 | A POST that is not `application/json` |
-| 503 | The project has `maxSessions` sessions |
+| 503 | The project has `maxSessions` sessions, the memory budget is full, or the gateway drains |
 
 | JSON-RPC code | Cause |
 |---|---|
@@ -215,6 +218,8 @@ To stop a server, the gateway closes its input and waits for `stopGrace`. Then i
 | -32003 | The server did not start, or its workspace could not be made |
 | -32004 | The call took longer than `callTimeout` |
 | -32005 | The project has `maxSessions` sessions |
+| -32006 | The sessions reserve all of `memoryBudget` |
+| -32007 | The gateway drains before a reset |
 
 ## 9. Samples
 
@@ -260,8 +265,8 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/<host>/kinds` | Kinds, read-only |
 | `/<host>/samples` | Samples, when a kind has the `store` capability |
 | `/<host>/audit` | The audit log |
+| `/<host>/drain` | Drain the host before a reset. See section 12. |
 | `/api/v1/...` | The same data as JSON. `/api/v1/events` is a stream of server-sent events. |
-
 | `/<host>/units` | Units and their holders, when a kind has the `units` capability. You can break a claim. |
 
 These screens of portal.md are not in this version: hosts, endpoints, views, changes, branches, evidence and resources. The deploy key panel and the access check are also not in this version.
@@ -309,3 +314,38 @@ These parts of design.md section 9 are not in this version:
 - Ranges of addresses, reservations and dependencies
 - Change requests
 - The WIP push when the owner breaks a claim
+
+## 12. Admission and drain
+
+The gateway checks two limits before a new session starts. Ending sessions do not count.
+
+| Limit | Check |
+|---|---|
+| Sessions | The project has fewer than `maxSessions` live sessions |
+| Memory | The `memoryReserve` of each live session, plus the new one, is not more than `memoryBudget` |
+
+At a limit, the gateway ends the session that is idle longest. It does this only when that session is idle for its kind's `evictAfterIdle` or more. The session ends with the reason `evicted`, and its end path pushes its WIP commit. When no session is idle for that time, the new session gets HTTP 503. The error names each live session, its client, its branch and its idle time. It also tells when to try again.
+
+A drain stops new sessions and ends each live session with the reason `drain`. Do it before a host reset.
+
+| Path | Does |
+|---|---|
+| `POST /api/v1/drain` | Starts a drain |
+| `DELETE /api/v1/drain` | Lets new sessions start again |
+| `GET /api/v1/drain` | Gives the state. `safe` is true when no session is live or parked. |
+| `/<host>/drain` | The same in the portal. Type the host name to start the drain. |
+
+The drain is for the host. design.md gives a drain for each project, which is not in this version.
+
+## 13. Crash recovery
+
+The gateway writes `session.json` in the session's directory when the session is prepared. The workspace capability writes `workspace.json` next to it, with the branch. At start, the gateway reads each session directory.
+
+| Directory | Result |
+|---|---|
+| Has `parked.json` | The session shows as parked again |
+| Has `session.json` of a known project | An orphan. The gateway runs its end path with the reason `orphaned`, so its WIP commit is pushed. |
+| Has `session.json`, but a capability cannot read its own state | Parked, with the reason `orphaned` |
+| Has no `session.json`, a bad one, or its project is gone | Parked, with the reason `orphaned`. The directory stays for the owner. |
+
+The audit log has `session.start` and `session.end` for each session, with the client as the actor.

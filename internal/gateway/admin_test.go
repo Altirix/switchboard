@@ -62,15 +62,6 @@ func TestSessionsForThePortal(t *testing.T) {
 	}
 }
 
-func (e *env) waitEnd(sid string) {
-	e.t.Helper()
-	if _, err := e.srv.WaitEvent(e.t.Context(), 0, func(ev Event) bool {
-		return ev.Type == EventSessionEnd && ev.Session == sid
-	}); err != nil {
-		e.t.Fatal(err)
-	}
-}
-
 func TestCallsAreCapped(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, nil)

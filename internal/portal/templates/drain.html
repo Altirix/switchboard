@@ -1,0 +1,34 @@
+{{define "content"}}{{$v := .}}{{$d := .Data}}
+<div class="page-head">
+  <div><h1>Drain host {{.Host}}</h1>
+  <p class="sub">Do this before a reset. No new session starts, and each live session ends with a WIP push.</p></div>
+</div>
+{{if $d.Safe}}<div class="banner tone-ok" role="status"><strong>Safe to reset.</strong> <span>All work is pushed. No session is live or parked.</span></div>
+{{else if $d.Draining}}<div class="banner tone-warn" role="status"><strong>The host drains.</strong> <span>{{$d.Live}} live, {{$d.Parked}} parked. Reload to see the progress. A parked session keeps its work: open it to retry or discard it.</span></div>{{end}}
+{{if $d.Sessions}}
+<div class="card"><table class="list" data-cards>
+  <caption class="sr-only">Sessions that the drain ends</caption>
+  <thead><tr><th scope="col">Project</th><th scope="col">Client</th><th scope="col">Branch</th><th scope="col">State</th></tr></thead>
+  <tbody>{{range $d.Sessions}}{{$st := state . $v.Now}}<tr{{if eq $st.Key "parked"}} class="row-warn"{{end}}>
+    <td data-label="Project">{{.Project}}</td>
+    <td data-label="Client">{{.Client}}</td>
+    <td data-label="Branch" class="mono clip"><a href="/{{$v.Host}}/sessions/{{.Session}}">{{or .Branch .Session}}</a></td>
+    <td data-label="State">{{template "badge" $st}}</td>
+  </tr>{{end}}</tbody>
+</table></div>
+{{else}}
+{{template "empty" (dict "Title" "No sessions." "Text" "Nothing is live or parked on this host.")}}
+{{end}}
+<div class="danger-zone">
+{{if $d.Draining}}
+  <div><strong>Resume</strong><p>Lets new sessions start again.</p></div>
+  <form method="post" action="/{{.Host}}/drain">{{template "csrf" .CSRF}}<input type="hidden" name="action" value="resume"><button class="btn" type="submit">Resume</button></form>
+{{else}}
+  <div><strong>Drain</strong><p>Type <code>{{.Host}}</code> to confirm.</p></div>
+  <form method="post" action="/{{.Host}}/drain">{{template "csrf" .CSRF}}
+    <label><span class="sr-only">Host name</span><input name="confirm" autocomplete="off" required></label>
+    <button class="btn danger" type="submit">Drain host</button>
+  </form>
+{{end}}
+</div>
+{{end}}
