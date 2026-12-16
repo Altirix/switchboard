@@ -1,0 +1,97 @@
+# The script of the VM test (nix/tests/vm.nix). `machine` and `start_all` come from the NixOS test driver.
+import json
+import shlex
+
+MCP = "http://127.0.0.1:8411/app/mcp"
+PORTAL = "http://127.0.0.1:8413"
+HEADERS = "-H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream'"
+
+
+def portal(method, path, body=None):
+    data = "" if body is None else " -d " + shlex.quote(json.dumps(body))
+    return machine.succeed(
+        f"curl -sf -X {method} -H 'X-Forwarded-User: owner' -H 'X-Portal-Request: 1' "
+        f"-H 'Content-Type: application/json'{data} {PORTAL}{path}"
+    )
+
+
+def open_session(branch):
+    body = {
+        "jsonrpc": "2.0",
+        "id": 0,
+        "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "vm-test", "version": "1"}},
+    }
+    out = machine.succeed(
+        f"curl -sf -D - -o /dev/null {HEADERS} -d {shlex.quote(json.dumps(body))} '{MCP}?branch={branch}'"
+    )
+    for line in out.splitlines():
+        if line.lower().startswith("mcp-session-id:"):
+            return line.split(":", 1)[1].strip()
+    raise Exception("no session id in: " + out)
+
+
+def call(sid, tool, args):
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}
+    out = machine.succeed(f"curl -sf {HEADERS} -H 'Mcp-Session-Id: {sid}' -d {shlex.quote(json.dumps(body))} {MCP}")
+    reply = json.loads(out)
+    assert "result" in reply and not reply["result"].get("isError"), out
+    return reply["result"]["content"][0]["text"]
+
+
+def remote_file(branch, path):
+    return machine.succeed(f"git --git-dir=/srv/remote.git show {branch}:{path}").strip()
+
+
+start_all()
+
+with subtest("the stand-in for GitHub"):
+    machine.succeed(
+        "git init -q --bare -b main /srv/remote.git",
+        "git init -q -b main /tmp/seed",
+        "echo hello > /tmp/seed/README",
+        "git -C /tmp/seed add README",
+        "git -C /tmp/seed -c user.name=t -c user.email=t@example.com commit -q -m first",
+        "git -C /tmp/seed push -q /srv/remote.git main",
+        "chown -R switchboard-relay /srv/remote.git",
+    )
+
+with subtest("the services start"):
+    machine.wait_for_unit("switchboard-gateway.service")
+    machine.wait_for_unit("switchboard-relay.service")
+    machine.wait_for_open_port(8411)
+    machine.wait_for_open_port(8413)
+
+with subtest("a project is data"):
+    portal("POST", "/api/v1/projects", {"name": "app", "kind": "code", "repo": "/srv/remote.git"})
+    machine.wait_until_succeeds("test -e /var/lib/switchboard/projects/app/cache.git/refs/heads/main", timeout=60)
+
+with subtest("a save reaches the remote through the relay"):
+    sid = open_session("agent/vm")
+    call(sid, "write", {"path": "a.txt", "content": "one"})
+    assert "Saved" in call(sid, "workspace_save", {"message": "add a"})
+    machine.wait_until_succeeds("git --git-dir=/srv/remote.git rev-parse --verify agent/vm", timeout=60)
+    assert remote_file("agent/vm", "a.txt") == "one"
+
+with subtest("a crash: the restarted gateway pushes the orphan's work"):
+    call(sid, "write", {"path": "b.txt", "content": "two"})
+    machine.succeed("systemctl kill -s KILL switchboard-gateway.service")
+    machine.wait_until_succeeds("systemctl is-active switchboard-gateway.service", timeout=60)
+    machine.wait_until_succeeds("git --git-dir=/srv/remote.git show agent/vm:b.txt", timeout=120)
+    machine.wait_until_succeeds("test ! -e /var/lib/switchboard/projects/app/sessions/" + sid, timeout=60)
+
+with subtest("a drain ends live sessions with a push, then the host is safe to reset"):
+    sid = open_session("agent/drain")
+    call(sid, "write", {"path": "c.txt", "content": "three"})
+    portal("POST", "/api/v1/drain")
+    machine.wait_until_succeeds(
+        f"curl -sf -H 'X-Forwarded-User: owner' {PORTAL}/api/v1/drain | jq -e .safe", timeout=120
+    )
+    assert remote_file("agent/drain", "c.txt") == "three"
+    machine.fail(f"curl -sf {HEADERS} -d '{{}}' {MCP}")
+    portal("DELETE", "/api/v1/drain")
+
+with subtest("the audit log has the owner's actions and the sessions"):
+    audit = portal("GET", "/api/v1/audit")
+    for action in ["project.create", "session.start", "session.end", "drain", "drain.resume"]:
+        assert f'"action":"{action}"' in audit, action

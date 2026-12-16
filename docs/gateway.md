@@ -4,7 +4,7 @@ This document tells you how to run the gateway and what it does today. The desig
 
 ## 1. Status
 
-Phase 1 is not complete. This table shows each part of phase 1 and its state.
+Version 0.1 holds most of phase 1. This table shows each part of phase 1 and its state.
 
 | Part | State |
 |---|---|
@@ -37,7 +37,7 @@ At start, the gateway runs the server of each kind once. It reads the server's c
 
 ## 3. Config file
 
-The config is one JSON file. The NixOS module will write it. An unknown field is an error. The config holds kinds. A kind is one type of MCP server and the capabilities that it uses.
+The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md). An unknown field is an error. The config holds kinds. A kind is one type of MCP server and the capabilities that it uses.
 
 ```json
 {
