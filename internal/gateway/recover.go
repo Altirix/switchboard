@@ -12,8 +12,8 @@ import (
 
 // This file is crash recovery (docs/design.md, section 5.6).
 
-// recordFile is the name of the session record in a session's directory. The gateway writes it once the session is
-// prepared. A directory without it holds no work of a prepared session.
+// recordFile is the name of the session record in a session's private directory. The gateway writes it once the
+// session is prepared. A session without it holds no work of a prepared session.
 const recordFile = "session.json"
 
 // parkedFile is the record of a parked session.
@@ -29,6 +29,19 @@ type sessionRecord struct {
 	Workdir string    `json:"workdir,omitempty"`
 }
 
+// PrivateDir is the gateway's own directory for a session: <project>/private/<id>. It is outside the session's
+// directory, so the session's server cannot write it (docs/design.md, section 13.1). It holds the records of crash
+// recovery and the git directory of the session's clone.
+func (s *Session) PrivateDir() string { return privateDir(s.ProjectDir(), s.id) }
+
+func privateDir(projectDir, id string) string { return filepath.Join(projectDir, "private", id) }
+
+// removeSessionDirs deletes the session's directory, then its private directory. A crash between the two leaves a
+// private directory with no session directory, and Recover deletes it.
+func removeSessionDirs(projectDir, id string) error {
+	return errors.Join(os.RemoveAll(filepath.Join(projectDir, "sessions", id)), os.RemoveAll(privateDir(projectDir, id)))
+}
+
 // Recover scans the session directories after a start. A parked session is shown again. An orphaned session, one
 // that was live when the gateway stopped, runs its end path, so its WIP commit is pushed. Recover returns the number
 // of orphans; their end paths run in the background.
@@ -39,6 +52,7 @@ func (s *Server) Recover() (int, error) {
 	}
 	orphans := 0
 	var errs []error
+	s.removeLeftovers()
 	for _, dir := range dirs {
 		ok, err := s.recoverOne(dir)
 		if err != nil {
@@ -51,22 +65,38 @@ func (s *Server) Recover() (int, error) {
 	return orphans, errors.Join(errs...)
 }
 
-// recoverOne recovers one session directory. It reports whether it started an orphan's end path.
+// removeLeftovers deletes the private directories whose session directory is gone. A directory that cannot go now
+// goes at the next start.
+func (s *Server) removeLeftovers() {
+	// The pattern is the one of Recover's own scan, so an error shows there.
+	dirs, _ := filepath.Glob(filepath.Join(s.cfg.StateDir, "projects", "*", "private", "*"))
+	for _, dir := range dirs {
+		projectDir, id := filepath.Dir(filepath.Dir(dir)), filepath.Base(dir)
+		if _, err := os.Lstat(filepath.Join(projectDir, "sessions", id)); errors.Is(err, fs.ErrNotExist) {
+			_ = os.RemoveAll(dir)
+		}
+	}
+}
+
+// recoverOne recovers one session directory. It reports whether it started an orphan's end path. It reads only the
+// session's private directory: the session could write anything in its own directory.
 func (s *Server) recoverOne(dir string) (bool, error) {
-	id, projectName := filepath.Base(dir), filepath.Base(filepath.Dir(filepath.Dir(dir)))
+	id, projectDir := filepath.Base(dir), filepath.Dir(filepath.Dir(dir))
+	projectName, private := filepath.Base(projectDir), privateDir(projectDir, id)
 	var info SessionInfo
-	b, err := os.ReadFile(filepath.Join(dir, parkedFile)) //nolint:gosec // The path is in the config's state folder.
+	b, err := os.ReadFile(filepath.Join(private, parkedFile)) //nolint:gosec // The path is in the config's state folder.
 	switch {
 	case err == nil:
 		if err := json.Unmarshal(b, &info); err != nil {
 			return false, err
 		}
+		info.Session, info.Project = id, projectName
 		s.keepParked(id, info)
 		return false, nil
 	case !errors.Is(err, fs.ErrNotExist):
 		return false, err
 	}
-	rec, readable := readRecord(dir)
+	rec, readable := readRecord(private)
 	p := s.project(projectName)
 	if !readable || p == nil || rec.ID != id {
 		// Keep the directory for the owner: it may hold work that no record describes.

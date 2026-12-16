@@ -2,20 +2,31 @@ package relay
 
 import (
 	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
 )
 
-func TestPushIgnoresOtherBranches(t *testing.T) {
+// A branch name that the gate does not accept gets a refusal, so the session that waits for a report gets one.
+func TestPushRefusesOtherBranches(t *testing.T) {
 	t.Parallel()
 	state := t.TempDir()
 	r := &Relay{cfg: Config{StateDir: state}}
-	for _, b := range []string{"main", "agent/../x", "release/1"} {
-		if commit, refusal, err := r.push(context.Background(), gateway.RelayProject{Name: "app"}, b); commit != "" || refusal != "" || err != nil {
+	for _, b := range []string{"main", "agent/../x", "release/1", "agent/" + strings.Repeat("a", 195) + "+abcdef"} {
+		commit, refusal, err := r.push(context.Background(), gateway.RelayProject{Name: "app"}, b)
+		if commit != "" || !strings.Contains(refusal, "(wrong-branch)") || err != nil {
 			t.Errorf("push(%q) = %q, %q, %v", b, commit, refusal, err)
 		}
 	}
@@ -45,4 +56,129 @@ func TestRemoteUsesTheSSHCommand(t *testing.T) {
 	if out != "command\tfalse\n" {
 		t.Errorf("core.sshCommand = %q", out)
 	}
+}
+
+// paths gives every changed path, and each new link with its target. A long target is not read.
+func TestPathsReadsTheLinks(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	g := gitx.Git{}
+	dir := t.TempDir()
+	if _, err := g.Run(ctx, dir, "init", "--quiet"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{"in": "a.txt", "out": "/etc/passwd"} {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The file system refuses targets this long, so the links go straight into the index. "edge" has the longest
+	// target that the relay reads, and "long" one byte more.
+	steps := [][]string{{"add", "--all"}}
+	for name, target := range map[string]string{"edge": strings.Repeat("x/", gate.MaxSymlinkTarget/2), "long": strings.Repeat("x/", gate.MaxSymlinkTarget/2) + "x"} {
+		id, err := g.RunInput(ctx, dir, nil, strings.NewReader(target), "hash-object", "-w", "--stdin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		steps = append(steps, []string{"update-index", "--add", "--cacheinfo", "120000," + strings.TrimSpace(id) + "," + name})
+	}
+	if err := g.RunSteps(ctx, dir, append(steps, []string{"commit", "--quiet", "-m", "c"})...); err != nil {
+		t.Fatal(err)
+	}
+	empty, err := g.RunInput(ctx, dir, nil, strings.NewReader(""), "hash-object", "-t", "tree", "--stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Relay{git: g}
+	paths, links, err := r.paths(ctx, dir, strings.TrimSpace(empty), "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(paths, ",") != "a.txt,edge,in,long,out" {
+		t.Errorf("paths = %v", paths)
+	}
+	want := []gate.Symlink{
+		{Path: "edge", Target: strings.Repeat("x/", gate.MaxSymlinkTarget/2), Size: gate.MaxSymlinkTarget},
+		{Path: "in", Target: "a.txt", Size: 5},
+		{Path: "long", Size: gate.MaxSymlinkTarget + 1},
+		{Path: "out", Target: "/etc/passwd", Size: 11},
+	}
+	if !slices.Equal(links, want) {
+		t.Errorf("links = %+v", links)
+	}
+	// One changed path is one entry of two fields.
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.RunSteps(ctx, dir, []string{"add", "a.txt"}, []string{"commit", "--quiet", "-m", "d"}); err != nil {
+		t.Fatal(err)
+	}
+	if paths, links, err := r.paths(ctx, dir, "HEAD~1", "HEAD"); err != nil || !slices.Equal(paths, []string{"a.txt"}) || links != nil {
+		t.Errorf("one change: %v, %v, %v", paths, links, err)
+	}
+	if _, _, err := r.paths(ctx, dir, "HEAD", "nothing"); err == nil {
+		t.Error("a diff with a missing commit must fail")
+	}
+	if _, err := r.symlink(ctx, dir, "x", strings.Repeat("0", 40)); err == nil {
+		t.Error("a missing blob must fail")
+	}
+}
+
+// A relay that falls behind the gateway's event log sees a gap in the numbers, and looks at every branch again. The
+// next number, or no event, is no gap.
+func TestARelayThatFallsBehindSyncsEverything(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		events string
+		syncs  int
+	}{
+		{`[{"seq":7,"type":"other"}]`, 2},
+		{`[{"seq":20,"type":"other"}]`, 2},
+		{`[{"seq":6,"type":"other"}]`, 1},
+		{`[]`, 1},
+	} {
+		if got := relayRun(t, tt.events); got != tt.syncs {
+			t.Errorf("after events %s from 5, the relay read the projects %d times, want %d", tt.events, got, tt.syncs)
+		}
+	}
+}
+
+// relayRun runs a relay against a fake gateway. The relay reads to event 5, then gets events. It stops at its next
+// read. relayRun gives the number of syncs of every project.
+func relayRun(t *testing.T, events string) int {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var mu sync.Mutex
+	projects := 0
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/v1/projects":
+			mu.Lock()
+			projects++
+			mu.Unlock()
+			_, _ = io.WriteString(w, "[]")
+		case "/v1/events":
+			switch req.URL.Query().Get("since") {
+			case "5":
+				_, _ = io.WriteString(w, `{"epoch":"e","events":`+events+`,"last":30}`)
+			case "30":
+				cancel()
+				_, _ = io.WriteString(w, `{"epoch":"e","events":[],"last":30}`)
+			default:
+				_, _ = io.WriteString(w, `{"epoch":"e","events":[],"last":5}`)
+			}
+		}
+	}))
+	defer ts.Close()
+	r := &Relay{cfg: Config{Gateway: ts.URL, SyncEvery: gateway.Duration(time.Hour)}, http: ts.Client(), log: slog.New(slog.DiscardHandler), projects: map[string]gateway.RelayProject{}}
+	if err := r.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	return projects
 }

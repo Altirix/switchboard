@@ -28,6 +28,8 @@ var defaultSyncWait = workspace.SyncWait
 
 func TestMain(m *testing.M) {
 	testmcp.MainIfChild()
+	// A test that fails must not wait five minutes for a push report in its cleanup.
+	relay.PushWait = 2 * time.Second
 	os.Exit(m.Run())
 }
 
@@ -153,6 +155,21 @@ func (e *env) sessionDir(sid string) string {
 	return filepath.Join(e.state, "projects", "app", "sessions", sid)
 }
 
+func (e *env) privateDir(sid string) string {
+	return filepath.Join(e.state, "projects", "app", "private", sid)
+}
+
+// repo runs git in the session's clone, with its git directory outside the work tree.
+func (e *env) repo(sid string, args ...string) string {
+	e.t.Helper()
+	g := git.Repo(filepath.Join(e.privateDir(sid), "git"), filepath.Join(e.sessionDir(sid), "work"))
+	out, err := g.Run(context.Background(), e.state, args...)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return strings.TrimSpace(out)
+}
+
 // show reads a file of a branch in the cache.
 func (e *env) show(branch, file string) string {
 	e.t.Helper()
@@ -172,15 +189,7 @@ func TestDefaultBranchSaveAndWIP(t *testing.T) {
 	if b, err := fs.ReadFile(os.DirFS(work), "README"); err != nil || string(b) != "hello\n" {
 		t.Errorf("the clone must hold main: %q, %v", b, err)
 	}
-	if got := run(t, work, "remote"); got != "" {
-		t.Errorf("the clone must have no remote: %q", got)
-	}
-	if got := run(t, work, "config", "gc.auto"); got != "0" {
-		t.Errorf("gc.auto = %q", got)
-	}
-	if got := run(t, work, "symbolic-ref", "HEAD"); got != "refs/heads/"+branch {
-		t.Errorf("HEAD = %q", got)
-	}
+	e.checkClone(sid, branch)
 	if out := e.mcp.OK("app", sid, "workspace_save", `{"message":"add a"}`); !strings.Contains(out, "Saved") || !strings.Contains(out, branch) {
 		t.Errorf("save = %q", out)
 	}
@@ -209,10 +218,29 @@ func TestDefaultBranchSaveAndWIP(t *testing.T) {
 	if msg := run(t, e.cache(), "log", "-1", "--format=%s", "refs/heads/"+branch); msg != "WIP: session "+sid+" (client delete)" {
 		t.Errorf("WIP subject = %q", msg)
 	}
-	if _, err := os.Stat(e.sessionDir(sid)); !os.IsNotExist(err) {
-		t.Errorf("the session directory must go: %v", err)
+	for _, d := range []string{e.sessionDir(sid), e.privateDir(sid)} {
+		if _, err := os.Stat(d); !os.IsNotExist(err) {
+			t.Errorf("%s must go: %v", d, err)
+		}
 	}
 	e.checkUpdates(sid, branch)
+}
+
+// checkClone checks the session's clone: no .git in the work tree, no remote, no gc, and HEAD on the branch.
+func (e *env) checkClone(sid, branch string) {
+	e.t.Helper()
+	if _, err := os.Lstat(filepath.Join(e.sessionDir(sid), "work", ".git")); !os.IsNotExist(err) {
+		e.t.Errorf("the work tree must have no .git: %v", err)
+	}
+	if got := e.repo(sid, "remote"); got != "" {
+		e.t.Errorf("the clone must have no remote: %q", got)
+	}
+	if got := e.repo(sid, "config", "gc.auto"); got != "0" {
+		e.t.Errorf("gc.auto = %q", got)
+	}
+	if got := e.repo(sid, "symbolic-ref", "HEAD"); got != "refs/heads/"+branch {
+		e.t.Errorf("HEAD = %q", got)
+	}
 }
 
 func (e *env) checkStatus(sid, branch string) {
@@ -554,7 +582,7 @@ func TestRecoverWithoutStateParks(t *testing.T) {
 	e := newEnv(t, remote(t))
 	sid := e.mcp.Open("app", "?branch=agent/lost")
 	e.mcp.OK("app", sid, "whoami", `{}`)
-	if err := os.WriteFile(filepath.Join(e.sessionDir(sid), "workspace.json"), []byte(`{}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(e.privateDir(sid), "workspace.json"), []byte(`{}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := newServer(t, e.state)
@@ -565,7 +593,7 @@ func TestRecoverWithoutStateParks(t *testing.T) {
 		t.Errorf("sessions = %+v", got)
 	}
 	for _, f := range []string{"workspace.json", "parked.json"} {
-		if err := os.Remove(filepath.Join(e.sessionDir(sid), f)); err != nil {
+		if err := os.Remove(filepath.Join(e.privateDir(sid), f)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -588,10 +616,13 @@ func relayEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	state := filepath.Join(dir, "state")
+	log := &mcptest.LogBuffer{}
 	srv := startServer(t, `"stateDir":`+quote(state)+`,"relay":{"listen":"y","secretFile":`+quote(secret)+`},
 		"kinds":{"code":{"capabilities":["relay","workspace"],"workspace":"git","projects":true,`+server+`}}`,
-		gateway.Options{Capabilities: map[string]gateway.Factory{workspace.Name: workspace.New, relay.Name: relay.New}})
-	return serve(t, srv, state, "")
+		gateway.Options{Log: slog.New(slog.NewTextHandler(log, nil)), Capabilities: map[string]gateway.Factory{workspace.Name: workspace.New, relay.Name: relay.New}})
+	e := serve(t, srv, state, "")
+	e.log = log
+	return e
 }
 
 // A new session waits for the report that answers its own sync request. A late report for an earlier request may
@@ -626,4 +657,57 @@ func TestASessionWaitsForTheAnswerToItsRequest(t *testing.T) { //nolint:parallel
 	if got := time.Since(begin); got < delay || got >= workspace.SyncWait {
 		t.Errorf("the session started after %s; it must wait for its own answer, %s", got, delay)
 	}
+	if strings.Contains(e.log.String(), "did not sync") {
+		t.Errorf("an answered request is logged as not answered: %s", e.log.String())
+	}
+}
+
+// A session that waits for the relay's sync does not hold the cache lock, so another session can save.
+//
+// Not parallel: it changes workspace.SyncWait.
+func TestAWaitForTheRelayDoesNotStopASave(t *testing.T) { //nolint:paralleltest // See above.
+	old := workspace.SyncWait
+	workspace.SyncWait = time.Minute
+	defer func() { workspace.SyncWait = old }()
+	e := relayEnv(t)
+	// The saver asks twice: at the address with ?branch= and at bind.
+	answer := func(seq int64) {
+		ctx, cancel := context.WithTimeout(context.Background(), wait)
+		defer cancel()
+		for range 2 {
+			req, err := e.srv.WaitEvent(ctx, seq, func(ev gateway.Event) bool { return ev.Type == gateway.EventSyncRequested })
+			if err != nil {
+				return
+			}
+			e.srv.Emit(gateway.Event{Type: gateway.EventSynced, Project: "app", Answers: req.Seq})
+			seq = req.Seq
+		}
+	}
+	seq := e.srv.LastEvent()
+	go answer(seq)
+	saver := e.mcp.Open("app", "?branch=agent/saver")
+	e.mcp.OK("app", saver, "write", `{"path":"a.txt","content":"a"}`)
+	seq = e.srv.LastEvent()
+	waiter := e.mcp.Open("app", "")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.mcp.Call("app", waiter, "workspace_checkout", `{"branch":"agent/waiter","create":true}`)
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	req, err := e.srv.WaitEvent(ctx, seq, func(ev gateway.Event) bool { return ev.Type == gateway.EventSyncRequested })
+	if err != nil {
+		t.Fatal(err)
+	}
+	begin := time.Now()
+	e.mcp.OK("app", saver, "workspace_save", `{"message":"a"}`)
+	if got := time.Since(begin); got >= workspace.SyncWait/2 {
+		t.Errorf("the save waited %s for the other session's sync", got)
+	}
+	e.srv.Emit(gateway.Event{Type: gateway.EventSynced, Project: "app", Answers: req.Seq})
+	<-done
+	// The end path of the saver waits for the relay's report on its commit.
+	commit, _ := e.mcp.Status("app", saver, "workspace")["published"].(string)
+	e.srv.Emit(gateway.Event{Type: gateway.EventBranchPushed, Project: "app", Branch: "agent/saver", Commit: commit})
 }

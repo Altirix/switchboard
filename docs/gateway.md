@@ -162,9 +162,11 @@ The work directory is empty at the start. The end path deletes it.
 
 Each project has a bare cache at `<stateDir>/projects/<project>/cache.git`. The gateway does not run `gc` in the cache. A session's `work` is a clone of the cache. It reads the cache's objects, so it is fast and small. The clone has no remote.
 
+The clone's git directory is `<stateDir>/projects/<project>/private/<session>/git`, not `work/.git`. The work tree has no `.git`. The server sees the files of the branch, not the repository. The gateway gives git both folders on each command. So a `.git` or a git config that the server writes in `work` has no effect. The gateway refuses to run git when either folder is a symbolic link.
+
 Without the `relay` capability, the gateway fetches the project's `repo` into the cache before each clone. It does not force a branch and does not delete one. It never pushes.
 
-With the `relay` capability, the gateway asks the relay to sync the cache before each clone. It waits up to 20 seconds. Then it uses the cache as it is.
+With the `relay` capability, the gateway asks the relay to sync the cache before each clone. It waits up to 20 seconds. Then it uses the cache as it is. One request of a project waits for its answer at a time. The sessions that ask meanwhile share the next request. The wait does not hold the cache's lock, so other sessions can save.
 
 A session works on one branch. It chooses the branch before its server starts:
 
@@ -176,6 +178,7 @@ A session works on one branch. It chooses the branch before its server starts:
 |---|---|
 | A branch that does not start with `agent/` | Refused. Use `readonly` to read it. |
 | A protected branch | Refused. Use `readonly` to read it. |
+| A branch to write with more than 193 characters | Refused. A derived name adds 7 characters, and the gate takes at most 200. |
 | A branch that another live session writes | The session gets a new branch, `<branch>+<id>`, from the last save of the other session |
 | `workspace_checkout` after the server started | Refused. Start a new session. |
 
@@ -311,7 +314,7 @@ A `paths` entry that ends in `/` covers a folder. Any other entry covers one fil
 |---|---|
 | Claim on touch | A call in `claims` claims the unit that its argument touches. A path that no unit covers is free. |
 | A held unit | The call fails. The error names the holder's branch and the free units. |
-| `release_unit` | It saves and pushes the work first. If the save fails, the session keeps the unit. |
+| `release_unit` | It saves the work first. With the `relay` capability, it then waits up to 5 minutes for the relay's report on the saved commit. The gate reads the claims during the push. If the save or the push fails, the session keeps the unit. |
 | The session ends | Its units are free. A parked session keeps them for 24 hours. |
 | A gateway restart | The claims of earlier sessions are kept as parked, for 24 hours |
 | The owner breaks a claim | The unit is free. The old holder cannot take it again. Its work stays on its branch. |
@@ -350,7 +353,7 @@ The drain is for the host. design.md gives a drain for each project, which is no
 
 ## 13. Crash recovery
 
-The gateway writes `session.json` in the session's directory when the session is prepared. The workspace capability writes `workspace.json` next to it, with the branch. At start, the gateway reads each session directory.
+Each session has a private directory, `<stateDir>/projects/<project>/private/<session>`. The server does not use it. The gateway writes `session.json` there when the session is prepared. The workspace capability writes `workspace.json` next to it, with the branch. A parked session also has `parked.json` there. At start, the gateway reads each session directory. It reads the records only from the private directory, never from the session's own directory.
 
 | Directory | Result |
 |---|---|
@@ -358,6 +361,8 @@ The gateway writes `session.json` in the session's directory when the session is
 | Has `session.json` of a known project | An orphan. The gateway runs its end path with the reason `orphaned`, so its WIP commit is pushed. |
 | Has `session.json`, but a capability cannot read its own state | Parked, with the reason `orphaned` |
 | Has no `session.json`, a bad one, or its project is gone | Parked, with the reason `orphaned`. The directory stays for the owner. |
+| `workspace.json` names a branch that a session may not write | Parked, with the reason `orphaned`. The branch does not move. |
+| A private directory with no session directory | Deleted. It is left from a crash in the end path. |
 
 The audit log has `session.start` and `session.end` for each session, with the client as the actor.
 The actor is `client:<name>`. Thus an agent cannot pick a name that shows as an SSO user, such as `owner`.

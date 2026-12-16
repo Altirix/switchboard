@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/Altirix/switchboard/internal/gate"
@@ -115,10 +116,11 @@ func (r *Relay) sessionBranches(ctx context.Context, p gateway.RelayProject) ([]
 
 // push takes one session branch from the gateway to the remote (docs/design.md, section 8.4, steps 2 to 4). It gives
 // the commit, and a refusal or an error. A branch that the remote already has at that commit gives no refusal and
-// no error, so the gateway gets its report again.
+// no error, so the gateway gets its report again. A branch name that no session may push is refused before git
+// runs, with no commit.
 func (r *Relay) push(ctx context.Context, p gateway.RelayProject, branch string) (string, string, error) {
 	if !gate.ValidBranch(branch) || !strings.HasPrefix(branch, gate.AgentPrefix) {
-		return "", "", nil
+		return "", fmt.Sprintf("push refused (%s): %q is not a branch that a session may push", gate.WrongBranch, branch), nil
 	}
 	dir, err := r.repo(ctx, p)
 	if err != nil {
@@ -189,7 +191,7 @@ func (r *Relay) update(ctx context.Context, dir string, p gateway.RelayProject, 
 	} else if from, err = r.forkPoint(ctx, dir, p, commit); err != nil {
 		return u, nil, err
 	}
-	if u.Paths, err = r.paths(ctx, dir, from, commit); err != nil {
+	if u.Paths, u.Symlinks, err = r.paths(ctx, dir, from, commit); err != nil {
 		return u, nil, err
 	}
 	var ids []string
@@ -216,9 +218,49 @@ func (r *Relay) forkPoint(ctx context.Context, dir string, p gateway.RelayProjec
 	return strings.TrimSpace(out), err
 }
 
-func (r *Relay) paths(ctx context.Context, dir, from, to string) ([]string, error) {
-	out, err := r.git.Run(ctx, dir, "diff", "--name-only", "-z", "--no-renames", "--end-of-options", from, to)
-	return strings.FieldsFunc(out, func(c rune) bool { return c == 0 }), err
+// symlinkMode is git's file mode of a symbolic link.
+const symlinkMode = "120000"
+
+// paths lists every path that changed between from and to, and the symbolic links among them with their targets.
+func (r *Relay) paths(ctx context.Context, dir, from, to string) ([]string, []gate.Symlink, error) {
+	out, err := r.git.Run(ctx, dir, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--end-of-options", from, to)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Each entry is ":<old mode> <new mode> <old id> <new id> <status>", NUL, the path, NUL.
+	fields := strings.FieldsFunc(out, func(c rune) bool { return c == 0 })
+	var paths []string
+	var links []gate.Symlink
+	for len(fields) >= 2 {
+		meta, path := strings.Fields(fields[0]), fields[1]
+		fields = fields[2:]
+		paths = append(paths, path)
+		if len(meta) != 5 || meta[1] != symlinkMode {
+			continue
+		}
+		link, err := r.symlink(ctx, dir, path, meta[3])
+		if err != nil {
+			return nil, nil, err
+		}
+		links = append(links, link)
+	}
+	return paths, links, nil
+}
+
+// symlink reads the target of a link. A blob over gate.MaxSymlinkTarget is not read: the gate refuses it by size.
+func (r *Relay) symlink(ctx context.Context, dir, path, id string) (gate.Symlink, error) {
+	link := gate.Symlink{Path: path}
+	out, err := r.git.Run(ctx, dir, "cat-file", "-s", id)
+	if err != nil {
+		return link, err
+	}
+	if link.Size, err = strconv.ParseInt(strings.TrimSpace(out), 10, 64); err != nil {
+		return link, fmt.Errorf("cat-file -s %s: %w", id, err)
+	}
+	if link.Size <= gate.MaxSymlinkTarget {
+		link.Target, err = r.git.Run(ctx, dir, "cat-file", "blob", id)
+	}
+	return link, err
 }
 
 // blobs lists the blobs that commit brings and the remote does not have, with their sizes and object ids. The

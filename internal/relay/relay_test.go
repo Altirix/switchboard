@@ -145,6 +145,8 @@ func (w *world) startRelay() {
 	done := make(chan error, 1)
 	go func() { done <- r.Run(ctx) }()
 	w.t.Cleanup(func() {
+		// The gateway ends its sessions first, so their end paths get the relay's reports and do not wait.
+		w.srv.Shutdown()
 		cancel()
 		if err := <-done; err != nil {
 			w.t.Error(err)
@@ -190,8 +192,16 @@ func (w *world) save(branch, path, content string) string {
 	w.t.Helper()
 	sid := w.mcp.Open("app", "?branch="+branch)
 	w.mcp.OK("app", sid, "write", `{"path":"`+path+`","content":"`+content+`"}`)
-	w.mcp.OK("app", sid, "workspace_save", `{"message":"save `+path+`"}`)
+	w.saved(sid, path)
 	return sid
+}
+
+// saved saves the session's work and wants a new commit, so a test does not wait for a push of nothing.
+func (w *world) saved(sid, message string) {
+	w.t.Helper()
+	if out := w.mcp.OK("app", sid, "workspace_save", `{"message":"`+message+`"}`); !strings.HasPrefix(out, "Saved ") {
+		w.t.Fatalf("save = %q", out)
+	}
 }
 
 // waitPush waits until the relay's push status of a session satisfies ok.
@@ -209,12 +219,18 @@ func (w *world) sessionDir(sid string) string {
 	return filepath.Join(w.state, "projects", "app", "sessions", sid)
 }
 
+// head is the commit of the session's branch, from its git directory in the private directory.
+func (w *world) head(sid string) string {
+	w.t.Helper()
+	return run(w.t, filepath.Join(w.state, "projects", "app", "private", sid, "git"), "rev-parse", "HEAD")
+}
+
 func TestSaveAndEndArePushed(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.startRelay()
 	sid := w.save("agent/feature", "a.txt", "a")
-	head := run(t, filepath.Join(w.sessionDir(sid), "work"), "rev-parse", "HEAD")
+	head := w.head(sid)
 	w.waitFor("the save on the remote", func() bool { return w.remoteTip("agent/feature") == head })
 	w.waitPush("the push report", sid, pushed)
 	w.mcp.OK("app", sid, "write", `{"path":"b.txt","content":"b"}`)
@@ -271,6 +287,28 @@ func TestTheGateRefusesALargeBlob(t *testing.T) {
 	}
 }
 
+// A link inside the tree is pushed. A link that leaves the tree is refused.
+func TestTheGateRefusesASymlinkThatLeavesTheTree(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.startRelay()
+	sid := w.mcp.Open("app", "?branch=agent/links")
+	w.mcp.OK("app", sid, "write", `{"path":"a.txt","content":"a"}`)
+	work := filepath.Join(w.sessionDir(sid), "work")
+	if err := os.Symlink("a.txt", filepath.Join(work, "in")); err != nil {
+		t.Fatal(err)
+	}
+	w.saved(sid, "in")
+	w.waitPush("the push of a link inside the tree", sid, pushed)
+	if err := os.Symlink("../../../../relay-secret", filepath.Join(work, "out")); err != nil {
+		t.Fatal(err)
+	}
+	w.saved(sid, "out")
+	w.waitPush("the refusal", sid, func(push string) bool {
+		return strings.HasPrefix(push, `refused: push refused (bad-symlink): "out" links to "../../../../relay-secret"`)
+	})
+}
+
 // Not parallel: it changes workspace.SyncWait, and parallel tests start only after it ends.
 //
 //nolint:paralleltest // See above.
@@ -285,7 +323,7 @@ func TestARelayThatStartsLateFindsEveryBranch(t *testing.T) {
 		t.Fatalf("pushed without a relay: %s", tip)
 	}
 	w.startRelay()
-	head := run(t, filepath.Join(w.sessionDir(sid), "work"), "rev-parse", "HEAD")
+	head := w.head(sid)
 	w.waitFor("the late push", func() bool { return w.remoteTip("agent/late") == head })
 	w.waitPush("the push report", sid, pushed)
 }
@@ -300,7 +338,7 @@ func TestAGatewayRestart(t *testing.T) {
 	w.srv.Shutdown()
 	w.startGateway()
 	sid := w.save("agent/after", "b.txt", "b")
-	head := run(t, filepath.Join(w.sessionDir(sid), "work"), "rev-parse", "HEAD")
+	head := w.head(sid)
 	w.waitFor("the push after the restart", func() bool { return w.remoteTip("agent/after") == head })
 	w.waitPush("the push report", sid, pushed)
 	if !strings.Contains(w.log.String(), "the gateway restarted") {
@@ -402,7 +440,7 @@ func TestAnotherBranchsUnitIsNotPushed(t *testing.T) {
 	holder := w.mcp.Open("app", "?branch=agent/holder")
 	w.mcp.OK("app", holder, "claim_unit", `{"unit":"sample:fw.bin"}`)
 	w.mcp.OK("app", holder, "write", `{"path":"notes/c3bf47ea/names.jsonl","content":"{}"}`)
-	w.mcp.OK("app", holder, "workspace_save", `{"message":"names"}`)
+	w.saved(holder, "names")
 	other := w.save("agent/other", "notes/c3bf47ea/mine.jsonl", "{}")
 	w.waitPush("the refusal", other, func(push string) bool {
 		return strings.Contains(push, `"notes/c3bf47ea/mine.jsonl" is in a unit that this branch does not hold`)

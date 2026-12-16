@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gate"
@@ -23,6 +24,10 @@ import (
 
 func TestMain(m *testing.M) {
 	testmcp.MainIfChild()
+	// No relay answers a sync in these tests, and a test that fails must not wait five minutes for a push report in
+	// its cleanup.
+	workspace.SyncWait = 10 * time.Millisecond
+	relaycap.PushWait = 2 * time.Second
 	os.Exit(m.Run())
 }
 
@@ -67,17 +72,32 @@ const unitsConfig = `{"discover":[{"match":"boards/*/*.kicad_pcb","id":"board:{s
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvWith(t, false)
+}
+
+// newEnvWith makes the test gateway. With relay, the kind also has the relay capability. No relay runs: the test
+// writes the reports.
+func newEnvWith(t *testing.T, relay bool) *env {
+	t.Helper()
 	dir := t.TempDir()
 	state := filepath.Join(dir, "state")
-	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + state + `",
-		"kinds":{"eda":{"capabilities":["workspace","store","units"],"workspace":"git","projects":true,"units":` + unitsConfig + `,
+	caps, listener := `"workspace","store","units"`, ""
+	if relay {
+		secret := filepath.Join(dir, "secret")
+		if err := os.WriteFile(secret, []byte("a-secret-of-thirty-two-characters"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		caps, listener = `"relay",`+caps, `"relay":{"listen":"y","secretFile":"`+secret+`"},`
+	}
+	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + state + `",` + listener + `
+		"kinds":{"eda":{"capabilities":[` + caps + `],"workspace":"git","projects":true,"units":` + unitsConfig + `,
 			"server":{"command":["` + os.Args[0] + `"],"env":{"` + testmcp.EnvVar + `":"serve"}},"stopGrace":"5s"}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var capability *Capability
 	srv, err := gateway.New(cfg, gateway.Options{Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, storecap.Name: storecap.New,
+		workspace.Name: workspace.New, storecap.Name: storecap.New, relaycap.Name: relaycap.New,
 		Name: func(env gateway.CapabilityEnv) (gateway.Capability, error) {
 			c, err := New(env)
 			capability, _ = c.(*Capability)
@@ -87,8 +107,17 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "eda", Repo: remote(t, dir)}); err != nil {
+	repo := remote(t, dir)
+	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "eda", Repo: repo}); err != nil {
 		t.Fatal(err)
+	}
+	if relay {
+		// No relay syncs the cache, so the test fills it.
+		cache, err := workspace.EnsureCache(t.Context(), gitx.Git{}, filepath.Join(state, "projects", "app"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		git(t, cache, "fetch", "--quiet", repo, "refs/heads/*:refs/heads/*")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -280,6 +309,68 @@ func TestPolicyDeniesOtherUnits(t *testing.T) {
 	pol = gate.Policy{}
 	if err := e.cap.Policy(p, "agent/other", &pol); err != nil || len(pol.DeniedPaths) != 3 {
 		t.Errorf("denied for another branch = %v, %v", pol.DeniedPaths, err)
+	}
+}
+
+// denied gives the paths that the gate policy of branch denies.
+func (e *env) denied(branch string) []string {
+	pol := gate.Policy{AllPaths: true}
+	if err := e.cap.Policy(gateway.Project{Name: "app", Kind: "eda", BaseBranch: "main"}, branch, &pol); err != nil {
+		e.mcp.T.Error(err)
+	}
+	return pol.DeniedPaths
+}
+
+// With the relay, release_unit keeps the claim until the relay reports on the saved commit. The relay asks for the
+// policy during the push, and the policy must still give the unit's paths to the branch.
+func TestReleaseWaitsForThePush(t *testing.T) {
+	t.Parallel()
+	e := newEnvWith(t, true)
+	sid := e.mcp.Open("app", "?branch=agent/holder")
+	e.mcp.OK("app", sid, "claim_unit", `{"unit":"board:main"}`)
+	e.mcp.OK("app", sid, "write", `{"path":"boards/main/a.txt","content":"x"}`)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	release := func() (string, bool) { return e.mcp.Call("app", sid, "release_unit", `{"unit":"board:main"}`) }
+	type result struct {
+		out   string
+		isErr bool
+	}
+	report := func(typ string) result {
+		seq := e.srv.LastEvent()
+		done := make(chan result, 1)
+		go func() {
+			out, isErr := release()
+			done <- result{out, isErr}
+		}()
+		updated := make(chan gateway.Event, 1)
+		go func() {
+			if ev, err := e.srv.WaitEvent(ctx, seq, func(ev gateway.Event) bool { return ev.Type == gateway.EventBranchUpdated }); err == nil {
+				updated <- ev
+			}
+		}()
+		var ev gateway.Event
+		select {
+		case r := <-done:
+			t.Fatalf("the release ended before its save reached the cache: %v", r)
+		case ev = <-updated:
+		}
+		// The relay asks for the policy now. The branch still holds the unit.
+		if denied := e.denied("agent/holder"); slices.Contains(denied, "boards/main/") { //nolint:contextcheck // Policy is a hook of the relay API, with no context.
+			t.Errorf("policy during the push denies %v", denied)
+		}
+		e.srv.Emit(gateway.Event{Type: typ, Project: "app", Branch: "agent/holder", Commit: ev.Commit, Detail: "too big"})
+		return <-done
+	}
+	if r := report(gateway.EventPushRefused); !r.isErr || !strings.Contains(r.out, "you still hold board:main") || !strings.Contains(r.out, "too big") {
+		t.Errorf("release after a refusal = %v", r)
+	}
+	if got := e.list(sid)["board:main"]["state"]; got != "yours" {
+		t.Errorf("after a refused push the unit is %v", got)
+	}
+	e.mcp.OK("app", sid, "write", `{"path":"boards/main/b.txt","content":"y"}`)
+	if r := report(gateway.EventBranchPushed); r.isErr || !strings.HasPrefix(r.out, "Saved ") || !strings.HasSuffix(r.out, ". Pushed. Released board:main.") {
+		t.Errorf("release after the push = %v", r)
 	}
 }
 

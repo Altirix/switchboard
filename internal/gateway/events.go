@@ -37,7 +37,7 @@ const (
 )
 
 // eventLog keeps the last events in memory. A reader that falls behind more than its size reads from the oldest
-// event that it holds; the relay then fetches every branch, so nothing is lost.
+// event that it holds. The relay sees the gap in the numbers and syncs every project, so no branch is lost.
 type eventLog struct {
 	mu     sync.Mutex
 	size   int

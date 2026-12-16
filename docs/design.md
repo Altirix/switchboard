@@ -258,11 +258,24 @@ Decision (owner): each session gets its own clone made with `git clone --shared`
 | Isolation | Shares refs, config and hooks with the cache | Own refs and config. Cache is read-only to the session. |
 | Cache gc | Safe | Needs care: the cache must not prune objects a live session uses. Gateway disables `gc.auto` on the cache and prunes only when no session is live. |
 | Crash cleanup | `git worktree prune` | `rm -r` of one directory |
-| Looks like | A worktree | A worktree to the agent. It sees a normal repo. |
+| Looks like | A worktree | A folder of files to the agent. The git directory is kept apart (below). |
 
 Hardening for both: `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `protocol.allow=never` with only the needed
 transports, as in `servers/kicad.nix` (`gitGuard`). The cache's config is bind-mounted read-only, as the KiCad unit
 does with `.git/config` today. Plain worktrees stay possible as an option for trusted agents without a shell.
+
+The git directory of a session clone is not in the work tree (decided after an audit). The gateway runs `git add`,
+`commit` and `status` as its own user. A `.git` that the session can write would control those commands. A
+`filter.<name>.clean` entry runs a command. A `core.worktree` entry commits files from outside the session. So:
+
+1. The clone is made with `--separate-git-dir`. The git directory is `<state>/projects/<p>/private/<id>/git`.
+2. The gateway deletes the `.git` file that clone writes in the work tree. The session sees files, not a repository.
+3. Every gateway command in the clone sets `GIT_DIR` and `GIT_WORK_TREE`. Git then reads no `.git` in the work tree.
+4. Before each command, the gateway checks that both folders are real folders, not symbolic links.
+5. The private directory is outside `sessions/<id>`, so the session unit does not see it (section 13.1).
+
+An agent that needs history reads it through the gateway's tools, not through git. A later runner may mount the git
+directory read-only into the unit. The agent never gets write access to it.
 
 ### 5.4 Idle handling
 
@@ -294,6 +307,9 @@ Idle means no JSON-RPC request and no running call. An open GET stream does not 
 ### 5.6 Crash recovery
 
 State for each session is a small `session.json` plus the SQLite row. Both live on the persistent volume.
+`session.json`, `workspace.json` and `parked.json` are in the private directory, `<state>/projects/<p>/private/<id>`.
+The session cannot write there. Recovery reads only that directory, and it checks the saved branch with the rules of
+`workspace_checkout`. A saved branch that is protected or outside `agent/` parks the session.
 
 1. Gateway restart: the manager scans the session directories. A session without a live unit is `orphaned`.
 2. Orphaned sessions run the end path (5.5, steps 3 to 7, skipping the SIGTERM). Their MCP session ids are dead.
@@ -445,7 +461,8 @@ audit log beside it. Everything else is files.
 | Piece | Where | Job |
 |-------|-------|-----|
 | Cache | `<state>/projects/<p>/cache.git`, bare | Local mirror of GitHub. Source for session clones (alternates, read-only to sessions). |
-| Session clone | `<state>/projects/<p>/sessions/<id>/work` | The session's workspace. Own refs. |
+| Session clone | `<state>/projects/<p>/sessions/<id>/work` | The session's workspace. Files only. |
+| Clone git directory | `<state>/projects/<p>/private/<id>/git` | Own refs and config. Gateway only, never in the session (section 5.3). |
 | Push gate | Bare repo of the sync user (existing design) | Refuses protected branches, non-branch refs, deletes, force. Pushes on to GitHub inside the same push. |
 | Relay | Runs where the deploy key is | Fetches GitHub into the cache. Takes session branches and pushes them through the gate. |
 | Deploy key | Key-holding VM only | One per repo, write access. Never in a session, never in the gateway. |
@@ -1040,7 +1057,7 @@ owner to check "I reviewed all N files" before Accept, and the audit records it.
 |----------|-----------|
 | Project from project | One Unix user per project (as `rea-<project>` today). `TemporaryFileSystem` plus `BindPaths` show only the project's directory. |
 | Session from session (same project) | New: one transient unit per session. Each sees only its own `sessions/<id>`, the shared read-only mounts, and nothing else. Per-session socket for git. Own `PrivateTmp`. Same user is acceptable because the mounts hide the others. Per-session `DynamicUser` is an option if `ProtectProc=invisible` and hidden directories are not enough. |
-| Session from gateway state | The store, `db`, `audit` and other sessions are not in the session's mount namespace. |
+| Session from gateway state | The store, `db`, `audit` and other sessions are not in the session's mount namespace. Nor is the session's own private directory, with its git directory and recovery records. |
 | Session from the key | Deploy keys are on the key VM, behind the sync user. Neither the session nor the gateway reads them. |
 | Gateway from root | Gateway is unprivileged. The runner (root) takes only validated, small requests. |
 | VM hardening | The `hardening.nix` set (`ProtectSystem=strict`, no capabilities, `RestrictNamespaces`) applies to every session unit. |
@@ -1083,7 +1100,7 @@ systemd properties do the work.
 | Session spam | `maxSessions`, eviction rules, and the per-client count from `X-MCP-Client`. |
 | Portal CSRF or XSS | Header and origin checks (12.3), escaped templates, a strict Content-Security-Policy, no inline JavaScript. |
 | Claim spoofing | Claims live in the gateway. A session cannot edit the database. Tool, mount and gate checks agree on one claim. |
-| Path tricks (`..`, symlinks) | The runner validates paths. Mounts bind real paths. The gate looks at git paths, not working tree paths. Clones set `core.symlinks` as default but the gate rejects symlinks that leave the tree. |
+| Path tricks (`..`, symlinks) | The runner validates paths. Mounts bind real paths. The gate looks at git paths, not working tree paths. Clones set `core.symlinks` as default. The relay reads each new or changed link from git. The gate refuses a target that is absolute or has a `..` part. |
 
 ### 13.5 Secrets
 
