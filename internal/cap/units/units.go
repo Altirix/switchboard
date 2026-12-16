@@ -242,20 +242,30 @@ func (c *Capability) release(ctx context.Context, s *gateway.Session, args json.
 // saved commit. The relay asks for the policy when it pushes, so the claim must last until then: else the gate
 // refuses the unit's paths as held by no one.
 func (c *Capability) saveAndPush(ctx context.Context, s *gateway.Session, id string) (string, error) {
+	note, err := saveAndPush(ctx, s, "WIP: release "+id, c.relay)
+	if err != nil {
+		return "", fmt.Errorf("%w, so you still hold %s", err, id)
+	}
+	return note, nil
+}
+
+// saveAndPush saves a session's work with a message and, with the relay, waits for its push. It gives a note of
+// what it did.
+func saveAndPush(ctx context.Context, s *gateway.Session, message string, relay bool) (string, error) {
 	if _, writable := workspace.Branch(s); !writable {
 		return "Nothing to save.", nil
 	}
 	note := "Nothing to save."
-	commit, changed, err := workspace.Save(ctx, s, "WIP: release "+id)
+	commit, changed, err := workspace.Save(ctx, s, message)
 	if err != nil {
-		return "", fmt.Errorf("the save before the release failed, so you still hold %s: %w", id, err)
+		return "", fmt.Errorf("the save failed: %w", err)
 	}
 	if changed {
 		note = "Saved " + commit[:min(12, len(commit))] + "."
 	}
-	if c.relay {
+	if relay {
 		if err := relaycap.WaitPushed(ctx, s); err != nil {
-			return "", fmt.Errorf("the push before the release did not finish, so you still hold %s: %w", id, err)
+			return "", fmt.Errorf("the push did not finish: %w", err)
 		}
 		note += " Pushed."
 	}
