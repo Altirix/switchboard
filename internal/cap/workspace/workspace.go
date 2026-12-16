@@ -45,6 +45,7 @@ type Capability struct {
 	mu      sync.Mutex
 	writers map[string]string      // project + "\x00" + branch: the session that writes it
 	caches  map[string]*sync.Mutex // project: one cache operation at a time
+	syncs   map[string]*flight     // project: the sync requests to the relay
 }
 
 // New makes the capability for a kind.
@@ -55,6 +56,7 @@ func New(env gateway.CapabilityEnv) (gateway.Capability, error) {
 		git:     gitx.Git{Path: env.Config.Git},
 		writers: map[string]string{},
 		caches:  map[string]*sync.Mutex{},
+		syncs:   map[string]*flight{},
 	}, nil
 }
 
@@ -249,8 +251,17 @@ func (c *Capability) branchExists(ctx context.Context, cache, b string) (bool, e
 	return id != "", err
 }
 
-// cache makes the cache when needed and, in direct mode, fetches the project's repo into it.
+// cache makes the cache when needed and, in direct mode, fetches the project's repo into it. With the relay, it asks
+// the relay to sync without the cache lock, so a long wait does not stop the saves of other sessions.
 func (c *Capability) cache(ctx context.Context, s *gateway.Session) (string, error) {
+	if !c.direct {
+		cache, err := EnsureCache(ctx, c.git, s.ProjectDir())
+		if err != nil {
+			return "", err
+		}
+		c.requestSync(ctx, s)
+		return cache, nil
+	}
 	p := s.Project()
 	lock := c.cacheLock(p.Name)
 	lock.Lock()
@@ -258,10 +269,6 @@ func (c *Capability) cache(ctx context.Context, s *gateway.Session) (string, err
 	cache, err := EnsureCache(ctx, c.git, s.ProjectDir())
 	if err != nil {
 		return "", err
-	}
-	if !c.direct {
-		c.requestSync(ctx, s)
-		return cache, nil
 	}
 	if p.Repo != "" {
 		// No force and no prune: the cache also holds the sessions' branches, which the remote may not have yet. A
@@ -275,18 +282,87 @@ func (c *Capability) cache(ctx context.Context, s *gateway.Session) (string, err
 	return cache, nil
 }
 
-// requestSync asks the relay to fetch the remote into the cache, and waits for the report that answers this request
+// requestSync asks the relay to fetch the remote into the cache, and waits for the report that answers the request
 // (docs/design.md, section 8.2, step 1). A report for an earlier request or a timed sync may come from a fetch that
 // started before the remote moved, so it does not count. A relay that does not answer in time is not fatal: the
 // cache may be old.
+//
+// The requests of one project are coalesced: one request waits for its answer at a time, and the sessions that ask
+// meanwhile share the next request.
 func (c *Capability) requestSync(ctx context.Context, s *gateway.Session) {
-	req := s.Emit(gateway.Event{Type: gateway.EventSyncRequested})
+	c.mu.Lock()
+	f := c.syncs[s.Project().Name]
+	if f == nil {
+		f = &flight{}
+		c.syncs[s.Project().Name] = f
+	}
+	c.mu.Unlock()
+	call, start := f.join(s)
+	if start {
+		// The request outlives this caller: the others that share it still wait.
+		go f.run(context.WithoutCancel(ctx), call)
+	}
 	ctx, cancel := context.WithTimeout(ctx, SyncWait)
 	defer cancel()
-	if _, err := s.WaitEvent(ctx, req.Seq-1, func(e gateway.Event) bool {
-		return e.Type == gateway.EventSynced && e.Answers == req.Seq
-	}); err != nil {
-		s.Log().Warn("the relay did not sync the cache in time; the cache may be old", "error", err.Error())
+	select {
+	case <-call.done:
+		if !call.answered {
+			s.Log().Warn("the relay did not sync the cache in time; the cache may be old")
+		}
+	case <-ctx.Done():
+		s.Log().Warn("the relay did not sync the cache in time; the cache may be old", "error", ctx.Err().Error())
+	}
+}
+
+// flight holds the sync requests of one project. The running request waits for its answer. The queued request
+// starts when the running one ends, so the fetch that answers it starts after its callers asked.
+type flight struct {
+	mu              sync.Mutex
+	running, queued *syncCall
+}
+
+// syncCall is one sync request. s is the session that emits it. done closes when the answer comes or the wait ends.
+// answered is set before done closes.
+type syncCall struct {
+	s        *gateway.Session
+	done     chan struct{}
+	answered bool
+}
+
+// join gives the request that answers a caller that asks now, and whether the caller must start it.
+func (f *flight) join(s *gateway.Session) (*syncCall, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.running == nil {
+		f.running = &syncCall{s: s, done: make(chan struct{})}
+		return f.running, true
+	}
+	if f.queued == nil {
+		f.queued = &syncCall{s: s, done: make(chan struct{})}
+	}
+	return f.queued, false
+}
+
+// finish ends the running request. It gives the queued request, which runs next, or nil.
+func (f *flight) finish() *syncCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	close(f.running.done)
+	f.running, f.queued = f.queued, nil
+	return f.running
+}
+
+// run emits each request and waits up to SyncWait for its answer, until no request is queued.
+func (f *flight) run(base context.Context, call *syncCall) {
+	for call != nil {
+		req := call.s.Emit(gateway.Event{Type: gateway.EventSyncRequested})
+		ctx, cancel := context.WithTimeout(base, SyncWait)
+		_, err := call.s.WaitEvent(ctx, req.Seq-1, func(e gateway.Event) bool {
+			return e.Type == gateway.EventSynced && e.Answers == req.Seq
+		})
+		cancel()
+		call.answered = err == nil
+		call = f.finish()
 	}
 }
 

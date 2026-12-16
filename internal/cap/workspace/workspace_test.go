@@ -653,3 +653,53 @@ func TestASessionWaitsForTheAnswerToItsRequest(t *testing.T) { //nolint:parallel
 		t.Errorf("the session started after %s; it must wait for its own answer, %s", got, delay)
 	}
 }
+
+// A session that waits for the relay's sync does not hold the cache lock, so another session can save.
+//
+// Not parallel: it changes workspace.SyncWait.
+func TestAWaitForTheRelayDoesNotStopASave(t *testing.T) { //nolint:paralleltest // See above.
+	old := workspace.SyncWait
+	workspace.SyncWait = time.Minute
+	defer func() { workspace.SyncWait = old }()
+	e := relayEnv(t)
+	// The saver asks twice: at the address with ?branch= and at bind.
+	answer := func(seq int64) {
+		ctx, cancel := context.WithTimeout(context.Background(), wait)
+		defer cancel()
+		for range 2 {
+			req, err := e.srv.WaitEvent(ctx, seq, func(ev gateway.Event) bool { return ev.Type == gateway.EventSyncRequested })
+			if err != nil {
+				return
+			}
+			e.srv.Emit(gateway.Event{Type: gateway.EventSynced, Project: "app", Answers: req.Seq})
+			seq = req.Seq
+		}
+	}
+	seq := e.srv.LastEvent()
+	go answer(seq)
+	saver := e.mcp.Open("app", "?branch=agent/saver")
+	e.mcp.OK("app", saver, "write", `{"path":"a.txt","content":"a"}`)
+	seq = e.srv.LastEvent()
+	waiter := e.mcp.Open("app", "")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.mcp.Call("app", waiter, "workspace_checkout", `{"branch":"agent/waiter","create":true}`)
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	req, err := e.srv.WaitEvent(ctx, seq, func(ev gateway.Event) bool { return ev.Type == gateway.EventSyncRequested })
+	if err != nil {
+		t.Fatal(err)
+	}
+	begin := time.Now()
+	e.mcp.OK("app", saver, "workspace_save", `{"message":"a"}`)
+	if got := time.Since(begin); got >= workspace.SyncWait/2 {
+		t.Errorf("the save waited %s for the other session's sync", got)
+	}
+	e.srv.Emit(gateway.Event{Type: gateway.EventSynced, Project: "app", Answers: req.Seq})
+	<-done
+	// The end path of the saver waits for the relay's report on its commit.
+	commit, _ := e.mcp.Status("app", saver, "workspace")["published"].(string)
+	e.srv.Emit(gateway.Event{Type: gateway.EventBranchPushed, Project: "app", Branch: "agent/saver", Commit: commit})
+}

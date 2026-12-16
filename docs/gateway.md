@@ -166,7 +166,7 @@ The clone's git directory is `<stateDir>/projects/<project>/private/<session>/gi
 
 Without the `relay` capability, the gateway fetches the project's `repo` into the cache before each clone. It does not force a branch and does not delete one. It never pushes.
 
-With the `relay` capability, the gateway asks the relay to sync the cache before each clone. It waits up to 20 seconds. Then it uses the cache as it is.
+With the `relay` capability, the gateway asks the relay to sync the cache before each clone. It waits up to 20 seconds. Then it uses the cache as it is. One request of a project waits for its answer at a time. The sessions that ask meanwhile share the next request. The wait does not hold the cache's lock, so other sessions can save.
 
 A session works on one branch. It chooses the branch before its server starts:
 
