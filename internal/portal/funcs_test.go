@@ -59,9 +59,9 @@ func TestAuditFilter(t *testing.T) {
 		"": true, "project=app": true, "project=other": false,
 		"actor=owner": true, "actor=other": false,
 		"action=project.add": true, "action=other": false,
-		"project=app&actor=owner&action=project.add": true,
-		"project=app&actor=owner&action=other":       false,
-		"project=app&actor=other&action=project.add": false,
+		"project=app&actor=owner&action=project.add":   true,
+		"project=app&actor=owner&action=other":         false,
+		"project=app&actor=other&action=project.add":   false,
 		"project=other&actor=owner&action=project.add": false,
 	} {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/audit?"+q, nil)
