@@ -119,17 +119,35 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Open a draft release with generated notes
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      # Static binaries for Linux, with their sha256 sums.
+      - name: Build the binaries
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          mkdir dist
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
+              -ldflags "-s -w -X main.version=$VERSION" -o "dist/switchboard-linux-$arch" ./cmd/switchboard
+          done
+          (cd dist && sha256sum switchboard-linux-* > SHA256SUMS)
+      - name: Open a draft release with generated notes and the binaries
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/releases" \
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases" \
             -f tag_name="v$VERSION" \
             -f target_commitish="$GITHUB_SHA" \
             -f name="v$VERSION" \
             -F draft=true \
             -F prerelease="$PRERELEASE" \
-            -F generate_release_notes=true \
-            --jq '"Draft release: " + .html_url' >> "$GITHUB_STEP_SUMMARY"
+            -F generate_release_notes=true)
+          id=$(jq -r .id <<< "$release")
+          for f in dist/*; do
+            gh api -X POST -H "Content-Type: application/octet-stream" --input "$f" \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=$(basename "$f")" > /dev/null
+          done
+          jq -r '"Draft release: " + .html_url' <<< "$release" >> "$GITHUB_STEP_SUMMARY"

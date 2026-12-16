@@ -22,7 +22,7 @@ The other tools are pinned in `tools/go.mod`: golangci-lint, gremlins, deadcode 
 | `internal/testmcp` | A fake MCP server for tests. A test binary runs it as a child when `SWITCHBOARD_TEST_MCP` is set. |
 | `ci/` | The check programs that CI runs, with their configs and tests |
 | `tools/go.mod` | The pinned versions of the check tools |
-| `nix/` | The Nix package |
+| `nix/` | The Nix package, the NixOS module and its VM test |
 | `docs/` | Design records and this guide |
 | `design/` | The design map of the portal |
 
@@ -111,7 +111,7 @@ A flaky test is a bug in the test or in the code. Fix it. Do not add retries.
 | `static` | `make fmt-check tidy-check lint deadcode vuln docs design` |
 | `test` | `make test floor`, and on a pull request `make diff-cover` |
 | `mutation-changed` | On a pull request: `make mutation-changed` |
-| `nix` | `nix flake check`: the package builds and its tests pass in the Nix sandbox |
+| `nix` | `nix flake check`: the package builds, its tests pass in the Nix sandbox, and the VM test of the NixOS module passes |
 
 `.github/workflows/codeql.yml` scans the Go code and the workflows for security problems. It runs once the repository is public.
 
@@ -131,7 +131,7 @@ A release is a run of the Release workflow. Open Actions, then Release, then Run
 | `fuzz` | Each fuzz target for `fuzz_time` |
 | `stress` | `make stress STRESS=50` and `make props RAPID=200000` |
 | `nix` | The flake checks, then a second build that must give the same bytes |
-| `draft` | Opens a draft GitHub release with notes from the merged pull requests |
+| `draft` | Builds static Linux binaries for amd64 and arm64 with `SHA256SUMS`. Opens a draft GitHub release with them and notes from the merged pull requests. |
 
 Read the draft notes, then publish the draft. Publishing creates the tag `v<version>` on the commit that was checked. Tick "Run the checks only" to run every check with no draft.
 

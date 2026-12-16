@@ -19,9 +19,21 @@
         default = switchboard;
       });
 
-      # `nix flake check` builds the package, which runs the Go tests. The module's VM tests join here.
+      # The gateway and the relay as systemd services (docs/nixos.md).
+      nixosModules.default =
+        { lib, pkgs, ... }:
+        {
+          imports = [ ./nix/module.nix ];
+          services.switchboard.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.switchboard;
+        };
+
+      # `nix flake check` builds the package, which runs the Go tests, and runs the module's VM test.
       checks = forAllSystems (pkgs: {
         inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) switchboard;
+        vm = import ./nix/tests/vm.nix {
+          inherit pkgs;
+          module = self.nixosModules.default;
+        };
       });
 
       # Go and make at the versions of nixpkgs. The other tools come from tools/go.mod (`make help`).
