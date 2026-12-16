@@ -21,6 +21,7 @@ type planArgs struct {
 	Action   string   `json:"action"`
 	Unit     string   `json:"unit"`
 	Paths    []string `json:"paths"`
+	Ranges   []string `json:"ranges"`
 	Requires []string `json:"requires"`
 	To       string   `json:"to"`
 }
@@ -93,7 +94,7 @@ func (c *Capability) edit(s *gateway.Session, list []units.Unit, a planArgs) (st
 	i := slices.IndexFunc(p.Units, func(u units.Unit) bool { return u.ID == a.Unit })
 	switch a.Action {
 	case "create":
-		u := units.Unit{ID: a.Unit, Paths: a.Paths, Requires: a.Requires}
+		u := units.Unit{ID: a.Unit, Paths: a.Paths, Ranges: a.Ranges, Requires: a.Requires}
 		if i < 0 {
 			p.Units = append(p.Units, u)
 		} else {

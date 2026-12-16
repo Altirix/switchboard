@@ -119,6 +119,17 @@ func TestPlanOnTheBaseBranch(t *testing.T) {
 	if _, ok := got["sheet:power"]; !ok || len(got["board:io"]["requires"].([]any)) != 1 {
 		t.Errorf("units with the plan = %v", got)
 	}
+	// A region and a function set inside it: the smaller range owns an address.
+	push(`{"units":[{"id":"region:a","ranges":["0x1000-0x2000"]},{"id":"funcs:a","ranges":["0x1100-0x1200"]}]}`)
+	a, b := sid, e.open()
+	e.mcp.Call("app", a, "nothing", `{"address":"0x1150"}`)
+	e.refused(b, "nothing", `{"address":4400}`, "funcs:a is held by branch")
+	e.refused(b, "nothing", `{"address":"main"}`, "is not an address")
+	e.mcp.Call("app", b, "nothing", `{"address":["0x1000","0x1fff"]}`)
+	e.mcp.Call("app", b, "nothing", `{"address":"0x3000"}`)
+	if got := e.list(b); got["funcs:a"]["state"] != "held" || got["region:a"]["state"] != "yours" || got["region:a"]["ranges"] == nil {
+		t.Errorf("units with ranges = %v", got)
+	}
 	push(`{"units":[{"id":"bad id","paths":["x"]}]}`)
 	other := e.open()
 	var view struct {

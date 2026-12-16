@@ -409,8 +409,8 @@ A unit is a part of a project, such as a board or a sample. One session holds a 
 |---|---|---|
 | `discover` | None | Rules over the files of the base branch. Each matching file gives one unit. The templates are `{dir}`, `{name}` and `{stem}` of the file. |
 | `samples` | None | One unit for each sample, with the id `sample:<name>`. The templates are `{name}` and `{sha8}`. It needs the `store` capability. |
-| `claims` | None | The tools whose argument a claim must cover. A dot in `arg` reaches into an object. |
-| `claims[].kind` | Required | `path`: a file in the work tree. `sample`: a sample's name or path. `unit`: a unit id. |
+| `claims` | None | The tools whose argument a claim must cover. A dot in `arg` reaches into an object. The argument can be a string, a number or a list of them. A list claims the unit of each value. |
+| `claims[].kind` | Required | `path`: a file in the work tree. `sample`: a sample's name or path. `unit`: a unit id. `range`: an address in a unit's `ranges`. |
 | `readOnly` | None | Tools that change nothing. When it is set, a tool in neither list needs a held unit. A new tool then fails closed. |
 | `maxPerSession` | 1 | The most units that one session holds |
 | `submit.checks` | None | Tools of the server that `unit_submit` calls. See section 11.3. |
@@ -429,9 +429,7 @@ A `paths` entry that ends in `/` covers a folder. Any other entry covers one fil
 
 Two units can cover the same path. The gate then refuses that path to a branch that holds only one of them. Do not let units overlap.
 
-These parts of design.md section 9 are not in this version:
-
-- Ranges of addresses
+A unit of the plan can cover spans of addresses in `ranges`, such as `"0x08004000-0x08008000"`. The end is not in the span. This gives a region of a sample, or a set of functions. A claim rule of kind `range` reads an address, in hex with `0x` or in decimal. The unit with the smallest span that holds the address owns it. So a set of functions inside a region owns its functions. An address that no unit holds is free. A value that is not an address fails the call.
 
 ### 11.1 Shared state
 
@@ -501,7 +499,7 @@ The lead may:
 
 | Action | Effect |
 |---|---|
-| `create` | Adds a unit with an id, `paths` and an optional `requires`, or replaces the plan's unit with that id |
+| `create` | Adds a unit with an id, `paths` or `ranges`, and an optional `requires`. It replaces the plan's unit with that id. |
 | `remove` | Removes a unit from the plan. A unit that the kind's rules find stays. |
 | `set_requires` | Sets the shared units that a unit needs |
 | `assign` | Keeps a unit for a client name or a branch, at once. An empty `to` drops it. |
