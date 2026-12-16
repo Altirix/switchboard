@@ -29,7 +29,7 @@ NIX_FILES := flake.nix $(wildcard nix/*.nix nix/*/*.nix)
 
 .DEFAULT_GOAL := fast
 .PHONY: help fast fmt fmt-check tidy-check lint test floor cover deadcode vuln docs design workflows shell check \
-	diff-cover mutation-changed mutation bench bench-compare load badges e2e-deps e2e-types e2e lighthouse fuzz stress props nix \
+	diff-cover mutation-changed mutation bench bench-compare load badges screenshots e2e-deps e2e-types e2e lighthouse fuzz stress props nix \
 	audit nix-lint audit-workflows secrets osv release-check
 
 help: ## List the targets.
@@ -122,6 +122,9 @@ e2e-types: ## Type checks of the browser check code, with the rules of ci/e2e/ts
 
 e2e: ## The browser checks of the portal: Playwright with axe on each page, in light and dark, and the owner's flows.
 	$(E2E) npx playwright test
+
+screenshots: ## The portal screenshots of ci/e2e/screenshots.json, in docs/screenshots. Run after a change to a page.
+	$(E2E) npx playwright test --config screenshots.config.ts
 
 lighthouse: ## Lighthouse on the main portal pages. Set CHROME_PATH to a Chrome or Chromium.
 	$(E2E) npx lhci autorun
