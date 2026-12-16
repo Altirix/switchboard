@@ -309,6 +309,9 @@ func TestBreak(t *testing.T) {
 func TestNoCacheYet(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
+	if Open(&e.cfg) != e.cap.m {
+		t.Error("a second Open of the same state folder must give the same manager")
+	}
 	list, err := e.cap.m.Units(t.Context(), gateway.Project{Name: "app", Kind: "eda", BaseBranch: "main"})
 	if err != nil || len(list) != 1 || list[0].ID != "sample:fw.bin" {
 		t.Errorf("units before any session = %+v, %v", list, err)
@@ -324,10 +327,9 @@ func TestNoCacheYet(t *testing.T) {
 
 // manager makes a Manager of its own for a state folder, as after a gateway start.
 func manager(e *env, now time.Time) *Manager {
-	return &Manager{
-		cfg: &e.cfg, git: e.cap.m.git, store: e.cap.m.store, Now: func() time.Time { return now },
-		tables: map[string]*Table{}, found: map[string]discovered{},
-	}
+	m := newManager(&e.cfg)
+	m.Now = func() time.Time { return now }
+	return m
 }
 
 func TestAStartParksTheClaims(t *testing.T) {

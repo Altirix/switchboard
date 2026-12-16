@@ -117,16 +117,9 @@ func (s *Server) Serve(in io.Reader) {
 	sc.Buffer(make([]byte, 64<<10), 16<<20)
 	var wg sync.WaitGroup
 	for sc.Scan() {
-		msgs, _, err := jsonrpc.Parse(sc.Bytes())
-		if err != nil {
-			continue
-		}
+		msgs, _, _ := jsonrpc.Parse(sc.Bytes()) // A line that is not JSON gives no message.
 		for _, m := range msgs {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				s.handle(m)
-			}()
+			wg.Go(func() { s.handle(m) })
 		}
 	}
 	s.mu.Lock()
@@ -152,11 +145,16 @@ func (s *Server) send(m jsonrpc.Message) {
 }
 
 func (s *Server) reply(id json.RawMessage, result any) {
-	m, err := jsonrpc.NewResult(id, result)
+	s.send(jsonrpc.Message{JSONRPC: jsonrpc.Version, ID: id, Result: mustJSON(result)})
+}
+
+// mustJSON encodes v. The fake encodes only values that it builds itself, so an error is a bug.
+func mustJSON(v any) []byte {
+	b, err := json.Marshal(v)
 	if err != nil {
 		panic(err)
 	}
-	s.send(m)
+	return b
 }
 
 func (s *Server) handle(m jsonrpc.Message) {
@@ -232,18 +230,12 @@ func (s *Server) request(m jsonrpc.Message) {
 	}
 }
 
-func toolList() []map[string]any {
-	names := []string{"whoami", "echo", "notify", "slow", "ask", "exit", "write"}
-	tools := make([]map[string]any, 0, len(names))
-	for _, n := range names {
-		tools = append(tools, map[string]any{"name": n, "inputSchema": map[string]any{"type": "object"}})
-	}
-	return tools
-}
-
 // toolsPage gives all tools, or in ModePaged the page that the cursor names: "" for the first, then "2", "4".
 func (s *Server) toolsPage(params json.RawMessage) map[string]any {
-	tools := toolList()
+	var tools []map[string]any
+	for _, n := range []string{"whoami", "echo", "notify", "slow", "ask", "exit", "write"} {
+		tools = append(tools, map[string]any{"name": n, "inputSchema": map[string]any{"type": "object"}})
+	}
 	if !s.Paged {
 		return map[string]any{"tools": tools}
 	}
@@ -346,11 +338,7 @@ func (s *Server) whoami() string {
 	if s.Huge {
 		w.Dir = strings.Repeat("x", 2<<20)
 	}
-	b, err := json.Marshal(w)
-	if err != nil {
-		panic(err)
-	}
-	return string(b)
+	return string(mustJSON(w))
 }
 
 func (s *Server) slowCall(id, token json.RawMessage) {
@@ -359,10 +347,7 @@ func (s *Server) slowCall(id, token json.RawMessage) {
 	s.slow[jsonrpc.IDKey(id)] = ch
 	s.mu.Unlock()
 	if len(token) > 0 {
-		params, err := json.Marshal(map[string]any{"progressToken": token, "progress": 1, "total": 2})
-		if err != nil {
-			panic(err)
-		}
+		params := mustJSON(map[string]any{"progressToken": token, "progress": 1, "total": 2})
 		s.send(jsonrpc.NewNotification("notifications/progress", params))
 	}
 	<-ch
@@ -377,9 +362,5 @@ func (s *Server) ask(id json.RawMessage) {
 	s.mu.Unlock()
 	s.send(req)
 	resp := <-ch
-	b, err := json.Marshal(resp)
-	if err != nil {
-		panic(err)
-	}
-	s.reply(id, text(string(b)))
+	s.reply(id, text(string(mustJSON(resp))))
 }

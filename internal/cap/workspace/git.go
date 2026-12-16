@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -176,22 +177,16 @@ func (c *Capability) clone(ctx context.Context, s *gateway.Session, cache string
 	if _, err := c.git.Run(ctx, filepath.Dir(work), "clone", "--quiet", "--shared", "--no-checkout", "--", cache, work); err != nil {
 		return err
 	}
-	steps := [][]string{}
+	var head []string
 	switch {
 	case b.readOnly:
-		steps = append(steps, []string{"checkout", "--quiet", "--detach", b.start})
+		head = []string{"checkout", "--quiet", "--detach", b.start}
 	case b.start != "":
-		steps = append(steps, []string{"checkout", "--quiet", "--no-track", "-B", b.branch, b.start})
+		head = []string{"checkout", "--quiet", "--no-track", "-B", b.branch, b.start}
 	default:
-		steps = append(steps, []string{"symbolic-ref", "HEAD", "refs/heads/" + b.branch})
+		head = []string{"symbolic-ref", "HEAD", "refs/heads/" + b.branch}
 	}
-	steps = append(steps, []string{"remote", "remove", "origin"}, []string{"config", "gc.auto", "0"})
-	for _, args := range steps {
-		if _, err := c.git.Run(ctx, work, args...); err != nil {
-			return err
-		}
-	}
-	return nil
+	return c.git.RunSteps(ctx, work, head, []string{"remote", "remove", "origin"}, []string{"config", "gc.auto", "0"})
 }
 
 // commitAndPublish commits every change in the work tree, then moves the branch in the cache to the new commit.
@@ -243,13 +238,10 @@ func (c *Capability) publish(ctx context.Context, s *gateway.Session, work, bran
 	defer lock.Unlock()
 	ref := "refs/heads/" + branch
 	_, err := c.git.Run(ctx, CacheDir(s.ProjectDir()), "fetch", "--no-tags", "--end-of-options", work, ref+":"+ref)
-	if err != nil {
-		if strings.Contains(err.Error(), "(non-fast-forward)") {
-			return fmt.Errorf("%w: %w", errNotFastForward, err)
-		}
-		return err
+	if err != nil && strings.Contains(err.Error(), "(non-fast-forward)") {
+		return fmt.Errorf("%w: %w", errNotFastForward, err)
 	}
-	return nil
+	return err
 }
 
 // End makes a WIP commit of what is left and publishes it (docs/design.md, section 5.5). An error parks the session.
@@ -257,15 +249,8 @@ func (c *Capability) End(ctx context.Context, s *gateway.Session, reason string)
 	if c.mode != ModeGit {
 		return nil
 	}
-	st := get(s)
-	st.mu.Lock()
-	branch, ro := st.Branch, st.ReadOnly
-	st.mu.Unlock()
-	if ro {
-		return nil
-	}
-	if branch == "" {
-		return nil // the session never bound
+	if _, writable := Branch(s); !writable {
+		return nil // a read-only session, or one that never bound
 	}
 	_, _, err := c.commitAndPublish(ctx, s, fmt.Sprintf("WIP: session %s (%s)", s.ID(), reason))
 	return err
@@ -275,9 +260,5 @@ func (c *Capability) End(ctx context.Context, s *gateway.Session, reason string)
 func (c *Capability) Release(s *gateway.Session) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for k, id := range c.writers {
-		if id == s.ID() {
-			delete(c.writers, k)
-		}
-	}
+	maps.DeleteFunc(c.writers, func(_, id string) bool { return id == s.ID() })
 }

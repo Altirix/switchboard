@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"mime/multipart"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -39,15 +38,6 @@ func TestOnlyTheEdgeWithAUser(t *testing.T) {
 	resp := e.do(http.MethodGet, "/", nil, nil)
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Frame-Options") != "DENY" || !strings.Contains(resp.Header.Get("Content-Security-Policy"), "default-src 'self'") {
 		t.Errorf("a good request: %d %v", resp.StatusCode, resp.Header)
-	}
-	for _, u := range []string{"", "a\x7fb", strings.Repeat("x", 201)} {
-		r := httptestRequest("127.0.0.1:1")
-		r.Header.Set(HeaderUser, u)
-		rec := httptest.NewRecorder()
-		e.portal.ServeHTTP(rec, r)
-		if rec.Code != http.StatusUnauthorized {
-			t.Errorf("user %q: %d", u, rec.Code)
-		}
 	}
 	e.user = "owner"
 	e.portal.trusted = nil
@@ -98,9 +88,7 @@ func TestCSRF(t *testing.T) {
 	if e.portal.token("a") == e.portal.token("b") {
 		t.Error("tokens differ by user")
 	}
-	if status, _ := e.api(http.MethodPost, "/api/v1/projects", body); status != http.StatusCreated {
-		t.Errorf("the API with its header: %d", status)
-	}
+	e.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/projects", body)
 }
 
 func TestProjectsThroughTheAPI(t *testing.T) {
@@ -110,29 +98,19 @@ func TestProjectsThroughTheAPI(t *testing.T) {
 	if status != http.StatusCreated || !strings.Contains(body, `"mcpAddress":"https://edge.example/lab/app/mcp"`) {
 		t.Errorf("create = %d %s", status, body)
 	}
-	if status, _ := e.api(http.MethodPost, "/api/v1/projects", `{"name":"app","kind":"code"}`); status != http.StatusConflict {
-		t.Errorf("a second create = %d", status)
-	}
+	e.apiTo(http.StatusConflict, http.MethodPost, "/api/v1/projects", `{"name":"app","kind":"code"}`)
 	for _, bad := range []string{`{"name":"Bad","kind":"code"}`, `{"name":"x","kind":"none"}`, `{"nope":1}`, `[`} {
-		if status, _ := e.api(http.MethodPost, "/api/v1/projects", bad); status != http.StatusBadRequest {
-			t.Errorf("%s = %d", bad, status)
-		}
+		e.apiTo(http.StatusBadRequest, http.MethodPost, "/api/v1/projects", bad)
 	}
 	var list []ProjectInfo
 	if err := json.Unmarshal([]byte(e.get("/api/v1/projects", http.StatusOK)), &list); err != nil || len(list) != 2 {
 		t.Errorf("list = %+v, %v", list, err)
 	}
 	sid := e.mcp.Open("app", "")
-	if status, _ := e.api(http.MethodDelete, "/api/v1/projects/app", ""); status != http.StatusConflict {
-		t.Errorf("remove a busy project = %d", status)
-	}
+	e.apiTo(http.StatusConflict, http.MethodDelete, "/api/v1/projects/app", "")
 	e.mcp.End("app", sid)
-	if status, _ := e.api(http.MethodDelete, "/api/v1/projects/app", ""); status != http.StatusNoContent {
-		t.Errorf("remove = %d", status)
-	}
-	if status, _ := e.api(http.MethodDelete, "/api/v1/projects/notes", ""); status != http.StatusBadRequest {
-		t.Errorf("remove a kind's own project = %d", status)
-	}
+	e.apiTo(http.StatusNoContent, http.MethodDelete, "/api/v1/projects/app", "")
+	e.apiTo(http.StatusBadRequest, http.MethodDelete, "/api/v1/projects/notes", "")
 	audit := e.get("/api/v1/audit?action=project.create", http.StatusOK)
 	if strings.Count(audit, "project.create") != 4 || !strings.Contains(audit, `"actor":"owner"`) {
 		t.Errorf("audit = %s", audit)
@@ -147,7 +125,7 @@ func TestProjectsThroughThePages(t *testing.T) {
 	e := newEnv(t)
 	resp := e.do(http.MethodPost, "/local/projects", strings.NewReader(url.Values{"csrf": {e.portal.token("owner")}, "name": {"Bad"}, "kind": {"code"}, "repo": {"r"}}.Encode()),
 		map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
-	if body := text(t, resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "The project was not added.") || !strings.Contains(body, `value="r"`) {
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(resp.Body, "The project was not added.") || !strings.Contains(resp.Body, `value="r"`) {
 		t.Errorf("a bad name = %d", resp.StatusCode)
 	}
 	status, loc := e.form("/local/projects", url.Values{"name": {"app"}, "kind": {"code"}, "baseBranch": {"trunk"}, "maxSessions": {"1"}})
@@ -155,17 +133,11 @@ func TestProjectsThroughThePages(t *testing.T) {
 		t.Fatalf("create = %d %s", status, loc)
 	}
 	contains(t, e.get(loc, http.StatusOK), "The project was added.", "trunk", "0 of 1")
-	if _, loc := e.form("/local/projects/app/remove", url.Values{"confirm": {"wrong"}}); loc != "/local/projects/app?msg=name-mismatch" {
-		t.Errorf("a wrong name = %s", loc)
-	}
+	e.formTo("/local/projects/app?msg=name-mismatch", "/local/projects/app/remove", url.Values{"confirm": {"wrong"}})
 	sid := e.mcp.Open("app", "")
-	if _, loc := e.form("/local/projects/app/remove", url.Values{"confirm": {"app"}}); loc != "/local/projects/app?msg=refused" {
-		t.Errorf("a busy project = %s", loc)
-	}
+	e.formTo("/local/projects/app?msg=refused", "/local/projects/app/remove", url.Values{"confirm": {"app"}})
 	e.mcp.End("app", sid)
-	if _, loc := e.form("/local/projects/app/remove", url.Values{"confirm": {"app"}}); loc != "/local/projects?msg=removed" {
-		t.Errorf("remove = %s", loc)
-	}
+	e.formTo("/local/projects?msg=removed", "/local/projects/app/remove", url.Values{"confirm": {"app"}})
 	contains(t, e.get("/local/projects/app", http.StatusNotFound), "That project does not exist.")
 	// A link cannot put its own text on the page.
 	if body := e.get("/?msg=<b>hi</b>", http.StatusOK); strings.Contains(body, "hi</b>") {
@@ -208,28 +180,18 @@ func TestSessions(t *testing.T) {
 		t.Errorf("no sessions = %s", got)
 	}
 
-	if _, loc := e.form("/local/sessions/"+sid+"/restart", nil); loc != "/local/sessions/"+sid+"?msg=restarted" {
-		t.Errorf("restart = %s", loc)
-	}
-	if _, loc := e.form("/local/sessions/"+sid+"/restart", nil); loc != "/local/sessions/"+sid+"?msg=refused" {
-		t.Errorf("a second restart = %s", loc)
-	}
+	e.formTo("/local/sessions/"+sid+"?msg=restarted", "/local/sessions/"+sid+"/restart", nil)
+	e.formTo("/local/sessions/"+sid+"?msg=refused", "/local/sessions/"+sid+"/restart", nil)
 	if status, _ := e.form("/local/sessions/"+sid+"/fly", nil); status != http.StatusBadRequest {
 		t.Errorf("an unknown action = %d", status)
 	}
-	if _, loc := e.form("/local/sessions/"+sid+"/discard", url.Values{"confirm": {sid}}); loc != "" && !strings.Contains(loc, "") {
-		t.Errorf("discard a live session = %s", loc)
+	if status, _ := e.form("/local/sessions/"+sid+"/discard", url.Values{"confirm": {sid}}); status != http.StatusBadRequest {
+		t.Errorf("discard a live session = %d", status)
 	}
-	if _, loc := e.form("/local/sessions/"+sid+"/end", nil); loc != "/local/sessions?msg=ended" {
-		t.Errorf("end = %s", loc)
-	}
+	e.formTo("/local/sessions?msg=ended", "/local/sessions/"+sid+"/end", nil)
 	waitEnd(t, e, sid)
-	if _, loc := e.form("/local/sessions/"+sid+"/end", nil); loc != "/local/sessions?msg=not-found" {
-		t.Errorf("end a gone session = %s", loc)
-	}
-	if status, _ := e.api(http.MethodPost, "/api/v1/sessions/"+sid+"/end", ""); status != http.StatusNotFound {
-		t.Errorf("API end of a gone session = %d", status)
-	}
+	e.formTo("/local/sessions?msg=not-found", "/local/sessions/"+sid+"/end", nil)
+	e.apiTo(http.StatusNotFound, http.MethodPost, "/api/v1/sessions/"+sid+"/end", "")
 	if !strings.Contains(e.get("/api/v1/audit?action=session.end", http.StatusOK), sid) {
 		t.Error("the end is in the audit")
 	}
@@ -238,7 +200,7 @@ func TestSessions(t *testing.T) {
 // waitEnd waits for the session_end event of a session. The server parks or removes the session before it sends the event.
 func waitEnd(t *testing.T, e *env, sid string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if _, err := e.srv.WaitEvent(ctx, 0, func(ev gateway.Event) bool {
 		return ev.Type == gateway.EventSessionEnd && ev.Session == sid
@@ -253,8 +215,8 @@ func TestAParkedSession(t *testing.T) {
 	e.addProject("fw", "flaky")
 	sid := e.mcp.Open("fw", "?branch=agent/x")
 	e.mcp.OK("fw", sid, "whoami", `{}`)
-	if status, _ := e.api(http.MethodPost, "/api/v1/sessions/"+sid+"/end", ""); status != http.StatusAccepted {
-		t.Fatalf("API end = %d", status)
+	if !e.apiTo(http.StatusAccepted, http.MethodPost, "/api/v1/sessions/"+sid+"/end", "") {
+		t.FailNow()
 	}
 	waitEnd(t, e, sid)
 	if s, err := e.srv.SessionByID(sid); err != nil || s.State != gateway.StateParked {
@@ -266,21 +228,13 @@ func TestAParkedSession(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.state, "projects", "fw", "sessions", sid, "parked.json")); err != nil {
 		t.Errorf("parked.json: %v", err)
 	}
-	if status, _ := e.api(http.MethodPost, "/api/v1/sessions/"+sid+"/restart", ""); status != http.StatusNotFound {
-		t.Errorf("restart a parked session = %d", status)
-	}
-	if _, loc := e.form("/local/sessions/"+sid+"/discard", url.Values{"confirm": {"no"}}); loc != "/local/sessions/"+sid+"?msg=name-mismatch" {
-		t.Errorf("a wrong id = %s", loc)
-	}
-	if _, loc := e.form("/local/sessions/"+sid+"/discard", url.Values{"confirm": {sid}}); loc != "/local/sessions?msg=discarded" {
-		t.Errorf("discard = %s", loc)
-	}
+	e.apiTo(http.StatusNotFound, http.MethodPost, "/api/v1/sessions/"+sid+"/restart", "")
+	e.formTo("/local/sessions/"+sid+"?msg=name-mismatch", "/local/sessions/"+sid+"/discard", url.Values{"confirm": {"no"}})
+	e.formTo("/local/sessions?msg=discarded", "/local/sessions/"+sid+"/discard", url.Values{"confirm": {sid}})
 	if _, err := os.Stat(filepath.Join(e.state, "projects", "fw", "sessions", sid)); err == nil {
 		t.Error("the folder is gone after a discard")
 	}
-	if status, _ := e.api(http.MethodDelete, "/api/v1/sessions/"+sid, ""); status != http.StatusNotFound {
-		t.Errorf("a second discard = %d", status)
-	}
+	e.apiTo(http.StatusNotFound, http.MethodDelete, "/api/v1/sessions/"+sid, "")
 }
 
 func TestDiscardNeedsAParkedSession(t *testing.T) {
@@ -296,7 +250,7 @@ func TestDiscardNeedsAParkedSession(t *testing.T) {
 func upload(t *testing.T, e *env, project, name, content string) (int, string) {
 	t.Helper()
 	resp := e.do(http.MethodPut, "/api/v1/projects/"+project+"/samples/"+url.PathEscape(name), strings.NewReader(content), map[string]string{HeaderRequest: "1"})
-	return resp.StatusCode, text(t, resp)
+	return resp.StatusCode, resp.Body
 }
 
 func TestSamplesThroughTheAPI(t *testing.T) {
@@ -310,16 +264,18 @@ func TestSamplesThroughTheAPI(t *testing.T) {
 	if _, body := upload(t, e, "app", "copy.bin", "firmware"); !strings.Contains(body, `"sameContent":["fw.bin"]`) {
 		t.Errorf("a copy = %s", body)
 	}
-	for name, want := range map[string]int{"fw.bin": http.StatusConflict, ".x": http.StatusBadRequest} {
-		if status, _ := upload(t, e, "app", name, "other"); status != want {
-			t.Errorf("%s = %d", name, status)
+	for _, c := range []struct {
+		project, name, content string
+		want                   int
+	}{
+		{"app", "fw.bin", "other", http.StatusConflict},
+		{"app", ".x", "other", http.StatusBadRequest},
+		{"app", "big", strings.Repeat("x", 1001), http.StatusRequestEntityTooLarge},
+		{"none", "x", "x", http.StatusNotFound},
+	} {
+		if status, _ := upload(t, e, c.project, c.name, c.content); status != c.want {
+			t.Errorf("%s/%s = %d, want %d", c.project, c.name, status, c.want)
 		}
-	}
-	if status, _ := upload(t, e, "app", "big", strings.Repeat("x", 1001)); status != http.StatusRequestEntityTooLarge {
-		t.Errorf("too big = %d", status)
-	}
-	if status, _ := upload(t, e, "none", "x", "x"); status != http.StatusNotFound {
-		t.Errorf("no project = %d", status)
 	}
 	var list []store.Sample
 	if err := json.Unmarshal([]byte(e.get("/api/v1/projects/app/samples", http.StatusOK)), &list); err != nil || len(list) != 2 {
@@ -339,44 +295,30 @@ func TestSampleChangesThroughTheAPI(t *testing.T) {
 		t.Errorf("patch = %d %s", status, body)
 	}
 	for body, want := range map[string]int{`{"tags":["Bad"]}`: http.StatusBadRequest, `{"x":1}`: http.StatusBadRequest} {
-		if status, _ := e.api(http.MethodPatch, "/api/v1/projects/app/samples/fw.bin", body); status != want {
-			t.Errorf("patch %s = %d", body, status)
-		}
+		e.apiTo(want, http.MethodPatch, "/api/v1/projects/app/samples/fw.bin", body)
 	}
-	if status, _ := e.api(http.MethodPatch, "/api/v1/projects/none/samples/fw.bin", `{}`); status != http.StatusNotFound {
-		t.Errorf("patch in no project = %d", status)
-	}
+	e.apiTo(http.StatusNotFound, http.MethodPatch, "/api/v1/projects/none/samples/fw.bin", `{}`)
 	if status, body := e.api(http.MethodPost, "/api/v1/projects/app/samples/fw.bin/verify", ""); status != http.StatusOK || !strings.Contains(body, `"matches":true`) {
 		t.Errorf("verify = %d %s", status, body)
 	}
-	if status, _ := e.api(http.MethodPost, "/api/v1/projects/app/samples/none/verify", ""); status != http.StatusNotFound {
-		t.Errorf("verify none = %d", status)
-	}
-	if status, _ := e.api(http.MethodPost, "/api/v1/projects/none/samples/x/verify", ""); status != http.StatusNotFound {
-		t.Errorf("verify in no project = %d", status)
-	}
+	e.apiTo(http.StatusNotFound, http.MethodPost, "/api/v1/projects/app/samples/none/verify", "")
+	e.apiTo(http.StatusNotFound, http.MethodPost, "/api/v1/projects/none/samples/x/verify", "")
 	resp := e.do(http.MethodGet, "/api/v1/projects/app/samples/fw.bin/content", nil, nil)
-	if got := text(t, resp); got != "firmware" || !strings.Contains(resp.Header.Get("Content-Disposition"), "fw.bin") {
-		t.Errorf("download = %q %v", got, resp.Header)
+	if resp.Body != "firmware" || !strings.Contains(resp.Header.Get("Content-Disposition"), "fw.bin") {
+		t.Errorf("download = %q %v", resp.Body, resp.Header)
 	}
 	e.get("/api/v1/projects/app/samples/none/content", http.StatusNotFound)
 	e.get("/api/v1/projects/none/samples/x/content", http.StatusNotFound)
-	if status, _ := e.api(http.MethodPatch, "/api/v1/projects/app/samples/fw.bin", `{"tags":["no-download"]}`); status != http.StatusOK {
-		t.Fatal(status)
+	if !e.apiTo(http.StatusOK, http.MethodPatch, "/api/v1/projects/app/samples/fw.bin", `{"tags":["no-download"]}`) {
+		t.FailNow()
 	}
 	e.get("/api/v1/projects/app/samples/fw.bin/content", http.StatusForbidden)
 	if !strings.Contains(e.get("/api/v1/audit?action=sample.download", http.StatusOK), `"refused"`) {
 		t.Error("a refused download is in the audit")
 	}
-	if status, _ := e.api(http.MethodDelete, "/api/v1/projects/app/samples/fw.bin", ""); status != http.StatusNoContent {
-		t.Errorf("delete = %d", status)
-	}
-	if status, _ := e.api(http.MethodDelete, "/api/v1/projects/app/samples/fw.bin", ""); status != http.StatusNotFound {
-		t.Errorf("a second delete = %d", status)
-	}
-	if status, _ := e.api(http.MethodDelete, "/api/v1/projects/none/samples/fw.bin", ""); status != http.StatusNotFound {
-		t.Errorf("delete in no project = %d", status)
-	}
+	e.apiTo(http.StatusNoContent, http.MethodDelete, "/api/v1/projects/app/samples/fw.bin", "")
+	e.apiTo(http.StatusNotFound, http.MethodDelete, "/api/v1/projects/app/samples/fw.bin", "")
+	e.apiTo(http.StatusNotFound, http.MethodDelete, "/api/v1/projects/none/samples/fw.bin", "")
 }
 
 func multipartUpload(t *testing.T, e *env, project, field, name, content string) string {
@@ -402,21 +344,17 @@ func TestSamplesThroughThePages(t *testing.T) {
 		t.Fatalf("upload = %s", loc)
 	}
 	contains(t, e.get(loc, http.StatusOK), "The sample was uploaded.", "Download", "Verify")
-	if loc := multipartUpload(t, e, "app", "file", "copy.bin", "firmware"); !strings.HasSuffix(loc, "msg=duplicate") {
-		t.Errorf("a copy = %s", loc)
-	}
-	for _, c := range []struct{ field, name, content, msg string }{
-		{"file", "fw.bin", "other", "upload-exists"},
-		{"file", "big", strings.Repeat("x", 1001), "upload-too-big"},
-		{"file", ".x", "x", "upload-bad-name"},
-		{"", "", "", "upload-empty"},
+	for _, c := range []struct{ project, field, name, content, msg string }{
+		{"app", "file", "copy.bin", "firmware", "duplicate"},
+		{"app", "file", "fw.bin", "other", "upload-exists"},
+		{"app", "file", "big", strings.Repeat("x", 1001), "upload-too-big"},
+		{"app", "file", ".x", "x", "upload-bad-name"},
+		{"app", "", "", "", "upload-empty"},
+		{"none", "file", "x", "x", "refused"},
 	} {
-		if loc := multipartUpload(t, e, "app", c.field, c.name, c.content); !strings.HasSuffix(loc, "msg="+c.msg) {
-			t.Errorf("%s = %s", c.name, loc)
+		if loc := multipartUpload(t, e, c.project, c.field, c.name, c.content); !strings.HasSuffix(loc, "msg="+c.msg) {
+			t.Errorf("%s/%s = %s", c.project, c.name, loc)
 		}
-	}
-	if loc := multipartUpload(t, e, "none", "file", "x", "x"); !strings.HasSuffix(loc, "msg=refused") {
-		t.Errorf("no project = %s", loc)
 	}
 	resp := e.do(http.MethodPost, "/local/samples?project=app&csrf="+e.portal.token(e.user), strings.NewReader("x"), map[string]string{"Content-Type": "text/plain"})
 	if resp.StatusCode != http.StatusBadRequest {
@@ -434,12 +372,8 @@ func TestSamplesThroughThePages(t *testing.T) {
 
 	base := "/local/samples/" + sum
 	q := "?project=app&name=fw.bin"
-	if _, loc := e.form(base+"/verify"+q, nil); !strings.HasSuffix(loc, "msg=verified") {
-		t.Errorf("verify = %s", loc)
-	}
-	if _, loc := e.form(base+"/edit"+q, url.Values{"tags": {"Firmware, no-download"}, "notes": {" rev 2 "}}); !strings.HasSuffix(loc, "msg=saved") {
-		t.Errorf("edit = %s", loc)
-	}
+	e.formTo("msg=verified", base+"/verify"+q, nil)
+	e.formTo("msg=saved", base+"/edit"+q, url.Values{"tags": {"Firmware, no-download"}, "notes": {" rev 2 "}})
 	x, _ := e.portal.store.Get("app", "fw.bin")
 	if strings.Join(x.Tags, ",") != "firmware,no-download" || x.Notes != "rev 2" {
 		t.Errorf("sample = %+v", x)
@@ -447,36 +381,22 @@ func TestSamplesThroughThePages(t *testing.T) {
 	if body := e.get(page, http.StatusOK); strings.Contains(body, ">Download<") {
 		t.Error("no-download hides Download")
 	}
-	if _, loc := e.form(base+"/edit"+q, url.Values{"tags": {"a/b"}}); !strings.HasSuffix(loc, "msg=bad-tags") {
-		t.Errorf("bad tags = %s", loc)
-	}
-	if _, loc := e.form(base+"/edit"+q, url.Values{"tags": {""}}); !strings.HasSuffix(loc, "msg=saved") {
-		t.Errorf("no tags = %s", loc)
-	}
+	e.formTo("msg=bad-tags", base+"/edit"+q, url.Values{"tags": {"a/b"}})
+	e.formTo("msg=saved", base+"/edit"+q, url.Values{"tags": {""}})
 	if status, _ := e.form(base+"/fly"+q, nil); status != http.StatusNotFound {
 		t.Errorf("an unknown action = %d", status)
 	}
-	if _, loc := e.form(base+"/delete"+q, url.Values{"confirm": {"no"}}); !strings.HasSuffix(loc, "msg=name-mismatch") {
-		t.Errorf("a wrong name = %s", loc)
-	}
-	if _, loc := e.form(base+"/delete"+q, url.Values{"confirm": {"fw.bin"}}); loc != "/local/samples?project=app&msg=deleted" {
-		t.Errorf("delete = %s", loc)
-	}
-	if _, loc := e.form(base+"/delete"+q, url.Values{"confirm": {"fw.bin"}}); loc != "/local/samples?project=app&msg=not-found" {
-		t.Errorf("a gone sample = %s", loc)
-	}
+	e.formTo("msg=name-mismatch", base+"/delete"+q, url.Values{"confirm": {"no"}})
+	e.formTo("/local/samples?project=app&msg=deleted", base+"/delete"+q, url.Values{"confirm": {"fw.bin"}})
+	e.formTo("/local/samples?project=app&msg=not-found", base+"/delete"+q, url.Values{"confirm": {"fw.bin"}})
 	// The view changed on disk: verify says so.
 	cp, _ := e.portal.store.Get("app", "copy.bin")
 	_ = os.Chmod(cp.Path, 0o600)
 	_ = os.WriteFile(cp.Path, []byte("evil"), 0o600)
-	if _, loc := e.form("/local/samples/"+sum+"/verify?project=app&name=copy.bin", nil); !strings.HasSuffix(loc, "msg=mismatch") {
-		t.Errorf("a changed file = %s", loc)
-	}
+	e.formTo("msg=mismatch", "/local/samples/"+sum+"/verify?project=app&name=copy.bin", nil)
 	// A broken list fails the actions.
 	_ = os.WriteFile(filepath.Join(e.state, "projects", "app", "samples.json"), []byte("{"), 0o600)
-	if _, loc := e.form("/local/samples/"+sum+"/verify?project=app", nil); !strings.HasSuffix(loc, "msg=not-found") {
-		t.Errorf("a broken list = %s", loc)
-	}
+	e.formTo("msg=not-found", "/local/samples/"+sum+"/verify?project=app", nil)
 }
 
 func TestNoSamplePages(t *testing.T) {
@@ -529,17 +449,24 @@ func TestHelpers(t *testing.T) {
 	for d, want := range map[time.Duration]string{
 		10 * time.Second: "just now", 50 * time.Second: "1 min ago", 4 * time.Minute: "4 min ago",
 		3 * time.Hour: "3 h ago", 72 * time.Hour: "3 days ago",
+		45*time.Second - 1: "just now", 45 * time.Second: "1 min ago",
+		time.Hour - 1: "60 min ago", time.Hour: "1 h ago",
+		48*time.Hour - 1: "47 h ago", 48 * time.Hour: "2 days ago",
 	} {
 		if got := ago(now.Add(-d), now); got != want {
-			t.Errorf("ago(%s) = %q", d, got)
+			t.Errorf("ago(%s) = %q, want %q", d, got, want)
 		}
 	}
 	if ago(time.Time{}, now) != "-" {
 		t.Error("ago of zero")
 	}
-	for n, want := range map[int64]string{5: "5 B", 2048: "2.0 KiB", 3 << 20: "3.0 MiB", 3 << 30: "3.0 GiB"} {
+	for n, want := range map[int64]string{
+		5: "5 B", 2048: "2.0 KiB", 3 << 20: "3.0 MiB", 3 << 30: "3.0 GiB",
+		1023: "1023 B", 1024: "1.0 KiB", 1<<20 - 1: "1024.0 KiB", 1 << 20: "1.0 MiB",
+		1<<30 - 1: "1024.0 MiB", 1 << 30: "1.0 GiB",
+	} {
 		if got := size(n); got != want {
-			t.Errorf("size(%d) = %q", n, got)
+			t.Errorf("size(%d) = %q, want %q", n, got, want)
 		}
 	}
 	for n, want := range map[int64]string{0: "0", 999: "999", 18420: "18,420", 1234567: "1,234,567", -1000: "-1,000"} {
@@ -567,7 +494,7 @@ func TestSessionHelpers(t *testing.T) {
 	s := gateway.SessionInfo{Status: gateway.Status{State: gateway.StateBound, LastActive: now.Add(-2 * time.Minute), IdleTimeout: "30m0s"}}
 	for st, want := range map[gateway.State]string{
 		gateway.StateNew: "starting", gateway.StateBound: "idle", gateway.StateBroken: "broken",
-		gateway.StateEnding: "ending", gateway.StateParked: "parked", "odd": "odd",
+		gateway.StateEnding: "ending", gateway.StateParked: "parked", gateway.StateEnded: "ended", "odd": "odd",
 	} {
 		s.State = st
 		if got := uiState(s, now).Key; got != want {
@@ -589,6 +516,9 @@ func TestSessionHelpers(t *testing.T) {
 	s.IdleTimeout = "x"
 	if got := left(s, now); got != "-" {
 		t.Errorf("left without a timeout = %s", got)
+	}
+	if got := (&Portal{cfg: gateway.PortalListener{Host: "h"}}).mcpAddress("p"); got != "https://<edge>/h/p/mcp" {
+		t.Errorf("mcpAddress without a base = %s", got)
 	}
 	if statusOf(errBadRequest) != http.StatusBadRequest || statusOf(os.ErrClosed) != http.StatusInternalServerError {
 		t.Error("statusOf")

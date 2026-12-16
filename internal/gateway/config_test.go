@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,9 +13,7 @@ func TestParseConfigDefaults(t *testing.T) {
 	t.Parallel()
 	c, err := ParseConfig([]byte(`{"listen":"127.0.0.1:8411","stateDir":"/var/lib/switchboard",
 		"kinds":{"rea":{"server":{"command":["/bin/rea","--stdio"]}}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	p := c.Kinds["rea"]
 	if c.MaxBody != DefaultMaxBody || c.Git != "git" || time.Duration(p.IdleTimeout) != DefaultIdleTimeout || time.Duration(p.CallTimeout) != DefaultCallTimeout ||
 		time.Duration(p.StopGrace) != DefaultStopGrace || p.MaxSessions != DefaultMaxSessions {
@@ -28,9 +25,7 @@ func TestParseConfigKeepsValues(t *testing.T) {
 	t.Parallel()
 	c, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","maxBody":10,"git":"/bin/git",
 		"kinds":{"a-1":{"server":{"command":["/x"]},"idleTimeout":"5m","callTimeout":"2m","stopGrace":"1s","maxSessions":7}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	p := c.Kinds["a-1"]
 	if c.MaxBody != 10 || c.Git != "/bin/git" || time.Duration(p.IdleTimeout) != 5*time.Minute || time.Duration(p.CallTimeout) != 2*time.Minute ||
 		time.Duration(p.StopGrace) != time.Second || p.MaxSessions != 7 {
@@ -92,9 +87,7 @@ func TestParseConfigCapabilities(t *testing.T) {
 	c, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","relay":{"listen":"y","secretFile":"/run/secret"},"kinds":{
 		"a":{"server":{"command":["/x"]},"capabilities":["workspace"]},
 		"b":{"server":{"command":["/x"]},"capabilities":["relay","units","workspace","store","workspace"],"workspace":"git","projects":true}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	if a := c.Kinds["a"]; a.Workspace != "scratch" || !a.Has("workspace") || a.Has("relay") {
 		t.Errorf("a = %+v", a)
 	}
@@ -125,9 +118,7 @@ func TestKindNameLimits(t *testing.T) {
 func TestLoadConfig(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte(`{"listen":"x","stateDir":"/s","kinds":{"p":{"server":{"command":["/x"]}}}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, path, `{"listen":"x","stateDir":"/s","kinds":{"p":{"server":{"command":["/x"]}}}}`)
 	if _, err := LoadConfig(path); err != nil {
 		t.Fatal(err)
 	}
@@ -151,9 +142,7 @@ func TestUnitsConfig(t *testing.T) {
 		"units":{"discover":[{"match":"b/*.pcb","id":"board:{stem}","paths":["{dir}/"]}],"samples":{"paths":["n/{sha8}/"]},
 			"claims":[{"tool":"t","arg":"a.b","kind":"path"},{"tool":"u","arg":"s","kind":"sample"},{"tool":"v","arg":"u","kind":"unit"}],
 			"readOnly":["r"],"maxPerSession":3}}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	u := c.Kinds["k"].Units
 	if len(u.Discover) != 1 || u.Samples == nil || len(u.Claims) != 3 || !slices.Equal(u.ReadOnly, []string{"r"}) || u.MaxPerSession != 3 {
 		t.Errorf("units = %+v", u)

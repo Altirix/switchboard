@@ -7,6 +7,7 @@ package child
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -62,16 +63,11 @@ type Process struct {
 
 // Start starts the child in its own process group.
 func Start(spec Spec) (*Process, error) {
-	if spec.MaxMessage == 0 {
-		spec.MaxMessage = DefaultMaxMessage
-	}
+	spec.MaxMessage = cmp.Or(spec.MaxMessage, DefaultMaxMessage)
 	//nolint:gosec,noctx // G204: the command comes from the gateway's config, never from a client. The child outlives any request, so no context ends it: Stop does.
 	cmd := exec.Command(spec.Path, spec.Args...)
 	cmd.Dir = spec.Dir
-	cmd.Env = spec.Env
-	if cmd.Env == nil {
-		cmd.Env = []string{}
-	}
+	cmd.Env = append([]string{}, spec.Env...) // Never nil: a nil Env gives the child the gateway's environment.
 	cmd.Stderr = spec.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdin, err := cmd.StdinPipe()
@@ -209,11 +205,6 @@ func (p *Process) Call(ctx context.Context, method string, params json.RawMessag
 // dropped.
 func (p *Process) Abandon(id json.RawMessage, reason string) error {
 	p.forget(id)
-	return p.Cancel(id, reason)
-}
-
-// Cancel sends notifications/cancelled for a request that the child got from Begin.
-func (p *Process) Cancel(id json.RawMessage, reason string) error {
 	params, err := json.Marshal(map[string]any{"requestId": id, "reason": reason})
 	if err != nil {
 		return fmt.Errorf("child: cancel: %w", err)
@@ -249,12 +240,10 @@ func (p *Process) Stop(grace time.Duration) {
 
 // waitFor reports whether the child exits within d.
 func (p *Process) waitFor(d time.Duration) bool {
-	t := time.NewTimer(d)
-	defer t.Stop()
 	select {
 	case <-p.done:
 		return true
-	case <-t.C:
+	case <-time.After(d):
 		return false
 	}
 }

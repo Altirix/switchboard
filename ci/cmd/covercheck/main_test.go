@@ -97,3 +97,19 @@ func TestGitDiffRefusesAnOption(t *testing.T) {
 		t.Fatal("a base that starts with - was passed to git")
 	}
 }
+
+// "and more" ends the list once, however many files have more uncovered lines.
+func TestTheListEndsOnce(t *testing.T) {
+	t.Parallel()
+	args := setup(t, 0)
+	two := profile + "example.com/m/pkg/b.go:3.10,5.2 1 0\nexample.com/m/pkg/c.go:3.10,5.2 1 0\n"
+	if err := os.WriteFile(args[1], []byte(two), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	diff := "+++ b/pkg/a.go\n@@ -0,0 +8,2 @@\n+++ b/pkg/b.go\n@@ -0,0 +4 @@\n+++ b/pkg/c.go\n@@ -0,0 +4 @@\n"
+	var out bytes.Buffer
+	_ = run(append([]string{"diff"}, args...), &out, diffOf(diff))
+	if n := strings.Count(out.String(), "- and more"); n != 1 {
+		t.Errorf(`"- and more" is in the report %d times, want 1:%s`, n, out.String())
+	}
+}

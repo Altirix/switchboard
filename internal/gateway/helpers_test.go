@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -58,9 +59,7 @@ func testConfig(tb testing.TB, mode string) Config {
 		"allowedOrigins":["https://portal.example"],
 		"kinds":{"p":{"server":{"command":[` + quote(os.Args[0]) + `],
 			"env":{"` + testmcp.EnvVar + `":"` + mode + `","SWITCHBOARD_EXTRA":"x"}},"stopGrace":"5s"}}}`))
-	if err != nil {
-		tb.Fatal(err)
-	}
+	must(tb, err)
 	return c
 }
 
@@ -74,9 +73,7 @@ func editKind(c *Config, f func(k *Kind)) {
 func mustNew(tb testing.TB, cfg Config, opt Options) *Server {
 	tb.Helper()
 	s, err := New(cfg, opt)
-	if err != nil {
-		tb.Fatal(err)
-	}
+	must(tb, err)
 	return s
 }
 
@@ -89,23 +86,15 @@ func newEnv(tb testing.TB, change func(*Config, *Options)) *env {
 	tb.Helper()
 	cfg := testConfig(tb, testmcp.ModeServe)
 	clock := &fakeClock{now: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
-	n := 0
-	var idMu sync.Mutex
-	opt := Options{Now: clock.Now, NewID: func() string {
-		idMu.Lock()
-		defer idMu.Unlock()
-		n++
-		return fmt.Sprintf("S%04d", n)
-	}}
+	var n atomic.Int64
+	opt := Options{Now: clock.Now, NewID: func() string { return fmt.Sprintf("S%04d", n.Add(1)) }}
 	if change != nil {
 		change(&cfg, &opt)
 	}
 	srv := mustNew(tb, cfg, opt)
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
-	if err := srv.Probe(ctx); err != nil {
-		tb.Fatal(err)
-	}
+	must(tb, srv.Probe(ctx))
 	ts := httptest.NewServer(srv)
 	tb.Cleanup(ts.Close)
 	tb.Cleanup(srv.Shutdown)
@@ -127,9 +116,7 @@ func (e *env) do(method, sid, body string, headers ...string) reply {
 func (e *env) doCtx(ctx context.Context, method, sid, body string, headers ...string) reply {
 	e.t.Helper()
 	r, err := e.send(ctx, method, sid, body, headers...)
-	if err != nil {
-		e.t.Fatal(err)
-	}
+	must(e.t, err)
 	return r
 }
 
@@ -196,13 +183,6 @@ func (e *env) tool(sid, name string) jsonrpc.Message {
 	return e.call(sid, "tools/call", `{"name":"`+name+`","arguments":{}}`)
 }
 
-func (e *env) session(sid string) *Session {
-	e.t.Helper()
-	e.srv.mu.Lock()
-	defer e.srv.mu.Unlock()
-	return e.srv.sessions[sid]
-}
-
 func text(t *testing.T, m jsonrpc.Message) string {
 	t.Helper()
 	var r struct {
@@ -227,9 +207,7 @@ func toolNames(t *testing.T, m jsonrpc.Message) []string {
 			Name string `json:"name"`
 		} `json:"tools"`
 	}
-	if err := json.Unmarshal(m.Result, &r); err != nil {
-		t.Fatal(err)
-	}
+	must(t, json.Unmarshal(m.Result, &r))
 	names := make([]string, 0, len(r.Tools))
 	for _, tool := range r.Tools {
 		names = append(names, tool.Name)
@@ -242,15 +220,11 @@ func toolNames(t *testing.T, m jsonrpc.Message) []string {
 func (e *env) stream(ctx context.Context, sid string) (int, http.Header, <-chan string) {
 	e.t.Helper()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.url, nil)
-	if err != nil {
-		e.t.Fatal(err)
-	}
+	must(e.t, err)
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set(HeaderSession, sid)
 	resp, err := e.http.Client().Do(req) //nolint:bodyclose // The reader goroutine below closes it.
-	if err != nil {
-		e.t.Fatal(err)
-	}
+	must(e.t, err)
 	lines := make(chan string, 100)
 	go func() {
 		defer close(lines)
@@ -317,4 +291,67 @@ func (l *lockedLog) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.b.String()
+}
+
+// must fails the test on an error.
+func must(tb testing.TB, err error) {
+	tb.Helper()
+	if err != nil {
+		tb.Fatal(err)
+	}
+}
+
+// writeFile writes a file for a test.
+func writeFile(tb testing.TB, path, body string) {
+	tb.Helper()
+	must(tb, os.WriteFile(path, []byte(body), 0o600))
+}
+
+// setState puts a session in a state, as if its life had reached it.
+func setState(s *Session, st State) {
+	s.mu.Lock()
+	s.state = st
+	s.mu.Unlock()
+}
+
+// inflight counts the calls of a session that wait for the server.
+func inflight(s *Session) int { return locked(&s.mu, func() int { return len(s.inflight) }) }
+
+// decode reads the text of a tool result as JSON.
+func decode[T any](t *testing.T, m jsonrpc.Message) T {
+	t.Helper()
+	var v T
+	must(t, json.Unmarshal([]byte(text(t, m)), &v))
+	return v
+}
+
+// sendAsync sends a POST on another goroutine. The reply comes on the channel.
+func (e *env) sendAsync(sid, body string) <-chan reply {
+	got := make(chan reply, 1)
+	go func() {
+		r, _ := e.send(context.Background(), http.MethodPost, sid, body)
+		got <- r
+	}()
+	return got
+}
+
+// slowCall starts a call of the slow tool, with the id "slow-1". It returns once the call waits for the server.
+func (e *env) slowCall(t *testing.T, sid string) <-chan reply {
+	t.Helper()
+	got := e.sendAsync(sid, `{"jsonrpc":"2.0","id":"slow-1","method":"tools/call","params":{"name":"slow"}}`)
+	s := e.srv.session(sid)
+	waitFor(t, "the slow call", func() bool { return inflight(s) == 1 })
+	return got
+}
+
+// receive waits for a reply on a channel.
+func receive(t *testing.T, got <-chan reply) reply {
+	t.Helper()
+	select {
+	case r := <-got:
+		return r
+	case <-time.After(wait):
+		t.Fatal("the call did not return")
+	}
+	return reply{}
 }

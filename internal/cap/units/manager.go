@@ -53,12 +53,17 @@ func Open(cfg *gateway.Config) *Manager {
 	if m, ok := opened[root]; ok {
 		return m
 	}
-	m := &Manager{
+	m := newManager(cfg)
+	opened[root] = m
+	return m
+}
+
+// newManager makes a manager that no other caller shares.
+func newManager(cfg *gateway.Config) *Manager {
+	return &Manager{
 		cfg: cfg, git: gitx.Git{Path: cfg.Git}, store: store.Open(cfg.StateDir), Now: time.Now,
 		tables: map[string]*Table{}, found: map[string]discovered{},
 	}
-	opened[root] = m
-	return m
 }
 
 // gitTimeout bounds the git calls of unit discovery.
@@ -165,6 +170,14 @@ func (m *Manager) with(project string, f func(t *Table) (bool, error)) error {
 	return err
 }
 
+// read runs f on a project's claim table under the lock, for a caller that does not change it.
+func (m *Manager) read(project string, f func(t *Table)) error {
+	return m.with(project, func(t *Table) (bool, error) {
+		f(t)
+		return false, nil
+	})
+}
+
 func (m *Manager) load(project string) (*Table, error) {
 	b, err := os.ReadFile(m.claimsPath(project))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -199,10 +212,7 @@ func (m *Manager) save(project string, t *Table) error {
 // Claims gives the claims of a project, for the portal.
 func (m *Manager) Claims(project string) ([]Claim, error) {
 	var out []Claim
-	err := m.with(project, func(t *Table) (bool, error) {
-		out = append(out, t.Claims...)
-		return false, nil
-	})
+	err := m.read(project, func(t *Table) { out = append(out, t.Claims...) })
 	return out, err
 }
 

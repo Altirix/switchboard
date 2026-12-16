@@ -6,9 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -81,7 +82,7 @@ func check(m Map, pictures []string) []string {
 			problems = append(problems, where+": has no board; list it under gaps instead")
 		}
 		ids[s.ID] = true
-		for _, state := range sortedKeys(s.Boards) {
+		for _, state := range slices.Sorted(maps.Keys(s.Boards)) {
 			addBoard(s.Boards[state], where)
 		}
 	}
@@ -97,24 +98,15 @@ func check(m Map, pictures []string) []string {
 	for _, p := range pictures {
 		have[path.Base(p)] = true
 	}
-	for _, name := range sortedKeys(wanted) {
+	for _, name := range slices.Sorted(maps.Keys(wanted)) {
 		if !have[name] {
 			problems = append(problems, fmt.Sprintf("board %q has no picture boards/%s", wanted[name], name))
 		}
 	}
-	for _, name := range sortedKeys(have) {
+	for _, name := range slices.Sorted(maps.Keys(have)) {
 		if _, ok := wanted[name]; !ok {
 			problems = append(problems, fmt.Sprintf("picture boards/%s belongs to no board in screens.json", name))
 		}
 	}
 	return problems
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }

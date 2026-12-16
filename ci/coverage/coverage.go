@@ -6,8 +6,10 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"maps"
+	"os"
 	"path"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -56,6 +58,29 @@ func Parse(r io.Reader, module string) (*Profile, error) {
 		p.Blocks = append(p.Blocks, *merged[key])
 	}
 	return p, nil
+}
+
+// Load reads the profile at profilePath, with the module path of the go.mod file at gomod.
+func Load(profilePath, gomod string) (*Profile, error) {
+	mod, err := os.ReadFile(gomod) //nolint:gosec // a path the developer gives on the command line
+	if err != nil {
+		return nil, err
+	}
+	module := ""
+	for line := range strings.SplitSeq(string(mod), "\n") {
+		if m, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
+			module = strings.TrimSpace(m)
+		}
+	}
+	if module == "" {
+		return nil, fmt.Errorf("%s has no module line", gomod)
+	}
+	f, err := os.Open(profilePath) //nolint:gosec // a path the developer gives on the command line
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	return Parse(f, module)
 }
 
 // parseLine reads "file:startLine.startCol,endLine.endCol statements count".
@@ -135,10 +160,9 @@ func (p *Profile) ByPackage() []PackageRatio {
 		m[dir].add(b)
 	}
 	out := make([]PackageRatio, 0, len(m))
-	for dir, r := range m {
-		out = append(out, PackageRatio{dir, *r})
+	for _, dir := range slices.Sorted(maps.Keys(m)) {
+		out = append(out, PackageRatio{dir, *m[dir]})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Package < out[j].Package })
 	return out
 }
 
@@ -244,11 +268,7 @@ func hunkRange(header string) (start, count int, err error) {
 
 // Ranges turns a set of lines into sorted "a-b" ranges, for a short report.
 func Ranges(lines map[int]bool) []string {
-	nums := make([]int, 0, len(lines))
-	for l := range lines {
-		nums = append(nums, l)
-	}
-	sort.Ints(nums)
+	nums := slices.Sorted(maps.Keys(lines))
 	var out []string
 	for i := 0; i < len(nums); {
 		j := i

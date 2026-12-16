@@ -45,6 +45,7 @@ func TestCompare(t *testing.T) {
 		{name: "too many allocations", head: "BenchmarkA 10 110 ns/op 1000 B/op 13 allocs/op\n", want: "over the limit of +10%", fails: true},
 		{name: "too many bytes", head: "BenchmarkA 10 110 ns/op 1300 B/op 10 allocs/op\n", want: "| BenchmarkA | B/op | 1000 | 1300 | +30.0% | **over", fails: true},
 		{name: "new and gone", head: "BenchmarkNew 10 1 ns/op\n", want: "| BenchmarkNew | | | | | new |\n| BenchmarkA | | | | | gone |"},
+		{name: "only one unit", head: "BenchmarkA 10 110 ns/op\n", want: "| BenchmarkA | ns/op | 110 | 110 | +0.0% | ok |\n| BenchmarkGone"},
 		{name: "faster", head: "BenchmarkA 10 50 ns/op 900 B/op 5 allocs/op\n", want: "-54.5% | ok"},
 	}
 	for _, tc := range tests {
@@ -71,17 +72,13 @@ func TestMedianOfAnEvenCount(t *testing.T) {
 
 func TestAGrowthFromZero(t *testing.T) {
 	t.Parallel()
-	c := config0()
+	c := config{Limits: map[string]float64{"B/op": 10}, Slack: map[string]float64{"B/op": 256}}
 	if ok, _ := c.verdict("B/op", 0, 300); ok {
 		t.Error("a growth from zero past the slack must fail")
 	}
 	if ok, _ := c.verdict("B/op", 0, 100); !ok {
 		t.Error("a growth from zero in the slack must pass")
 	}
-}
-
-func config0() config {
-	return config{Limits: map[string]float64{"B/op": 10}, Slack: map[string]float64{"B/op": 256}}
 }
 
 func TestErrors(t *testing.T) {

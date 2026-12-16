@@ -29,14 +29,6 @@ type sessionRecord struct {
 	Workdir string    `json:"workdir,omitempty"`
 }
 
-func writeRecord(path string, v any) error {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	return WriteFileAtomic(path, append(b, '\n'))
-}
-
 // Recover scans the session directories after a start. A parked session is shown again. An orphaned session, one
 // that was live when the gateway stopped, runs its end path, so its WIP commit is pushed. Recover returns the number
 // of orphans; their end paths run in the background.
@@ -75,10 +67,8 @@ func (s *Server) recoverOne(dir string) (bool, error) {
 		return false, err
 	}
 	rec, readable := readRecord(dir)
-	s.mu.Lock()
-	p, known := s.projects[projectName]
-	s.mu.Unlock()
-	if !readable || !known || rec.ID != id {
+	p := s.project(projectName)
+	if !readable || p == nil || rec.ID != id {
 		// Keep the directory for the owner: it may hold work that no record describes.
 		info := SessionInfo{
 			Status: Status{Session: id, Project: projectName, State: StateParked}, Reason: "orphaned",
@@ -89,19 +79,17 @@ func (s *Server) recoverOne(dir string) (bool, error) {
 	}
 	sess := newSession(s, p, rec.ID, rec.Client, rec.Version, nil)
 	sess.created, sess.workdir, sess.prepared = rec.Created, rec.Workdir, true
-	for _, c := range p.kind.caps {
-		if r, ok := c.(Recoverer); ok {
-			if err := r.Recover(sess); err != nil {
-				s.park(sess, "orphaned", fmt.Errorf("%s: %w", c.Name(), err))
-				return false, nil
-			}
+	for name, r := range hooks[Recoverer](p.kind.caps) {
+		if err := r.Recover(sess); err != nil {
+			s.park(sess, "orphaned", fmt.Errorf("%s: %w", name, err))
+			return false, nil
 		}
 	}
 	s.mu.Lock()
 	s.sessions[sess.id] = sess
 	s.mu.Unlock()
 	s.opt.Log.Info("orphaned session: running its end path", "session", sess.id, "project", p.Name)
-	go sess.end("orphaned")
+	s.ending.Go(func() { sess.end("orphaned") })
 	return true, nil
 }
 

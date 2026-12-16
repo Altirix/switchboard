@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -155,7 +156,7 @@ func EnsureCache(ctx context.Context, g gitx.Git, projectDir string) (string, er
 
 // Open reads ?branch= from the MCP address. It acts like an early workspace_checkout (docs/design.md, section 5.2).
 func (c *Capability) Open(s *gateway.Session, query url.Values) error {
-	b := first(query["branch"])
+	b := query.Get("branch")
 	if b == "" {
 		return nil
 	}
@@ -163,13 +164,6 @@ func (c *Capability) Open(s *gateway.Session, query url.Values) error {
 		return errors.New("this project has no git workspace, so ?branch= has no use")
 	}
 	return c.ask(context.Background(), s, request{Branch: b, Create: true})
-}
-
-func first(v []string) string {
-	if len(v) == 0 {
-		return ""
-	}
-	return v[0]
 }
 
 // ask checks and keeps the agent's branch choice.
@@ -199,10 +193,8 @@ func checkRequest(p gateway.Project, r request) error {
 	if !r.ReadOnly && !strings.HasPrefix(r.Branch, gate.AgentPrefix) {
 		return fmt.Errorf("a session writes only branches that start with %q; ask for readonly to read %q", gate.AgentPrefix, r.Branch)
 	}
-	for _, pb := range p.ProtectedBranches() {
-		if !r.ReadOnly && r.Branch == pb {
-			return fmt.Errorf("branch %q is protected; read it with readonly, or write a branch under %q", r.Branch, gate.AgentPrefix)
-		}
+	if !r.ReadOnly && slices.Contains(p.ProtectedBranches(), r.Branch) {
+		return fmt.Errorf("branch %q is protected; read it with readonly, or write a branch under %q", r.Branch, gate.AgentPrefix)
 	}
 	if r.Base != "" && !gate.ValidBranch(r.Base) {
 		return fmt.Errorf("base %q is not a valid branch name", r.Base)
@@ -305,10 +297,7 @@ func (c *Capability) checkout(ctx context.Context, s *gateway.Session, args json
 		return "", fmt.Errorf("arguments: %w", err)
 	}
 	if s.State() != gateway.StateNew {
-		st := get(s)
-		st.mu.Lock()
-		b := st.Branch
-		st.mu.Unlock()
+		b, _ := Branch(s)
 		return "", fmt.Errorf("the session already works on branch %q. Save with workspace_save, then start a new session for another branch", b)
 	}
 	if err := c.ask(ctx, s, r); err != nil {
@@ -331,14 +320,11 @@ func (c *Capability) save(ctx context.Context, s *gateway.Session, args json.Raw
 	if a.Message == "" {
 		return "", errors.New("message is empty: say what changed and why")
 	}
-	st := get(s)
-	st.mu.Lock()
-	branch, ro := st.Branch, st.ReadOnly
-	st.mu.Unlock()
-	if branch == "" && !ro {
+	branch, writable := Branch(s)
+	switch {
+	case branch == "":
 		return "", errors.New("the workspace does not exist yet: call a tool of the server first")
-	}
-	if ro {
+	case !writable:
 		return "", errors.New("this session reads its branch and cannot save")
 	}
 	commit, changed, err := c.commitAndPublish(ctx, s, a.Message)

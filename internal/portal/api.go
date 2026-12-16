@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
@@ -84,6 +86,36 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// answer writes the error when err is not nil. Else it writes v as JSON, or only the status when v is nil.
+func answer(w http.ResponseWriter, status int, v any, err error) {
+	switch {
+	case err != nil:
+		apiError(w, err)
+	case v == nil:
+		w.WriteHeader(status)
+	default:
+		writeJSON(w, status, v)
+	}
+}
+
+// decodeJSON reads a small JSON body with known fields only into v.
+func decodeJSON(w http.ResponseWriter, r *http.Request, what string, v any) error {
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		return badRequest("%s: %s", what, err.Error())
+	}
+	return nil
+}
+
+// orEmpty gives an empty slice for nil, so that JSON shows [] and not null.
+func orEmpty[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
 // apiError writes {"error": ...} with the status that fits err.
 func apiError(w http.ResponseWriter, err error) {
 	writeJSON(w, statusOf(err), map[string]string{"error": err.Error()})
@@ -123,14 +155,6 @@ type ProjectInfo struct {
 	MCPAddress string `json:"mcpAddress"`
 }
 
-func (p *Portal) projectInfos() []ProjectInfo {
-	out := []ProjectInfo{}
-	for _, pr := range p.srv.Projects() {
-		out = append(out, ProjectInfo{Project: pr, Live: p.srv.Live(pr.Name), MCPAddress: p.mcpAddress(pr.Name)})
-	}
-	return out
-}
-
 func (p *Portal) project(name string) (gateway.Project, error) {
 	for _, pr := range p.srv.Projects() {
 		if pr.Name == name {
@@ -141,78 +165,54 @@ func (p *Portal) project(name string) (gateway.Project, error) {
 }
 
 func (p *Portal) apiProjects(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, p.projectInfos())
+	out := []ProjectInfo{}
+	for _, pr := range p.srv.Projects() {
+		out = append(out, ProjectInfo{Project: pr, Live: p.srv.Live(pr.Name), MCPAddress: p.mcpAddress(pr.Name)})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// badRequestUnless marks err as a bad request, unless it is the error keep.
+func badRequestUnless(err, keep error) error {
+	if err == nil || errors.Is(err, keep) {
+		return err
+	}
+	return badRequest("%s", err.Error())
 }
 
 func (p *Portal) addProject(r *http.Request, pr gateway.Project) (gateway.Project, error) {
 	added, err := p.srv.AddProject(pr)
-	e := gateway.AuditEntry{Project: pr.Name, Action: "project.create", Target: pr.Kind}
-	if err != nil {
-		e.Result, e.Detail = "refused", err.Error()
-		if !errors.Is(err, gateway.ErrProjectExists) {
-			err = fmt.Errorf("%w: %s", errBadRequest, err.Error())
-		}
-	}
-	p.audit(r, e)
-	return added, err
+	err = p.record(r, gateway.AuditEntry{Project: pr.Name, Action: "project.create", Target: pr.Kind}, "refused", err)
+	return added, badRequestUnless(err, gateway.ErrProjectExists)
 }
 
 func (p *Portal) apiAddProject(w http.ResponseWriter, r *http.Request) {
 	var pr gateway.Project
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&pr); err != nil {
-		apiError(w, badRequest("project: %s", err.Error()))
+	if err := decodeJSON(w, r, "project", &pr); err != nil {
+		apiError(w, err)
 		return
 	}
 	added, err := p.addProject(r, pr)
-	if err != nil {
-		apiError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, ProjectInfo{Project: added, MCPAddress: p.mcpAddress(added.Name)})
+	answer(w, http.StatusCreated, ProjectInfo{Project: added, MCPAddress: p.mcpAddress(added.Name)}, err)
 }
 
 func (p *Portal) removeProjectNamed(r *http.Request, name string) error {
-	err := p.srv.RemoveProject(name)
-	e := gateway.AuditEntry{Project: name, Action: "project.remove"}
-	if err != nil {
-		e.Result, e.Detail = "refused", err.Error()
-		if !errors.Is(err, gateway.ErrProjectBusy) {
-			err = fmt.Errorf("%w: %s", errBadRequest, err.Error())
-		}
-	}
-	p.audit(r, e)
-	return err
+	err := p.record(r, gateway.AuditEntry{Project: name, Action: "project.remove"}, "refused", p.srv.RemoveProject(name))
+	return badRequestUnless(err, gateway.ErrProjectBusy)
 }
 
 func (p *Portal) apiRemoveProject(w http.ResponseWriter, r *http.Request) {
-	if err := p.removeProjectNamed(r, r.PathValue("project")); err != nil {
-		apiError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	answer(w, http.StatusNoContent, nil, p.removeProjectNamed(r, r.PathValue("project")))
 }
 
 func (p *Portal) apiSessions(w http.ResponseWriter, r *http.Request) {
-	project := r.PathValue("project")
-	if project == "" {
-		project = r.URL.Query().Get("project")
-	}
-	list := p.srv.Sessions(project)
-	if list == nil {
-		list = []gateway.SessionInfo{}
-	}
-	writeJSON(w, http.StatusOK, list)
+	project := cmp.Or(r.PathValue("project"), r.URL.Query().Get("project"))
+	writeJSON(w, http.StatusOK, orEmpty(p.srv.Sessions(project)))
 }
 
 func (p *Portal) apiSession(w http.ResponseWriter, r *http.Request) {
 	s, err := p.srv.SessionByID(r.PathValue("id"))
-	if err != nil {
-		apiError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, s)
+	answer(w, http.StatusOK, s, err)
 }
 
 // sessionDo runs one action on a session and audits it.
@@ -234,12 +234,7 @@ func (p *Portal) sessionDo(r *http.Request, id, action string) error {
 	default:
 		return badRequest("no action %q", action)
 	}
-	e := gateway.AuditEntry{Project: s.Project, Session: id, Action: "session." + action, Target: s.Branch()}
-	if err != nil {
-		e.Result, e.Detail = "failed", err.Error()
-	}
-	p.audit(r, e)
-	return err
+	return p.record(r, gateway.AuditEntry{Project: s.Project, Session: id, Action: "session." + action, Target: s.Branch()}, "failed", err)
 }
 
 func (p *Portal) apiEnd(w http.ResponseWriter, r *http.Request)     { p.apiSessionDo(w, r, "end") }
@@ -248,11 +243,7 @@ func (p *Portal) apiRestart(w http.ResponseWriter, r *http.Request) { p.apiSessi
 func (p *Portal) apiDiscard(w http.ResponseWriter, r *http.Request) { p.apiSessionDo(w, r, "discard") }
 
 func (p *Portal) apiSessionDo(w http.ResponseWriter, r *http.Request, action string) {
-	if err := p.sessionDo(r, r.PathValue("id"), action); err != nil {
-		apiError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusAccepted)
+	answer(w, http.StatusAccepted, nil, p.sessionDo(r, r.PathValue("id"), action))
 }
 
 func (p *Portal) apiKinds(w http.ResponseWriter, _ *http.Request) {
@@ -272,11 +263,7 @@ func (p *Portal) apiAudit(w http.ResponseWriter, r *http.Request) {
 	if err != nil || n <= 0 || n > 1000 {
 		n = 100
 	}
-	list := p.srv.AuditTail(n, auditFilter(r))
-	if list == nil {
-		list = []gateway.AuditEntry{}
-	}
-	writeJSON(w, http.StatusOK, list)
+	writeJSON(w, http.StatusOK, orEmpty(p.srv.AuditTail(n, auditFilter(r))))
 }
 
 // apiEvents streams the gateway's events as server-sent events (docs/portal.md, PD03). The pages reload their
@@ -319,11 +306,7 @@ func (p *Portal) apiEvents(w http.ResponseWriter, r *http.Request) {
 
 func (p *Portal) apiSamples(w http.ResponseWriter, r *http.Request) {
 	list, err := p.samplesOf(r.PathValue("project"))
-	if err != nil {
-		apiError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, list)
+	answer(w, http.StatusOK, list, err)
 }
 
 func (p *Portal) samplesOf(project string) ([]store.Sample, error) {
@@ -333,6 +316,14 @@ func (p *Portal) samplesOf(project string) ([]store.Sample, error) {
 	return p.store.List(project)
 }
 
+// sampleChange runs fn on a sample of a known project, and audits it.
+func (p *Portal) sampleChange(r *http.Request, project, action, name string, fn func() error) error {
+	if _, err := p.project(project); err != nil {
+		return err
+	}
+	return p.record(r, gateway.AuditEntry{Project: project, Action: action, Target: name}, "refused", fn())
+}
+
 // upload streams a body into the store and audits it.
 func (p *Portal) upload(r *http.Request, project, name string, body io.Reader) (store.Sample, []string, error) {
 	if _, err := p.project(project); err != nil {
@@ -340,22 +331,15 @@ func (p *Portal) upload(r *http.Request, project, name string, body io.Reader) (
 	}
 	x, same, err := p.store.Put(project, name, user(r.Context()), body)
 	e := gateway.AuditEntry{Project: project, Action: "sample.upload", Target: name}
-	if err != nil {
-		e.Result, e.Detail = "refused", err.Error()
-	} else {
+	if err == nil {
 		e.Detail = fmt.Sprintf("sha256 %s, %d bytes", x.SHA256, x.Size)
 	}
-	p.audit(r, e)
-	return x, same, err
+	return x, same, p.record(r, e, "refused", err)
 }
 
 func (p *Portal) apiUpload(w http.ResponseWriter, r *http.Request) {
 	x, same, err := p.upload(r, r.PathValue("project"), r.PathValue("name"), r.Body)
-	if err != nil {
-		apiError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, map[string]any{"sample": x, "sameContent": same})
+	answer(w, http.StatusCreated, map[string]any{"sample": x, "sameContent": same}, err)
 }
 
 // sampleUpdate is the body of a PATCH: a field that is missing is kept.
@@ -364,54 +348,30 @@ type sampleUpdate struct {
 	Notes *string  `json:"notes"`
 }
 
-func (p *Portal) updateSample(r *http.Request, project, name string, u sampleUpdate) (store.Sample, error) {
-	if _, err := p.project(project); err != nil {
-		return store.Sample{}, err
-	}
-	x, err := p.store.Update(project, name, u.Tags, u.Notes)
-	e := gateway.AuditEntry{Project: project, Action: "sample.tag", Target: name}
-	if err != nil {
-		e.Result, e.Detail = "refused", err.Error()
-	}
-	p.audit(r, e)
+func (p *Portal) updateSample(r *http.Request, project, name string, u sampleUpdate) (x store.Sample, err error) {
+	err = p.sampleChange(r, project, "sample.tag", name, func() (err error) {
+		x, err = p.store.Update(project, name, u.Tags, u.Notes)
+		return err
+	})
 	return x, err
 }
 
 func (p *Portal) apiUpdateSample(w http.ResponseWriter, r *http.Request) {
 	var u sampleUpdate
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&u); err != nil {
-		apiError(w, badRequest("sample: %s", err.Error()))
+	if err := decodeJSON(w, r, "sample", &u); err != nil {
+		apiError(w, err)
 		return
 	}
 	x, err := p.updateSample(r, r.PathValue("project"), r.PathValue("name"), u)
-	if err != nil {
-		apiError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, x)
+	answer(w, http.StatusOK, x, err)
 }
 
 func (p *Portal) deleteSample(r *http.Request, project, name string) error {
-	if _, err := p.project(project); err != nil {
-		return err
-	}
-	err := p.store.Delete(project, name)
-	e := gateway.AuditEntry{Project: project, Action: "sample.delete", Target: name}
-	if err != nil {
-		e.Result, e.Detail = "refused", err.Error()
-	}
-	p.audit(r, e)
-	return err
+	return p.sampleChange(r, project, "sample.delete", name, func() error { return p.store.Delete(project, name) })
 }
 
 func (p *Portal) apiDeleteSample(w http.ResponseWriter, r *http.Request) {
-	if err := p.deleteSample(r, r.PathValue("project"), r.PathValue("name")); err != nil {
-		apiError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	answer(w, http.StatusNoContent, nil, p.deleteSample(r, r.PathValue("project"), r.PathValue("name")))
 }
 
 func (p *Portal) verify(r *http.Request, project, name string) (bool, error) {
@@ -420,23 +380,15 @@ func (p *Portal) verify(r *http.Request, project, name string) (bool, error) {
 	}
 	ok, err := p.store.Verify(project, name)
 	e := gateway.AuditEntry{Project: project, Action: "sample.verify", Target: name}
-	switch {
-	case err != nil:
-		e.Result, e.Detail = "failed", err.Error()
-	case !ok:
+	if err == nil && !ok {
 		e.Result, e.Detail = "mismatch", "the file no longer matches its sha256"
 	}
-	p.audit(r, e)
-	return ok, err
+	return ok, p.record(r, e, "failed", err)
 }
 
 func (p *Portal) apiVerify(w http.ResponseWriter, r *http.Request) {
 	ok, err := p.verify(r, r.PathValue("project"), r.PathValue("name"))
-	if err != nil {
-		apiError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"matches": ok})
+	answer(w, http.StatusOK, map[string]bool{"matches": ok}, err)
 }
 
 // download sends a sample's content. A sample tagged no-download is refused (docs/design.md, section 17,
@@ -454,7 +406,7 @@ func (p *Portal) download(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = f.Close() }()
 	e := gateway.AuditEntry{Project: project, Action: "sample.download", Target: name}
-	if hasTag(x.Tags, "no-download") {
+	if slices.Contains(x.Tags, "no-download") {
 		e.Result, e.Detail = "refused", "the sample is tagged no-download"
 		p.audit(r, e)
 		apiError(w, fmt.Errorf("%w: the sample is tagged no-download", errNoDownload))
@@ -467,12 +419,3 @@ func (p *Portal) download(w http.ResponseWriter, r *http.Request) {
 }
 
 var errNoDownload = errors.New("download refused")
-
-func hasTag(tags []string, t string) bool {
-	for _, x := range tags {
-		if x == t {
-			return true
-		}
-	}
-	return false
-}

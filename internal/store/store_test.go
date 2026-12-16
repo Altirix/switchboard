@@ -51,6 +51,8 @@ func TestValidName(t *testing.T) {
 	for tag, want := range map[string]bool{
 		"firmware": true, "no-download": true, "a_1": true, strings.Repeat("a", 40): true,
 		"": false, "Upper": false, "a b": false, strings.Repeat("a", 41): false,
+		"a": true, "z": true, "0": true, "9": true, "-": true, "_": true, "a0-_z9": true,
+		"`": false, "{": false, "/": false, ":": false, "A": false, " ": false,
 	} {
 		if validTag(tag) != want {
 			t.Errorf("validTag(%q) = %v", tag, !want)
@@ -167,24 +169,20 @@ func TestLimits(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)
 	s.MaxFile, s.Quota = 4, 6
-	if _, _, err := s.Put("app", "big", "", strings.NewReader("12345")); !errors.Is(err, ErrTooLarge) {
-		t.Errorf("too large: %v", err)
-	}
-	if _, _, err := s.Put("app", "four", "", strings.NewReader("1234")); err != nil {
-		t.Errorf("exactly the limit: %v", err)
-	}
-	if _, _, err := s.Put("app", "two", "", strings.NewReader("ab")); err != nil {
-		t.Errorf("exactly the quota: %v", err)
-	}
-	if _, _, err := s.Put("app", "one", "", strings.NewReader("c")); !errors.Is(err, ErrQuota) {
-		t.Errorf("over the quota: %v", err)
-	}
-	// A copy of a sample takes no more space.
-	if _, _, err := s.Put("app", "four-again", "", strings.NewReader("1234")); err != nil {
-		t.Errorf("a copy: %v", err)
-	}
-	if _, _, err := s.Put("app", ".x", "", strings.NewReader("")); !errors.Is(err, ErrName) {
-		t.Errorf("a bad name: %v", err)
+	for _, c := range []struct {
+		name, content string
+		want          error
+	}{
+		{"big", "12345", ErrTooLarge},
+		{"four", "1234", nil}, // Exactly the limit.
+		{"two", "ab", nil},    // Exactly the quota.
+		{"one", "c", ErrQuota},
+		{"four-again", "1234", nil}, // A copy of a sample takes no more space.
+		{".x", "", ErrName},
+	} {
+		if _, _, err := s.Put("app", c.name, "", strings.NewReader(c.content)); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, err, c.want)
+		}
 	}
 	tmp, _ := os.ReadDir(filepath.Join(s.root, "store", "tmp"))
 	if len(tmp) != 0 {
@@ -260,26 +258,18 @@ func TestABrokenList(t *testing.T) {
 	if err := os.WriteFile(s.listPath("app"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.List("app"); err == nil {
-		t.Error("List")
-	}
-	if _, err := s.Used("app"); err == nil {
-		t.Error("Used")
-	}
-	if _, err := s.Hashes("app"); err == nil {
-		t.Error("Hashes")
-	}
-	if _, _, err := s.Put("app", "x", "", strings.NewReader("x")); err == nil {
-		t.Error("Put")
-	}
-	if _, err := s.Update("app", "x", nil, nil); err == nil {
-		t.Error("Update")
-	}
-	if err := s.Delete("app", "x"); err == nil {
-		t.Error("Delete")
-	}
-	if _, err := s.Get("app", "x"); err == nil {
-		t.Error("Get")
+	for name, call := range map[string]func() error{
+		"List":   func() error { _, err := s.List("app"); return err },
+		"Used":   func() error { _, err := s.Used("app"); return err },
+		"Hashes": func() error { _, err := s.Hashes("app"); return err },
+		"Put":    func() error { _, _, err := s.Put("app", "x", "", strings.NewReader("x")); return err },
+		"Update": func() error { _, err := s.Update("app", "x", nil, nil); return err },
+		"Delete": func() error { return s.Delete("app", "x") },
+		"Get":    func() error { _, err := s.Get("app", "x"); return err },
+	} {
+		if call() == nil {
+			t.Error(name + " must fail on a broken list")
+		}
 	}
 }
 
@@ -317,18 +307,5 @@ func TestConcurrentPuts(t *testing.T) {
 	wg.Wait()
 	if list, _ := s.List("app"); len(list) != 2 {
 		t.Errorf("list = %v", list)
-	}
-}
-
-func TestTagEdges(t *testing.T) {
-	t.Parallel()
-	for tag, want := range map[string]bool{
-		"a": true, "z": true, "0": true, "9": true, "-": true, "_": true, "a0-_z9": true,
-		"`": false, "{": false, "/": false, ":": false, "A": false, " ": false, "": false,
-		strings.Repeat("a", 40): true, strings.Repeat("a", 41): false,
-	} {
-		if got := validTag(tag); got != want {
-			t.Errorf("validTag(%q) = %v, want %v", tag, got, want)
-		}
 	}
 }

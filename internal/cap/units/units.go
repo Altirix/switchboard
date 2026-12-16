@@ -80,7 +80,7 @@ func (c *Capability) list(ctx context.Context, s *gateway.Session, _ json.RawMes
 		return "", err
 	}
 	var out []unitView
-	err = c.m.with(p.Name, func(t *Table) (bool, error) {
+	err = c.m.read(p.Name, func(t *Table) {
 		for _, u := range list {
 			v := unitView{ID: u.ID, Paths: u.Paths, Sample: u.Sample, State: "free"}
 			if h, ok := t.Holder(u.ID); ok {
@@ -96,7 +96,6 @@ func (c *Capability) list(ctx context.Context, s *gateway.Session, _ json.RawMes
 			}
 			out = append(out, v)
 		}
-		return false, nil
 	})
 	if err != nil {
 		return "", err
@@ -128,7 +127,7 @@ func (c *Capability) claim(ctx context.Context, s *gateway.Session, args json.Ra
 		return "", err
 	}
 	if _, ok := units.Find(list, id); !ok {
-		return "", fmt.Errorf("%s is not a unit of this project. %s", id, free(c.m, s.Project().Name, list))
+		return "", fmt.Errorf("%s is not a unit of this project. %s", id, c.free(s, list))
 	}
 	if err := c.take(s, id, list); err != nil {
 		return "", err
@@ -149,10 +148,9 @@ func (c *Capability) take(s *gateway.Session, id string, list []units.Unit) erro
 	})
 	switch {
 	case errors.Is(err, ErrHeld):
-		return fmt.Errorf("%s is held by branch %s since %s. %s", id, holder.Branch, holder.Since.UTC().Format("15:04 UTC"),
-			free(c.m, s.Project().Name, list))
+		return fmt.Errorf("%s is held by branch %s since %s. %s", id, holder.Branch, holder.Since.UTC().Format("15:04 UTC"), c.free(s, list))
 	case errors.Is(err, ErrBroken):
-		return fmt.Errorf("the owner took %s from this session. Work on another unit. %s", id, free(c.m, s.Project().Name, list))
+		return fmt.Errorf("the owner took %s from this session. Work on another unit. %s", id, c.free(s, list))
 	case errors.Is(err, ErrTooMany):
 		return fmt.Errorf("this session holds %d units, the most it may. Call release_unit first", c.cfg.MaxPerSession)
 	case err != nil:
@@ -165,15 +163,14 @@ func (c *Capability) take(s *gateway.Session, id string, list []units.Unit) erro
 }
 
 // free names the free units, for an error that an agent reads.
-func free(m *Manager, project string, list []units.Unit) string {
+func (c *Capability) free(s *gateway.Session, list []units.Unit) string {
 	var ids []string
-	_ = m.with(project, func(t *Table) (bool, error) {
+	_ = c.m.read(s.Project().Name, func(t *Table) {
 		for _, u := range list {
 			if _, ok := t.Holder(u.ID); !ok {
 				ids = append(ids, u.ID)
 			}
 		}
-		return false, nil
 	})
 	if len(ids) == 0 {
 		return "No unit is free."
@@ -190,10 +187,9 @@ func (c *Capability) release(ctx context.Context, s *gateway.Session, args json.
 		return "", err
 	}
 	held := false
-	_ = c.m.with(s.Project().Name, func(t *Table) (bool, error) {
+	_ = c.m.read(s.Project().Name, func(t *Table) {
 		h, ok := t.Holder(id)
 		held = ok && h.Session == s.ID()
-		return false, nil
 	})
 	if !held {
 		return "", fmt.Errorf("this session does not hold %s", id)
@@ -242,10 +238,7 @@ func (c *Capability) CheckCall(ctx context.Context, s *gateway.Session, tool str
 
 func (c *Capability) needsAClaim(s *gateway.Session, tool string) error {
 	n := 0
-	_ = c.m.with(s.Project().Name, func(t *Table) (bool, error) {
-		n = len(t.Held(s.ID()))
-		return false, nil
-	})
+	_ = c.m.read(s.Project().Name, func(t *Table) { n = len(t.Held(s.ID())) })
 	if n > 0 {
 		return nil
 	}
@@ -325,20 +318,16 @@ func (c *Capability) Policy(p gateway.Project, branch string, pol *gate.Policy) 
 	if err != nil {
 		return err
 	}
-	return c.m.with(p.Name, func(t *Table) (bool, error) {
-		pol.DeniedPaths = append(pol.DeniedPaths, t.Denied(list, branch)...)
-		return false, nil
-	})
+	return c.m.read(p.Name, func(t *Table) { pol.DeniedPaths = append(pol.DeniedPaths, t.Denied(list, branch)...) })
 }
 
 // Status gives the session's units.
 func (c *Capability) Status(s *gateway.Session) any {
 	var held []string
-	err := c.m.with(s.Project().Name, func(t *Table) (bool, error) {
+	err := c.m.read(s.Project().Name, func(t *Table) {
 		for _, h := range t.Held(s.ID()) {
 			held = append(held, h.Unit)
 		}
-		return false, nil
 	})
 	if err != nil {
 		return map[string]any{"error": err.Error()}

@@ -112,11 +112,13 @@ func TestColorSteps(t *testing.T) {
 
 func TestErrors(t *testing.T) {
 	t.Parallel()
+	if err := run([]string{"-config", "badges.json"}, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
+		t.Error("no out dir: want an error")
+	}
 	for name, c := range map[string]struct {
 		extra map[string]string
 		args  []string
 	}{
-		"no out dir":        {args: nil},
 		"bad input flag":    {args: []string{"-lcov", "x"}},
 		"no efficacy":       {extra: map[string]string{"m.json": `{}`}, args: []string{"-mutation", "m.json"}},
 		"bad report":        {extra: map[string]string{"m.json": `{`}, args: []string{"-mutation", "m.json"}},
@@ -136,12 +138,6 @@ func TestErrors(t *testing.T) {
 					a = filepath.Join(dir, a)
 				}
 				args = append(args, a)
-			}
-			if name == "no out dir" {
-				if err := run([]string{"-config", filepath.Join(dir, "badges.json")}, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
-					t.Error("want an error")
-				}
-				return
 			}
 			if _, _, err := runIn(dir, args...); err == nil {
 				t.Error("want an error")

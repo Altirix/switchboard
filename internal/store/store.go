@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -131,13 +132,16 @@ func (s *Store) load(project string) (map[string]Sample, error) {
 	return out, nil
 }
 
+// byName gives the samples sorted by name.
+func byName(m map[string]Sample) []Sample {
+	return slices.SortedFunc(maps.Values(m), func(a, b Sample) int { return cmp.Compare(a.Name, b.Name) })
+}
+
 func (s *Store) save(project string, m map[string]Sample) error {
-	list := make([]Sample, 0, len(m))
-	for _, x := range m {
-		x.Path = ""
-		list = append(list, x)
+	list := byName(m)
+	for i := range list {
+		list[i].Path = ""
 	}
-	slices.SortFunc(list, func(a, b Sample) int { return cmp.Compare(a.Name, b.Name) })
 	b, err := json.MarshalIndent(list, "", "  ")
 	if err != nil {
 		return err
@@ -154,15 +158,14 @@ func writeAtomic(path string, b []byte) error {
 		return err
 	}
 	defer func() { _ = os.Remove(f.Name()) }()
-	if _, err := f.Write(b); err != nil {
-		_ = f.Close()
-		return err
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
 	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
+	if cerr := f.Close(); err == nil {
+		err = cerr
 	}
-	if err := f.Close(); err != nil {
+	if err != nil {
 		return err
 	}
 	return os.Rename(f.Name(), path)
@@ -176,12 +179,10 @@ func (s *Store) List(project string) ([]Sample, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Sample, 0, len(m))
-	for _, x := range m {
-		x.Path = filepath.Join(s.Dir(project), x.Name)
-		out = append(out, x)
+	out := byName(m)
+	for i := range out {
+		out[i].Path = filepath.Join(s.Dir(project), out[i].Name)
 	}
-	slices.SortFunc(out, func(a, b Sample) int { return cmp.Compare(a.Name, b.Name) })
 	return out, nil
 }
 
@@ -413,11 +414,7 @@ func (s *Store) trashIfUnused(sum string) error {
 // Verify hashes the project's view of a sample again and reports whether it still matches (docs/design.md,
 // section 10.3).
 func (s *Store) Verify(project, name string) (bool, error) {
-	x, err := s.Get(project, name)
-	if err != nil {
-		return false, err
-	}
-	f, err := os.Open(x.Path)
+	f, x, err := s.Open(project, name)
 	if err != nil {
 		return false, err
 	}

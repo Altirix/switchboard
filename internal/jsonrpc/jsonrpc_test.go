@@ -14,12 +14,13 @@ func TestParse(t *testing.T) {
 		n       int
 		batch   bool
 		wantErr bool
+		errIs   error
 	}{
 		{name: "one message", body: `{"jsonrpc":"2.0","id":1,"method":"ping"}`, n: 1},
 		{name: "space before", body: " \n\t{\"jsonrpc\":\"2.0\",\"method\":\"x\"}", n: 1},
 		{name: "batch", body: `[{"jsonrpc":"2.0","id":1,"method":"a"},{"jsonrpc":"2.0","method":"b"}]`, n: 2, batch: true},
 		{name: "batch after space", body: ` [{"jsonrpc":"2.0","id":1,"method":"a"}]`, n: 1, batch: true},
-		{name: "empty batch", body: `[]`, batch: true, wantErr: true},
+		{name: "empty batch", body: `[]`, batch: true, wantErr: true, errIs: ErrEmptyBatch},
 		{name: "bad batch", body: `[1,2]`, batch: true, wantErr: true},
 		{name: "not json", body: `{`, wantErr: true},
 		{name: "empty body", body: ``, wantErr: true},
@@ -32,6 +33,9 @@ func TestParse(t *testing.T) {
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("err = %v, want error %v", err, tc.wantErr)
 			}
+			if tc.errIs != nil && !errors.Is(err, tc.errIs) {
+				t.Fatalf("err = %v, want %v", err, tc.errIs)
+			}
 			if batch != tc.batch {
 				t.Errorf("batch = %v, want %v", batch, tc.batch)
 			}
@@ -39,13 +43,6 @@ func TestParse(t *testing.T) {
 				t.Errorf("got %d messages, want %d", len(msgs), tc.n)
 			}
 		})
-	}
-}
-
-func TestParseEmptyBatchError(t *testing.T) {
-	t.Parallel()
-	if _, _, err := Parse([]byte("[]")); !errors.Is(err, ErrEmptyBatch) {
-		t.Fatalf("err = %v, want ErrEmptyBatch", err)
 	}
 }
 
@@ -201,11 +198,11 @@ func TestNullResultKeepsItsValue(t *testing.T) {
 // The codes are fixed by the JSON-RPC 2.0 specification.
 func TestErrorCodes(t *testing.T) {
 	t.Parallel()
-	got := []int{CodeParseError, CodeInvalidRequest, CodeMethodNotFound, CodeInvalidParams, CodeInternalError}
-	want := []int{-32700, -32600, -32601, -32602, -32603}
-	for i := range got {
-		if got[i] != want[i] {
-			t.Errorf("code %d = %d, want %d", i, got[i], want[i])
+	for got, want := range map[int]int{
+		CodeParseError: -32700, CodeInvalidRequest: -32600, CodeMethodNotFound: -32601, CodeInvalidParams: -32602, CodeInternalError: -32603,
+	} {
+		if got != want {
+			t.Errorf("code %d, want %d", got, want)
 		}
 	}
 }

@@ -65,11 +65,10 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(ts.Close)
 	t.Cleanup(srv.Shutdown)
 	st := store.Open(&cfg)
-	if _, _, err := st.Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := st.Put("app", "boot.bin", "owner", strings.NewReader("boot")); err != nil {
-		t.Fatal(err)
+	for name, content := range map[string]string{"fw.bin": "firmware", "boot.bin": "boot"} {
+		if _, _, err := st.Put("app", name, "owner", strings.NewReader(content)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := st.Update("app", "fw.bin", []string{"firmware"}, nil); err != nil {
 		t.Fatal(err)

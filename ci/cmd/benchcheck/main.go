@@ -8,7 +8,6 @@ package main
 
 import (
 	"bufio"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -19,6 +18,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Altirix/switchboard/ci/cliutil"
 )
 
 type config struct {
@@ -54,25 +55,19 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	base, err := parseFile(f.Arg(0))
-	if err != nil {
-		return err
+	var sides [2]results
+	for i := range sides {
+		if sides[i], err = parseFile(f.Arg(i)); err != nil {
+			return err
+		}
 	}
-	head, err := parseFile(f.Arg(1))
-	if err != nil {
-		return err
-	}
-	return compare(cfg, base, head, stdout)
+	return compare(cfg, sides[0], sides[1], stdout)
 }
 
 func loadConfig(path string) (config, error) {
 	var c config
-	b, err := os.ReadFile(path) //nolint:gosec // The path is a command-line argument of a CI tool.
-	if err != nil {
+	if err := cliutil.ReadJSON(path, &c); err != nil {
 		return c, err
-	}
-	if err := json.Unmarshal(b, &c); err != nil {
-		return c, fmt.Errorf("%s: %w", path, err)
 	}
 	if len(c.Limits) == 0 {
 		return c, fmt.Errorf("%s: no limits", path)

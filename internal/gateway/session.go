@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -73,10 +74,6 @@ func newSession(srv *Server, p *project, id, client, version string, init json.R
 	}
 }
 
-func (s *Session) dir() string {
-	return filepath.Join(s.project.dir(s.srv.cfg.StateDir), "sessions", s.id)
-}
-
 func (s *Session) grace() time.Duration { return time.Duration(s.project.kind.StopGrace) }
 
 // ID is the session id.
@@ -92,17 +89,17 @@ func (s *Session) Project() Project { return s.project.Project }
 func (s *Session) ProjectDir() string { return s.project.dir(s.srv.cfg.StateDir) }
 
 // Dir is the session's folder. It holds work and home.
-func (s *Session) Dir() string { return s.dir() }
+func (s *Session) Dir() string { return filepath.Join(s.ProjectDir(), "sessions", s.id) }
 
 // Home is the session's home folder, for the {home} template.
-func (s *Session) Home() string { return filepath.Join(s.dir(), "home") }
+func (s *Session) Home() string { return filepath.Join(s.Dir(), "home") }
 
 // Workdir is the server's working directory, for the {workspace} template.
 func (s *Session) Workdir() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.workdir == "" {
-		return filepath.Join(s.dir(), "work")
+		return filepath.Join(s.Dir(), "work")
 	}
 	return s.workdir
 }
@@ -116,9 +113,7 @@ func (s *Session) SetWorkdir(dir string) {
 
 // Value gives a capability's value for this session, or nil.
 func (s *Session) Value(key string) any {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.values[key]
+	return locked(&s.mu, func() any { return s.values[key] })
 }
 
 // SetValue keeps a capability's value for this session.
@@ -129,14 +124,11 @@ func (s *Session) SetValue(key string, v any) {
 }
 
 // State is the session's state.
-func (s *Session) State() State { return s.currentState() }
+func (s *Session) State() State { return locked(&s.mu, func() State { return s.state }) }
 
 // Parked reports whether the session ended parked. A Releaser reads it: Release runs before the state is final.
 func (s *Session) Parked() bool {
-	s.srv.mu.Lock()
-	defer s.srv.mu.Unlock()
-	_, ok := s.srv.parked[s.id]
-	return ok
+	return locked(&s.srv.mu, func() bool { _, ok := s.srv.parked[s.id]; return ok })
 }
 
 // Log is the gateway's log.
@@ -154,16 +146,10 @@ func (s *Session) idleFor(now time.Time) time.Duration {
 	return now.Sub(s.lastActive)
 }
 
-func (s *Session) begin() {
+// active counts a POST that starts (+1) or ends (-1). Both are activity.
+func (s *Session) active(delta int) {
 	s.mu.Lock()
-	s.running++
-	s.lastActive = s.srv.opt.Now()
-	s.mu.Unlock()
-}
-
-func (s *Session) finish() {
-	s.mu.Lock()
-	s.running--
+	s.running += delta
 	s.lastActive = s.srv.opt.Now()
 	s.mu.Unlock()
 }
@@ -171,20 +157,14 @@ func (s *Session) finish() {
 // leaving reports whether the session has started its end path, or finished it. A session that ended stays in the
 // server's list until its end path takes the server's lock to remove it.
 func (s *Session) leaving() bool {
-	st := s.currentState()
+	st := s.State()
 	return st == StateEnding || st == StateEnded || st == StateParked
-}
-
-func (s *Session) currentState() State {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.state
 }
 
 // handleAll handles the messages of one POST in order and returns the responses to its requests.
 func (s *Session) handleAll(ctx context.Context, msgs []jsonrpc.Message) []jsonrpc.Message {
-	s.begin()
-	defer s.finish()
+	s.active(1)
+	defer s.active(-1)
 	var replies []jsonrpc.Message
 	for _, m := range msgs {
 		switch m.Kind() {
@@ -203,7 +183,7 @@ func (s *Session) handleAll(ctx context.Context, msgs []jsonrpc.Message) []jsonr
 
 func (s *Session) request(ctx context.Context, m jsonrpc.Message) jsonrpc.Message {
 	if s.leaving() {
-		return jsonrpc.NewError(m.ID, CodeSessionEnding, "the session is ending; initialize a new one")
+		return replyError(m.ID, errGone)
 	}
 	switch m.Method {
 	case "ping":
@@ -217,16 +197,6 @@ func (s *Session) request(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 		reply := s.call(ctx, m)
 		s.recordCall(callOf(m, reply, start, s.srv.opt.Now()))
 		return reply
-	}
-	return s.forward(ctx, m)
-}
-
-func (s *Session) call(ctx context.Context, m jsonrpc.Message) jsonrpc.Message {
-	if reply, ok := s.injectedCall(ctx, m); ok {
-		return reply
-	}
-	if err := s.checkCall(ctx, m); err != nil {
-		return textResult(m.ID, err.Error(), true)
 	}
 	return s.forward(ctx, m)
 }
@@ -263,10 +233,7 @@ func (s *Session) notification(m jsonrpc.Message) {
 		if json.Unmarshal(m.Params, &p) != nil {
 			return
 		}
-		s.mu.Lock()
-		cancel := s.inflight[jsonrpc.IDKey(p.RequestID)]
-		s.mu.Unlock()
-		if cancel != nil {
+		if cancel := locked(&s.mu, func() context.CancelCauseFunc { return s.inflight[jsonrpc.IDKey(p.RequestID)] }); cancel != nil {
 			cancel(errClientCancelled)
 		}
 		return
@@ -276,10 +243,7 @@ func (s *Session) notification(m jsonrpc.Message) {
 
 // toChild passes a message to the server when there is one, and drops it when there is none.
 func (s *Session) toChild(m jsonrpc.Message) {
-	s.mu.Lock()
-	proc := s.proc
-	s.mu.Unlock()
-	if proc != nil {
+	if proc := locked(&s.mu, func() *child.Process { return s.proc }); proc != nil {
 		_ = proc.Send(m)
 	}
 }
@@ -293,15 +257,14 @@ func (s *Session) forward(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 	defer cancel(nil)
 	proc, err := s.bind(ctx)
 	if err != nil {
-		var re *jsonrpc.Error
-		if errors.As(err, &re) {
-			return jsonrpc.NewError(m.ID, re.Code, re.Message)
+		if re, ok := errors.AsType[*jsonrpc.Error](err); ok {
+			return replyError(m.ID, re)
 		}
 		return jsonrpc.NewError(m.ID, CodeServerStart, "the server did not start: "+err.Error())
 	}
 	childID, ch, err := proc.Begin(m.Method, m.Params)
 	if err != nil {
-		return stopped(m.ID)
+		return replyError(m.ID, errStopped)
 	}
 	key := jsonrpc.IDKey(m.ID)
 	s.mu.Lock()
@@ -315,7 +278,7 @@ func (s *Session) forward(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 	select {
 	case resp, ok := <-ch:
 		if !ok {
-			return stopped(m.ID)
+			return replyError(m.ID, errStopped)
 		}
 		resp.ID = m.ID
 		return resp
@@ -332,8 +295,14 @@ func (s *Session) forward(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 	}
 }
 
-func stopped(id json.RawMessage) jsonrpc.Message {
-	return jsonrpc.NewError(id, CodeServerStopped, "the server process stopped; call workspace_restart to start a new one")
+// The errors of a session that cannot take a call.
+var (
+	errStopped = &jsonrpc.Error{Code: CodeServerStopped, Message: "the server process stopped; call workspace_restart to start a new one"}
+	errGone    = &jsonrpc.Error{Code: CodeSessionEnding, Message: "the session is ending; initialize a new one"}
+)
+
+func replyError(id json.RawMessage, e *jsonrpc.Error) jsonrpc.Message {
+	return jsonrpc.NewError(id, e.Code, e.Message)
 }
 
 func result(id json.RawMessage, v any) jsonrpc.Message {
@@ -356,10 +325,10 @@ func (s *Session) bind(ctx context.Context) (*child.Process, error) {
 	case StateBound:
 		return proc, nil
 	case StateBroken:
-		return nil, &jsonrpc.Error{Code: CodeServerStopped, Message: "the server process stopped; call workspace_restart to start a new one"}
+		return nil, errStopped
 	case StateNew:
 	default:
-		return nil, &jsonrpc.Error{Code: CodeSessionEnding, Message: "the session is ending; initialize a new one"}
+		return nil, errGone
 	}
 	proc, err := s.start(ctx)
 	if err != nil {
@@ -369,7 +338,7 @@ func (s *Session) bind(ctx context.Context) (*child.Process, error) {
 	if s.state != StateNew {
 		s.mu.Unlock()
 		proc.Stop(s.grace())
-		return nil, &jsonrpc.Error{Code: CodeSessionEnding, Message: "the session is ending; initialize a new one"}
+		return nil, errGone
 	}
 	s.state, s.proc = StateBound, proc
 	s.mu.Unlock()
@@ -380,29 +349,24 @@ func (s *Session) bind(ctx context.Context) (*child.Process, error) {
 
 // prepare makes the session's folders and runs the capabilities' Prepare hooks, once for the session.
 func (s *Session) prepare(ctx context.Context) error {
-	s.mu.Lock()
-	done := s.prepared
-	s.mu.Unlock()
-	if done {
+	if locked(&s.mu, func() bool { return s.prepared }) {
 		return nil
 	}
-	for _, d := range []string{s.dir(), filepath.Join(s.dir(), "work"), s.Home()} {
+	for _, d := range []string{s.Dir(), filepath.Join(s.Dir(), "work"), s.Home()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return fmt.Errorf("session directory: %w", err)
 		}
 	}
-	for _, c := range s.project.kind.caps {
-		if p, ok := c.(Preparer); ok {
-			if err := p.Prepare(ctx, s); err != nil {
-				return fmt.Errorf("%s: %w", c.Name(), err)
-			}
+	for name, p := range hooks[Preparer](s.project.kind.caps) {
+		if err := p.Prepare(ctx, s); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
 		}
 	}
 	s.mu.Lock()
 	s.prepared = true
 	rec := sessionRecord{ID: s.id, Project: s.project.Name, Client: s.client, Version: s.version, Created: s.created.UTC(), Workdir: s.workdir}
 	s.mu.Unlock()
-	return writeRecord(filepath.Join(s.dir(), recordFile), rec)
+	return writeJSONFile(filepath.Join(s.Dir(), recordFile), rec)
 }
 
 // start runs the server process in the session's work directory and replays the client's initialize to it.
@@ -410,15 +374,10 @@ func (s *Session) start(ctx context.Context) (*child.Process, error) {
 	if err := s.prepare(ctx); err != nil {
 		return nil, err
 	}
-	expand := s.expander()
-	cmd := s.project.kind.Server.Command
-	args := make([]string, 0, len(cmd))
-	for _, a := range cmd[1:] {
-		args = append(args, expand(a))
-	}
+	expand := templates(s.id, s.project.Name, s.Workdir(), s.Home())
 	proc, err := child.Start(child.Spec{
-		Path:      cmd[0],
-		Args:      args,
+		Path:      s.project.kind.Server.Command[0],
+		Args:      s.project.kind.args(expand),
 		Dir:       s.Workdir(),
 		Env:       s.env(expand),
 		Stderr:    &logWriter{log: s.srv.opt.Log, session: s.id},
@@ -449,28 +408,28 @@ func (s *Session) start(ctx context.Context) (*child.Process, error) {
 }
 
 // replayParams are the client's initialize params with the version that the gateway agreed with the client.
+// Params of null leave the map empty, not nil.
 func replayParams(init json.RawMessage, version string) (json.RawMessage, error) {
-	var p map[string]json.RawMessage
+	p := map[string]json.RawMessage{}
 	if err := json.Unmarshal(init, &p); err != nil {
 		return nil, fmt.Errorf("client params: %w", err)
 	}
-	v, err := json.Marshal(version)
-	if err != nil {
-		return nil, fmt.Errorf("client params: %w", err)
-	}
-	p["protocolVersion"] = v
-	b, err := json.Marshal(p)
-	if err != nil {
-		return nil, fmt.Errorf("client params: %w", err)
-	}
-	return b, nil
+	p["protocolVersion"], _ = json.Marshal(version) // A string always encodes.
+	return json.Marshal(p)
 }
 
-// expander replaces the templates {session}, {project}, {workspace} and {home} (docs/design.md, section 3,
-// rule 3).
-func (s *Session) expander() func(string) string {
-	r := strings.NewReplacer("{session}", s.id, "{project}", s.project.Name, "{workspace}", s.Workdir(), "{home}", s.Home())
-	return r.Replace
+// templates replaces {session}, {project}, {workspace} and {home} (docs/design.md, section 3, rule 3).
+func templates(session, project, work, home string) func(string) string {
+	return strings.NewReplacer("{session}", session, "{project}", project, "{workspace}", work, "{home}", home).Replace
+}
+
+// args are the server's arguments, with the templates replaced.
+func (k *kindState) args(expand func(string) string) []string {
+	args := make([]string, 0, len(k.Server.Command))
+	for _, a := range k.Server.Command[1:] {
+		args = append(args, expand(a))
+	}
+	return args
 }
 
 // env is the kind's environment, with templates replaced, and the session's variables, sorted so the order does not
@@ -490,7 +449,7 @@ func (s *Session) env(expand func(string) string) []string {
 	for k, v := range vars {
 		out = append(out, k+"="+v)
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 
@@ -592,7 +551,7 @@ func (s *Session) finishEnd(reason string, proc *child.Process, stream chan []by
 		final = StateParked
 		s.Log().Error("session parked: an end step failed; the directory stays", "reason", reason, "error", err.Error())
 		s.srv.park(s, reason, err)
-	} else if err := os.RemoveAll(s.dir()); err != nil {
+	} else if err := os.RemoveAll(s.Dir()); err != nil {
 		s.Log().Error("cannot remove the session directory", "error", err.Error())
 	}
 	s.release()
@@ -611,10 +570,8 @@ func (s *Session) finishEnd(reason string, proc *child.Process, stream chan []by
 
 // release runs the Release hooks.
 func (s *Session) release() {
-	for _, c := range s.project.kind.caps {
-		if r, ok := c.(Releaser); ok {
-			r.Release(s)
-		}
+	for _, r := range hooks[Releaser](s.project.kind.caps) {
+		r.Release(s)
 	}
 }
 
@@ -623,21 +580,34 @@ func (s *Session) release() {
 //
 //nolint:contextcheck,nolintlint // contextcheck reads this to stop at the detached end path; nolintlint sees no issue here.
 func (s *Session) runEnders(reason string) error {
-	s.mu.Lock()
-	prepared := s.prepared
-	s.mu.Unlock()
-	if !prepared {
+	if !locked(&s.mu, func() bool { return s.prepared }) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(s.srv.base, endTimeout)
 	defer cancel()
 	var errs []error
-	for _, c := range s.project.kind.caps {
-		if e, ok := c.(Ender); ok {
-			if err := e.End(ctx, s, reason); err != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", c.Name(), err))
-			}
+	for name, e := range hooks[Ender](s.project.kind.caps) {
+		if err := e.End(ctx, s, reason); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// locked runs f with mu held and gives its result.
+func locked[T any](mu *sync.Mutex, f func() T) T {
+	mu.Lock()
+	defer mu.Unlock()
+	return f()
+}
+
+// hooks yields the capabilities that implement the hook H, by name, in the kind's order.
+func hooks[H any](caps []Capability) iter.Seq2[string, H] {
+	return func(yield func(string, H) bool) {
+		for _, c := range caps {
+			if h, ok := c.(H); ok && !yield(c.Name(), h) {
+				return
+			}
+		}
+	}
 }

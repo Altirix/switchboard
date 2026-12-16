@@ -167,7 +167,7 @@ func TestFakeModes(t *testing.T) {
 	}
 	cursor := ""
 	var names int
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		send(`{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{"cursor":"` + cursor + `"}}`)
 		var page struct {
 			Tools      []json.RawMessage `json:"tools"`

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,31 +20,17 @@ func TestClientCancelEndsTheCall(t *testing.T) {
 	e := newEnv(t, nil)
 	sid := e.open()
 	e.tool(sid, "whoami")
-	got := make(chan reply, 1)
-	go func() {
-		r, _ := e.send(context.Background(), http.MethodPost, sid, `{"jsonrpc":"2.0","id":"slow-1","method":"tools/call","params":{"name":"slow"}}`)
-		got <- r
-	}()
-	s := e.session(sid)
-	waitFor(t, "the slow call", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return len(s.inflight) == 1 })
+	got := e.slowCall(t, sid)
 	if r := e.do(http.MethodPost, sid, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"slow-1"}}`); r.status != http.StatusAccepted {
 		t.Fatalf("cancel: %d", r.status)
 	}
-	var r reply
-	select {
-	case r = <-got:
-	case <-time.After(wait):
-		t.Fatal("the cancelled call did not return")
-	}
+	r := receive(t, got)
 	if len(r.msgs) != 1 || r.msgs[0].Error == nil || !strings.Contains(r.msgs[0].Error.Message, "client cancelled") || string(r.msgs[0].ID) != `"slow-1"` {
 		t.Errorf("reply = %d %s", r.status, r.body)
 	}
 	// The server got the cancellation: it still answers, and nothing waits.
 	e.tool(sid, "whoami")
-	s.mu.Lock()
-	n := len(s.inflight)
-	s.mu.Unlock()
-	if n != 0 {
+	if n := inflight(e.srv.session(sid)); n != 0 {
 		t.Errorf("%d calls in flight, want 0", n)
 	}
 }
@@ -54,20 +41,9 @@ func TestTheEndCancelsACallInFlight(t *testing.T) {
 	e := newEnv(t, nil)
 	sid := e.open()
 	e.tool(sid, "whoami")
-	got := make(chan reply, 1)
-	go func() {
-		r, _ := e.send(context.Background(), http.MethodPost, sid, `{"jsonrpc":"2.0","id":"slow-1","method":"tools/call","params":{"name":"slow"}}`)
-		got <- r
-	}()
-	s := e.session(sid)
-	waitFor(t, "the slow call", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return len(s.inflight) == 1 })
-	s.end("owner")
-	var r reply
-	select {
-	case r = <-got:
-	case <-time.After(wait):
-		t.Fatal("the call did not return")
-	}
+	got := e.slowCall(t, sid)
+	e.srv.session(sid).end("owner")
+	r := receive(t, got)
 	if len(r.msgs) != 1 || r.msgs[0].Error == nil || r.msgs[0].Error.Code != CodeSessionEnding ||
 		!strings.Contains(r.msgs[0].Error.Message, "the session is ending: owner") {
 		t.Errorf("reply = %d %s", r.status, r.body)
@@ -95,7 +71,7 @@ func TestBindTimeout(t *testing.T) {
 	if m.Error == nil || m.Error.Code != CodeServerStart {
 		t.Errorf("whoami = %+v", m)
 	}
-	if e.session(sid).currentState() != StateNew {
+	if e.srv.session(sid).State() != StateNew {
 		t.Error("a failed bind must leave the session new")
 	}
 }
@@ -104,7 +80,7 @@ func TestBindFailures(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, nil)
 	sid := e.open()
-	s := e.session(sid)
+	s := e.srv.session(sid)
 	// The server cannot start: the project's command is gone.
 	e.srv.kinds["p"].Server.Command = []string{"/nonexistent/switchboard-no-such-binary"}
 	if m := e.tool(sid, "whoami"); m.Error == nil || m.Error.Code != CodeServerStart {
@@ -138,16 +114,12 @@ func TestEndDuringBind(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, nil)
 	sid := e.open()
-	s := e.session(sid)
+	s := e.srv.session(sid)
 	proc, err := s.start(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	proc.Stop(time.Second)
 	// The session ended while its server started: bind stops the new server and refuses.
-	s.mu.Lock()
-	s.state = StateEnded
-	s.mu.Unlock()
+	setState(s, StateEnded)
 	if _, err := s.bind(context.Background()); err == nil {
 		t.Error("bind of an ended session must fail")
 	}
@@ -161,24 +133,23 @@ func TestCrashAndRestart(t *testing.T) {
 	if m := e.tool(sid, "exit"); m.Error == nil || m.Error.Code != CodeServerStopped {
 		t.Fatalf("exit = %+v", m)
 	}
-	s := e.session(sid)
-	waitFor(t, "the broken state", func() bool { return s.currentState() == StateBroken })
+	s := e.srv.session(sid)
+	waitFor(t, "the broken state", func() bool { return s.State() == StateBroken })
 	if m := e.tool(sid, "whoami"); m.Error == nil || m.Error.Code != CodeServerStopped || !strings.Contains(m.Error.Message, "workspace_restart") {
 		t.Fatalf("after the crash = %+v", m)
 	}
 	if got := text(t, e.tool(sid, "workspace_restart")); !strings.Contains(got, "starts a new one") {
 		t.Fatalf("restart = %q", got)
 	}
-	var w testmcp.Whoami
-	if err := json.Unmarshal([]byte(text(t, e.tool(sid, "whoami"))), &w); err != nil || w.Inits != 1 {
-		t.Fatalf("after restart: %+v %v", w, err)
+	if w := decode[testmcp.Whoami](t, e.tool(sid, "whoami")); w.Inits != 1 {
+		t.Fatalf("after restart: %+v", w)
 	}
 	// Restart of a bound session stops its server too.
 	if got := text(t, e.tool(sid, "workspace_restart")); !strings.Contains(got, "starts a new one") {
 		t.Fatalf("restart = %q", got)
 	}
-	if s.currentState() != StateNew {
-		t.Errorf("state = %s, want new", s.currentState())
+	if s.State() != StateNew {
+		t.Errorf("state = %s, want new", s.State())
 	}
 }
 
@@ -208,10 +179,7 @@ func TestWorkspaceStatus(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, nil)
 	sid := e.open()
-	var st Status
-	if err := json.Unmarshal([]byte(text(t, e.tool(sid, "workspace_status"))), &st); err != nil {
-		t.Fatal(err)
-	}
+	st := decode[Status](t, e.tool(sid, "workspace_status"))
 	want := Status{
 		Session: sid, Project: "p", Kind: "p", Client: "tester", State: StateNew, ProtocolVersion: "2025-06-18",
 		Created: e.clock.Now(), LastActive: e.clock.Now(), IdleTimeout: "30m0s",
@@ -219,7 +187,7 @@ func TestWorkspaceStatus(t *testing.T) {
 	if !reflect.DeepEqual(st, want) {
 		t.Errorf("status = %+v, want %+v", st, want)
 	}
-	if e.session(sid).currentState() != StateNew {
+	if e.srv.session(sid).State() != StateNew {
 		t.Error("workspace_status must not bind")
 	}
 }
@@ -245,15 +213,9 @@ func TestStream(t *testing.T) {
 		t.Errorf("data = %q", l)
 	}
 	// The server asks the client; the client answers with a POST.
-	got := make(chan reply, 1)
-	go func() {
-		r, _ := e.send(context.Background(), http.MethodPost, sid, `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"ask"}}`)
-		got <- r
-	}()
+	got := e.sendAsync(sid, `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"ask"}}`)
 	var ask jsonrpc.Message
-	if err := json.Unmarshal([]byte(nextData(t, lines)), &ask); err != nil {
-		t.Fatal(err)
-	}
+	must(t, json.Unmarshal([]byte(nextData(t, lines)), &ask))
 	if ask.Method != "roots/list" || ask.Kind() != jsonrpc.Request {
 		t.Fatalf("server request = %+v", ask)
 	}
@@ -283,16 +245,12 @@ func TestStreamOfAnEndingSession(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, nil)
 	sid := e.open()
-	s := e.session(sid)
-	s.mu.Lock()
-	s.state = StateEnding
-	s.mu.Unlock()
+	s := e.srv.session(sid)
+	setState(s, StateEnding)
 	if r := e.do(http.MethodGet, sid, ``, "Accept", "text/event-stream"); r.status != http.StatusNotFound {
 		t.Errorf("GET: %d", r.status)
 	}
-	s.mu.Lock()
-	s.state = StateNew
-	s.mu.Unlock()
+	setState(s, StateNew)
 }
 
 func TestStreamEndsWhenTheClientLeaves(t *testing.T) {
@@ -304,12 +262,12 @@ func TestStreamEndsWhenTheClientLeaves(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatal(status)
 	}
-	s := e.session(sid)
-	waitFor(t, "the stream", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.stream != nil })
+	s := e.srv.session(sid)
+	waitFor(t, "the stream", func() bool { return locked(&s.mu, func() bool { return s.stream != nil }) })
 	cancel()
 	for range lines {
 	}
-	waitFor(t, "the stream to close", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.stream == nil })
+	waitFor(t, "the stream to close", func() bool { return locked(&s.mu, func() bool { return s.stream == nil }) })
 }
 
 func TestLogWriterAndTruncate(t *testing.T) {
@@ -318,17 +276,19 @@ func TestLogWriterAndTruncate(t *testing.T) {
 	if n, err := w.Write([]byte("a\nb\n")); n != 4 || err != nil {
 		t.Errorf("Write = %d, %v", n, err)
 	}
-	if got := truncate([]byte(strings.Repeat("x", 1001))); len(got) != 1003 || !strings.HasSuffix(got, "...") {
-		t.Errorf("truncate gives %d bytes", len(got))
-	}
-	if got := truncate([]byte("short")); got != "short" {
-		t.Errorf("truncate = %q", got)
+	long, limit := strings.Repeat("x", 1001), strings.Repeat("x", 1000)
+	// A line of exactly 1000 bytes stays whole.
+	for in, want := range map[string]string{long: limit + "...", limit: limit, "short": "short"} {
+		if got := truncate([]byte(in)); got != want {
+			t.Errorf("truncate of %d bytes gives %d bytes, want %d", len(in), len(got), len(want))
+		}
 	}
 }
 
 func TestNewSessionID(t *testing.T) {
 	t.Parallel()
-	a, b := newSessionID(), newSessionID()
+	newID := mustNew(t, Config{}, Options{}).opt.NewID
+	a, b := newID(), newID()
 	if a == b || len(a) < 26 {
 		t.Errorf("ids %q and %q", a, b)
 	}
@@ -343,19 +303,8 @@ func TestNewSessionID(t *testing.T) {
 func TestErrorCodes(t *testing.T) {
 	t.Parallel()
 	got := []int{CodeSessionEnding, CodeServerStopped, CodeServerStart, CodeCallTimeout, CodeSessionLimit, CodeNoMemory, CodeDraining}
-	want := []int{-32001, -32002, -32003, -32004, -32005, -32006, -32007}
-	for i := range got {
-		if got[i] != want[i] {
-			t.Errorf("code %d = %d, want %d", i, got[i], want[i])
-		}
-	}
-}
-
-func TestTruncateAtTheLimit(t *testing.T) {
-	t.Parallel()
-	b := []byte(strings.Repeat("x", 1000))
-	if got := truncate(b); got != string(b) {
-		t.Errorf("a line of exactly 1000 bytes must stay whole, got %d bytes", len(got))
+	if want := []int{-32001, -32002, -32003, -32004, -32005, -32006, -32007}; !slices.Equal(got, want) {
+		t.Errorf("codes = %v, want %v", got, want)
 	}
 }
 
@@ -379,12 +328,12 @@ func TestIdleAtExactlyTheTimeoutStays(t *testing.T) {
 	sid := e.open()
 	e.clock.Add(30 * time.Minute)
 	e.srv.Reap()
-	if e.session(sid) == nil {
+	if e.srv.session(sid) == nil {
 		t.Fatal("a session idle for exactly the timeout must stay")
 	}
 	e.clock.Add(time.Nanosecond)
 	e.srv.Reap()
-	if e.session(sid) != nil {
+	if e.srv.session(sid) != nil {
 		t.Fatal("a session idle for longer must end")
 	}
 }
@@ -393,16 +342,14 @@ func TestOldServerExitDoesNotBreakTheSession(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, nil)
 	sid := e.open()
-	s := e.session(sid)
+	s := e.srv.session(sid)
 	old, err := s.start(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	old.Stop(time.Second)
 	e.tool(sid, "whoami") // binds a new server
 	s.watch(old)          // the old server's exit arrives late
-	if s.currentState() != StateBound {
-		t.Errorf("state = %s, want bound", s.currentState())
+	if s.State() != StateBound {
+		t.Errorf("state = %s, want bound", s.State())
 	}
 }
 
@@ -411,7 +358,7 @@ func TestEndRunsOnce(t *testing.T) {
 	var log lockedLog
 	e := newEnv(t, func(_ *Config, o *Options) { o.Log = slog.New(slog.NewTextHandler(&log, nil)) })
 	sid := e.open()
-	s := e.session(sid)
+	s := e.srv.session(sid)
 	s.end("first")
 	s.end("second")
 	if n := strings.Count(log.String(), "session end"); n != 1 {

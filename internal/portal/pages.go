@@ -196,7 +196,7 @@ func (p *Portal) overview(w http.ResponseWriter, r *http.Request) {
 		if s.State == gateway.StateParked {
 			needs = append(needs, need{
 				Tone: "warn", Label: "Parked", Title: s.Project + ": " + cmp.Or(s.Branch(), s.Session) + " could not finish",
-				Text: strings.TrimSuffix(s.Error, ".") + ". The work is kept.", Link: "/" + p.cfg.Host + "/sessions/" + s.Session, LinkText: "Open session", Since: s.Ended,
+				Text: strings.TrimSuffix(s.Error, ".") + ". The work is kept.", Link: p.link("/sessions/" + s.Session), LinkText: "Open session", Since: s.Ended,
 			})
 			continue
 		}
@@ -208,7 +208,7 @@ func (p *Portal) overview(w http.ResponseWriter, r *http.Request) {
 		if pr.Live >= pr.MaxSessions { // A project always has a limit.
 			needs = append(needs, need{
 				Tone: "warn", Label: "At cap", Title: fmt.Sprintf("%s: %d of %d sessions", pr.Name, pr.Live, pr.MaxSessions),
-				Text: "New sessions get HTTP 503 until one ends.", Link: "/" + p.cfg.Host + "/sessions?project=" + url.QueryEscape(pr.Name), LinkText: "Sessions",
+				Text: "New sessions get HTTP 503 until one ends.", Link: p.link("/sessions?project=" + url.QueryEscape(pr.Name)), LinkText: "Sessions",
 			})
 		}
 	}
@@ -245,9 +245,10 @@ func (p *Portal) sessionPage(w http.ResponseWriter, r *http.Request) {
 
 func (p *Portal) sessionAction(w http.ResponseWriter, r *http.Request) {
 	id, action := r.PathValue("id"), r.PathValue("action")
-	back := "/" + p.cfg.Host + "/sessions"
+	back := p.link("/sessions")
+	here := back + "/" + url.PathEscape(id)
 	if action == "discard" && r.PostFormValue("confirm") != id {
-		p.redirect(w, r, back+"/"+url.PathEscape(id), "name-mismatch")
+		p.redirect(w, r, here, "name-mismatch")
 		return
 	}
 	err := p.sessionDo(r, id, action)
@@ -257,9 +258,9 @@ func (p *Portal) sessionAction(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errBadRequest):
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	case err != nil:
-		p.redirect(w, r, back+"/"+url.PathEscape(id), "refused")
+		p.redirect(w, r, here, "refused")
 	case action == "restart":
-		p.redirect(w, r, back+"/"+url.PathEscape(id), "restarted")
+		p.redirect(w, r, here, "restarted")
 	default:
 		p.redirect(w, r, back, map[string]string{"end": "ended", "discard": "discarded"}[action])
 	}
@@ -269,23 +270,14 @@ func (p *Portal) projectsPage(w http.ResponseWriter, r *http.Request) {
 	p.render(w, r, http.StatusOK, "projects", "Projects", "projects", map[string]any{"Projects": p.projectRows()})
 }
 
-func (p *Portal) projectKinds() []gateway.KindInfo {
-	var out []gateway.KindInfo
-	for _, k := range p.srv.Kinds() {
-		if k.Projects {
-			out = append(out, k)
-		}
-	}
-	return out
-}
-
 func (p *Portal) newProjectPage(w http.ResponseWriter, r *http.Request) {
 	p.renderNewProject(w, r, http.StatusOK, gateway.Project{BaseBranch: gateway.DefaultBaseBranch}, "")
 }
 
 func (p *Portal) renderNewProject(w http.ResponseWriter, r *http.Request, status int, pr gateway.Project, problem string) {
+	kinds := slices.DeleteFunc(p.srv.Kinds(), func(k gateway.KindInfo) bool { return !k.Projects })
 	p.render(w, r, status, "newproject", "New project", "projects", map[string]any{
-		"Kinds": p.projectKinds(), "P": pr, "Problem": problem, "MCPBase": p.mcpAddress("<name>"),
+		"Kinds": kinds, "P": pr, "Problem": problem, "MCPBase": p.mcpAddress("<name>"),
 	})
 }
 
@@ -302,7 +294,7 @@ func (p *Portal) createProject(w http.ResponseWriter, r *http.Request) {
 		p.renderNewProject(w, r, statusOf(err), pr, strings.TrimPrefix(err.Error(), errBadRequest.Error()+": "))
 		return
 	}
-	p.redirect(w, r, "/"+p.cfg.Host+"/projects/"+added.Name, "created")
+	p.redirect(w, r, p.link("/projects/"+added.Name), "created")
 }
 
 func (p *Portal) projectPage(w http.ResponseWriter, r *http.Request) {
@@ -330,15 +322,15 @@ func (p *Portal) projectPage(w http.ResponseWriter, r *http.Request) {
 
 func (p *Portal) removeProject(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("project")
-	if r.PostFormValue("confirm") != name {
-		p.redirect(w, r, "/"+p.cfg.Host+"/projects/"+url.PathEscape(name), "name-mismatch")
-		return
+	here := p.link("/projects/" + url.PathEscape(name))
+	switch {
+	case r.PostFormValue("confirm") != name:
+		p.redirect(w, r, here, "name-mismatch")
+	case p.removeProjectNamed(r, name) != nil:
+		p.redirect(w, r, here, "refused")
+	default:
+		p.redirect(w, r, p.link("/projects"), "removed")
 	}
-	if err := p.removeProjectNamed(r, name); err != nil {
-		p.redirect(w, r, "/"+p.cfg.Host+"/projects/"+url.PathEscape(name), "refused")
-		return
-	}
-	p.redirect(w, r, "/"+p.cfg.Host+"/projects", "removed")
 }
 
 func (p *Portal) kindsPage(w http.ResponseWriter, r *http.Request) {
@@ -352,27 +344,23 @@ func (p *Portal) auditPage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// sampleProjects are the projects whose kind has the store capability.
-func (p *Portal) sampleProjects() []gateway.Project {
+// pickProject gives the projects whose kind has the capability, and the project that the page shows: the one in
+// the query, or else the first.
+func (p *Portal) pickProject(r *http.Request, capability string) ([]gateway.Project, string) {
 	has := map[string]bool{}
 	for _, k := range p.srv.Kinds() {
-		has[k.Name] = k.Has("store")
+		has[k.Name] = k.Has(capability)
 	}
-	var out []gateway.Project
-	for _, pr := range p.srv.Projects() {
-		if has[pr.Kind] {
-			out = append(out, pr)
-		}
+	out := slices.DeleteFunc(p.srv.Projects(), func(pr gateway.Project) bool { return !has[pr.Kind] })
+	project := r.URL.Query().Get("project")
+	if project == "" && len(out) > 0 {
+		project = out[0].Name
 	}
-	return out
+	return out, project
 }
 
 func (p *Portal) samplesPage(w http.ResponseWriter, r *http.Request) {
-	projects := p.sampleProjects()
-	project := r.URL.Query().Get("project")
-	if project == "" && len(projects) > 0 {
-		project = projects[0].Name
-	}
+	projects, project := p.pickProject(r, "store")
 	data := map[string]any{"Projects": projects, "Project": project, "MaxFile": p.store.MaxFile, "Quota": p.store.Quota}
 	if project != "" {
 		list, err := p.samplesOf(project)
@@ -390,7 +378,7 @@ func (p *Portal) samplesPage(w http.ResponseWriter, r *http.Request) {
 // in the address, because the body is not read before the check.
 func (p *Portal) uploadForm(w http.ResponseWriter, r *http.Request) {
 	project := r.URL.Query().Get("project")
-	back := "/" + p.cfg.Host + "/samples?project=" + url.QueryEscape(project)
+	back := p.samplesLink(project)
 	mr, err := r.MultipartReader()
 	if err != nil {
 		http.Error(w, "the upload must be multipart/form-data", http.StatusBadRequest)
@@ -431,51 +419,54 @@ func nextFile(mr *multipart.Reader) (*multipart.Part, error) {
 	}
 }
 
-func (p *Portal) sampleLink(project string, x store.Sample) string {
-	return "/" + p.cfg.Host + "/samples/" + x.SHA256 + "?project=" + url.QueryEscape(project) + "&name=" + url.QueryEscape(x.Name)
+func (p *Portal) samplesLink(project string) string {
+	return p.link("/samples?project=" + url.QueryEscape(project))
 }
 
-// sampleByHash finds a project's sample by its sha256, and by name when two have the same content.
-func (p *Portal) sampleByHash(r *http.Request) (string, store.Sample, error) {
+func (p *Portal) sampleLink(project string, x store.Sample) string {
+	return p.link("/samples/" + x.SHA256 + "?project=" + url.QueryEscape(project) + "&name=" + url.QueryEscape(x.Name))
+}
+
+// sampleByHash finds a project's sample by its sha256, and by name when two have the same content. It also gives
+// the project's samples.
+func (p *Portal) sampleByHash(r *http.Request) (string, store.Sample, []store.Sample, error) {
 	project := r.URL.Query().Get("project")
 	list, err := p.samplesOf(project)
 	if err != nil {
-		return project, store.Sample{}, err
+		return project, store.Sample{}, nil, err
 	}
 	name := r.URL.Query().Get("name")
 	i := slices.IndexFunc(list, func(x store.Sample) bool {
 		return x.SHA256 == r.PathValue("sha") && (name == "" || x.Name == name)
 	})
 	if i < 0 {
-		return project, store.Sample{}, store.ErrNotFound
+		return project, store.Sample{}, nil, store.ErrNotFound
 	}
-	return project, list[i], nil
+	return project, list[i], list, nil
 }
 
 func (p *Portal) samplePage(w http.ResponseWriter, r *http.Request) {
-	project, x, err := p.sampleByHash(r)
+	project, x, list, err := p.sampleByHash(r)
 	if err != nil {
 		p.render(w, r, http.StatusNotFound, "notfound", "Not found", "samples", "That sample is not in this project.")
 		return
 	}
 	var same []string
-	if list, err := p.store.List(project); err == nil {
-		for _, o := range list {
-			if o.SHA256 == x.SHA256 && o.Name != x.Name {
-				same = append(same, o.Name)
-			}
+	for _, o := range list {
+		if o.SHA256 == x.SHA256 && o.Name != x.Name {
+			same = append(same, o.Name)
 		}
 	}
 	p.render(w, r, http.StatusOK, "sample", x.Name, "samples", map[string]any{
-		"Project": project, "X": x, "Same": same, "NoDownload": hasTag(x.Tags, "no-download"),
+		"Project": project, "X": x, "Same": same, "NoDownload": slices.Contains(x.Tags, "no-download"),
 		"Download": "/api/v1/projects/" + url.PathEscape(project) + "/samples/" + url.PathEscape(x.Name) + "/content",
 	})
 }
 
 func (p *Portal) sampleAction(w http.ResponseWriter, r *http.Request) {
-	project, x, err := p.sampleByHash(r)
+	project, x, _, err := p.sampleByHash(r)
 	if err != nil {
-		p.redirect(w, r, "/"+p.cfg.Host+"/samples?project="+url.QueryEscape(project), "not-found")
+		p.redirect(w, r, p.samplesLink(project), "not-found")
 		return
 	}
 	here := p.sampleLink(project, x)
@@ -485,10 +476,8 @@ func (p *Portal) sampleAction(w http.ResponseWriter, r *http.Request) {
 		p.redirect(w, r, here, map[bool]string{true: "verified", false: "mismatch"}[ok && err == nil])
 	case "edit":
 		notes := strings.TrimSpace(r.PostFormValue("notes"))
-		tags := strings.FieldsFunc(strings.ToLower(r.PostFormValue("tags")), func(c rune) bool { return c == ',' || c == ' ' })
-		if tags == nil {
-			tags = []string{}
-		}
+		// An empty list, not nil, clears the tags.
+		tags := orEmpty(strings.FieldsFunc(strings.ToLower(r.PostFormValue("tags")), func(c rune) bool { return c == ',' || c == ' ' }))
 		if _, err := p.updateSample(r, project, x.Name, sampleUpdate{Tags: tags, Notes: &notes}); err != nil {
 			p.redirect(w, r, here, "bad-tags")
 			return
@@ -503,7 +492,7 @@ func (p *Portal) sampleAction(w http.ResponseWriter, r *http.Request) {
 			p.redirect(w, r, here, "refused")
 			return
 		}
-		p.redirect(w, r, "/"+p.cfg.Host+"/samples?project="+url.QueryEscape(project), "deleted")
+		p.redirect(w, r, p.samplesLink(project), "deleted")
 	default:
 		p.notFound(w, r)
 	}

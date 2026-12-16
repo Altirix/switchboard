@@ -143,21 +143,17 @@ func (t *Table) SetBranch(session, branch string) bool {
 // Denied gives the paths of every unit that branch does not hold, for the gate. A path that a unit of the branch
 // covers is not denied, even when another unit covers it too.
 func (t *Table) Denied(list []units.Unit, branch string) []string {
-	var mine []string
+	var mine, others, out []string
 	for _, u := range list {
 		if h, ok := t.Holder(u.ID); ok && h.Branch == branch {
 			mine = append(mine, u.Paths...)
+		} else {
+			others = append(others, u.Paths...)
 		}
 	}
-	var out []string
-	for _, u := range list {
-		if h, ok := t.Holder(u.ID); ok && h.Branch == branch {
-			continue
-		}
-		for _, p := range u.Paths {
-			if !slices.Contains(mine, p) && !slices.Contains(out, p) {
-				out = append(out, p)
-			}
+	for _, p := range others {
+		if !slices.Contains(mine, p) && !slices.Contains(out, p) {
+			out = append(out, p)
 		}
 	}
 	return out

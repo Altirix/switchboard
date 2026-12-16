@@ -122,25 +122,20 @@ func gatewayCommand(ctx context.Context, args []string, stderr io.Writer) int {
 		log.Error("cannot start", "error", err.Error())
 		return 1
 	}
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Listen)
-	if err != nil {
-		log.Error("cannot listen", "error", err.Error())
+	var l listeners
+	// listen opens one listener. On an error it closes the ones open so far and logs msg.
+	listen := func(ln *net.Listener, addr, msg string) bool {
+		var err error
+		if *ln, err = (&net.ListenConfig{}).Listen(ctx, "tcp", addr); err != nil {
+			l.close()
+			log.Error(msg, "error", err.Error())
+		}
+		return err == nil
+	}
+	if !listen(&l.mcp, cfg.Listen, "cannot listen") ||
+		cfg.Relay != nil && !listen(&l.relay, cfg.Relay.Listen, "cannot listen for the relay") ||
+		cfg.Portal != nil && !listen(&l.portal, cfg.Portal.Listen, "cannot listen for the portal") {
 		return 1
-	}
-	l := listeners{mcp: ln}
-	if cfg.Relay != nil {
-		if l.relay, err = (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Relay.Listen); err != nil {
-			l.close()
-			log.Error("cannot listen for the relay", "error", err.Error())
-			return 1
-		}
-	}
-	if cfg.Portal != nil {
-		if l.portal, err = (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Portal.Listen); err != nil {
-			l.close()
-			log.Error("cannot listen for the portal", "error", err.Error())
-			return 1
-		}
 	}
 	if err := serve(ctx, cfg, l, log); err != nil {
 		log.Error("gateway stopped", "error", err.Error())
@@ -162,19 +157,17 @@ func (l listeners) close() {
 	}
 }
 
-// serve runs the gateway on its listeners until ctx ends. Then it ends every session.
-func serve(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Logger) error {
+// prepare makes the gateway and the handlers of the side listeners, then probes the gateway.
+func prepare(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Logger) (*gateway.Server, map[net.Listener]http.Handler, error) {
 	srv, err := gateway.New(cfg, gateway.Options{Log: log, Capabilities: capabilities()})
 	if err != nil {
-		l.close()
-		return err
+		return nil, nil, err
 	}
 	side := map[net.Listener]http.Handler{}
 	if l.relay != nil {
 		api, err := srv.NewRelayAPI()
 		if err != nil {
-			l.close()
-			return err
+			return nil, nil, err
 		}
 		side[l.relay] = api
 	}
@@ -187,25 +180,32 @@ func serve(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Logge
 		}
 		pt, err := portal.New(srv, cfg, storecap.Open(&cfg), opt)
 		if err != nil {
-			l.close()
-			return err
+			return nil, nil, err
 		}
 		side[l.portal] = pt
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
-	err = srv.Probe(probeCtx)
-	cancel()
+	defer cancel()
+	return srv, side, srv.Probe(probeCtx)
+}
+
+// serve runs the gateway on its listeners until ctx ends. Then it ends every session.
+func serve(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Logger) error {
+	srv, side, err := prepare(ctx, cfg, l, log)
 	if err != nil {
 		l.close()
 		return err
 	}
 	hs := httpServer(srv)
-	ln := l.mcp
 	for sl, h := range side {
 		hsSide := httpServer(h)
 		go func() { _ = hsSide.Serve(sl) }()
 		defer func() { _ = hsSide.Close() }()
-		log.Info(map[bool]string{true: "relay API listening", false: "portal listening"}[sl == l.relay], "address", sl.Addr().String())
+		what := "portal listening"
+		if sl == l.relay {
+			what = "relay API listening"
+		}
+		log.Info(what, "address", sl.Addr().String())
 	}
 	// The relay API serves now, so the orphans' pushes can go through.
 	orphans, err := srv.Recover()
@@ -217,27 +217,32 @@ func serve(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Logge
 	defer stopReaper()
 	go srv.RunReaper(reapCtx, reapEvery)
 	served := make(chan error, 1)
-	go func() { served <- hs.Serve(ln) }()
-	log.Info("gateway listening", "address", ln.Addr().String(), "version", version)
+	go func() { served <- hs.Serve(l.mcp) }()
+	log.Info("gateway listening", "address", l.mcp.Addr().String(), "version", version)
 	var serveErr error
 	select {
 	case serveErr = <-served:
 	case <-ctx.Done():
 	}
-	// Close the listener first. Open GET streams and long calls end when their sessions end, so the HTTP shutdown
-	// can finish. A session that an initialize made in between ends in the last step.
-	shutCtx, cancelShut := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
-	defer cancelShut()
-	shut := make(chan error, 1)
-	go func() { shut <- hs.Shutdown(shutCtx) }()
-	srv.Shutdown()
-	shutErr := <-shut
-	srv.Shutdown()
+	shutErr := shutdown(ctx, hs, srv)
 	if errors.Is(serveErr, http.ErrServerClosed) {
 		serveErr = nil
 	}
 	log.Info("gateway stopped")
 	return errors.Join(serveErr, shutErr)
+}
+
+// shutdown closes the listener first. Open GET streams and long calls end when their sessions end, so the HTTP
+// shutdown can finish. A session that an initialize made in between ends in the last step.
+func shutdown(ctx context.Context, hs *http.Server, srv *gateway.Server) error {
+	shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+	shut := make(chan error, 1)
+	go func() { shut <- hs.Shutdown(shutCtx) }()
+	srv.Shutdown()
+	err := <-shut
+	srv.Shutdown()
+	return err
 }
 
 // httpServer serves h. A client that does not send its headers in 10 seconds is cut off.

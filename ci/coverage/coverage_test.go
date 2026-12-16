@@ -1,6 +1,8 @@
 package coverage
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -134,5 +136,24 @@ func TestRanges(t *testing.T) {
 	}
 	if got := Ranges(nil); got != nil {
 		t.Fatalf("Ranges(nil) = %v", got)
+	}
+}
+
+func TestLoad(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for name, text := range map[string]string{"cover.out": profileText, "go.mod": "module " + module + "\n", "bad.mod": "go 1.27\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := func(name string) string { return filepath.Join(dir, name) }
+	if p, err := Load(at("cover.out"), at("go.mod")); err != nil || p.Total() != (Ratio{Covered: 3, Total: 6}) {
+		t.Fatalf("Load = %v, %v", p, err)
+	}
+	for _, c := range [][2]string{{"cover.out", "none.mod"}, {"cover.out", "bad.mod"}, {"none.out", "go.mod"}} {
+		if _, err := Load(at(c[0]), at(c[1])); err == nil {
+			t.Errorf("Load(%s, %s) gave no error", c[0], c[1])
+		}
 	}
 }

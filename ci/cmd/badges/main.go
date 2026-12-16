@@ -19,8 +19,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
+	"github.com/Altirix/switchboard/ci/cliutil"
 	"github.com/Altirix/switchboard/ci/coverage"
 )
 
@@ -91,7 +91,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	var cfg config
-	if err := readJSON(*configPath, &cfg); err != nil {
+	if err := cliutil.ReadJSON(*configPath, &cfg); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(out, 0o750); err != nil {
@@ -103,13 +103,13 @@ func run(args []string, stdout, stderr io.Writer) error {
 		percents   func(string) (map[string]float64, error)
 	}{
 		{"coverage", *coveragePath, func(p string) (map[string]float64, error) {
-			v, err := coveragePercent(p, *gomod)
-			return map[string]float64{"coverage": v}, err
+			profile, err := coverage.Load(p, *gomod)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]float64{"coverage": profile.Total().Percent()}, nil
 		}},
-		{"mutation", *mutationPath, func(p string) (map[string]float64, error) {
-			v, err := mutationPercent(p)
-			return map[string]float64{"mutation": v}, err
-		}},
+		{"mutation", *mutationPath, mutationPercents},
 		{"lighthouse", *lighthousePath, lighthousePercents},
 	}
 	for _, r := range readers {
@@ -139,12 +139,7 @@ func write(out, name string, cfg config, percent float64, stdout io.Writer) erro
 		return fmt.Errorf("the config has no badge %s", name)
 	}
 	e := endpoint{SchemaVersion: 1, Label: s.Label, Message: fmt.Sprintf("%.1f%%", percent), Color: s.color(percent)}
-	b, err := json.MarshalIndent(e, "", "  ")
-	if err != nil {
-		return err
-	}
-	//nolint:gosec // The badge is public, and the folder is the one the caller names.
-	if err := os.WriteFile(filepath.Join(out, name+".json"), append(b, '\n'), 0o644); err != nil {
+	if err := cliutil.WriteJSON(filepath.Join(out, name+".json"), e); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "%s: %s (%s)\n", name, e.Message, e.Color)
@@ -161,40 +156,17 @@ func (s style) color(percent float64) string {
 	return "lightgrey"
 }
 
-func coveragePercent(profilePath, gomod string) (float64, error) {
-	mod, err := os.ReadFile(gomod) //nolint:gosec // a path the developer gives on the command line
-	if err != nil {
-		return 0, err
-	}
-	module := ""
-	for line := range strings.SplitSeq(string(mod), "\n") {
-		if m, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
-			module = strings.TrimSpace(m)
-		}
-	}
-	f, err := os.Open(profilePath) //nolint:gosec // a path the developer gives on the command line
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = f.Close() }()
-	p, err := coverage.Parse(f, module)
-	if err != nil {
-		return 0, err
-	}
-	return p.Total().Percent(), nil
-}
-
-func mutationPercent(path string) (float64, error) {
+func mutationPercents(path string) (map[string]float64, error) {
 	var report struct {
 		TestEfficacy *float64 `json:"test_efficacy"`
 	}
-	if err := readJSON(path, &report); err != nil {
-		return 0, err
+	if err := cliutil.ReadJSON(path, &report); err != nil {
+		return nil, err
 	}
 	if report.TestEfficacy == nil {
-		return 0, errors.New("the report has no test_efficacy")
+		return nil, errors.New("the report has no test_efficacy")
 	}
-	return *report.TestEfficacy, nil
+	return map[string]float64{"mutation": *report.TestEfficacy}, nil
 }
 
 // lighthouseCategories are the Lighthouse categories with a badge, and the badge of each.
@@ -210,7 +182,7 @@ func lighthousePercents(path string) (map[string]float64, error) {
 		IsRepresentativeRun bool               `json:"isRepresentativeRun"`
 		Summary             map[string]float64 `json:"summary"`
 	}
-	if err := readJSON(path, &runs); err != nil {
+	if err := cliutil.ReadJSON(path, &runs); err != nil {
 		return nil, err
 	}
 	out := map[string]float64{}
@@ -227,15 +199,4 @@ func lighthousePercents(path string) (map[string]float64, error) {
 		out[badge] = lowest
 	}
 	return out, nil
-}
-
-func readJSON(path string, v any) error {
-	b, err := os.ReadFile(path) //nolint:gosec // a path the developer gives on the command line
-	if err != nil {
-		return err
-	}
-	if err := json.Unmarshal(b, v); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,26 +15,16 @@ import (
 func (e *env) sessionDir(project, id string, files map[string]string) string {
 	e.t.Helper()
 	dir := filepath.Join(e.cfg.StateDir, "projects", project, "sessions", id)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		e.t.Fatal(err)
-	}
+	must(e.t, os.MkdirAll(dir, 0o700))
 	for name, body := range files {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
-			e.t.Fatal(err)
-		}
+		writeFile(e.t, filepath.Join(dir, name), body)
 	}
 	return dir
 }
 
 // parked gives the parked sessions of every project.
 func (e *env) parked() []SessionInfo {
-	var out []SessionInfo
-	for _, info := range e.srv.Sessions("") {
-		if info.State == StateParked {
-			out = append(out, info)
-		}
-	}
-	return out
+	return slices.DeleteFunc(e.srv.Sessions(""), func(info SessionInfo) bool { return info.State != StateParked })
 }
 
 func record(t *testing.T, id string) string {
@@ -42,9 +33,7 @@ func record(t *testing.T, id string) string {
 		ID: id, Project: "p", Client: "old client", Version: "2025-06-18",
 		Created: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	return string(b)
 }
 
@@ -53,10 +42,8 @@ func TestPrepareWritesTheRecord(t *testing.T) {
 	e := newEnv(t, nil)
 	sid := e.open()
 	e.tool(sid, "whoami")
-	root, err := os.OpenRoot(e.session(sid).dir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	root, err := os.OpenRoot(e.srv.session(sid).Dir())
+	must(t, err)
 	defer root.Close()
 	b, err := root.ReadFile(recordFile)
 	var rec sessionRecord
@@ -106,9 +93,7 @@ func TestRecoverParkedAndUnreadable(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, nil)
 	parked, err := json.Marshal(SessionInfo{Status: Status{Session: "S0001", Project: "p", State: StateParked}, Reason: "idle", Error: "push failed"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	e.sessionDir("p", "S0001", map[string]string{parkedFile: string(parked)})
 	e.sessionDir("p", "S0002", nil)
 	e.sessionDir("p", "S0003", map[string]string{recordFile: "{"})
