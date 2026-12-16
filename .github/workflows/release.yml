@@ -221,6 +221,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      # The generated notes list the merged pull requests. Without this, GitHub refuses the release with 403.
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
