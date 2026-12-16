@@ -103,6 +103,42 @@ func TestMemoryBudget(t *testing.T) {
 	}
 }
 
+// A reserve above the whole budget never fits. The gateway refuses at once and ends no idle session for it. A
+// config that LoadConfig reads cannot hold such a kind, but New takes a Config as it is.
+func TestReserveOverBudgetEvictsNothing(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *Config, _ *Options) {
+		c.MemoryBudget = 7 << 20
+		editKind(c, func(k *Kind) { k.MaxSessions = 10; k.EvictAfterIdle = Duration(time.Second); k.MemoryReserve = 1 << 20 })
+	})
+	a, b := e.open(), e.open()
+	e.clock.Add(time.Minute)
+	e.srv.mu.Lock()
+	for _, k := range e.srv.kinds {
+		k.MemoryReserve = 8 << 20
+	}
+	e.srv.mu.Unlock()
+	msg := e.refused(CodeNoMemory)
+	if !strings.Contains(msg, "kind p reserves 8 MiB, above the whole memory budget of 7 MiB") || strings.Contains(msg, "Try again") {
+		t.Errorf("refusal %q", msg)
+	}
+	for _, sid := range []string{a, b} {
+		if s := e.srv.session(sid); s == nil || s.leaving() {
+			t.Errorf("idle session %s was evicted for a session that can never start", sid)
+		}
+	}
+}
+
+// With no session in the scope, no eviction can free the place: the refusal names no time to try again.
+func TestRefusalWithNoSessionNamesNoTime(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, nil)
+	msg := e.srv.refusal(CodeNoMemory, e.srv.project("p"), nil).Error()
+	if strings.Contains(msg, "Try again") || !strings.Contains(msg, "No live session holds it") {
+		t.Errorf("refusal %q", msg)
+	}
+}
+
 func TestNoBudgetNoMemoryLimit(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *Config, _ *Options) { editKind(c, func(k *Kind) { k.MemoryReserve = 1 << 20 }) })

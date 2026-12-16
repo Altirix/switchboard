@@ -95,7 +95,9 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `stopGrace` | 10s | The time for each stop step, see section 7 |
 | `maxSessions` | 3 | More sessions get HTTP 503. A project can set a lower limit. |
 | `evictAfterIdle` | 5m | At a limit, a new session ends the session that is idle longest, if it is idle for this time |
-| `memoryReserve` | 0 | The memory that one session of the kind reserves, in bytes |
+| `memoryReserve` | 0 | The memory that one session of the kind reserves, in bytes. It must not be more than `memoryBudget`. |
+
+A size, a time or a limit that is below zero is an error, and the gateway does not start. Zero gives the default.
 
 The command, its arguments and the `env` values can hold these templates:
 
