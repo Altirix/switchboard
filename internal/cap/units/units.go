@@ -66,6 +66,7 @@ func (c *Capability) Tools() []gateway.Tool {
 			Definition: json.RawMessage(`{"name":"release_unit","description":"Save and push your work, then give a unit back so another session can take it.","inputSchema":{"type":"object","properties":{"unit":{"type":"string","description":"The unit id."}},"required":["unit"]}}`),
 			Call:       c.release,
 		},
+		{Definition: submitTool.Definition, Call: c.submit},
 	}
 }
 
@@ -81,6 +82,13 @@ type unitView struct {
 	Since       string   `json:"since,omitempty"`
 	ReservedFor string   `json:"reservedFor,omitempty"`
 	Requires    []string `json:"requires,omitempty"`
+	// Ready is the branch and commit that unit_submit marked as ready for review.
+	Ready *readyView `json:"ready,omitempty"`
+}
+
+type readyView struct {
+	Branch string `json:"branch"`
+	Commit string `json:"commit"`
 }
 
 func (c *Capability) list(ctx context.Context, s *gateway.Session, _ json.RawMessage) (string, error) {
@@ -109,6 +117,9 @@ func (c *Capability) list(ctx context.Context, s *gateway.Session, _ json.RawMes
 				}
 			} else if slices.Contains(t.Broken, Broken{Unit: u.ID, Session: s.ID()}) {
 				v.State = "broken"
+			}
+			if r, ok := t.ReadyOf(u.ID); ok {
+				v.Ready = &readyView{Branch: r.Branch, Commit: r.Commit}
 			}
 			out = append(out, v)
 		}

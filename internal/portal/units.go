@@ -3,6 +3,7 @@ package portal
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -24,6 +25,8 @@ type unitRow struct {
 	Claim *unitscap.Claim `json:"claim,omitempty"`
 	// ReservedFor is the client name or branch that the lead keeps the unit for.
 	ReservedFor string `json:"reservedFor,omitempty"`
+	// Ready is the branch and commit that unit_submit marked as ready for review.
+	Ready *unitscap.Ready `json:"ready,omitempty"`
 }
 
 // unitRows gives the units of a project with their claims.
@@ -44,12 +47,19 @@ func (p *Portal) unitRows(ctx context.Context, name string) ([]unitRow, error) {
 	if err != nil {
 		return nil, err
 	}
+	ready, err := p.opt.Units.ReadyUnits(name)
+	if err != nil {
+		return nil, err
+	}
 	rows := make([]unitRow, 0, len(list))
 	for _, u := range list {
 		kind, _, _ := strings.Cut(u.ID, ":")
 		row := unitRow{Unit: u, Kind: kind, State: "free"}
 		if i := slices.IndexFunc(reserved, func(r unitscap.Reservation) bool { return r.Unit == u.ID }); i >= 0 {
 			row.ReservedFor = reserved[i].For
+		}
+		if i := slices.IndexFunc(ready, func(r unitscap.Ready) bool { return r.Unit == u.ID }); i >= 0 {
+			row.Ready = &ready[i]
 		}
 		for _, c := range claims {
 			if c.Unit == u.ID {
@@ -82,6 +92,22 @@ func (p *Portal) apiBreak(w http.ResponseWriter, r *http.Request) {
 	answer(w, http.StatusNoContent, nil, p.breakClaim(r, r.PathValue("project"), r.PathValue("unit")))
 }
 
+// clearReady drops a unit's ready mark after the owner's review, and audits it.
+func (p *Portal) clearReady(r *http.Request, project, unit string) error {
+	if _, err := p.project(project); err != nil {
+		return err
+	}
+	had, err := p.opt.Units.ClearReady(project, unit)
+	if err == nil && !had {
+		err = fmt.Errorf("%w: %s is not ready for review", unitscap.ErrNotHeld, unit)
+	}
+	return p.record(r, gateway.AuditEntry{Project: project, Action: "unit.reviewed", Target: unit}, "refused", err)
+}
+
+func (p *Portal) apiClearReady(w http.ResponseWriter, r *http.Request) {
+	answer(w, http.StatusNoContent, nil, p.clearReady(r, r.PathValue("project"), r.PathValue("unit")))
+}
+
 func (p *Portal) unitsPage(w http.ResponseWriter, r *http.Request) {
 	projects, project := p.pickProject(r, "units")
 	data := map[string]any{"Projects": projects, "Project": project}
@@ -102,9 +128,20 @@ func (p *Portal) unitsPage(w http.ResponseWriter, r *http.Request) {
 func (p *Portal) breakForm(w http.ResponseWriter, r *http.Request) {
 	project := r.PostFormValue("project")
 	back := p.link("/units?project=" + url.QueryEscape(project))
-	switch err := p.breakClaim(r, project, r.PostFormValue("unit")); {
+	var do func(*http.Request, string, string) error
+	var done string
+	switch r.PathValue("action") {
+	case "break":
+		do, done = p.breakClaim, "claim-broken"
+	case "reviewed":
+		do, done = p.clearReady, "reviewed"
+	default:
+		p.notFound(w, r)
+		return
+	}
+	switch err := do(r, project, r.PostFormValue("unit")); {
 	case err == nil:
-		p.redirect(w, r, back, "claim-broken")
+		p.redirect(w, r, back, done)
 	case statusOf(err) == http.StatusNotFound:
 		p.redirect(w, r, back, "not-found")
 	default:

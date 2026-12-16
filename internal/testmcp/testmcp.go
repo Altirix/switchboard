@@ -275,7 +275,7 @@ func (s *Server) request(m jsonrpc.Message) {
 
 // toolsPage gives all tools, or in ModePaged the page that the cursor names: "" for the first, then "2", "4".
 func (s *Server) toolsPage(params json.RawMessage) map[string]any {
-	names := []string{"whoami", "echo", "notify", "slow", "ask", "exit", "write", "dial"}
+	names := []string{"whoami", "echo", "notify", "slow", "ask", "exit", "write", "dial", "check"}
 	tools := make([]map[string]any, 0, len(names))
 	for _, n := range names {
 		tools = append(tools, map[string]any{"name": n, "inputSchema": map[string]any{"type": "object"}})
@@ -332,9 +332,34 @@ func (s *Server) call(m jsonrpc.Message) {
 		s.write(m.ID, p.Arguments)
 	case "dial":
 		s.dial(m.ID, p.Arguments)
+	case "check":
+		s.check(m.ID, p.Arguments)
 	default:
 		s.send(jsonrpc.NewError(m.ID, jsonrpc.CodeInvalidParams, "no tool "+p.Name))
 	}
+}
+
+// check is a check, such as a DRC, of a unit. It fails when <path>/FAIL is in the work directory.
+func (s *Server) check(id, args json.RawMessage) {
+	var a struct {
+		Unit string `json:"unit"`
+		Path string `json:"path"`
+	}
+	dir, err := s.Getwd()
+	if err == nil {
+		err = json.Unmarshal(args, &a)
+	}
+	if err != nil {
+		s.send(jsonrpc.NewError(id, jsonrpc.CodeInternalError, err.Error()))
+		return
+	}
+	if _, err := os.Stat(filepath.Join(dir, a.Path, "FAIL")); err == nil {
+		r := text("2 errors in " + a.Unit)
+		r["isError"] = true
+		s.reply(id, r)
+		return
+	}
+	s.reply(id, text("no errors in "+a.Unit))
 }
 
 func (s *Server) write(id, args json.RawMessage) {

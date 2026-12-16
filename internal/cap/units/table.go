@@ -48,6 +48,54 @@ type Table struct {
 	Broken   []Broken      `json:"broken,omitempty"`
 	Lead     *Lead         `json:"lead,omitempty"`
 	Reserved []Reservation `json:"reserved,omitempty"`
+	Ready    []Ready       `json:"ready,omitempty"`
+}
+
+// Ready says that a unit is ready for review on a branch at a commit (docs/design.md, section 9.6). unit_submit
+// sets it. A later save on the branch, a new submit or the owner clears it.
+type Ready struct {
+	Unit    string    `json:"unit"`
+	Session string    `json:"session"`
+	Client  string    `json:"client,omitempty"`
+	Branch  string    `json:"branch"`
+	Commit  string    `json:"commit"`
+	At      time.Time `json:"at"`
+}
+
+// Submit marks a unit as ready, in place of an older mark of the unit.
+func (t *Table) Submit(r Ready) {
+	t.Unready(r.Unit)
+	t.Ready = append(t.Ready, r)
+}
+
+// Unready drops the ready mark of a unit. It reports whether there was one.
+func (t *Table) Unready(unit string) bool {
+	n := len(t.Ready)
+	t.Ready = slices.DeleteFunc(t.Ready, func(r Ready) bool { return r.Unit == unit })
+	return len(t.Ready) < n
+}
+
+// Moved drops the ready marks of branch whose commit is not commit: the branch has new work. It gives the units
+// whose marks it dropped.
+func (t *Table) Moved(branch, commit string) []string {
+	var units []string
+	t.Ready = slices.DeleteFunc(t.Ready, func(r Ready) bool {
+		drop := r.Branch == branch && r.Commit != commit
+		if drop {
+			units = append(units, r.Unit)
+		}
+		return drop
+	})
+	return units
+}
+
+// ReadyOf gives the ready mark of a unit.
+func (t *Table) ReadyOf(unit string) (Ready, bool) {
+	i := slices.IndexFunc(t.Ready, func(r Ready) bool { return r.Unit == unit })
+	if i < 0 {
+		return Ready{}, false
+	}
+	return t.Ready[i], true
 }
 
 // Errors of Take.

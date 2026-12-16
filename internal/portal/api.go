@@ -54,7 +54,8 @@ func (p *Portal) routes() {
 		m.HandleFunc("POST /api/v1/sessions/{id}/lead", p.apiLead)
 		m.HandleFunc("DELETE /api/v1/sessions/{id}/lead", p.apiUnlead)
 		m.HandleFunc("GET "+h+"/units", p.unitsPage)
-		m.HandleFunc("POST "+h+"/units/break", p.breakForm)
+		m.HandleFunc("DELETE /api/v1/projects/{project}/ready/{unit...}", p.apiClearReady)
+		m.HandleFunc("POST "+h+"/units/{action}", p.breakForm)
 	}
 	m.HandleFunc("GET /static/{file}", p.static)
 	m.HandleFunc("GET /{$}", p.overview)

@@ -28,6 +28,7 @@ Version 0.1 holds most of phase 1. This table shows each part of phase 1 and its
 | Shared state: owners, change requests, stale units and notices | Done in 0.2. See section 11.1. |
 | Lead role, `plan_units`, the plan file and reservations | Done in 0.2. See section 11.2. |
 | Analysis cache: one build for each sample, read only for sessions | Done in 0.2. See section 9.1. |
+| `unit_submit`, ready marks and the `staleness` setting | Done in 0.2. See section 11.3. |
 
 ## 2. Run it
 
@@ -384,7 +385,7 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/<host>/audit` | The audit log |
 | `/<host>/drain` | Drain the host before a reset. See section 12. |
 | `/api/v1/...` | The same data as JSON. `/api/v1/events` is a stream of server-sent events. |
-| `/<host>/units` | Units and their holders, when a kind has the `units` capability. You can break a claim. |
+| `/<host>/units` | Units and their holders, when a kind has the `units` capability. You can break a claim, and mark a ready unit as reviewed. |
 
 These screens of portal.md are not in this version: hosts, endpoints, views, changes, branches, evidence and resources. The deploy key panel and the access check are also not in this version.
 
@@ -410,6 +411,7 @@ A unit is a part of a project, such as a board or a sample. One session holds a 
 | `claims[].kind` | Required | `path`: a file in the work tree. `sample`: a sample's name or path. `unit`: a unit id. |
 | `readOnly` | None | Tools that change nothing. When it is set, a tool in neither list needs a held unit. A new tool then fails closed. |
 | `maxPerSession` | 1 | The most units that one session holds |
+| `submit.checks` | None | Tools of the server that `unit_submit` calls. See section 11.3. |
 
 A `paths` entry that ends in `/` covers a folder. Any other entry covers one file.
 
@@ -445,6 +447,7 @@ Some units are shared state, such as an interface file that two boards use. The 
 |---|---|---|
 | `units` | Required | Patterns of unit ids, as Go's `path.Match`. A unit that matches is shared state. |
 | `requires` | None | The units that match `unit` need the shared units that match `needs` |
+| `staleness` | `submit` | What a stale unit may not do. See section 11.3. |
 
 The session that holds a shared unit owns it. Other sessions use these tools:
 
@@ -479,7 +482,6 @@ The state is in `<stateDir>/projects/<p>/shared.json`. These limits apply:
 These parts of design.md section 9 are not in this version:
 
 - The portal does not show change requests. The owner cannot resolve them in the portal yet. The lead can (section 11.2).
-- `unit_submit` and the `staleness` setting. A stale unit gets a notice only.
 - The reducer of REA records
 
 ### 11.2 Lead and plan
@@ -511,6 +513,39 @@ The lead may:
 ```
 
 A plan unit replaces a discovered unit with the same id. A plan that is not valid is left out whole, and `list_units` gives the reason in `planError`. The plan is JSON, not YAML, so the gateway needs no YAML parser. A plan has at most 1000 units and 1 MiB.
+
+### 11.3 Submit
+
+A worker calls `unit_submit` when a unit is done. The call follows these steps:
+
+1. The session must hold the unit.
+2. The checks of other capabilities run. With the `shared` capability, a stale unit fails.
+3. The server's tools in `units.submit.checks` run. A result with `isError` fails.
+4. The gateway saves the work. With the `relay` capability, it waits for the push.
+5. The unit is ready for review on the branch, at the saved commit.
+
+```json
+"units": {
+  "submit": {"checks": [
+    {"tool": "run_drc", "arguments": {"board": "{path}"}},
+    {"tool": "interface_check", "arguments": {"unit": "{unit}"}}
+  ]}
+}
+```
+
+The string values of `arguments` can hold `{unit}`, the unit's id, and `{path}`, its first path. The gateway calls these tools as it is, so the claim rules do not apply to them.
+
+A failed check gives the agent each tool's text. `list_units` shows the ready branch and commit of each unit. A later save on the branch removes the mark, with a notice. The portal's units page shows the marks. The owner reviews the branch, merges it on GitHub, and clicks Reviewed. The API is `DELETE /api/v1/projects/<p>/ready/<unit>`.
+
+The `staleness` field of `shared` sets what a stale unit may not do:
+
+| Value | Effect |
+|---|---|
+| `notice` | The holder gets a notice. Nothing is refused. |
+| `submit` | Also, `unit_submit` refuses the unit until the holder takes the new version. This is the default. |
+| `push` | Also, the gate refuses the unit's files from the holder's branch. |
+
+With `push`, the WIP push at the end of a session fails, so the session parks. This rule does not apply to a parked session, so its work is not lost.
 
 ## 12. Admission and drain
 

@@ -159,6 +159,23 @@ func TestUnits(t *testing.T) {
 	if got := strings.Count(e.get("/api/v1/audit?action=unit.break", http.StatusOK), `"action"`); got != 4 {
 		t.Errorf("audited breaks = %d", got)
 	}
+	e.formTo("", "/local/units/fix", url.Values{"project": {"hw"}, "unit": {"x"}})
+
+	// A submitted unit shows as ready until the owner marks it reviewed.
+	other := e.mcp.Open("hw", "")
+	e.mcp.OK("hw", other, "claim_unit", `{"unit":"sample:boot.bin"}`)
+	e.mcp.OK("hw", other, "write", `{"path":"notes/x.txt","content":"x"}`)
+	if out := e.mcp.OK("hw", other, "unit_submit", `{"unit":"sample:boot.bin"}`); !strings.Contains(out, "is ready for review") {
+		t.Fatalf("submit = %s", out)
+	}
+	contains(t, e.get("/local/units?project=hw", http.StatusOK), "Ready", "Reviewed")
+	if got := e.get("/api/v1/projects/hw/units", http.StatusOK); !strings.Contains(got, `"ready":{"unit":"sample:boot.bin"`) {
+		t.Errorf("API units = %s", got)
+	}
+	e.formTo("/local/units?project=hw&msg=reviewed", "/local/units/reviewed", url.Values{"project": {"hw"}, "unit": {"sample:boot.bin"}})
+	e.formTo("/local/units?project=hw&msg=not-found", "/local/units/reviewed", url.Values{"project": {"hw"}, "unit": {"sample:boot.bin"}})
+	e.apiTo(http.StatusNotFound, http.MethodDelete, "/api/v1/projects/hw/ready/sample:boot.bin", "")
+	e.apiTo(http.StatusNotFound, http.MethodDelete, "/api/v1/projects/none/ready/x", "")
 }
 
 func TestLead(t *testing.T) {

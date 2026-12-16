@@ -69,7 +69,8 @@ func remote(t *testing.T, dir string) string {
 const unitsConfig = `{"discover":[{"match":"boards/*/*.kicad_pcb","id":"board:{stem}","paths":["{dir}/"]}],
 	"samples":{"paths":["notes/{sha8}/"]},
 	"claims":[{"tool":"write","arg":"path","kind":"path"},{"tool":"echo","arg":"target.sample","kind":"sample"},{"tool":"slow","arg":"unit","kind":"unit"}],
-	"readOnly":["whoami","ask","exit"]}`
+	"readOnly":["whoami","ask","exit"],
+	"submit":{"checks":[{"tool":"check","arguments":{"unit":"{unit}","path":"{path}"}}]}}`
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
