@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"mime"
 	"net/http"
 	"net/url"
@@ -93,20 +95,19 @@ func (p *project) dir(stateDir string) string { return filepath.Join(stateDir, "
 
 // New makes a server: it builds each kind's capabilities and reads projects.json. Call Probe before it serves.
 func New(cfg Config, opt Options) (*Server, error) {
-	if opt.Log == nil {
-		opt.Log = slog.New(slog.DiscardHandler)
-	}
+	opt.Log = cmp.Or(opt.Log, slog.New(slog.DiscardHandler))
 	if opt.Now == nil {
 		opt.Now = time.Now
 	}
 	if opt.NewID == nil {
-		opt.NewID = newSessionID
+		// 128 random bits in base32: visible ASCII, as the transport asks.
+		opt.NewID = rand.Text
 	}
 	if opt.Heartbeat <= 0 {
 		opt.Heartbeat = 25 * time.Second
 	}
 	s := &Server{
-		cfg: cfg, opt: opt, kinds: map[string]*kindState{}, events: newEventLog(10000), epoch: newSessionID(), base: context.Background(), projects: map[string]*project{}, sessions: map[string]*Session{},
+		cfg: cfg, opt: opt, kinds: map[string]*kindState{}, events: newEventLog(10000), epoch: rand.Text(), base: context.Background(), projects: map[string]*project{}, sessions: map[string]*Session{},
 		parked: map[string]SessionInfo{}, audit: &auditLog{path: filepath.Join(cfg.StateDir, "audit", "audit.jsonl")},
 	}
 	if err := s.audit.load(); err != nil {
@@ -127,7 +128,7 @@ func New(cfg Config, opt Options) (*Server, error) {
 		return nil, err
 	}
 	for _, p := range stored {
-		if err := s.addProject(p); err != nil {
+		if _, err := s.addProject(p); err != nil {
 			return nil, err
 		}
 	}
@@ -162,22 +163,23 @@ func (s *Server) newKind(name string, k Kind) (*kindState, error) {
 }
 
 // addProject checks a project and adds it to the table, without saving.
-func (s *Server) addProject(p Project) error {
+func (s *Server) addProject(p Project) (Project, error) {
 	if err := p.complete(&s.cfg); err != nil {
-		return err
+		return Project{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.projects[p.Name]; ok {
-		return fmt.Errorf("project %s: %w", p.Name, ErrProjectExists)
+		return Project{}, fmt.Errorf("project %s: %w", p.Name, ErrProjectExists)
 	}
 	s.projects[p.Name] = &project{Project: p, kind: s.kinds[p.Kind]}
-	return nil
+	return p, nil
 }
 
 // AddProject adds a project and saves projects.json. The project is live at once (docs/design.md, section 14b).
 func (s *Server) AddProject(p Project) (Project, error) {
-	if err := s.addProject(p); err != nil {
+	added, err := s.addProject(p)
+	if err != nil {
 		return Project{}, err
 	}
 	if err := s.saveProjects(); err != nil {
@@ -186,9 +188,6 @@ func (s *Server) AddProject(p Project) (Project, error) {
 		s.mu.Unlock()
 		return Project{}, err
 	}
-	s.mu.Lock()
-	added := s.projects[p.Name].Project
-	s.mu.Unlock()
 	s.Emit(Event{Type: EventProjectAdded, Project: added.Name})
 	return added, nil
 }
@@ -247,14 +246,12 @@ func (s *Server) saveProjects() error {
 }
 
 func (s *Server) project(name string) *project {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.projects[name]
+	return locked(&s.mu, func() *project { return s.projects[name] })
 }
 
-// newSessionID gives 128 random bits in base32: visible ASCII, as the transport asks.
-func newSessionID() string {
-	return rand.Text()
+// session gives a live session, or nil.
+func (s *Server) session(id string) *Session {
+	return locked(&s.mu, func() *Session { return s.sessions[id] })
 }
 
 // ServeHTTP routes /<project>/mcp.
@@ -303,7 +300,7 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request, p *project) {
 	}
 	msgs, batch, err := jsonrpc.Parse(body)
 	if err != nil {
-		writeMessages(w, http.StatusBadRequest, []jsonrpc.Message{jsonrpc.NewError(nil, jsonrpc.CodeParseError, err.Error())}, false)
+		writeError(w, http.StatusBadRequest, nil, jsonrpc.CodeParseError, err.Error())
 		return
 	}
 	sid := r.Header.Get(HeaderSession)
@@ -333,6 +330,7 @@ func (s *Server) lookup(sid string, p *project) (*Session, int) {
 	if sid == "" {
 		return nil, http.StatusBadRequest
 	}
+	// gosec follows a request header through a function call into the session's paths, but not through a map read.
 	s.mu.Lock()
 	sess := s.sessions[sid]
 	s.mu.Unlock()
@@ -347,22 +345,31 @@ func badStatus(w http.ResponseWriter, status int) {
 		badRequest(w, "missing "+HeaderSession)
 		return
 	}
-	writeMessages(w, status, []jsonrpc.Message{jsonrpc.NewError(nil, jsonrpc.CodeInvalidRequest, "session not found: initialize again")}, false)
+	writeError(w, status, nil, jsonrpc.CodeInvalidRequest, "session not found: initialize again")
 }
 
 func badRequest(w http.ResponseWriter, message string) {
-	writeMessages(w, http.StatusBadRequest, []jsonrpc.Message{jsonrpc.NewError(nil, jsonrpc.CodeInvalidRequest, message)}, false)
+	writeError(w, http.StatusBadRequest, nil, jsonrpc.CodeInvalidRequest, message)
+}
+
+func writeError(w http.ResponseWriter, status int, id json.RawMessage, code int, message string) {
+	writeMessages(w, status, []jsonrpc.Message{jsonrpc.NewError(id, code, message)}, false)
 }
 
 func writeMessages(w http.ResponseWriter, status int, msgs []jsonrpc.Message, batch bool) {
 	b, err := jsonrpc.Encode(msgs, batch)
+	writeBody(w, status, b, err)
+}
+
+// writeBody sends a JSON body, or a server error when it could not be encoded.
+func writeBody(w http.ResponseWriter, status int, b []byte, err error) {
 	if err != nil {
 		http.Error(w, "cannot encode the reply", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_, _ = w.Write(b) //nolint:gosec // G705: the body is JSON, sent as application/json, not HTML.
+	_, _ = w.Write(b)
 }
 
 type initializeParams struct {
@@ -390,11 +397,11 @@ func (s *Server) initialize(w http.ResponseWriter, r *http.Request, p *project, 
 	version := negotiate(params.ProtocolVersion)
 	sess := newSession(s, p, s.opt.NewID(), params.ClientInfo.Name, version, m.Params)
 	if code, err := s.admit(sess); err != nil {
-		writeMessages(w, http.StatusServiceUnavailable, []jsonrpc.Message{jsonrpc.NewError(m.ID, code, err.Error())}, false)
+		writeError(w, http.StatusServiceUnavailable, m.ID, code, err.Error())
 		return
 	}
 	if err := s.open(sess, r.URL.Query()); err != nil {
-		writeMessages(w, http.StatusBadRequest, []jsonrpc.Message{jsonrpc.NewError(m.ID, jsonrpc.CodeInvalidParams, err.Error())}, false)
+		writeError(w, http.StatusBadRequest, m.ID, jsonrpc.CodeInvalidParams, err.Error())
 		return
 	}
 	s.opt.Log.Info("session start", "session", sess.id, "project", p.Name, "client", sess.client, "version", version)
@@ -402,26 +409,17 @@ func (s *Server) initialize(w http.ResponseWriter, r *http.Request, p *project, 
 	s.Audit(AuditEntry{Actor: sess.client, Project: p.Name, Session: sess.id, Action: "session.start"})
 
 	probe := p.kind.probe
-	result := map[string]any{"protocolVersion": version, "capabilities": probe.Capabilities, "serverInfo": probe.ServerInfo}
+	res := map[string]any{"protocolVersion": version, "capabilities": probe.Capabilities, "serverInfo": probe.ServerInfo}
 	if probe.Instructions != "" {
-		result["instructions"] = probe.Instructions
-	}
-	reply, err := jsonrpc.NewResult(m.ID, result)
-	if err != nil {
-		http.Error(w, "cannot encode the reply", http.StatusInternalServerError)
-		return
+		res["instructions"] = probe.Instructions
 	}
 	w.Header().Set(HeaderSession, sess.id)
-	writeMessages(w, http.StatusOK, []jsonrpc.Message{reply}, false)
+	writeMessages(w, http.StatusOK, []jsonrpc.Message{result(m.ID, res)}, false)
 }
 
 // open runs the Open hooks of a new session. When one refuses, the session is gone.
 func (s *Server) open(sess *Session, query url.Values) error {
-	for _, c := range sess.project.kind.caps {
-		o, ok := c.(Opener)
-		if !ok {
-			continue
-		}
+	for _, o := range hooks[Opener](sess.project.kind.caps) {
 		if err := o.Open(sess, query); err != nil {
 			s.remove(sess.id)
 			sess.release()
@@ -448,26 +446,14 @@ func (s *Server) remove(id string) {
 }
 
 func (s *Server) all() []*Session {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]*Session, 0, len(s.sessions))
-	for _, sess := range s.sessions {
-		out = append(out, sess)
-	}
-	return out
+	return locked(&s.mu, func() []*Session { return slices.Collect(maps.Values(s.sessions)) })
 }
 
 // Reap ends each session that has been idle longer than its project allows (docs/design.md, section 5.4). It
 // returns when they have ended.
 func (s *Server) Reap() {
 	now := s.opt.Now()
-	var wg sync.WaitGroup
-	for _, sess := range s.all() {
-		if sess.idleFor(now) > time.Duration(sess.project.kind.IdleTimeout) {
-			wg.Go(func() { sess.end("idle") })
-		}
-	}
-	wg.Wait()
+	s.endAll("idle", func(sess *Session) bool { return sess.idleFor(now) > time.Duration(sess.project.kind.IdleTimeout) })
 }
 
 // RunReaper calls Reap at each tick until ctx ends.
@@ -485,10 +471,15 @@ func (s *Server) RunReaper(ctx context.Context, every time.Duration) {
 }
 
 // Shutdown ends every session and returns when they have ended.
-func (s *Server) Shutdown() {
+func (s *Server) Shutdown() { s.endAll("shutdown", func(*Session) bool { return true }) }
+
+// endAll ends the sessions that keep accepts, at the same time, and returns when they have ended.
+func (s *Server) endAll(reason string, keep func(*Session) bool) {
 	var wg sync.WaitGroup
 	for _, sess := range s.all() {
-		wg.Go(func() { sess.end("shutdown") })
+		if keep(sess) {
+			wg.Go(func() { sess.end(reason) })
+		}
 	}
 	wg.Wait()
 }

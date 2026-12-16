@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -290,12 +290,7 @@ func (c *Config) complete() error {
 
 // KindNames gives the kind names in order.
 func (c *Config) KindNames() []string {
-	names := make([]string, 0, len(c.Kinds))
-	for n := range c.Kinds {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	return names
+	return slices.Sorted(maps.Keys(c.Kinds))
 }
 
 func (k *Kind) complete(name string) error {
@@ -329,7 +324,7 @@ func (k *Kind) checkCapabilities() error {
 			return fmt.Errorf("capability %q is not known to this version", c)
 		}
 		for _, n := range needs {
-			if !slices.Contains(k.Capabilities, n) {
+			if !k.Has(n) {
 				return fmt.Errorf("capability %q needs %q", c, n)
 			}
 		}
@@ -338,7 +333,7 @@ func (k *Kind) checkCapabilities() error {
 		return slices.Index(capabilityOrder, a) - slices.Index(capabilityOrder, b)
 	})
 	k.Capabilities = slices.Compact(k.Capabilities)
-	hasWorkspace := slices.Contains(k.Capabilities, "workspace")
+	hasWorkspace := k.Has("workspace")
 	switch {
 	case hasWorkspace && k.Workspace == "":
 		k.Workspace = "scratch"
@@ -348,7 +343,7 @@ func (k *Kind) checkCapabilities() error {
 		return errors.New("workspace is set, but the workspace capability is not")
 	}
 	for _, c := range []string{"relay", "units"} {
-		if slices.Contains(k.Capabilities, c) && k.Workspace != "git" {
+		if k.Has(c) && k.Workspace != "git" {
 			return fmt.Errorf("capability %q needs workspace git", c)
 		}
 	}

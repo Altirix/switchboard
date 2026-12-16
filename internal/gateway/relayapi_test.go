@@ -21,9 +21,7 @@ const testSecret = "a-secret-of-thirty-two-characters"
 func relayEnv(t *testing.T) (*env, *httptest.Server) {
 	t.Helper()
 	secret := filepath.Join(t.TempDir(), "secret")
-	if err := os.WriteFile(secret, []byte(testSecret+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, secret, testSecret+"\n")
 	e := newEnv(t, func(c *Config, o *Options) {
 		k := c.Kinds["p"]
 		k.Projects, k.Capabilities, k.Workspace = true, []string{"workspace", "relay"}, "git"
@@ -34,13 +32,9 @@ func relayEnv(t *testing.T) (*env, *httptest.Server) {
 			"relay":     func(CapabilityEnv) (Capability, error) { return &fakeCap{}, nil },
 		}
 	})
-	if _, err := e.srv.AddProject(Project{Name: "app", Kind: "code", Repo: "git@example.com:o/app.git", Protected: []string{"release"}}); err != nil {
-		t.Fatal(err)
-	}
+	e.addProject(Project{Name: "app", Kind: "code", Repo: "git@example.com:o/app.git", Protected: []string{"release"}})
 	api, err := e.srv.NewRelayAPI()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	api.Poll = 50 * time.Millisecond
 	ts := httptest.NewServer(api)
 	t.Cleanup(ts.Close)
@@ -50,16 +44,12 @@ func relayEnv(t *testing.T) (*env, *httptest.Server) {
 func relayDo(t *testing.T, ts *httptest.Server, method, path, body, token string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(context.Background(), method, ts.URL+path, strings.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := ts.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, string(b)
@@ -115,9 +105,7 @@ func TestRelayAPIEvents(t *testing.T) {
 	}
 	var ev Events
 	_, body := relayDo(t, ts, http.MethodGet, "/v1/events?since=0", "", testSecret)
-	if err := json.Unmarshal([]byte(body), &ev); err != nil {
-		t.Fatal(err)
-	}
+	must(t, json.Unmarshal([]byte(body), &ev))
 	if ev.Epoch != e.srv.Epoch() || len(ev.Events) != 1 || ev.Events[0].Type != EventProjectAdded || ev.Last != 1 {
 		t.Errorf("events = %+v", ev)
 	}
@@ -173,15 +161,9 @@ func TestRelayAPIGitRoutes(t *testing.T) {
 		t.Errorf("the git endpoint must make the cache: %v", err)
 	}
 	// A cache that cannot be made: a file is in its place.
-	if _, err := e.srv.AddProject(Project{Name: "app2", Kind: "code"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(e.cfg.StateDir, "projects", "app2"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(e.cfg.StateDir, "projects", "app2", "cache.git"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	e.addProject(Project{Name: "app2", Kind: "code"})
+	must(t, os.MkdirAll(filepath.Join(e.cfg.StateDir, "projects", "app2"), 0o700))
+	writeFile(t, filepath.Join(e.cfg.StateDir, "projects", "app2", "cache.git"), "")
 	if status, _ := relayDo(t, ts, http.MethodGet, "/v1/git/app2/cache.git/info/refs?service=git-upload-pack", "", testSecret); status != http.StatusInternalServerError {
 		t.Errorf("a cache that cannot be made: %d", status)
 	}
@@ -190,27 +172,18 @@ func TestRelayAPIGitRoutes(t *testing.T) {
 func TestNewRelayAPIErrors(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	short := filepath.Join(dir, "short")
-	if err := os.WriteFile(short, []byte("tiny\n"), 0o600); err != nil {
-		t.Fatal(err)
+	for name, body := range map[string]string{"short": "tiny\n", "good": testSecret, "sixteen": "0123456789abcdef\n"} {
+		writeFile(t, filepath.Join(dir, name), body)
 	}
-	good := filepath.Join(dir, "good")
-	if err := os.WriteFile(good, []byte(testSecret), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	sixteen := filepath.Join(dir, "sixteen")
-	if err := os.WriteFile(sixteen, []byte("0123456789abcdef\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	api, err := mustNew(t, Config{Relay: &RelayListener{SecretFile: sixteen}}, Options{}).NewRelayAPI()
+	api, err := mustNew(t, Config{Relay: &RelayListener{SecretFile: filepath.Join(dir, "sixteen")}}, Options{}).NewRelayAPI()
 	if err != nil || api.Poll != 25*time.Second {
 		t.Errorf("a secret of 16 characters: %+v, %v", api, err)
 	}
 	for name, cfg := range map[string]Config{
 		"no listener": {},
 		"no file":     {Relay: &RelayListener{SecretFile: filepath.Join(dir, "missing")}},
-		"short":       {Relay: &RelayListener{SecretFile: short}},
-		"no git":      {Relay: &RelayListener{SecretFile: good}, Git: "/nonexistent/git"},
+		"short":       {Relay: &RelayListener{SecretFile: filepath.Join(dir, "short")}},
+		"no git":      {Relay: &RelayListener{SecretFile: filepath.Join(dir, "good")}, Git: "/nonexistent/git"},
 	} {
 		if _, err := mustNew(t, cfg, Options{}).NewRelayAPI(); err == nil {
 			t.Errorf("%s: no error", name)

@@ -14,9 +14,7 @@ func (e *env) waitEnd(sid string) string {
 	ev, err := e.srv.WaitEvent(e.t.Context(), 0, func(ev Event) bool {
 		return ev.Type == EventSessionEnd && ev.Session == sid
 	})
-	if err != nil {
-		e.t.Fatal(err)
-	}
+	must(e.t, err)
 	return ev.Detail
 }
 
@@ -44,7 +42,7 @@ func TestEvictTheIdlest(t *testing.T) {
 	if got := e.waitEnd(older); got != "ended: evicted" {
 		t.Errorf("older session: %q", got)
 	}
-	if e.session(newer) == nil || e.session(third) == nil {
+	if e.srv.session(newer) == nil || e.srv.session(third) == nil {
 		t.Error("the newer sessions must stay")
 	}
 }
@@ -56,7 +54,7 @@ func TestAnEndedSessionIsNotCounted(t *testing.T) {
 	e := newEnv(t, func(c *Config, _ *Options) { editKind(c, func(k *Kind) { k.MaxSessions = 1 }) })
 	for _, final := range []State{StateEnded, StateParked} {
 		sid := e.open()
-		s := e.session(sid)
+		s := e.srv.session(sid)
 		s.mu.Lock()
 		s.state = final
 		s.mu.Unlock()
@@ -148,7 +146,7 @@ func TestSessionAudit(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, nil)
 	sid := e.open()
-	e.session(sid).end("test")
+	e.srv.session(sid).end("test")
 	got := e.srv.AuditTail(10, nil)
 	if len(got) != 2 || got[0].Action != "session.end" || got[0].Detail != "test" || got[0].Actor != "tester" ||
 		got[1].Action != "session.start" || got[1].Session != sid || got[1].Project != "p" {

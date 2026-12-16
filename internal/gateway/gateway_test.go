@@ -33,17 +33,15 @@ func TestInitializeStartsNoServer(t *testing.T) {
 			Name string `json:"name"`
 		} `json:"serverInfo"`
 	}
-	if err := json.Unmarshal(r.msgs[0].Result, &res); err != nil {
-		t.Fatal(err)
-	}
+	must(t, json.Unmarshal(r.msgs[0].Result, &res))
 	if res.ProtocolVersion != "2025-06-18" || res.Capabilities.Tools == nil || res.Capabilities.Logging == nil || res.ServerInfo.Name != "testmcp" {
 		t.Errorf("result = %s", r.msgs[0].Result)
 	}
-	sess := e.session("S0001")
-	if sess.currentState() != StateNew || sess.client != "tester" {
-		t.Errorf("session = %s, client %q", sess.currentState(), sess.client)
+	sess := e.srv.session("S0001")
+	if sess.State() != StateNew || sess.client != "tester" {
+		t.Errorf("session = %s, client %q", sess.State(), sess.client)
 	}
-	if _, err := os.Stat(sess.dir()); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(sess.Dir()); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the session directory exists before bind: %v", err)
 	}
 }
@@ -72,7 +70,7 @@ func TestToolsListBeforeBindUsesTheProbe(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
 	}
-	if e.session(sid).currentState() != StateNew {
+	if e.srv.session(sid).State() != StateNew {
 		t.Error("tools/list must not bind")
 	}
 	if m := e.call(sid, "ping", `{}`); m.Error != nil || string(m.Result) != "{}" {
@@ -124,10 +122,7 @@ func TestFirstCallBindsWithTheSessionsDirectoryAndEnvironment(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, nil)
 	sid := e.open()
-	var w testmcp.Whoami
-	if err := json.Unmarshal([]byte(text(t, e.tool(sid, "whoami"))), &w); err != nil {
-		t.Fatal(err)
-	}
+	w := decode[testmcp.Whoami](t, e.tool(sid, "whoami"))
 	dir := filepath.Join(e.cfg.StateDir, "projects", "p", "sessions", sid)
 	work := filepath.Join(dir, "work")
 	if w.Dir != work {
@@ -149,7 +144,7 @@ func TestFirstCallBindsWithTheSessionsDirectoryAndEnvironment(t *testing.T) {
 	if w.Inits != 1 {
 		t.Errorf("the server saw %d initialize calls, want 1", w.Inits)
 	}
-	if e.session(sid).currentState() != StateBound {
+	if e.srv.session(sid).State() != StateBound {
 		t.Error("the session must be bound")
 	}
 	if got := text(t, e.call(sid, "tools/call", `{"name":"echo","arguments":{"a":"<&>"}}`)); got != `{"a":"<&>"}` {
@@ -167,13 +162,7 @@ func TestSessionsHaveTheirOwnServers(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, nil)
 	a, b := e.open(), e.open()
-	var wa, wb testmcp.Whoami
-	if err := json.Unmarshal([]byte(text(t, e.tool(a, "whoami"))), &wa); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal([]byte(text(t, e.tool(b, "whoami"))), &wb); err != nil {
-		t.Fatal(err)
-	}
+	wa, wb := decode[testmcp.Whoami](t, e.tool(a, "whoami")), decode[testmcp.Whoami](t, e.tool(b, "whoami"))
 	if wa.Dir == wb.Dir || wa.Env["SWITCHBOARD_SESSION"] != a || wb.Env["SWITCHBOARD_SESSION"] != b {
 		t.Errorf("a = %+v, b = %+v", wa, wb)
 	}
@@ -205,7 +194,7 @@ func TestBatchesAndNotifications(t *testing.T) {
 	if r := e.do(http.MethodPost, other, `{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}`); r.status != http.StatusAccepted {
 		t.Errorf("before bind: %d", r.status)
 	}
-	if e.session(other).currentState() != StateNew {
+	if e.srv.session(other).State() != StateNew {
 		t.Error("a notification must not bind")
 	}
 }
@@ -283,7 +272,7 @@ func TestInitializeTwice(t *testing.T) {
 	if r.status != http.StatusOK {
 		t.Fatal(r.status)
 	}
-	s := e.session(sid)
+	s := e.srv.session(sid)
 	m := s.request(context.Background(), jsonrpc.Message{JSONRPC: jsonrpc.Version, ID: json.RawMessage(`1`), Method: "initialize"})
 	if m.Error == nil || m.Error.Code != jsonrpc.CodeInvalidRequest {
 		t.Errorf("second initialize = %+v", m)
@@ -305,7 +294,7 @@ func TestDelete(t *testing.T) {
 	e := newEnv(t, nil)
 	sid := e.open()
 	e.tool(sid, "whoami")
-	dir := e.session(sid).dir()
+	dir := e.srv.session(sid).Dir()
 	if r := e.do(http.MethodDelete, sid, ``); r.status != http.StatusNoContent {
 		t.Fatalf("delete: %d", r.status)
 	}
@@ -321,10 +310,8 @@ func TestEndingSessionRefusesCalls(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, nil)
 	sid := e.open()
-	s := e.session(sid)
-	s.mu.Lock()
-	s.state = StateEnding
-	s.mu.Unlock()
+	s := e.srv.session(sid)
+	setState(s, StateEnding)
 	if m := e.call(sid, "ping", `{}`); m.Error == nil || m.Error.Code != CodeSessionEnding {
 		t.Errorf("ping = %+v", m)
 	}
@@ -332,9 +319,7 @@ func TestEndingSessionRefusesCalls(t *testing.T) {
 		t.Error("bind of an ending session must fail")
 	}
 	s.end("again") // An ending session ends once.
-	s.mu.Lock()
-	s.state = StateNew
-	s.mu.Unlock()
+	setState(s, StateNew)
 }
 
 func TestIdleSessionsEnd(t *testing.T) {
@@ -346,10 +331,10 @@ func TestIdleSessionsEnd(t *testing.T) {
 	e.call(active, "ping", `{}`)
 	e.clock.Add(11 * time.Minute)
 	e.srv.Reap()
-	if e.session(idle) != nil {
+	if e.srv.session(idle) != nil {
 		t.Error("the idle session must end")
 	}
-	if e.session(active) == nil {
+	if e.srv.session(active) == nil {
 		t.Fatal("the active session must stay")
 	}
 	// A running call is not idle, however long it runs.
@@ -359,21 +344,21 @@ func TestIdleSessionsEnd(t *testing.T) {
 		defer close(done)
 		_, _ = e.send(ctx, http.MethodPost, active, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}`)
 	}()
-	s := e.session(active)
-	waitFor(t, "the slow call", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return len(s.inflight) == 1 })
+	s := e.srv.session(active)
+	waitFor(t, "the slow call", func() bool { return inflight(s) == 1 })
 	e.clock.Add(time.Hour)
 	e.srv.Reap()
-	if e.session(active) == nil {
+	if e.srv.session(active) == nil {
 		t.Error("a session with a running call must stay")
 	}
 	cancel()
 	<-done
 	waitFor(t, "the call to end", func() bool {
-		return s.idleFor(e.clock.Now()) == 0 && func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.running == 0 }()
+		return s.idleFor(e.clock.Now()) == 0 && locked(&s.mu, func() bool { return s.running == 0 })
 	})
 	e.clock.Add(31 * time.Minute)
 	e.srv.Reap()
-	if e.session(active) != nil {
+	if e.srv.session(active) != nil {
 		t.Error("the session must end once its call has ended and it is idle")
 	}
 }
@@ -389,7 +374,7 @@ func TestRunReaper(t *testing.T) {
 		defer close(done)
 		e.srv.RunReaper(ctx, time.Millisecond)
 	}()
-	waitFor(t, "the reaper", func() bool { return e.session(sid) == nil })
+	waitFor(t, "the reaper", func() bool { return e.srv.session(sid) == nil })
 	cancel()
 	<-done
 }
@@ -400,7 +385,7 @@ func TestShutdownEndsEverySession(t *testing.T) {
 	a, b := e.open(), e.open()
 	e.tool(a, "whoami")
 	e.srv.Shutdown()
-	if e.session(a) != nil || e.session(b) != nil {
+	if e.srv.session(a) != nil || e.srv.session(b) != nil {
 		t.Error("sessions remain after Shutdown")
 	}
 }

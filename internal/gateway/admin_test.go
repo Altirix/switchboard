@@ -53,9 +53,7 @@ func TestSessionsForThePortal(t *testing.T) {
 	if len(kinds) != 1 || kinds[0].Name != "p" || kinds[0].Live != 2 || kinds[0].Tools == 0 {
 		t.Errorf("kinds = %+v", kinds)
 	}
-	if err := e.srv.EndSession(a, "portal"); err != nil {
-		t.Fatal(err)
-	}
+	must(t, e.srv.EndSession(a, "portal"))
 	e.waitEnd(a)
 	if e.srv.Live("p") != 1 {
 		t.Errorf("live = %d after an end", e.srv.Live("p"))
@@ -66,7 +64,7 @@ func TestCallsAreCapped(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, nil)
 	sid := e.open()
-	s := e.session(sid)
+	s := e.srv.session(sid)
 	for i := range maxCalls + 5 {
 		s.recordCall(Call{Tool: "t", Size: i})
 	}
@@ -84,8 +82,8 @@ func TestParkedSessionsForThePortal(t *testing.T) {
 	e.tool(parked, "whoami")
 	e.clock.Add(time.Minute)
 	e.tool(live, "whoami")
-	ps := e.session(parked)
-	if ps.Parked() || e.session(live).Parked() {
+	ps := e.srv.session(parked)
+	if ps.Parked() || e.srv.session(live).Parked() {
 		t.Error("a live session is not parked")
 	}
 	ps.end("test")
@@ -105,16 +103,12 @@ func TestParkedSessionsForThePortal(t *testing.T) {
 	}
 	dir := filepath.Join(e.cfg.StateDir, "projects", "p", "sessions", parked)
 	b, err := stateRoot(t, e).ReadFile(filepath.Join("projects", "p", "sessions", parked, "parked.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	var saved SessionInfo
 	if err := json.Unmarshal(b, &saved); err != nil || saved.Session != parked || saved.Reason != "test" {
 		t.Errorf("parked.json = %s, %v", b, err)
 	}
-	if err := e.srv.DiscardParked(parked); err != nil {
-		t.Fatal(err)
-	}
+	must(t, e.srv.DiscardParked(parked))
 	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("discard removes the directory: %v", err)
 	}
@@ -145,9 +139,7 @@ func TestAudit(t *testing.T) {
 		t.Fatalf("audit file = %s, %v", b, err)
 	}
 	// A new server loads the file and skips a broken line.
-	if err := root.WriteFile("audit/audit.jsonl", append(b, "not json\n"...), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must(t, root.WriteFile("audit/audit.jsonl", append(b, "not json\n"...), 0o600))
 	again := mustNew(t, e.cfg, Options{})
 	t.Cleanup(again.Shutdown)
 	if got := again.AuditTail(10, nil); len(got) != 2 || got[0].Action != "project.remove" {
@@ -158,9 +150,7 @@ func TestAudit(t *testing.T) {
 func stateRoot(t *testing.T, e *env) *os.Root {
 	t.Helper()
 	root, err := os.OpenRoot(e.cfg.StateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	t.Cleanup(func() { _ = root.Close() })
 	return root
 }
@@ -174,9 +164,7 @@ func TestAuditKeepsTheNewest(t *testing.T) {
 		lines.Write(append(b, '\n'))
 	}
 	a := &auditLog{path: filepath.Join(dir, "audit.jsonl")}
-	if err := os.WriteFile(a.path, []byte(lines.String()), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, a.path, lines.String())
 	if err := a.load(); err != nil || len(a.entries) != maxAudit {
 		t.Fatalf("load = %d, %v", len(a.entries), err)
 	}
@@ -202,9 +190,7 @@ func TestAuditFileErrors(t *testing.T) {
 	if err := appendLine(filepath.Join(dir, "f", "audit.jsonl"), func() {}); err == nil {
 		t.Error("a function cannot be marshalled")
 	}
-	if err := os.WriteFile(filepath.Join(dir, "file"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, filepath.Join(dir, "file"), "")
 	if err := appendLine(filepath.Join(dir, "file", "audit.jsonl"), 1); err == nil {
 		t.Error("the folder is a file")
 	}

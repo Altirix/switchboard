@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/jsonrpc"
+	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
 // fakeCap records its hooks. Its errors make each hook fail.
@@ -80,11 +81,16 @@ func (f *fakeCap) CheckCall(_ context.Context, _ *Session, tool string, _ json.R
 	return f.checkErr
 }
 
+// workspaceFactory makes the capability "workspace" with the result c, err.
+func workspaceFactory(c Capability, err error) map[string]Factory {
+	return map[string]Factory{"workspace": func(CapabilityEnv) (Capability, error) { return c, err }}
+}
+
 func capEnv(t *testing.T, f *fakeCap) *env {
 	t.Helper()
 	return newEnv(t, func(c *Config, o *Options) {
 		editKind(c, func(k *Kind) { k.Capabilities = []string{"workspace"}; k.Workspace = "scratch" })
-		o.Capabilities = map[string]Factory{"workspace": func(CapabilityEnv) (Capability, error) { return f, nil }}
+		o.Capabilities = workspaceFactory(f, nil)
 	})
 }
 
@@ -99,38 +105,27 @@ func TestCapabilityHooks(t *testing.T) {
 	e := capEnv(t, f)
 	e.url += "?x=1"
 	sid := e.open()
-	if got := text(t, e.tool(sid, "fake_tool")); got != "args {}" {
-		t.Errorf("fake_tool = %q", got)
+	for params, want := range map[string]string{
+		`{"name":"fake_tool","arguments":{}}`:      "args {}",
+		`{"name":"fake_tool"}`:                     "args {}",
+		`{"name":"fake_tool","arguments":null}`:    "args {}",
+		`{"name":"fake_tool","arguments":{"a":1}}`: `args {"a":1}`,
+	} {
+		if got := text(t, e.call(sid, "tools/call", params)); got != want {
+			t.Errorf("fake_tool %s = %q, want %q", params, got, want)
+		}
 	}
-	if got := text(t, e.call(sid, "tools/call", `{"name":"fake_tool"}`)); got != "args {}" {
-		t.Errorf("fake_tool without arguments = %q", got)
-	}
-	if got := text(t, e.call(sid, "tools/call", `{"name":"fake_tool","arguments":null}`)); got != "args {}" {
-		t.Errorf("fake_tool with null arguments = %q", got)
-	}
-	if got := text(t, e.call(sid, "tools/call", `{"name":"fake_tool","arguments":{"a":1}}`)); got != `args {"a":1}` {
-		t.Errorf("fake_tool with arguments = %q", got)
-	}
-	var w struct {
-		Dir string `json:"dir"`
-	}
-	if err := json.Unmarshal([]byte(text(t, e.tool(sid, "whoami"))), &w); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasSuffix(w.Dir, "/elsewhere") {
+	if w := decode[testmcp.Whoami](t, e.tool(sid, "whoami")); !strings.HasSuffix(w.Dir, "/elsewhere") {
 		t.Errorf("Prepare must set the work directory: %q", w.Dir)
 	}
-	var st Status
-	if err := json.Unmarshal([]byte(text(t, e.tool(sid, "workspace_status"))), &st); err != nil {
-		t.Fatal(err)
-	}
+	st := decode[Status](t, e.tool(sid, "workspace_status"))
 	if got, _ := st.Capabilities["workspace"].(map[string]any); got["x"] != "1" {
 		t.Errorf("status = %+v", st.Capabilities)
 	}
 	if !strings.Contains(strings.Join(toolNames(t, e.call(sid, "tools/list", `{}`)), " "), "fake_tool") {
 		t.Error("tools/list must have fake_tool")
 	}
-	e.session(sid).end("test")
+	e.srv.session(sid).end("test")
 	want := []string{"open 1", "check whoami", "prepare", "end test", "release"}
 	if got := f.seen(); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("hooks = %v, want %v", got, want)
@@ -164,7 +159,7 @@ func TestCapabilityRefusals(t *testing.T) {
 	if m.Error != nil || !strings.Contains(string(m.Result), `"isError":true`) || text(t, m) != "not that tool" {
 		t.Errorf("refused call = %+v", m)
 	}
-	if e.session(sid).currentState() != StateNew {
+	if e.srv.session(sid).State() != StateNew {
 		t.Error("a refused call must not bind")
 	}
 
@@ -180,15 +175,15 @@ func TestEndStepFailureParks(t *testing.T) {
 	var log lockedLog
 	e := newEnv(t, func(c *Config, o *Options) {
 		editKind(c, func(k *Kind) { k.Capabilities = []string{"workspace"} })
-		o.Capabilities = map[string]Factory{"workspace": func(CapabilityEnv) (Capability, error) { return f, nil }}
+		o.Capabilities = workspaceFactory(f, nil)
 		o.Log = slog.New(slog.NewTextHandler(&log, nil))
 	})
 	sid := e.open()
 	e.tool(sid, "whoami")
-	s := e.session(sid)
+	s := e.srv.session(sid)
 	s.end("idle")
-	if s.currentState() != StateParked {
-		t.Errorf("state = %s, want parked", s.currentState())
+	if s.State() != StateParked {
+		t.Errorf("state = %s, want parked", s.State())
 	}
 	if got := e.srv.AuditTail(1, nil); len(got) != 1 || got[0].Action != "session.end" || got[0].Result != "parked" {
 		t.Errorf("audit = %+v", got)
@@ -203,7 +198,7 @@ func TestEndStepFailureParks(t *testing.T) {
 	sid2 := e.open()
 	f.endErr = nil
 	before := len(f.seen())
-	e.session(sid2).end("idle")
+	e.srv.session(sid2).end("idle")
 	for _, c := range f.seen()[before:] {
 		if strings.HasPrefix(c, "end") {
 			t.Errorf("an end step ran for a session that never bound: %v", f.seen()[before:])
@@ -217,16 +212,10 @@ func TestKindErrors(t *testing.T) {
 	editKind(&base, func(k *Kind) { k.Capabilities = []string{"workspace"} })
 	dup := Tool{Definition: json.RawMessage(`{"name":"workspace_status"}`)}
 	for name, opt := range map[string]Options{
-		"no factory": {},
-		"factory error": {Capabilities: map[string]Factory{"workspace": func(CapabilityEnv) (Capability, error) {
-			return nil, errors.New("broken")
-		}}},
-		"tool twice": {Capabilities: map[string]Factory{"workspace": func(CapabilityEnv) (Capability, error) {
-			return &fakeCap{tools: []Tool{dup}}, nil
-		}}},
-		"tool without a name": {Capabilities: map[string]Factory{"workspace": func(CapabilityEnv) (Capability, error) {
-			return &fakeCap{tools: []Tool{{Definition: json.RawMessage(`{}`)}}}, nil
-		}}},
+		"no factory":          {},
+		"factory error":       {Capabilities: workspaceFactory(nil, errors.New("broken"))},
+		"tool twice":          {Capabilities: workspaceFactory(&fakeCap{tools: []Tool{dup}}, nil)},
+		"tool without a name": {Capabilities: workspaceFactory(&fakeCap{tools: []Tool{{Definition: json.RawMessage(`{}`)}}}, nil)},
 	} {
 		if _, err := New(base, opt); err == nil {
 			t.Errorf("%s: New must fail", name)

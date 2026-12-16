@@ -112,13 +112,7 @@ func (a *RelayAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	b, err := json.Marshal(v)
-	if err != nil {
-		http.Error(w, "cannot encode the reply", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_, _ = w.Write(append(b, '\n'))
+	writeBody(w, status, append(b, '\n'), err)
 }
 
 func (a *RelayAPI) events(w http.ResponseWriter, r *http.Request) {
@@ -169,12 +163,10 @@ func (a *RelayAPI) policy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("no session may push %q", branch), http.StatusForbidden)
 		return
 	}
-	for _, c := range p.kind.caps {
-		if pp, ok := c.(PolicyProvider); ok {
-			if err := pp.Policy(p.Project, branch, &pol); err != nil {
-				http.Error(w, "policy: "+err.Error(), http.StatusInternalServerError)
-				return
-			}
+	for _, pp := range hooks[PolicyProvider](p.kind.caps) {
+		if err := pp.Policy(p.Project, branch, &pol); err != nil {
+			http.Error(w, "policy: "+err.Error(), http.StatusInternalServerError)
+			return
 		}
 	}
 	writeJSON(w, http.StatusOK, pol)

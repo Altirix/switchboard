@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/Altirix/switchboard/internal/gate"
@@ -67,7 +66,7 @@ func (p *Project) complete(cfg *Config) error {
 // ProtectedBranches gives the branches that no session may push: the base branch and the listed ones.
 func (p *Project) ProtectedBranches() []string {
 	out := append([]string{p.BaseBranch}, p.Protected...)
-	sort.Strings(out)
+	slices.Sort(out)
 	return slices.Compact(out)
 }
 
@@ -101,11 +100,16 @@ func loadProjects(stateDir string) ([]Project, error) {
 func saveProjects(stateDir string, projects []Project) error {
 	sorted := slices.Clone(projects)
 	slices.SortFunc(sorted, byName)
-	b, err := json.MarshalIndent(projectsFile{Version: 1, Projects: sorted}, "", "  ")
+	return writeJSONFile(projectsPath(stateDir), projectsFile{Version: 1, Projects: sorted})
+}
+
+// writeJSONFile writes v as indented JSON with WriteFileAtomic.
+func writeJSONFile(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
-		return fmt.Errorf("projects: %w", err)
+		return err
 	}
-	return WriteFileAtomic(projectsPath(stateDir), append(b, '\n'))
+	return WriteFileAtomic(path, append(b, '\n'))
 }
 
 // WriteFileAtomic writes a file through a temporary file, a sync and a rename.
