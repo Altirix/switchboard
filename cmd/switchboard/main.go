@@ -19,6 +19,7 @@ import (
 	"time"
 
 	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
+	recordscap "github.com/Altirix/switchboard/internal/cap/records"
 	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 	sharedcap "github.com/Altirix/switchboard/internal/cap/shared"
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
@@ -33,12 +34,13 @@ import (
 // capabilities are the capabilities that this build knows (docs/design.md, section 3).
 func capabilities() map[string]gateway.Factory {
 	return map[string]gateway.Factory{
-		workspace.Name: workspace.New,
-		relaycap.Name:  relaycap.New,
-		storecap.Name:  storecap.New,
-		unitscap.Name:  unitscap.New,
-		sharedcap.Name: sharedcap.New,
-		cachecap.Name:  cachecap.New,
+		workspace.Name:  workspace.New,
+		relaycap.Name:   relaycap.New,
+		storecap.Name:   storecap.New,
+		unitscap.Name:   unitscap.New,
+		sharedcap.Name:  sharedcap.New,
+		cachecap.Name:   cachecap.New,
+		recordscap.Name: recordscap.New,
 	}
 }
 

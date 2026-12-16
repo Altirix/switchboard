@@ -69,6 +69,12 @@ type CallChecker interface {
 	CheckCall(ctx context.Context, s *Session, tool string, args json.RawMessage) error
 }
 
+// CallObserver sees each call of a server tool that the server answered without an error, after the answer. It
+// runs before the agent gets the answer, so a notice that it adds rides on that answer.
+type CallObserver interface {
+	Called(ctx context.Context, s *Session, tool string, args json.RawMessage)
+}
+
 // Locker gives the paths of the work directory that the server may not write, such as the units that the session
 // does not hold (docs/design.md, section 9.4, layer 2). Only the runner enforces them: without it, the gateway asks
 // no Locker. The paths are relative to the work directory.

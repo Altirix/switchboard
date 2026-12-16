@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/units"
 )
 
@@ -140,6 +141,9 @@ type Kind struct {
 	// Cache says how to build the analysis cache of a sample (docs/design.md, section 10.4). It needs the cache
 	// capability.
 	Cache *CacheConfig `json:"cache,omitempty"`
+	// Records says which tool calls become records, for the records reducer (docs/design.md, section 14d). It needs
+	// the records capability.
+	Records *RecordsConfig `json:"records,omitempty"`
 	// Sidecars are more processes for each session, by name. They start before the server and stop after it
 	// (docs/design.md, section 14c). They need the sidecars capability.
 	Sidecars map[string]SidecarConfig `json:"sidecars,omitempty"`
@@ -311,6 +315,45 @@ func (c *CacheConfig) complete() error {
 	return nil
 }
 
+// RecordsConfig maps a server's tools to records (docs/design.md, section 14d).
+type RecordsConfig struct {
+	// Dir is the folder of the records in the work tree. The default is "notes/".
+	Dir string `json:"dir,omitempty"`
+	// Tools are the tools whose successful calls become records.
+	Tools []RecordTool `json:"tools"`
+}
+
+// RecordTool maps the arguments of one tool to a record. A dot in an argument's name reaches into an object.
+type RecordTool struct {
+	Tool string `json:"tool"`
+	// Record is the record's kind, such as "name", "type" or "comment".
+	Record string `json:"record"`
+	// Addr names the argument with the address.
+	Addr string `json:"addr"`
+	// Value names the argument with the value.
+	Value string `json:"value"`
+	// Why names the argument with the reason, if the tool has one.
+	Why string `json:"why,omitempty"`
+}
+
+func (r *RecordsConfig) complete() error {
+	if r.Dir == "" {
+		r.Dir = "notes/"
+	}
+	if !strings.HasSuffix(r.Dir, "/") || !gate.ValidEntry(r.Dir) {
+		return fmt.Errorf("records.dir %q must be a clean relative folder that ends in /", r.Dir)
+	}
+	if len(r.Tools) == 0 {
+		return errors.New("records.tools is empty")
+	}
+	for _, t := range r.Tools {
+		if t.Tool == "" || t.Addr == "" || t.Value == "" || !ValidName(t.Record) {
+			return fmt.Errorf("records.tools: %+v needs a tool, an addr, a value, and a record of a-z, 0-9 and -", t)
+		}
+	}
+	return nil
+}
+
 // Requirement says that the units that match Unit need the shared units that match Needs.
 type Requirement struct {
 	Unit  string   `json:"unit"`
@@ -412,13 +455,14 @@ var capabilityNeeds = map[string][]string{
 	"cache":     {"store"},
 	"store":     nil,
 	"sidecars":  nil,
+	"records":   {"units"},
 }
 
 // coreCapabilities are part of the gateway: they need no Factory. The sidecars start with the server, and the
 // probe has no session for a hook to run in.
 var coreCapabilities = []string{"sidecars"}
 
-var capabilityOrder = []string{"workspace", "store", "cache", "units", "shared", "relay", "sidecars"}
+var capabilityOrder = []string{"workspace", "store", "cache", "units", "shared", "records", "relay", "sidecars"}
 
 // LoadConfig reads, checks and completes a config file.
 func LoadConfig(path string) (Config, error) {
@@ -674,7 +718,17 @@ func (k *Kind) completeUnits() error {
 	case !k.Has("cache") && k.Cache != nil:
 		return errors.New("cache is set, but the cache capability is not")
 	case k.Cache != nil:
-		return k.Cache.complete()
+		if err := k.Cache.complete(); err != nil {
+			return err
+		}
+	}
+	switch {
+	case k.Has("records") && k.Records == nil:
+		return errors.New("the records capability needs records.tools")
+	case !k.Has("records") && k.Records != nil:
+		return errors.New("records is set, but the records capability is not")
+	case k.Records != nil:
+		return k.Records.complete()
 	}
 	return nil
 }

@@ -295,7 +295,7 @@ func (c *Capability) checkCall(ctx context.Context, s *gateway.Session, tool str
 		return c.needsAClaim(s, tool)
 	}
 	rule := c.cfg.Claims[i]
-	values := arguments(args, rule.Arg)
+	values := Arguments(args, rule.Arg)
 	if len(values) == 0 {
 		return nil // the server answers a call without the argument
 	}
@@ -330,9 +330,9 @@ func (c *Capability) needsAClaim(s *gateway.Session, tool string) error {
 	return fmt.Errorf("%s may change files, so it needs a unit. Call list_units, then claim_unit", tool)
 }
 
-// arguments reads an argument: a string, a number, or a list of them. A dot in name reaches into an object. A value
+// Arguments reads an argument: a string, a number, or a list of them. A dot in name reaches into an object. A value
 // of another type is left out, so the server answers it.
-func arguments(args json.RawMessage, name string) []string {
+func Arguments(args json.RawMessage, name string) []string {
 	d := json.NewDecoder(bytes.NewReader(args))
 	d.UseNumber()
 	var v any
