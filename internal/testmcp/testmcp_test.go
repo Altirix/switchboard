@@ -201,3 +201,19 @@ func TestMainIfChildWithoutTheVariable(t *testing.T) {
 	t.Parallel()
 	MainIfChild() // It returns at once: the test binary has no EnvVar.
 }
+
+func TestFakeHangInitAndDeaf(t *testing.T) {
+	t.Parallel()
+	s := newServer(nil)
+	deaf := make(chan struct{})
+	s.HangInit, s.Deaf = true, func() { close(deaf) }
+	send, read, _ := run(t, s)
+	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	send(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"whoami"}}`)
+	<-deaf
+	// The fake reads on when Deaf returns. Initialize and the deaf call got no answer: ping is the first reply.
+	send(`{"jsonrpc":"2.0","id":3,"method":"ping"}`)
+	if m := read(); string(m.ID) != "3" {
+		t.Errorf("first reply = %+v, want the ping", m)
+	}
+}

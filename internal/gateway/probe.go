@@ -77,7 +77,7 @@ func probeCalls(ctx context.Context, proc *child.Process) (probeResult, error) {
 	if err := callInto(ctx, proc, "initialize", initParams, &init); err != nil {
 		return probeResult{}, err
 	}
-	if err := proc.Send(jsonrpc.NewNotification("notifications/initialized", nil)); err != nil {
+	if err := proc.Send(ctx, jsonrpc.NewNotification("notifications/initialized", nil)); err != nil {
 		return probeResult{}, fmt.Errorf("initialized: %w", err)
 	}
 	r := probeResult{Capabilities: init.Capabilities, ServerInfo: init.ServerInfo, Instructions: init.Instructions}

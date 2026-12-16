@@ -1,12 +1,15 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Altirix/switchboard/internal/jsonrpc"
 )
@@ -43,26 +46,170 @@ func toolResult(id json.RawMessage, text string, err error) jsonrpc.Message {
 
 // call runs an injected tool, or asks the capabilities whether a call of a server tool may pass and forwards it.
 func (s *Session) call(ctx context.Context, m jsonrpc.Message) jsonrpc.Message {
-	var p struct {
-		Name      string          `json:"name"`
-		Arguments json.RawMessage `json:"arguments"`
+	name, args, err := callParams(m.Params)
+	if err != nil {
+		return jsonrpc.NewError(m.ID, jsonrpc.CodeInvalidParams, err.Error())
 	}
-	if json.Unmarshal(m.Params, &p) != nil {
-		return jsonrpc.NewError(m.ID, jsonrpc.CodeInvalidParams, "tools/call params must be an object with a name")
-	}
-	if t, ok := s.project.kind.tools[p.Name]; ok {
-		if len(p.Arguments) == 0 || string(p.Arguments) == "null" {
-			p.Arguments = json.RawMessage(`{}`)
+	if t, ok := s.project.kind.tools[name]; ok {
+		if len(args) == 0 || string(args) == "null" {
+			args = json.RawMessage(`{}`)
 		}
-		text, err := t.Call(ctx, s, p.Arguments)
+		text, err := t.Call(ctx, s, args)
 		return toolResult(m.ID, text, err)
 	}
 	for _, cc := range hooks[CallChecker](s.project.kind.caps) {
-		if err := cc.CheckCall(ctx, s, p.Name, p.Arguments); err != nil {
+		if err := cc.CheckCall(ctx, s, name, args); err != nil {
 			return toolResult(m.ID, "", err)
 		}
 	}
 	return s.forward(ctx, m)
+}
+
+// errCallParams refuses tools/call params that the gateway and the server could read in two ways.
+var errCallParams = errors.New("tools/call params must be an object with a name, and each key only once; " +
+	"no other key may match \"name\" or \"arguments\" when case is ignored")
+
+// callParams reads the name and the arguments of tools/call params. The server gets the params as they are, and
+// its JSON parser may take the first of two equal keys, or match keys without case. So the gateway refuses params
+// with a key twice, or with a key such as "Name": the CallCheckers must see what the server sees. It runs on each
+// call, so it scans the bytes itself and allocates little.
+func callParams(params json.RawMessage) (string, json.RawMessage, error) {
+	if !json.Valid(params) {
+		return "", nil, errCallParams
+	}
+	i := skipSpace(params, 0)
+	if params[i] != '{' {
+		return "", nil, errCallParams
+	}
+	var name, args json.RawMessage
+	var keys objectKeys
+	for i = skipSpace(params, i+1); params[i] != '}'; i = skipSpace(params, i) {
+		if params[i] == ',' {
+			i = skipSpace(params, i+1)
+		}
+		// The JSON is valid, so a key, a colon and a value follow.
+		end := stringEnd(params, i)
+		key := jsonBytes(params[i:end])
+		i = skipSpace(params, skipSpace(params, end)+1)
+		vEnd := valueEnd(params, i)
+		if !keys.add(key) {
+			return "", nil, errCallParams
+		}
+		switch {
+		case string(key) == "name":
+			name = params[i:vEnd]
+		case string(key) == "arguments":
+			args = params[i:vEnd]
+		case bytes.EqualFold(key, keyName), bytes.EqualFold(key, keyArguments):
+			return "", nil, errCallParams
+		}
+		i = vEnd
+	}
+	var n string
+	if name != nil {
+		if name[0] != '"' {
+			if json.Unmarshal(name, &n) != nil { // Only null gives no error: it leaves the name empty.
+				return "", nil, errCallParams
+			}
+		} else {
+			n = string(jsonBytes(name))
+		}
+	}
+	return n, args, nil
+}
+
+// The keys that callParams reads, for bytes.EqualFold.
+var keyName, keyArguments = []byte("name"), []byte("arguments")
+
+// objectKeys finds a key that an object gives twice. Most objects have a few keys: an array holds them without an
+// allocation, and a map takes over when there are more.
+type objectKeys struct {
+	few  [8][]byte
+	n    int
+	many map[string]bool
+}
+
+// add reports false when the key is there already.
+func (k *objectKeys) add(key []byte) bool {
+	if k.many == nil && k.n < len(k.few) {
+		for _, f := range k.few[:k.n] {
+			if bytes.Equal(f, key) {
+				return false
+			}
+		}
+		k.few[k.n] = key
+		k.n++
+		return true
+	}
+	if k.many == nil {
+		k.many = map[string]bool{}
+		for _, f := range k.few {
+			k.many[string(f)] = true
+		}
+	}
+	if k.many[string(key)] {
+		return false
+	}
+	k.many[string(key)] = true
+	return true
+}
+
+// jsonBytes decodes a valid JSON string. A string without escapes and with valid UTF-8 needs no decoder and no copy.
+func jsonBytes(b []byte) []byte {
+	if inner := b[1 : len(b)-1]; bytes.IndexByte(inner, '\\') < 0 && utf8.Valid(inner) {
+		return inner
+	}
+	var s string
+	_ = json.Unmarshal(b, &s) // b is a valid JSON string.
+	return []byte(s)
+}
+
+// The scanners below read valid JSON only: callParams checks it first.
+
+func skipSpace(b []byte, i int) int {
+	for i < len(b) && (b[i] == ' ' || b[i] == '\t' || b[i] == '\n' || b[i] == '\r') {
+		i++
+	}
+	return i
+}
+
+// stringEnd gives the index after the string that starts at i.
+func stringEnd(b []byte, i int) int {
+	for i++; b[i] != '"'; i++ {
+		if b[i] == '\\' {
+			i++
+		}
+	}
+	return i + 1
+}
+
+// valueEnd gives the index after the value that starts at i.
+func valueEnd(b []byte, i int) int {
+	switch b[i] {
+	case '"':
+		return stringEnd(b, i)
+	case '{', '[':
+		depth := 0
+		for {
+			switch b[i] {
+			case '"':
+				i = stringEnd(b, i)
+				continue
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+				if depth == 0 {
+					return i + 1
+				}
+			}
+			i++
+		}
+	}
+	for i < len(b) && !strings.ContainsRune(",}] \t\r\n", rune(b[i])) {
+		i++
+	}
+	return i
 }
 
 // Status is what workspace_status returns, as JSON text.

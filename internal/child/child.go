@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"sync"
 	"syscall"
@@ -23,6 +24,10 @@ import (
 
 // DefaultMaxMessage is the largest line that the child may write: 16 MiB.
 const DefaultMaxMessage = 16 << 20
+
+// DefaultWriteTimeout is how long one write to the child's input may take. A child that reads nothing for this
+// long is deaf: Send kills it.
+const DefaultWriteTimeout = 30 * time.Second
 
 // ErrExited is returned for calls that wait when the child exits.
 var ErrExited = errors.New("child: the server process exited")
@@ -38,6 +43,8 @@ type Spec struct {
 	Stderr io.Writer
 	// MaxMessage is the largest line from the child. Zero means DefaultMaxMessage.
 	MaxMessage int
+	// WriteTimeout is the longest time of one write to the child. Zero means DefaultWriteTimeout.
+	WriteTimeout time.Duration
 	// OnMessage gets each notification and request from the child. It runs on the read loop: do not block in it.
 	OnMessage func(jsonrpc.Message)
 	// OnBadLine gets each line that is not a JSON-RPC message. Nil drops it.
@@ -49,8 +56,9 @@ type Process struct {
 	cmd  *exec.Cmd
 	spec Spec
 
-	writeMu sync.Mutex
-	stdin   io.WriteCloser
+	// writing holds one token: the right to write to stdin. A channel, not a mutex, so a writer can stop waiting.
+	writing chan struct{}
+	stdin   *os.File
 
 	mu      sync.Mutex
 	nextID  int64
@@ -64,24 +72,32 @@ type Process struct {
 // Start starts the child in its own process group.
 func Start(spec Spec) (*Process, error) {
 	spec.MaxMessage = cmp.Or(spec.MaxMessage, DefaultMaxMessage)
+	spec.WriteTimeout = cmp.Or(spec.WriteTimeout, DefaultWriteTimeout)
 	//nolint:gosec,noctx // G204: the command comes from the gateway's config, never from a client. The child outlives any request, so no context ends it: Stop does.
 	cmd := exec.Command(spec.Path, spec.Args...)
 	cmd.Dir = spec.Dir
 	cmd.Env = append([]string{}, spec.Env...) // Never nil: a nil Env gives the child the gateway's environment.
 	cmd.Stderr = spec.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	stdin, err := cmd.StdinPipe()
+	// An os.Pipe, not cmd.StdinPipe: the write end must take a write deadline (see Send).
+	stdinR, stdin, err := os.Pipe()
 	if err != nil {
 		return nil, fmt.Errorf("child: stdin: %w", err)
 	}
+	cmd.Stdin = stdinR
 	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, fmt.Errorf("child: stdout: %w", err)
+	if err == nil {
+		err = cmd.Start()
 	}
-	if err := cmd.Start(); err != nil {
+	_ = stdinR.Close() // The child has its own copy now.
+	if err != nil {
+		_ = stdin.Close()
 		return nil, fmt.Errorf("child: start %s: %w", spec.Path, err)
 	}
-	p := &Process{cmd: cmd, spec: spec, stdin: stdin, pending: map[string]chan jsonrpc.Message{}, done: make(chan struct{})}
+	p := &Process{
+		cmd: cmd, spec: spec, stdin: stdin, writing: make(chan struct{}, 1), pending: map[string]chan jsonrpc.Message{},
+		done: make(chan struct{}),
+	}
 	go p.readLoop(stdout)
 	return p, nil
 }
@@ -142,23 +158,63 @@ func (p *Process) badLine(line []byte) {
 	}
 }
 
-// Send writes one message to the child.
-func (p *Process) Send(m jsonrpc.Message) error {
+// ErrDeaf is returned when a write to the child takes longer than WriteTimeout. Send then kills the child.
+var ErrDeaf = errors.New("child: the server process does not read its input")
+
+// Send writes one message to the child. It stops when ctx ends, and when the write takes longer than WriteTimeout.
+// A write that stops part way leaves a broken line in the child's input, and a child that reads nothing for
+// WriteTimeout is deaf: in both cases Send kills the child, so the caller sees it exit.
+func (p *Process) Send(ctx context.Context, m jsonrpc.Message) error {
 	b, err := jsonrpc.Encode([]jsonrpc.Message{m}, false)
 	if err != nil {
 		return err
 	}
-	p.writeMu.Lock()
-	defer p.writeMu.Unlock()
-	if _, err := p.stdin.Write(append(b, '\n')); err != nil {
-		return fmt.Errorf("child: write: %w", err)
+	select {
+	case p.writing <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("child: write: %w", context.Cause(ctx))
+	case <-p.done:
+		return ErrExited
 	}
-	return nil
+	defer func() { <-p.writing }()
+	if ctx.Err() != nil {
+		return fmt.Errorf("child: write: %w", context.Cause(ctx))
+	}
+	_ = p.stdin.SetWriteDeadline(time.Now().Add(p.spec.WriteTimeout))
+	// An end of ctx moves the deadline to the past, which stops the write at once.
+	if ctx.Done() != nil {
+		interrupted := make(chan struct{})
+		stop := context.AfterFunc(ctx, func() {
+			defer close(interrupted)
+			_ = p.stdin.SetWriteDeadline(time.Unix(1, 0))
+		})
+		defer func() {
+			if !stop() {
+				<-interrupted
+			}
+		}()
+	}
+	n, err := p.stdin.Write(append(b, '\n'))
+	switch {
+	case err == nil:
+		return nil
+	case !errors.Is(err, os.ErrDeadlineExceeded):
+		// The child closed its input, or Stop closed it: nothing to kill.
+		return fmt.Errorf("child: write: %w", err)
+	case n == 0 && ctx.Err() != nil:
+		// The caller stopped before a byte went out: the input is still whole.
+		return fmt.Errorf("child: write: %w", context.Cause(ctx))
+	}
+	p.kill()
+	if ctx.Err() != nil {
+		return fmt.Errorf("child: write stopped part way, so the server process was killed: %w", context.Cause(ctx))
+	}
+	return ErrDeaf
 }
 
 // Begin sends a request with a new id and returns the id and a channel for the response. The channel is closed
 // without a value when the child exits first.
-func (p *Process) Begin(method string, params json.RawMessage) (json.RawMessage, <-chan jsonrpc.Message, error) {
+func (p *Process) Begin(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, <-chan jsonrpc.Message, error) {
 	ch := make(chan jsonrpc.Message, 1)
 	p.mu.Lock()
 	if p.exited {
@@ -169,7 +225,7 @@ func (p *Process) Begin(method string, params json.RawMessage) (json.RawMessage,
 	req := jsonrpc.NewRequest(p.nextID, method, params)
 	p.pending[jsonrpc.IDKey(req.ID)] = ch
 	p.mu.Unlock()
-	if err := p.Send(req); err != nil {
+	if err := p.Send(ctx, req); err != nil {
 		p.forget(req.ID)
 		return nil, nil, err
 	}
@@ -185,7 +241,7 @@ func (p *Process) forget(id json.RawMessage) {
 // Call sends a request and waits for the response. When ctx ends first, Call tells the child that the request is
 // cancelled and returns the context's error.
 func (p *Process) Call(ctx context.Context, method string, params json.RawMessage) (jsonrpc.Message, error) {
-	id, ch, err := p.Begin(method, params)
+	id, ch, err := p.Begin(ctx, method, params)
 	if err != nil {
 		return jsonrpc.Message{}, err
 	}
@@ -196,20 +252,23 @@ func (p *Process) Call(ctx context.Context, method string, params json.RawMessag
 		}
 		return m, nil
 	case <-ctx.Done():
-		_ = p.Abandon(id, "the client stopped waiting")
+		_ = p.Abandon(ctx, id, "the client stopped waiting")
 		return jsonrpc.Message{}, fmt.Errorf("child: %s: %w", method, ctx.Err())
 	}
 }
 
 // Abandon stops waiting for a request from Begin and sends notifications/cancelled for it. A late response is
-// dropped.
-func (p *Process) Abandon(id json.RawMessage, reason string) error {
+// dropped. The notification goes out in the background, so a child that does not read cannot delay the caller. It
+// does not stop when ctx ends: ctx has often ended already.
+func (p *Process) Abandon(ctx context.Context, id json.RawMessage, reason string) error {
 	p.forget(id)
 	params, err := json.Marshal(map[string]any{"requestId": id, "reason": reason})
 	if err != nil {
 		return fmt.Errorf("child: cancel: %w", err)
 	}
-	return p.Send(jsonrpc.NewNotification("notifications/cancelled", params))
+	ctx = context.WithoutCancel(ctx)
+	go func() { _ = p.Send(ctx, jsonrpc.NewNotification("notifications/cancelled", params)) }()
+	return nil
 }
 
 // Done is closed when the child has exited and every waiting call has ended.

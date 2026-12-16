@@ -129,7 +129,7 @@ func TestCallAndEnvironment(t *testing.T) {
 		t.Errorf("unknown method = %+v", m)
 	}
 	bad := json.RawMessage(`{`)
-	if p.Send(jsonrpc.Message{ID: bad}) == nil || p.Abandon(bad, "x") == nil {
+	if p.Send(context.Background(), jsonrpc.Message{ID: bad}) == nil || p.Abandon(context.Background(), bad, "x") == nil {
 		t.Error("an id that is not JSON must fail")
 	}
 }
@@ -142,7 +142,7 @@ func TestNotificationsAndRequestsGoToOnMessage(t *testing.T) {
 		t.Fatalf("notify = %q", got)
 	}
 	c.next(t)
-	id, ch, err := p.Begin("tools/call", json.RawMessage(`{"name":"ask"}`))
+	id, ch, err := p.Begin(context.Background(), "tools/call", json.RawMessage(`{"name":"ask"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestNotificationsAndRequestsGoToOnMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Send(resp); err != nil {
+	if err := p.Send(context.Background(), resp); err != nil {
 		t.Fatal(err)
 	}
 	m := <-ch
@@ -197,7 +197,7 @@ func TestExitEndsWaitingCalls(t *testing.T) {
 	t.Parallel()
 	c := newCollector()
 	p := start(t, testmcp.ModeServe, c)
-	_, slow, err := p.Begin("tools/call", json.RawMessage(`{"name":"slow","_meta":{"progressToken":1}}`))
+	_, slow, err := p.Begin(context.Background(), "tools/call", json.RawMessage(`{"name":"slow","_meta":{"progressToken":1}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,13 +214,13 @@ func TestExitEndsWaitingCalls(t *testing.T) {
 	if p.Err() == nil {
 		t.Error("exit code 3 must give an error")
 	}
-	if _, _, err := p.Begin("ping", nil); !errors.Is(err, ErrExited) {
+	if _, _, err := p.Begin(ctx, "ping", nil); !errors.Is(err, ErrExited) {
 		t.Errorf("Begin after exit: %v", err)
 	}
 	if _, err := p.Call(ctx, "ping", nil); !errors.Is(err, ErrExited) {
 		t.Errorf("Call after exit: %v", err)
 	}
-	if err := p.Send(jsonrpc.NewNotification("x", nil)); err == nil {
+	if err := p.Send(ctx, jsonrpc.NewNotification("x", nil)); err == nil {
 		t.Error("Send after exit must fail")
 	}
 }
@@ -317,4 +317,121 @@ func TestNilEnvironmentIsEmpty(t *testing.T) {
 	if p.cmd.Env == nil || len(p.cmd.Env) != 0 {
 		t.Fatalf("Env = %v, want empty and not nil", p.cmd.Env)
 	}
+}
+
+// startDeaf starts a child that reads no more input after its first tools/call.
+func startDeaf(t *testing.T, writeTimeout time.Duration) *Process {
+	t.Helper()
+	p, err := Start(Spec{Path: os.Args[0], Env: []string{testmcp.EnvVar + "=" + testmcp.ModeDeaf}, WriteTimeout: writeTimeout})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The deaf child exits only on SIGTERM: a short grace makes Stop fast.
+	t.Cleanup(func() { p.Stop(10 * time.Millisecond) })
+	call(t, p, "ping", `{}`)
+	if _, _, err := p.Begin(context.Background(), "tools/call", json.RawMessage(`{"name":"whoami"}`)); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// big is a notification larger than the input pipe of a child.
+var big = jsonrpc.NewNotification("x", json.RawMessage(`"`+strings.Repeat("b", 256<<10)+`"`))
+
+func TestSendStopsWhenTheContextEnds(t *testing.T) {
+	t.Parallel()
+	p := startDeaf(t, wait)
+	// A context that ends before the write starts sends nothing and kills nothing. One that ends in the write
+	// leaves part of the line in the child's input: Send kills the child. Try until the second happens.
+	for i := 0; ; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		err := p.Send(ctx, big)
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Send = %v, want the context's error", err)
+		}
+		if strings.Contains(err.Error(), "killed") {
+			break
+		}
+		if i == 20 {
+			t.Fatal("no write started")
+		}
+	}
+	<-p.Done()
+	if p.Err() == nil {
+		t.Error("a killed child must give an exit error")
+	}
+}
+
+func TestDeafChildIsKilled(t *testing.T) {
+	t.Parallel()
+	p := startDeaf(t, 100*time.Millisecond)
+	if err := p.Send(context.Background(), big); !errors.Is(err, ErrDeaf) {
+		t.Fatalf("Send = %v, want ErrDeaf", err)
+	}
+	<-p.Done()
+	if err := p.Send(context.Background(), big); err == nil {
+		t.Error("Send after the kill must fail")
+	}
+}
+
+func TestSendThatCannotStartLeavesTheChild(t *testing.T) {
+	t.Parallel()
+	p := start(t, testmcp.ModeServe, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	// Another writer holds the input.
+	p.writing <- struct{}{}
+	if err := p.Send(ctx, big); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Send while another writes = %v", err)
+	}
+	<-p.writing
+	// The context ended before the write: no byte goes out, so the child lives.
+	for range 10 {
+		if err := p.Send(ctx, big); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Send with an ended context = %v", err)
+		}
+	}
+	call(t, p, "ping", `{}`)
+	if p.spec.WriteTimeout != DefaultWriteTimeout {
+		t.Errorf("WriteTimeout = %s", p.spec.WriteTimeout)
+	}
+}
+
+func TestSendThatWritesNoByteLeavesTheChild(t *testing.T) {
+	t.Parallel()
+	p := startDeaf(t, wait)
+	// Fill the child's input by hand, so the next write cannot start.
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(p.stdin.SetWriteDeadline(time.Now().Add(50 * time.Millisecond)))
+	if _, err := p.stdin.Write(make([]byte, 4<<20)); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("fill = %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := p.Send(ctx, jsonrpc.NewNotification("x", nil)); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Send = %v", err)
+	}
+	select {
+	case <-p.Done():
+		t.Error("a write that sent no byte must not kill the child")
+	default:
+	}
+}
+
+func TestSendWaitingForTheInputEndsWhenTheChildExits(t *testing.T) {
+	t.Parallel()
+	p := start(t, testmcp.ModeServe, nil)
+	p.writing <- struct{}{} // Another writer holds the input.
+	p.kill()
+	<-p.Done()
+	if err := p.Send(context.Background(), big); !errors.Is(err, ErrExited) {
+		t.Errorf("Send = %v, want ErrExited", err)
+	}
+	<-p.writing
 }

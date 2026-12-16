@@ -35,7 +35,8 @@ const EnvVar = "SWITCHBOARD_TEST_MCP"
 
 // Mode values for EnvVar. ModeNoise writes a line that is not JSON before it starts. ModeHuge answers whoami with a
 // line of 2 MiB. ModeStubborn ignores SIGTERM and does not exit when its input ends. ModePaged gives tools/list in
-// pages of two tools. ModeBadInit answers initialize with an error.
+// pages of two tools. ModeBadInit answers initialize with an error. ModeHangInit does not answer initialize, except
+// in the gateway's probe. ModeDeaf stops reading its input at the first tools/call, until SIGTERM.
 const (
 	ModeServe    = "serve"
 	ModeNoise    = "noise"
@@ -43,6 +44,8 @@ const (
 	ModeStubborn = "stubborn"
 	ModePaged    = "paged"
 	ModeBadInit  = "badinit"
+	ModeHangInit = "hanginit"
+	ModeDeaf     = "deaf"
 )
 
 // MainIfChild runs the fake server and exits when EnvVar is set. Call it first in TestMain.
@@ -68,6 +71,14 @@ func MainIfChild() {
 	s := &Server{
 		Out: os.Stdout, Getwd: os.Getwd, Environ: os.Environ, Exit: os.Exit,
 		Huge: mode == ModeHuge, Paged: mode == ModePaged, BadInit: mode == ModeBadInit,
+		HangInit: mode == ModeHangInit && os.Getenv("SWITCHBOARD_PROBE") == "",
+	}
+	if mode == ModeDeaf {
+		s.Deaf = func() {
+			signal.Notify(term, syscall.SIGTERM)
+			<-term
+			os.Exit(0)
+		}
 	}
 	s.Serve(os.Stdin)
 	if mode == ModeStubborn {
@@ -101,6 +112,11 @@ type Server struct {
 	Huge    bool
 	Paged   bool
 	BadInit bool
+	// HangInit leaves initialize without an answer.
+	HangInit bool
+	// Deaf, when set, runs on each tools/call before the fake reads its next line. The fake reads nothing until it
+	// returns.
+	Deaf func()
 
 	writeMu sync.Mutex
 	mu      sync.Mutex
@@ -120,6 +136,10 @@ func (s *Server) Serve(in io.Reader) {
 	for sc.Scan() {
 		msgs, _, _ := jsonrpc.Parse(sc.Bytes()) // A line that is not JSON gives no message.
 		for _, m := range msgs {
+			if s.Deaf != nil && m.Method == "tools/call" {
+				s.Deaf()
+				continue
+			}
 			wg.Go(func() { s.handle(m) })
 		}
 	}
@@ -206,6 +226,9 @@ func (s *Server) request(m jsonrpc.Message) {
 	case "initialize":
 		if s.BadInit {
 			s.send(jsonrpc.NewError(m.ID, jsonrpc.CodeInternalError, "cannot start"))
+			return
+		}
+		if s.HangInit {
 			return
 		}
 		s.mu.Lock()
