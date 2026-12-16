@@ -139,6 +139,16 @@ func TestRefusalWithNoSessionNamesNoTime(t *testing.T) {
 	}
 }
 
+// A reserve equal to the whole budget fits once.
+func TestReserveEqualToTheBudget(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *Config, _ *Options) {
+		c.MemoryBudget = 1 << 20
+		editKind(c, func(k *Kind) { k.MaxSessions = 5; k.MemoryReserve = 1 << 20 })
+	})
+	e.open()
+}
+
 func TestNoBudgetNoMemoryLimit(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *Config, _ *Options) { editKind(c, func(k *Kind) { k.MemoryReserve = 1 << 20 }) })

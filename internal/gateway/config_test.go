@@ -33,6 +33,17 @@ func TestParseConfigKeepsValues(t *testing.T) {
 	}
 }
 
+// A reserve may fill the whole budget, and with no budget it has no limit.
+func TestReserveUpToTheBudget(t *testing.T) {
+	t.Parallel()
+	for _, budget := range []string{"", `"memoryBudget":1024,`, `"memoryBudget":2048,`} {
+		_, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s",` + budget + `"kinds":{"k":{"server":{"command":["/x"]},"memoryReserve":1024}}}`))
+		if err != nil {
+			t.Errorf("budget %q: %v", budget, err)
+		}
+	}
+}
+
 func TestParseConfigErrors(t *testing.T) {
 	t.Parallel()
 	kind := func(body string) string { return `{"listen":"x","stateDir":"/s","kinds":{"k":` + body + `}}` }

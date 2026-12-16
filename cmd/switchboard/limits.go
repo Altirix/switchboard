@@ -44,7 +44,8 @@ func (lim serverLimits) server(h http.Handler) *http.Server {
 // bodyDeadline sets a read deadline on the connection while the handler reads the request body.
 func (lim serverLimits) bodyDeadline(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Body != nil && r.Body != http.NoBody {
+		// The server gives every request a body. A request with none has http.NoBody.
+		if r.Body != http.NoBody {
 			r.Body = &deadlineBody{ReadCloser: r.Body, rc: http.NewResponseController(w), lim: lim, start: time.Now()}
 		}
 		h.ServeHTTP(w, r)

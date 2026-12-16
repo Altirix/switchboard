@@ -96,6 +96,47 @@ func TestStreamOutlivesTheBodyDeadline(t *testing.T) {
 	}
 }
 
+// The limits that the binary uses. A change here is a change of behaviour, so the docs must change too.
+func TestDefaultLimits(t *testing.T) {
+	t.Parallel()
+	want := serverLimits{header: 10 * time.Second, idle: 2 * time.Minute, grace: 30 * time.Second, minRate: 16 << 10}
+	if defaultLimits != want || maxConns != 512 {
+		t.Errorf("limits %+v and %d connections, want %+v and 512", defaultLimits, maxConns, want)
+	}
+}
+
+// A body that comes at a fair rate is read to its end, after the grace time: each byte read moves the deadline on.
+func TestFairBodyOutlivesTheGrace(t *testing.T) {
+	t.Parallel()
+	const size = 6
+	got := make(chan error, 1)
+	// Each byte adds 100ms to the 50ms of grace. The first byte comes at once, then one each 60ms: 300ms in all.
+	addr := serveLimited(t, serverLimits{header: wait, idle: wait, grace: 50 * time.Millisecond, minRate: 10},
+		http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			b, err := io.ReadAll(r.Body)
+			if err == nil && len(b) != size {
+				err = fmt.Errorf("read %d bytes", len(b))
+			}
+			got <- err
+		}))
+	c := dial(t, addr)
+	_, _ = fmt.Fprintf(c, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n", size)
+	for i := range size {
+		if i > 0 {
+			<-time.After(60 * time.Millisecond)
+		}
+		_, _ = io.WriteString(c, "a")
+	}
+	select {
+	case err := <-got:
+		if err != nil {
+			t.Errorf("read of a fair body: %v", err)
+		}
+	case <-time.After(wait):
+		t.Fatal("the server did not finish the body")
+	}
+}
+
 func TestBodyDeadlineGrowsWithTheBody(t *testing.T) {
 	t.Parallel()
 	lim := serverLimits{grace: 30 * time.Second, minRate: 16 << 10}
