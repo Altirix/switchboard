@@ -59,6 +59,10 @@ func (c *Capability) Tools() []gateway.Tool {
 			Call:       c.claim,
 		},
 		{
+			Definition: json.RawMessage(`{"name":"plan_units","description":"Only for the lead: change the plan of units. create, remove and set_requires write .sessions/units.json in your workspace: save, then merge your branch into the base branch, and the units change. assign keeps a unit for a client name or branch at once.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["create","remove","set_requires","assign"]},"unit":{"type":"string"},"paths":{"type":"array","items":{"type":"string"},"description":"For create: what the unit covers. dir/ covers a folder."},"requires":{"type":"array","items":{"type":"string"},"description":"For create and set_requires: the shared units that it needs."},"to":{"type":"string","description":"For assign: a client name or branch. Empty drops the reservation."}},"required":["action","unit"]}}`),
+			Call:       c.plan,
+		},
+		{
 			Definition: json.RawMessage(`{"name":"release_unit","description":"Save and push your work, then give a unit back so another session can take it.","inputSchema":{"type":"object","properties":{"unit":{"type":"string","description":"The unit id."}},"required":["unit"]}}`),
 			Call:       c.release,
 		},
@@ -70,10 +74,13 @@ type unitView struct {
 	ID     string   `json:"id"`
 	Paths  []string `json:"paths,omitempty"`
 	Sample string   `json:"sample,omitempty"`
-	// State is "free", "yours", "held", "parked" or "broken" (the owner took it from you).
-	State  string `json:"state"`
-	Branch string `json:"branch,omitempty"`
-	Since  string `json:"since,omitempty"`
+	// State is "free", "yours", "held", "parked", "reserved" (kept for another client) or "broken" (the owner took it
+	// from you).
+	State       string   `json:"state"`
+	Branch      string   `json:"branch,omitempty"`
+	Since       string   `json:"since,omitempty"`
+	ReservedFor string   `json:"reservedFor,omitempty"`
+	Requires    []string `json:"requires,omitempty"`
 }
 
 func (c *Capability) list(ctx context.Context, s *gateway.Session, _ json.RawMessage) (string, error) {
@@ -83,9 +90,15 @@ func (c *Capability) list(ctx context.Context, s *gateway.Session, _ json.RawMes
 		return "", err
 	}
 	var out []unitView
+	lead := false
+	branch, _ := workspace.Branch(s)
 	err = c.m.read(p.Name, func(t *Table) {
+		lead = t.IsLead(s.ID())
 		for _, u := range list {
-			v := unitView{ID: u.ID, Paths: u.Paths, Sample: u.Sample, State: "free"}
+			v := unitView{ID: u.ID, Paths: u.Paths, Sample: u.Sample, State: "free", Requires: u.Requires, ReservedFor: t.ReservedFor(u.ID)}
+			if r := v.ReservedFor; r != "" && r != s.Client() && r != branch {
+				v.State = "reserved"
+			}
 			if h, ok := t.Holder(u.ID); ok {
 				v.State, v.Branch, v.Since = "held", h.Branch, h.Since.UTC().Format("2006-01-02T15:04:05Z")
 				switch {
@@ -103,7 +116,11 @@ func (c *Capability) list(ctx context.Context, s *gateway.Session, _ json.RawMes
 	if err != nil {
 		return "", err
 	}
-	b, err := json.Marshal(map[string]any{"units": out, "maxPerSession": c.cfg.MaxPerSession})
+	view := map[string]any{"units": out, "maxPerSession": c.cfg.MaxPerSession, "lead": lead}
+	if err := c.m.PlanError(p.Name); err != nil {
+		view["planError"] = err.Error()
+	}
+	b, err := json.Marshal(view)
 	return string(b), err
 }
 
@@ -154,6 +171,8 @@ func (c *Capability) take(s *gateway.Session, id string, list []units.Unit) erro
 		return fmt.Errorf("%s is held by branch %s since %s. %s", id, holder.Branch, holder.Since.UTC().Format("15:04 UTC"), c.free(s, list))
 	case errors.Is(err, ErrBroken):
 		return fmt.Errorf("the owner took %s from this session. Work on another unit. %s", id, c.free(s, list))
+	case errors.Is(err, ErrReserved):
+		return fmt.Errorf("%s is reserved for another client by the lead. %s", id, c.free(s, list))
 	case errors.Is(err, ErrTooMany):
 		return fmt.Errorf("this session holds %d units, the most it may. Call release_unit first", c.cfg.MaxPerSession)
 	case err != nil:
@@ -339,7 +358,12 @@ func (c *Capability) Policy(p gateway.Project, branch string, pol *gate.Policy) 
 	if err != nil {
 		return err
 	}
-	return c.m.read(p.Name, func(t *Table) { pol.DeniedPaths = append(pol.DeniedPaths, t.Denied(list, branch)...) })
+	return c.m.read(p.Name, func(t *Table) {
+		pol.DeniedPaths = append(pol.DeniedPaths, t.Denied(list, branch)...)
+		if t.Lead == nil || t.Lead.Branch != branch {
+			pol.DeniedPaths = append(pol.DeniedPaths, units.PlanFile)
+		}
+	})
 }
 
 // Status gives the session's units.
@@ -353,5 +377,7 @@ func (c *Capability) Status(s *gateway.Session) any {
 	if err != nil {
 		return map[string]any{"error": err.Error()}
 	}
-	return map[string]any{"held": held, "maxPerSession": c.cfg.MaxPerSession}
+	lead := false
+	_ = c.m.read(s.Project().Name, func(t *Table) { lead = t.IsLead(s.ID()) })
+	return map[string]any{"held": held, "maxPerSession": c.cfg.MaxPerSession, "lead": lead}
 }

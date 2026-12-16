@@ -158,6 +158,32 @@ func TestUnits(t *testing.T) {
 	}
 }
 
+func TestLead(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addProject("hw", "eda")
+	e.addProject("app", "code")
+	sid, other := e.mcp.Open("hw", ""), e.mcp.Open("app", "")
+	contains(t, e.get("/local/sessions/"+sid, http.StatusOK), "Make lead")
+	if strings.Contains(e.get("/local/sessions/"+other, http.StatusOK), "Make lead") {
+		t.Error("a kind without units has no lead button")
+	}
+	e.formTo("/local/sessions/"+sid+"?msg=lead-set", "/local/sessions/"+sid+"/lead", nil)
+	contains(t, e.get("/local/sessions/"+sid, http.StatusOK), "Stop being lead", "</span> Lead</span>")
+	contains(t, e.get("/local/units?project=hw", http.StatusOK), "Lead: <a href=\"/local/sessions/"+sid+"\">")
+	if got := e.mcp.Status("hw", sid, "units"); got["lead"] != true {
+		t.Errorf("status = %v", got)
+	}
+	e.apiTo(http.StatusBadRequest, http.MethodPost, "/api/v1/sessions/"+other+"/lead", "")
+	e.formTo("/local/sessions/"+sid+"?msg=lead-cleared", "/local/sessions/"+sid+"/unlead", nil)
+	e.apiTo(http.StatusBadRequest, http.MethodDelete, "/api/v1/sessions/"+sid+"/lead", "")
+	e.apiTo(http.StatusAccepted, http.MethodPost, "/api/v1/sessions/"+sid+"/lead", "")
+	e.apiTo(http.StatusAccepted, http.MethodDelete, "/api/v1/sessions/"+sid+"/lead", "")
+	if got := strings.Count(e.get("/api/v1/audit?action=session.lead", http.StatusOK), `"action"`); got != 3 {
+		t.Errorf("audited leads = %d", got)
+	}
+}
+
 func TestDrain(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)

@@ -49,6 +49,8 @@ func (p *Portal) routes() {
 	if p.opt.Units != nil {
 		m.HandleFunc("GET /api/v1/projects/{project}/units", p.apiUnits)
 		m.HandleFunc("DELETE /api/v1/projects/{project}/claims/{unit...}", p.apiBreak)
+		m.HandleFunc("POST /api/v1/sessions/{id}/lead", p.apiLead)
+		m.HandleFunc("DELETE /api/v1/sessions/{id}/lead", p.apiUnlead)
 		m.HandleFunc("GET "+h+"/units", p.unitsPage)
 		m.HandleFunc("POST "+h+"/units/break", p.breakForm)
 	}
@@ -237,6 +239,8 @@ func (p *Portal) sessionDo(r *http.Request, id, action string) error {
 			return badRequest("only a parked session can be discarded; end it first")
 		}
 		err = p.srv.DiscardParked(id)
+	case "lead", "unlead":
+		err = p.setLead(s, action == "lead")
 	default:
 		return badRequest("no action %q", action)
 	}

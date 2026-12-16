@@ -29,18 +29,60 @@ type Broken struct {
 	Session string `json:"session"`
 }
 
+// Lead is the project's lead session (docs/design.md, section 9.6). The owner names it in the portal.
+type Lead struct {
+	Session string `json:"session"`
+	// Branch is the lead's branch. It is empty until the session binds.
+	Branch string `json:"branch,omitempty"`
+}
+
+// Reservation keeps a unit for one client name or branch (docs/design.md, section 9.6).
+type Reservation struct {
+	Unit string `json:"unit"`
+	For  string `json:"for"`
+}
+
 // Table is the claims of one project.
 type Table struct {
-	Claims []Claim  `json:"claims"`
-	Broken []Broken `json:"broken,omitempty"`
+	Claims   []Claim       `json:"claims"`
+	Broken   []Broken      `json:"broken,omitempty"`
+	Lead     *Lead         `json:"lead,omitempty"`
+	Reserved []Reservation `json:"reserved,omitempty"`
 }
 
 // Errors of Take.
 var (
-	ErrHeld    = errors.New("the unit is held")
-	ErrTooMany = errors.New("the session holds its limit of units")
-	ErrBroken  = errors.New("the owner broke this session's claim on the unit")
+	ErrHeld     = errors.New("the unit is held")
+	ErrTooMany  = errors.New("the session holds its limit of units")
+	ErrBroken   = errors.New("the owner broke this session's claim on the unit")
+	ErrReserved = errors.New("the unit is reserved for another client")
 )
+
+// IsLead reports whether session is the project's lead.
+func (t *Table) IsLead(session string) bool { return t.Lead != nil && t.Lead.Session == session }
+
+// ReservedFor gives whom a unit is kept for, or "".
+func (t *Table) ReservedFor(unit string) string {
+	i := slices.IndexFunc(t.Reserved, func(r Reservation) bool { return r.Unit == unit })
+	if i < 0 {
+		return ""
+	}
+	return t.Reserved[i].For
+}
+
+// Reserve keeps a unit for a client name or branch. An empty for drops the reservation. It reports whether the table
+// changed.
+func (t *Table) Reserve(unit, forWhom string) bool {
+	old := t.ReservedFor(unit)
+	if old == forWhom {
+		return false
+	}
+	t.Reserved = slices.DeleteFunc(t.Reserved, func(r Reservation) bool { return r.Unit == unit })
+	if forWhom != "" {
+		t.Reserved = append(t.Reserved, Reservation{Unit: unit, For: forWhom})
+	}
+	return true
+}
 
 // Holder gives the claim on a unit.
 func (t *Table) Holder(unit string) (Claim, bool) {
@@ -74,7 +116,10 @@ func (t *Table) Take(c Claim, maxUnits int) error {
 	if slices.Contains(t.Broken, Broken{Unit: c.Unit, Session: c.Session}) {
 		return ErrBroken
 	}
-	if len(t.Held(c.Session)) >= maxUnits {
+	if r := t.ReservedFor(c.Unit); r != "" && r != c.Client && r != c.Branch && !t.IsLead(c.Session) {
+		return ErrReserved
+	}
+	if len(t.Held(c.Session)) >= maxUnits && !t.IsLead(c.Session) {
 		return ErrTooMany
 	}
 	t.Claims = append(t.Claims, c)
@@ -93,12 +138,20 @@ func (t *Table) Forget(session string) bool {
 	n, b := len(t.Claims), len(t.Broken)
 	t.Claims = slices.DeleteFunc(t.Claims, func(c Claim) bool { return c.Session == session })
 	t.Broken = slices.DeleteFunc(t.Broken, func(x Broken) bool { return x.Session == session })
-	return len(t.Claims) < n || len(t.Broken) < b
+	lead := t.IsLead(session)
+	if lead {
+		t.Lead = nil
+	}
+	return len(t.Claims) < n || len(t.Broken) < b || lead
 }
 
-// Park marks the claims of a session as parked at now. It reports whether the table changed.
+// Park marks the claims of a session as parked at now. A parked session is no longer the lead. It reports whether
+// the table changed.
 func (t *Table) Park(session string, now time.Time) bool {
-	changed := false
+	changed := t.IsLead(session)
+	if changed {
+		t.Lead = nil
+	}
 	for i := range t.Claims {
 		if t.Claims[i].Session == session && t.Claims[i].Parked.IsZero() {
 			t.Claims[i].Parked = now
@@ -131,6 +184,9 @@ func (t *Table) Expire(now time.Time) bool {
 // SetBranch sets the branch of a session's claims. It reports whether the table changed.
 func (t *Table) SetBranch(session, branch string) bool {
 	changed := false
+	if t.IsLead(session) && t.Lead.Branch != branch {
+		t.Lead.Branch, changed = branch, true
+	}
 	for i := range t.Claims {
 		if t.Claims[i].Session == session && t.Claims[i].Branch != branch {
 			t.Claims[i].Branch = branch

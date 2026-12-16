@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,8 @@ type Manager struct {
 type discovered struct {
 	commit string
 	units  []units.Unit
+	// planErr says why the plan on the base branch was left out, or is nil.
+	planErr error
 }
 
 var (
@@ -102,9 +105,6 @@ func (m *Manager) Units(ctx context.Context, p gateway.Project) ([]units.Unit, e
 // discover runs the rules over the files of the base branch in the project's cache. A project whose cache or base
 // branch does not exist yet has no discovered units.
 func (m *Manager) discover(ctx context.Context, p gateway.Project, rules []units.Rule) ([]units.Unit, error) {
-	if len(rules) == 0 {
-		return nil, nil
-	}
 	cache := workspace.CacheDir(m.projectDir(p.Name))
 	if _, err := os.Stat(cache); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -125,10 +125,42 @@ func (m *Manager) discover(ctx context.Context, p gateway.Project, rules []units
 	}
 	files := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
 	list := units.Discover(files, rules)
+	var planErr error
+	if slices.Contains(files, units.PlanFile) {
+		var plan units.Plan
+		plan, planErr = m.plan(ctx, cache, commit)
+		list = units.Merge(list, plan)
+	}
 	m.mu.Lock()
-	m.found[p.Name] = discovered{commit: commit, units: list}
+	m.found[p.Name] = discovered{commit: commit, units: list, planErr: planErr}
 	m.mu.Unlock()
 	return list, nil
+}
+
+// plan reads the plan at a commit. A plan that is not valid is left out whole: the error says why.
+func (m *Manager) plan(ctx context.Context, cache, commit string) (units.Plan, error) {
+	b, err := m.git.Run(ctx, cache, "cat-file", "blob", commit+":"+units.PlanFile)
+	if err != nil {
+		return units.Plan{}, err
+	}
+	if len(b) > maxPlanBytes {
+		return units.Plan{}, fmt.Errorf("%s is over %d KiB", units.PlanFile, maxPlanBytes>>10)
+	}
+	p, err := units.ParsePlan([]byte(b))
+	if err != nil {
+		return units.Plan{}, err
+	}
+	return p, nil
+}
+
+// maxPlanBytes is the largest plan file.
+const maxPlanBytes = 1 << 20
+
+// PlanError says why the plan on a project's base branch is left out, or is nil.
+func (m *Manager) PlanError(project string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.found[project].planErr
 }
 
 // claimsFile is the format of projects/<p>/claims.json.
@@ -213,6 +245,38 @@ func (m *Manager) save(project string, t *Table) error {
 func (m *Manager) Claims(project string) ([]Claim, error) {
 	var out []Claim
 	err := m.read(project, func(t *Table) { out = append(out, t.Claims...) })
+	return out, err
+}
+
+// SetLead makes a session the project's lead, in place of any other. An empty session clears the lead.
+func (m *Manager) SetLead(project, session, branch string) error {
+	return m.with(project, func(t *Table) (bool, error) {
+		if session == "" {
+			changed := t.Lead != nil
+			t.Lead = nil
+			return changed, nil
+		}
+		t.Lead = &Lead{Session: session, Branch: branch}
+		return true, nil
+	})
+}
+
+// LeadOf gives the project's lead, or nil.
+func (m *Manager) LeadOf(project string) (*Lead, error) {
+	var l *Lead
+	err := m.read(project, func(t *Table) {
+		if t.Lead != nil {
+			c := *t.Lead
+			l = &c
+		}
+	})
+	return l, err
+}
+
+// Reservations gives the project's reservations, for the portal.
+func (m *Manager) Reservations(project string) ([]Reservation, error) {
+	var out []Reservation
+	err := m.read(project, func(t *Table) { out = append(out, t.Reserved...) })
 	return out, err
 }
 

@@ -43,6 +43,7 @@ Then use the server's tools as usual. Your session gets its own copy of the serv
 | `workspace_checkout` | Moves your session to another branch |
 | `workspace_restart` | Restarts the server, and keeps the workspace |
 | `list_units`, `claim_unit`, `release_unit` | Shows which parts of the project are free, and claims or frees one |
+| `plan_units` | Lets the lead plan units, and keep a unit for one client |
 | `request_change`, `list_changes`, `resolve_change`, `sync_shared` | Asks the owner of a shared part, such as an interface, for a change, and takes its new version |
 | `samples_list` | Lists the project's samples, which are read-only |
 

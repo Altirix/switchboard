@@ -2,8 +2,10 @@ package portal
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
@@ -20,6 +22,8 @@ type unitRow struct {
 	// State is "free", "held" or "parked".
 	State string          `json:"state"`
 	Claim *unitscap.Claim `json:"claim,omitempty"`
+	// ReservedFor is the client name or branch that the lead keeps the unit for.
+	ReservedFor string `json:"reservedFor,omitempty"`
 }
 
 // unitRows gives the units of a project with their claims.
@@ -36,10 +40,17 @@ func (p *Portal) unitRows(ctx context.Context, name string) ([]unitRow, error) {
 	if err != nil {
 		return nil, err
 	}
+	reserved, err := p.opt.Units.Reservations(name)
+	if err != nil {
+		return nil, err
+	}
 	rows := make([]unitRow, 0, len(list))
 	for _, u := range list {
 		kind, _, _ := strings.Cut(u.ID, ":")
 		row := unitRow{Unit: u, Kind: kind, State: "free"}
+		if i := slices.IndexFunc(reserved, func(r unitscap.Reservation) bool { return r.Unit == u.ID }); i >= 0 {
+			row.ReservedFor = reserved[i].For
+		}
 		for _, c := range claims {
 			if c.Unit == u.ID {
 				row.Claim, row.State = &c, "held"
@@ -81,6 +92,9 @@ func (p *Portal) unitsPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		data["Units"] = rows
+		if lead, err := p.opt.Units.LeadOf(project); err == nil && lead != nil {
+			data["Lead"] = lead
+		}
 	}
 	p.render(w, r, http.StatusOK, "units", "Units", "units", data)
 }
@@ -97,3 +111,30 @@ func (p *Portal) breakForm(w http.ResponseWriter, r *http.Request) {
 		p.redirect(w, r, back, "refused")
 	}
 }
+
+// hasUnits reports whether a kind has the units capability.
+func (p *Portal) hasUnits(kind string) bool {
+	return slices.ContainsFunc(p.srv.Kinds(), func(k gateway.KindInfo) bool { return k.Name == kind && k.Has(unitscap.Name) })
+}
+
+// setLead makes a live session the lead of its project, or clears the lead when it is this session (docs/design.md,
+// section 9.6). A token holder cannot make itself lead: only the portal can.
+func (p *Portal) setLead(s gateway.SessionInfo, on bool) error {
+	if p.opt.Units == nil || !p.hasUnits(s.Kind) {
+		return badRequest("the session's kind has no units")
+	}
+	if !on {
+		lead, err := p.opt.Units.LeadOf(s.Project)
+		if err != nil || lead == nil || lead.Session != s.Session {
+			return errors.Join(err, badRequest("the session is not the lead"))
+		}
+		return p.opt.Units.SetLead(s.Project, "", "")
+	}
+	if s.State == gateway.StateParked || s.State == gateway.StateEnding || s.State == gateway.StateEnded {
+		return badRequest("only a live session can be the lead")
+	}
+	return p.opt.Units.SetLead(s.Project, s.Session, s.Branch())
+}
+
+func (p *Portal) apiLead(w http.ResponseWriter, r *http.Request)   { p.apiSessionDo(w, r, "lead") }
+func (p *Portal) apiUnlead(w http.ResponseWriter, r *http.Request) { p.apiSessionDo(w, r, "unlead") }
