@@ -30,6 +30,8 @@ Version 0.1 holds most of phase 1. This table shows each part of phase 1 and its
 | Analysis cache: one build for each sample, read only for sessions | Done in 0.2. See section 9.1. |
 | `unit_submit`, ready marks and the `staleness` setting | Done in 0.2. See section 11.3. |
 | Read-only mounts of the units that a session does not hold | Done in 0.2, with the runner. See section 11.4. |
+| Units that cover ranges of addresses, and the `range` claim kind | Done in 0.2. See section 11. |
+| Records and the generic records reducer | Done in 0.2. See section 11.5. |
 
 ## 2. Run it
 
@@ -132,10 +134,11 @@ This table shows the capabilities that this version knows. A kind that names an 
 | `store` | Nothing | Done. See section 9. |
 | `cache` | `store` | Done. See section 9.1. |
 | `sidecars` | Nothing | Done. See section 4.1. |
+| `records` | `units` | Done. See section 11.5. |
 
 A `git` workspace needs `projects`, because a repository belongs to a project.
 
-The gateway runs the hooks of a kind's capabilities in a fixed order: `workspace`, `store`, `cache`, `units`, `shared`, `relay`. The order in the config does not change it.
+The gateway runs the hooks of a kind's capabilities in a fixed order: `workspace`, `store`, `cache`, `units`, `shared`, `records`, `relay`. The order in the config does not change it.
 
 ### 4.1 Sidecars
 
@@ -480,9 +483,7 @@ The state is in `<stateDir>/projects/<p>/shared.json`. These limits apply:
 | Open requests in a project | 500 |
 | Files of one shared unit | 2000, and 64 MiB in all |
 
-These parts of design.md section 9 are not in this version:
-
-- The reducer of REA records
+The reducer of records is the `records` capability. See section 11.5.
 
 ### 11.2 Lead and plan
 
@@ -558,6 +559,53 @@ With the runner, a server cannot write the units that its session does not hold.
 A path that a held unit also covers stays open. The runner refuses a path outside the session's work folder. It does not bind a link, because systemd follows it. A path that is not there is not locked.
 
 Without the runner, the server runs as the gateway's user, and only the first and third layers apply.
+
+### 11.5 Records
+
+The `records` capability turns a server's tool calls into records, such as the name of a function at an address. The generic records reducer merges the records of all sessions. It knows no tool of any server. A kind maps its tools to records in its `records` field:
+
+```json
+"records": {
+  "dir": "notes/",
+  "tools": [
+    {"tool": "rename_function", "record": "name", "addr": "address", "value": "new_name", "why": "why"},
+    {"tool": "set_comment", "record": "comment", "addr": "address", "value": "comment"}
+  ]
+}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `dir` | `notes/` | The folder of the records in the work tree |
+| `tools[].tool` | Required | A tool of the server |
+| `tools[].record` | Required | The record's kind, such as `name`. Use a-z, 0-9 and `-`. |
+| `tools[].addr` | Required | The argument with the address, in hex with `0x` or in decimal |
+| `tools[].value` | Required | The argument with the value |
+| `tools[].why` | None | The argument with the reason, if the tool has one |
+
+A dot in an argument's name reaches into an object. When the server answers a mapped call without an error, the gateway writes a record:
+
+```json
+{"id": "<session>/1", "addr": "0x8004010", "kind": "name", "value": "init_clock", "why": "...", "session": "<session>", "unit": "region:a", "ts": "..."}
+```
+
+The record goes to `<dir><session>.jsonl` when the session may write there. That is so when the session holds the unit whose `ranges` own the address. When no unit owns the address, the session must hold a unit. The lead may write anywhere. Any other record goes to `<dir>rejected-<session>.jsonl`, and the agent gets a notice. This is the commit filter of design.md section 9.2. A save commits the files with the rest of the work.
+
+The lead merges the workers' branches into its own branch, then calls `reduce_records`. It reads each `<dir>*.jsonl` but the rejected files and `merged.jsonl`. It writes `<dir>merged.jsonl` and `<dir>conflicts.md`. These rules apply in order:
+
+1. A session's later record for an address and kind replaces its earlier one.
+2. A record of the lead with `supersedes` replaces that record, and wins its address and kind. The unit that owns the address can do the same.
+3. A record from the unit that owns the address wins.
+4. Records with one value give that value. Records with two or more values are all kept, and make a conflict.
+
+`reduce_records` lists the conflicts with their record ids. The lead picks a winner with `pick`, a record id. The gateway then adds a lead record that supersedes it, and merges again. Only the lead's branch may push `merged.jsonl` and `conflicts.md`: the gate refuses them from other branches.
+
+These parts of design.md section 9.2 are not in this version:
+
+- The reducer does not run on its own when a branch is submitted. The lead runs it.
+- One folder holds the records of all samples. A record has no sample.
+- The portal and `list_changes` do not show the conflicts. `conflicts.md` and `reduce_records` do.
+- A session does not import `merged.jsonl` when it starts. The server reads it from the work tree.
 
 ## 12. Admission and drain
 

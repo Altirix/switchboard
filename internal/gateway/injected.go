@@ -63,7 +63,22 @@ func (s *Session) call(ctx context.Context, m jsonrpc.Message) jsonrpc.Message {
 			return toolResult(m.ID, "", err)
 		}
 	}
-	return s.forward(ctx, m)
+	reply := s.forward(ctx, m)
+	ok := answered(reply)
+	for _, o := range hooks[CallObserver](s.project.kind.caps) {
+		if ok {
+			o.Called(ctx, s, name, args)
+		}
+	}
+	return reply
+}
+
+// answered reports whether a tools/call reply is a result without isError.
+func answered(reply jsonrpc.Message) bool {
+	var r struct {
+		IsError bool `json:"isError"`
+	}
+	return reply.Error == nil && reply.Result != nil && json.Unmarshal(reply.Result, &r) == nil && !r.IsError
 }
 
 // errCallParams refuses tools/call params that the gateway and the server could read in two ways.
