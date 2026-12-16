@@ -4,9 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
 )
@@ -47,5 +49,55 @@ func TestRemoteUsesTheSSHCommand(t *testing.T) {
 	out, _ := plain.remote(context.Background(), dir, gateway.RelayProject{Name: "app"}, "config", "--show-scope", "--get-all", "core.sshCommand")
 	if out != "command\tfalse\n" {
 		t.Errorf("core.sshCommand = %q", out)
+	}
+}
+
+// paths gives every changed path, and each new link with its target. A long target is not read.
+func TestPathsReadsTheLinks(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	g := gitx.Git{}
+	dir := t.TempDir()
+	if _, err := g.Run(ctx, dir, "init", "--quiet"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{"in": "a.txt", "out": "/etc/passwd"} {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The file system refuses a target this long, so the link goes straight into the index.
+	long, err := g.RunInput(ctx, dir, nil, strings.NewReader(strings.Repeat("x/", 2100)), "hash-object", "-w", "--stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.RunSteps(ctx, dir, []string{"add", "--all"}, []string{"update-index", "--add", "--cacheinfo", "120000," + strings.TrimSpace(long) + ",long"},
+		[]string{"commit", "--quiet", "-m", "c"}); err != nil {
+		t.Fatal(err)
+	}
+	empty, err := g.RunInput(ctx, dir, nil, strings.NewReader(""), "hash-object", "-t", "tree", "--stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Relay{git: g}
+	paths, links, err := r.paths(ctx, dir, strings.TrimSpace(empty), "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(paths, ",") != "a.txt,in,long,out" {
+		t.Errorf("paths = %v", paths)
+	}
+	want := []gate.Symlink{{Path: "in", Target: "a.txt", Size: 5}, {Path: "long", Size: 4200}, {Path: "out", Target: "/etc/passwd", Size: 11}}
+	if !slices.Equal(links, want) {
+		t.Errorf("links = %+v", links)
+	}
+	if _, _, err := r.paths(ctx, dir, "HEAD", "nothing"); err == nil {
+		t.Error("a diff with a missing commit must fail")
+	}
+	if _, err := r.symlink(ctx, dir, "x", strings.Repeat("0", 40)); err == nil {
+		t.Error("a missing blob must fail")
 	}
 }

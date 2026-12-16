@@ -104,6 +104,29 @@ func TestCheck(t *testing.T) {
 		},
 		{name: "a sample is refused, whatever the case of its hash", update: func(u *Update) { u.Blobs[0].SHA256 = "abcdef" }, want: BlobIsSample},
 		{name: "no paths and no blobs pass", update: func(u *Update) { u.Paths = nil; u.Blobs = nil }},
+		{name: "a link inside the tree passes", update: func(u *Update) { u.Symlinks = []Symlink{{"boards/main/l", "x/y.txt", 7}} }},
+		{name: "a link with dots in a name passes", update: func(u *Update) { u.Symlinks = []Symlink{{"boards/main/l", "..x/y..", 7}} }},
+		{name: "an absolute link is refused", update: func(u *Update) { u.Symlinks = []Symlink{{"boards/main/l", "/etc/passwd", 11}} }, want: BadSymlink},
+		{name: "a link that climbs is refused", update: func(u *Update) { u.Symlinks = []Symlink{{"boards/main/l", "a/../../x", 9}} }, want: BadSymlink},
+		{name: "a link to the parent is refused", update: func(u *Update) { u.Symlinks = []Symlink{{"boards/main/l", "..", 2}} }, want: BadSymlink},
+		{name: "an empty link is refused", update: func(u *Update) { u.Symlinks = []Symlink{{"boards/main/l", "", 0}} }, want: BadSymlink},
+		{
+			name: "a link of the longest size passes",
+			update: func(u *Update) {
+				u.Symlinks = []Symlink{{"l", strings.Repeat("a", MaxSymlinkTarget), MaxSymlinkTarget}}
+			},
+		},
+		{name: "a link over the size is refused", update: func(u *Update) { u.Symlinks = []Symlink{{"l", "", MaxSymlinkTarget + 1}} }, want: BadSymlink},
+		{
+			name:   "a bad link comes after a bad path",
+			update: func(u *Update) { u.Paths = []string{"/x"}; u.Symlinks = []Symlink{{"l", "/", 1}} },
+			want:   BadPath,
+		},
+		{
+			name:   "a bad link comes before a large blob",
+			update: func(u *Update) { u.Blobs[0].Size = small + 1; u.Symlinks = []Symlink{{"l", "/", 1}} },
+			want:   BadSymlink,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

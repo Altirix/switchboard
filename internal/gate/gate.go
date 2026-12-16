@@ -35,6 +35,7 @@ const (
 	WrongBranch    Reason = "wrong-branch"
 	BadPath        Reason = "bad-path"
 	PathNotAllowed Reason = "path-not-allowed"
+	BadSymlink     Reason = "bad-symlink"
 	BlobTooLarge   Reason = "blob-too-large"
 	BlobIsSample   Reason = "blob-is-sample"
 )
@@ -71,7 +72,19 @@ type Update struct {
 	Paths []string
 	// Blobs lists every new blob that the push brings.
 	Blobs []Blob
+	// Symlinks lists every symbolic link that is new or changed between Old and New, with its target.
+	Symlinks []Symlink
 }
+
+// Symlink is one symbolic link of a push: its path in the tree, and the target that its blob holds. Size is the
+// blob's size. The caller reads Target only when Size is at most MaxSymlinkTarget.
+type Symlink struct {
+	Path, Target string
+	Size         int64
+}
+
+// MaxSymlinkTarget is the longest link target in bytes, as PATH_MAX on Linux.
+const MaxSymlinkTarget = 4096
 
 // Blob is one blob that a push brings.
 type Blob struct {
@@ -120,6 +133,9 @@ func Check(p Policy, u Update) *Refusal {
 	if r := checkPaths(p, u.Paths); r != nil {
 		return r
 	}
+	if r := checkSymlinks(u.Symlinks); r != nil {
+		return r
+	}
 	return checkBlobs(p, u.Blobs)
 }
 
@@ -153,6 +169,20 @@ func checkPaths(p Policy, paths []string) *Refusal {
 		}
 		if !p.AllPaths && !Covered(p.AllowedPaths, changed) {
 			return &Refusal{PathNotAllowed, fmt.Sprintf("%q is outside this session's claim", changed)}
+		}
+	}
+	return nil
+}
+
+// checkSymlinks refuses a link whose target is absolute or has a ".." part. A clone with core.symlinks could then
+// read or write outside its tree.
+func checkSymlinks(links []Symlink) *Refusal {
+	for _, l := range links {
+		if l.Size > MaxSymlinkTarget {
+			return &Refusal{BadSymlink, fmt.Sprintf("%q has a target of %d bytes, the limit is %d", l.Path, l.Size, MaxSymlinkTarget)}
+		}
+		if l.Target == "" || strings.HasPrefix(l.Target, "/") || slices.Contains(strings.Split(l.Target, "/"), "..") {
+			return &Refusal{BadSymlink, fmt.Sprintf("%q links to %q, outside the tree", l.Path, l.Target)}
 		}
 	}
 	return nil

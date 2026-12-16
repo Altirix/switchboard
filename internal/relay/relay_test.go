@@ -277,6 +277,28 @@ func TestTheGateRefusesALargeBlob(t *testing.T) {
 	}
 }
 
+// A link inside the tree is pushed. A link that leaves the tree is refused.
+func TestTheGateRefusesASymlinkThatLeavesTheTree(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.startRelay()
+	sid := w.mcp.Open("app", "?branch=agent/links")
+	w.mcp.OK("app", sid, "write", `{"path":"a.txt","content":"a"}`)
+	work := filepath.Join(w.sessionDir(sid), "work")
+	if err := os.Symlink("a.txt", filepath.Join(work, "in")); err != nil {
+		t.Fatal(err)
+	}
+	w.mcp.OK("app", sid, "workspace_save", `{"message":"in"}`)
+	w.waitPush("the push of a link inside the tree", sid, pushed)
+	if err := os.Symlink("../../../../relay-secret", filepath.Join(work, "out")); err != nil {
+		t.Fatal(err)
+	}
+	w.mcp.OK("app", sid, "workspace_save", `{"message":"out"}`)
+	w.waitPush("the refusal", sid, func(push string) bool {
+		return strings.HasPrefix(push, `refused: push refused (bad-symlink): "out" links to "../../../../relay-secret"`)
+	})
+}
+
 // Not parallel: it changes workspace.SyncWait, and parallel tests start only after it ends.
 //
 //nolint:paralleltest // See above.

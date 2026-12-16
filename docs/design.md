@@ -1100,7 +1100,7 @@ systemd properties do the work.
 | Session spam | `maxSessions`, eviction rules, and the per-client count from `X-MCP-Client`. |
 | Portal CSRF or XSS | Header and origin checks (12.3), escaped templates, a strict Content-Security-Policy, no inline JavaScript. |
 | Claim spoofing | Claims live in the gateway. A session cannot edit the database. Tool, mount and gate checks agree on one claim. |
-| Path tricks (`..`, symlinks) | The runner validates paths. Mounts bind real paths. The gate looks at git paths, not working tree paths. Clones set `core.symlinks` as default but the gate rejects symlinks that leave the tree. |
+| Path tricks (`..`, symlinks) | The runner validates paths. Mounts bind real paths. The gate looks at git paths, not working tree paths. Clones set `core.symlinks` as default. The relay reads each new or changed link from git. The gate refuses a target that is absolute or has a `..` part. |
 
 ### 13.5 Secrets
 

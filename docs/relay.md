@@ -63,6 +63,7 @@ The relay checks each push in this order. The first rule that fails refuses the 
 | Only the session's branch | `wrong-branch` |
 | Only clean relative paths | `bad-path` |
 | No path of a unit that the branch does not hold. See gateway.md, section 11. | `path-not-allowed` |
+| No new symbolic link that leaves the tree: an absolute target, a `..` part, or over 4096 bytes | `bad-symlink` |
 | No blob over 1 MiB | `blob-too-large` |
 | No blob that is a registered sample | `blob-is-sample` |
 
