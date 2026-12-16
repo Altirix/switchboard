@@ -25,6 +25,7 @@ Version 0.1 holds most of phase 1. This table shows each part of phase 1 and its
 | Crash recovery after a gateway restart | Done. See section 13. |
 | Runner with transient systemd units | Done in 0.2. See section 15. Without it, the gateway starts each server as its own child process. |
 | Sidecars: more processes for each session, with a socket each | Done in 0.2. See section 4.1. |
+| Shared state: owners, change requests, stale units and notices | Done in 0.2. See section 11.1. |
 
 ## 2. Run it
 
@@ -99,6 +100,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `evictAfterIdle` | 5m | At a limit, a new session ends the session that is idle longest, if it is idle for this time |
 | `memoryReserve` | 0 | The memory that one session of the kind reserves, in bytes. It must not be more than `memoryBudget`. |
 | `sidecars.<name>` | None | A process that starts before the server. It needs the `sidecars` capability. See section 4.1. |
+| `shared` | None | The shared units and what needs them. It needs the `shared` capability. See section 11.1. |
 
 A size, a time or a limit that is below zero is an error, and the gateway does not start. Zero gives the default.
 
@@ -121,12 +123,13 @@ This table shows the capabilities that this version knows. A kind that names an 
 | `workspace` | Nothing | Done |
 | `relay` | `workspace` with `git` | Done. It needs the relay listener. |
 | `units` | `workspace` with `git` | Done. See section 11. |
+| `shared` | `units` | Done. See section 11.1. |
 | `store` | Nothing | Done. See section 9. |
 | `sidecars` | Nothing | Done. See section 4.1. |
 
 A `git` workspace needs `projects`, because a repository belongs to a project.
 
-The gateway runs the hooks of a kind's capabilities in a fixed order: `workspace`, `store`, `units`, `relay`. The order in the config does not change it.
+The gateway runs the hooks of a kind's capabilities in a fixed order: `workspace`, `store`, `units`, `shared`, `relay`. The order in the config does not change it.
 
 ### 4.1 Sidecars
 
@@ -371,9 +374,60 @@ Two units can cover the same path. The gate then refuses that path to a branch t
 These parts of design.md section 9 are not in this version:
 
 - The lead role, `plan_units` and `units.yaml`
-- Ranges of addresses, reservations and dependencies
-- Change requests
+- Ranges of addresses and reservations
 - The WIP push when the owner breaks a claim
+
+### 11.1 Shared state
+
+Some units are shared state, such as an interface file that two boards use. The `shared` capability gives them an owner and a change process. A kind names them in its `shared` field:
+
+```json
+"shared": {
+  "units": ["iface:*", "libs"],
+  "requires": [{"unit": "board:*", "needs": ["iface:*", "libs"]}]
+}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `units` | Required | Patterns of unit ids, as Go's `path.Match`. A unit that matches is shared state. |
+| `requires` | None | The units that match `unit` need the shared units that match `needs` |
+
+The session that holds a shared unit owns it. Other sessions use these tools:
+
+| Tool | What it does |
+|---|---|
+| `request_change` | Asks the owner for a change, with a text and an optional patch. The owner gets a notice. |
+| `list_changes` | Lists the change requests, newest first. A filter can select a status or a target. |
+| `resolve_change` | The owner accepts, rejects or supersedes a request. The session that asked gets a notice. |
+| `sync_shared` | Puts the latest published version of a shared unit into the workspace, in place of the old files |
+
+A new version comes from a save:
+
+1. The owner saves. The gateway compares the shared unit's files with the latest version, or with the base branch.
+2. When they differ, this is the next version. Each unit that needs it goes stale.
+3. The holder of each stale unit gets a notice.
+4. The holder calls `sync_shared`, checks its work, and saves. The mark goes away.
+5. The gate lets the branch push the shared unit's files with exactly the content of the latest version.
+
+A save also removes a mark when the branch already has the latest version. `workspace_status` shows the stale marks and the open requests.
+
+A notice rides on the next result of any tool, as a text block that starts with `Switchboard notice:`. A session with a GET stream also gets it at once as `notifications/message`.
+
+The state is in `<stateDir>/projects/<p>/shared.json`. These limits apply:
+
+| Limit | Value |
+|---|---|
+| Text of a request or a note | 4000 characters |
+| Patch | 64 KiB |
+| Open requests in a project | 500 |
+| Files of one shared unit | 2000, and 64 MiB in all |
+
+These parts of design.md section 9 are not in this version:
+
+- The portal does not show change requests. The owner cannot resolve them in the portal yet.
+- `unit_submit` and the `staleness` setting. A stale unit gets a notice only.
+- The reducer of REA records
 
 ## 12. Admission and drain
 

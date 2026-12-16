@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/netip"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -133,6 +134,9 @@ type Kind struct {
 	MemoryReserve int64 `json:"memoryReserve,omitempty"`
 	// Units says how the units capability finds units and checks claims (docs/design.md, section 9).
 	Units *UnitsConfig `json:"units,omitempty"`
+	// Shared says which units are shared state and which units need them (docs/design.md, section 9.3). It needs the
+	// shared capability.
+	Shared *SharedConfig `json:"shared,omitempty"`
 	// Sidecars are more processes for each session, by name. They start before the server and stop after it
 	// (docs/design.md, section 14c). They need the sidecars capability.
 	Sidecars map[string]SidecarConfig `json:"sidecars,omitempty"`
@@ -217,6 +221,59 @@ func (u *UnitsConfig) complete(hasStore bool) error {
 	return nil
 }
 
+// SharedConfig is the data part of the shared capability.
+type SharedConfig struct {
+	// Units are patterns of path.Match on unit ids, such as "iface:*". A matching unit is shared state: its holder
+	// owns it, and others ask for a change.
+	Units []string `json:"units"`
+	// Requires lists which units need which shared units. A unit that needs a shared unit goes stale when the
+	// shared unit changes.
+	Requires []Requirement `json:"requires,omitempty"`
+}
+
+// Requirement says that the units that match Unit need the shared units that match Needs.
+type Requirement struct {
+	Unit  string   `json:"unit"`
+	Needs []string `json:"needs"`
+}
+
+// IsShared reports whether a unit id is shared state.
+func (c *SharedConfig) IsShared(unit string) bool { return matchAny(c.Units, unit) }
+
+// Needs reports whether unit needs the shared unit.
+func (c *SharedConfig) Needs(unit, shared string) bool {
+	if unit == shared || !c.IsShared(shared) {
+		return false
+	}
+	return slices.ContainsFunc(c.Requires, func(r Requirement) bool { return matchAny([]string{r.Unit}, unit) && matchAny(r.Needs, shared) })
+}
+
+func matchAny(patterns []string, s string) bool {
+	return slices.ContainsFunc(patterns, func(p string) bool {
+		ok, _ := path.Match(p, s) // complete checks every pattern
+		return ok
+	})
+}
+
+func (c *SharedConfig) complete() error {
+	if len(c.Units) == 0 {
+		return errors.New("shared.units is empty: name the shared units")
+	}
+	patterns := slices.Clone(c.Units)
+	for _, r := range c.Requires {
+		if r.Unit == "" || len(r.Needs) == 0 {
+			return fmt.Errorf("shared.requires: %+v needs a unit and the shared units it needs", r)
+		}
+		patterns = append(append(patterns, r.Unit), r.Needs...)
+	}
+	for _, p := range patterns {
+		if _, err := path.Match(p, ""); err != nil {
+			return fmt.Errorf("shared: pattern %q: %w", p, err)
+		}
+	}
+	return nil
+}
+
 // ServerCommand is how to start a kind's server. Command, its arguments and env values may hold the templates {session},
 // {project}, {workspace} and {home}.
 type ServerCommand struct {
@@ -265,6 +322,7 @@ var capabilityNeeds = map[string][]string{
 	"workspace": nil,
 	"relay":     {"workspace"},
 	"units":     {"workspace"},
+	"shared":    {"units"},
 	"store":     nil,
 	"sidecars":  nil,
 }
@@ -273,7 +331,7 @@ var capabilityNeeds = map[string][]string{
 // probe has no session for a hook to run in.
 var coreCapabilities = []string{"sidecars"}
 
-var capabilityOrder = []string{"workspace", "store", "units", "relay", "sidecars"}
+var capabilityOrder = []string{"workspace", "store", "units", "shared", "relay", "sidecars"}
 
 // LoadConfig reads, checks and completes a config file.
 func LoadConfig(path string) (Config, error) {
@@ -509,7 +567,17 @@ func (k *Kind) completeUnits() error {
 		return errors.New("units is set, but the units capability is not")
 	}
 	if k.Units != nil {
-		return k.Units.complete(k.Has("store"))
+		if err := k.Units.complete(k.Has("store")); err != nil {
+			return err
+		}
+	}
+	switch {
+	case k.Has("shared") && k.Shared == nil:
+		return errors.New("the shared capability needs shared.units")
+	case !k.Has("shared") && k.Shared != nil:
+		return errors.New("shared is set, but the shared capability is not")
+	case k.Shared != nil:
+		return k.Shared.complete()
 	}
 	return nil
 }

@@ -69,6 +69,12 @@ type CallChecker interface {
 	CheckCall(ctx context.Context, s *Session, tool string, args json.RawMessage) error
 }
 
+// Observer sees each event that a session emits, after the event log has it. It runs in the emitter's goroutine,
+// which may hold the emitting capability's locks: it must not call back into that capability.
+type Observer interface {
+	Observe(s *Session, e Event)
+}
+
 // PolicyProvider adds to the gate policy that the relay gets for a project's branch.
 type PolicyProvider interface {
 	Policy(p Project, branch string, pol *gate.Policy) error

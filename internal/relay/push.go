@@ -191,7 +191,7 @@ func (r *Relay) update(ctx context.Context, dir string, p gateway.RelayProject, 
 	} else if from, err = r.forkPoint(ctx, dir, p, commit); err != nil {
 		return u, nil, err
 	}
-	if u.Paths, u.Symlinks, err = r.paths(ctx, dir, from, commit); err != nil {
+	if u.Paths, u.IDs, u.Symlinks, err = r.paths(ctx, dir, from, commit); err != nil {
 		return u, nil, err
 	}
 	var ids []string
@@ -221,30 +221,36 @@ func (r *Relay) forkPoint(ctx context.Context, dir string, p gateway.RelayProjec
 // symlinkMode is git's file mode of a symbolic link.
 const symlinkMode = "120000"
 
-// paths lists every path that changed between from and to, and the symbolic links among them with their targets.
-func (r *Relay) paths(ctx context.Context, dir, from, to string) ([]string, []gate.Symlink, error) {
+// paths lists every path that changed between from and to with its object id at to, and the symbolic links among them
+// with their targets.
+func (r *Relay) paths(ctx context.Context, dir, from, to string) ([]string, map[string]string, []gate.Symlink, error) {
 	out, err := r.git.Run(ctx, dir, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--end-of-options", from, to)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	// Each entry is ":<old mode> <new mode> <old id> <new id> <status>", NUL, the path, NUL.
 	fields := strings.FieldsFunc(out, func(c rune) bool { return c == 0 })
 	var paths []string
+	ids := map[string]string{}
 	var links []gate.Symlink
 	for len(fields) >= 2 {
 		meta, path := strings.Fields(fields[0]), fields[1]
 		fields = fields[2:]
 		paths = append(paths, path)
-		if len(meta) != 5 || meta[1] != symlinkMode {
+		if len(meta) != 5 {
+			continue
+		}
+		ids[path] = meta[3]
+		if meta[1] != symlinkMode {
 			continue
 		}
 		link, err := r.symlink(ctx, dir, path, meta[3])
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		links = append(links, link)
 	}
-	return paths, links, nil
+	return paths, ids, links, nil
 }
 
 // symlink reads the target of a link. A blob over gate.MaxSymlinkTarget is not read: the gate refuses it by size.

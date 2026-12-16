@@ -86,6 +86,14 @@ func TestParseConfigErrors(t *testing.T) {
 		"portal host bad":     `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"host":"A/b"},"kinds":{"k":{` + cmd + `}}}`,
 		"unit samples, no store": kind(`{` + cmd + `,"capabilities":["workspace","units"],"workspace":"git","projects":true,
 			"units":{"samples":{}}}`),
+		"shared without the units cap": kind(`{` + cmd + `,"capabilities":["workspace","shared"],"workspace":"git","projects":true,"shared":{"units":["a"]}}`),
+		"shared, no config":            kind(`{` + cmd + `,"capabilities":["workspace","units","shared"],"workspace":"git","projects":true}`),
+		"shared, no cap":               kind(`{` + cmd + `,"capabilities":["workspace","units"],"workspace":"git","projects":true,"shared":{"units":["a"]}}`),
+		"shared, no units":             kind(`{` + cmd + `,"capabilities":["workspace","units","shared"],"workspace":"git","projects":true,"shared":{"units":[]}}`),
+		"shared, a bad pattern": kind(`{` + cmd + `,"capabilities":["workspace","units","shared"],"workspace":"git","projects":true,
+			"shared":{"units":["a"],"requires":[{"unit":"[","needs":["a"]}]}}`),
+		"shared, needs nothing": kind(`{` + cmd + `,"capabilities":["workspace","units","shared"],"workspace":"git","projects":true,
+			"shared":{"units":["a"],"requires":[{"unit":"b"}]}}`),
 		"a bad unit rule": kind(`{` + cmd + `,"capabilities":["workspace","units"],"workspace":"git","projects":true,
 			"units":{"discover":[{"match":"[","id":"x","paths":["x"]}]}}`),
 		"a bad claim kind": kind(`{` + cmd + `,"capabilities":["workspace","units"],"workspace":"git","projects":true,
@@ -125,6 +133,29 @@ func TestParseConfigCapabilities(t *testing.T) {
 	}
 	if got := c.KindNames(); !slices.Equal(got, []string{"a", "b"}) {
 		t.Errorf("KindNames = %v", got)
+	}
+}
+
+func TestSharedConfig(t *testing.T) {
+	t.Parallel()
+	c := SharedConfig{Units: []string{"iface:*", "libs"}, Requires: []Requirement{{Unit: "board:*", Needs: []string{"iface:*"}}}}
+	must(t, c.complete())
+	for _, tc := range []struct {
+		unit, shared string
+		want         bool
+	}{
+		{"board:io", "iface:a", true},
+		{"board:io", "libs", false},
+		{"sheet:io", "iface:a", false},
+		{"iface:a", "iface:a", false},
+		{"board:io", "board:main", false},
+	} {
+		if got := c.Needs(tc.unit, tc.shared); got != tc.want {
+			t.Errorf("Needs(%s, %s) = %v", tc.unit, tc.shared, got)
+		}
+	}
+	if !c.IsShared("libs") || c.IsShared("board:io") {
+		t.Error("IsShared")
 	}
 }
 
