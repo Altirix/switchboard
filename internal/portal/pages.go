@@ -102,6 +102,8 @@ var messages = map[string]banner{
 	"claim-broken":    {"ok", "The claim was broken.", "The unit is free. Its holder may not take it again, and the gate refuses its push of the unit's files."},
 	"lead-set":        {"ok", "The session is the lead.", "It may plan units, reserve them, hold more than one, and resolve any change request."},
 	"lead-cleared":    {"ok", "The project has no lead.", "Workers still claim free units on touch."},
+	"cache-analyse":   {"ok", "The analysis started.", "Its cache is ready for every session of the project when the build ends."},
+	"cache-purge":     {"ok", "The cache was deleted.", "Analyse makes it again."},
 }
 
 func (p *Portal) render(w http.ResponseWriter, r *http.Request, status int, name, title, nav string, data any) {
@@ -473,6 +475,7 @@ func (p *Portal) samplePage(w http.ResponseWriter, r *http.Request) {
 	}
 	p.render(w, r, http.StatusOK, "sample", x.Name, "samples", map[string]any{
 		"Project": project, "X": x, "Same": same, "NoDownload": slices.Contains(x.Tags, "no-download"),
+		"Cache":    p.cacheEntry(project, x.Name),
 		"Download": "/api/v1/projects/" + url.PathEscape(project) + "/samples/" + url.PathEscape(x.Name) + "/content",
 	})
 }
@@ -507,6 +510,13 @@ func (p *Portal) sampleAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.redirect(w, r, p.samplesLink(project), "deleted")
+	case "analyse", "purge":
+		method := map[string]string{"analyse": http.MethodPost, "purge": http.MethodDelete}[r.PathValue("action")]
+		if _, err := p.cacheDo(r, method, project, x.Name); err != nil {
+			p.redirect(w, r, here, "refused")
+			return
+		}
+		p.redirect(w, r, here, "cache-"+r.PathValue("action"))
 	default:
 		p.notFound(w, r)
 	}

@@ -137,6 +137,9 @@ type Kind struct {
 	// Shared says which units are shared state and which units need them (docs/design.md, section 9.3). It needs the
 	// shared capability.
 	Shared *SharedConfig `json:"shared,omitempty"`
+	// Cache says how to build the analysis cache of a sample (docs/design.md, section 10.4). It needs the cache
+	// capability.
+	Cache *CacheConfig `json:"cache,omitempty"`
 	// Sidecars are more processes for each session, by name. They start before the server and stop after it
 	// (docs/design.md, section 14c). They need the sidecars capability.
 	Sidecars map[string]SidecarConfig `json:"sidecars,omitempty"`
@@ -231,6 +234,49 @@ type SharedConfig struct {
 	Requires []Requirement `json:"requires,omitempty"`
 }
 
+// CacheConfig is how a kind builds the cache of a sample.
+type CacheConfig struct {
+	// Command is the builder's absolute path, then its arguments. They may hold {sample} (the sample's path),
+	// {out} (the folder to fill), {name} and {sha256}.
+	Command []string          `json:"command"`
+	Env     map[string]string `json:"env,omitempty"`
+	// Profile names the way of analysis, such as the loader and base address. One sample has one entry for each
+	// profile and version.
+	Profile string `json:"profile,omitempty"`
+	// Version names the builder's tool versions. A new version makes new entries.
+	Version string `json:"version"`
+	// Timeout ends a build that takes longer. The default is 30m.
+	Timeout Duration `json:"timeout,omitempty"`
+	// MaxBytes is the largest entry. The default is 4 GiB.
+	MaxBytes int64 `json:"maxBytes,omitempty"`
+	// OnUpload builds the cache of each sample when it is uploaded.
+	OnUpload bool `json:"onUpload,omitempty"`
+}
+
+func (c *CacheConfig) complete() error {
+	switch {
+	case len(c.Command) == 0 || !filepath.IsAbs(c.Command[0]):
+		return errors.New("cache.command must start with an absolute path")
+	case strings.TrimSpace(c.Version) == "":
+		return errors.New("cache.version is required: name the builder's tool versions")
+	case c.Timeout < 0 || c.MaxBytes < 0:
+		return errors.New("cache.timeout and cache.maxBytes must not be below zero")
+	}
+	if c.Profile == "" {
+		c.Profile = "default"
+	}
+	if !ValidName(c.Profile) {
+		return fmt.Errorf("cache.profile %q: use 1 to 63 of a-z, 0-9 and -", c.Profile)
+	}
+	if c.Timeout == 0 {
+		c.Timeout = Duration(30 * time.Minute)
+	}
+	if c.MaxBytes == 0 {
+		c.MaxBytes = 4 << 30
+	}
+	return nil
+}
+
 // Requirement says that the units that match Unit need the shared units that match Needs.
 type Requirement struct {
 	Unit  string   `json:"unit"`
@@ -323,6 +369,7 @@ var capabilityNeeds = map[string][]string{
 	"relay":     {"workspace"},
 	"units":     {"workspace"},
 	"shared":    {"units"},
+	"cache":     {"store"},
 	"store":     nil,
 	"sidecars":  nil,
 }
@@ -331,7 +378,7 @@ var capabilityNeeds = map[string][]string{
 // probe has no session for a hook to run in.
 var coreCapabilities = []string{"sidecars"}
 
-var capabilityOrder = []string{"workspace", "store", "units", "shared", "relay", "sidecars"}
+var capabilityOrder = []string{"workspace", "store", "cache", "units", "shared", "relay", "sidecars"}
 
 // LoadConfig reads, checks and completes a config file.
 func LoadConfig(path string) (Config, error) {
@@ -577,7 +624,17 @@ func (k *Kind) completeUnits() error {
 	case !k.Has("shared") && k.Shared != nil:
 		return errors.New("shared is set, but the shared capability is not")
 	case k.Shared != nil:
-		return k.Shared.complete()
+		if err := k.Shared.complete(); err != nil {
+			return err
+		}
+	}
+	switch {
+	case k.Has("cache") && k.Cache == nil:
+		return errors.New("the cache capability needs cache.command and cache.version")
+	case !k.Has("cache") && k.Cache != nil:
+		return errors.New("cache is set, but the cache capability is not")
+	case k.Cache != nil:
+		return k.Cache.complete()
 	}
 	return nil
 }

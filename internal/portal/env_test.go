@@ -2,6 +2,7 @@ package portal
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
@@ -55,6 +57,13 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	state := filepath.Join(dir, "state")
+	builder, err := json.Marshal(map[string]any{
+		"command": []string{"/bin/sh", "-c", `echo "$1" > "$2/a"`, "sh", "{name}", "{out}"},
+		"env":     map[string]string{"PATH": os.Getenv("PATH")}, "version": "v1", "onUpload": true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	server := `"server":{"command":["` + os.Args[0] + `"],"env":{"` + testmcp.EnvVar + `":"serve"}},"stopGrace":"5s"`
 	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + state + `",
 		"relay":{"listen":"y","secretFile":"` + secret + `"},
@@ -65,12 +74,13 @@ func newEnv(t *testing.T) *env {
 			"flaky":{"capabilities":["workspace","relay"],"workspace":"git","projects":true,` + server + `},
 			"eda":{"capabilities":["workspace","store","units"],"workspace":"git","projects":true,
 				"units":{"samples":{"paths":["notes/{sha8}/"]}},` + server + `},
+			"re":{"capabilities":["store","cache"],"projects":true,"cache":` + string(builder) + `,` + server + `},
 			"notes":{` + server + `}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv, err := gateway.New(cfg, gateway.Options{Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, storecap.Name: storecap.New, unitscap.Name: unitscap.New,
+		workspace.Name: workspace.New, storecap.Name: storecap.New, unitscap.Name: unitscap.New, cachecap.Name: cachecap.New,
 		"relay": func(gateway.CapabilityEnv) (gateway.Capability, error) { return failingRelay{}, nil },
 	}})
 	if err != nil {
@@ -81,7 +91,7 @@ func newEnv(t *testing.T) *env {
 	if err := srv.Probe(ctx); err != nil {
 		t.Fatal(err)
 	}
-	p, err := New(srv, cfg, storecap.Open(&cfg), Options{Heartbeat: 50 * time.Millisecond, Units: unitscap.Open(&cfg)})
+	p, err := New(srv, cfg, storecap.Open(&cfg), Options{Heartbeat: 50 * time.Millisecond, Units: unitscap.Open(&cfg), Cache: cachecap.Open(&cfg)})
 	if err != nil {
 		t.Fatal(err)
 	}

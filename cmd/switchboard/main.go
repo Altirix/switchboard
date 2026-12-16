@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
 	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 	sharedcap "github.com/Altirix/switchboard/internal/cap/shared"
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
@@ -37,6 +38,7 @@ func capabilities() map[string]gateway.Factory {
 		storecap.Name:  storecap.New,
 		unitscap.Name:  unitscap.New,
 		sharedcap.Name: sharedcap.New,
+		cachecap.Name:  cachecap.New,
 	}
 }
 
@@ -226,6 +228,9 @@ func prepare(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Log
 		for _, k := range cfg.Kinds {
 			if k.Has(unitscap.Name) {
 				opt.Units = unitscap.Open(&cfg)
+			}
+			if k.Has(cachecap.Name) {
+				opt.Cache = cachecap.Open(&cfg)
 			}
 		}
 		pt, err := portal.New(srv, cfg, storecap.Open(&cfg), opt)

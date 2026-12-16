@@ -1,6 +1,8 @@
 package portal
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -8,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
 	"github.com/Altirix/switchboard/internal/gateway"
 )
 
@@ -214,4 +217,49 @@ func TestDrain(t *testing.T) {
 	if got := strings.Count(e.get("/api/v1/audit?action=drain.resume", http.StatusOK), `"action"`); got != 2 {
 		t.Errorf("audited resumes = %d", got)
 	}
+}
+
+func TestCache(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addProject("fw", "re")
+	e.addProject("plain", "code")
+	path := "/api/v1/projects/fw/samples/a.bin"
+	if !e.apiTo(http.StatusCreated, http.MethodPut, path, "content") {
+		return
+	}
+	// The upload starts the build: onUpload is set.
+	e.portal.opt.Cache.Wait()
+	var got cachecap.Entry
+	_, body := e.api(http.MethodGet, path+"/cache", "")
+	if err := json.Unmarshal([]byte(body), &got); err != nil || got.State != cachecap.StateReady || got.Files != 1 {
+		t.Fatalf("entry = %s, %v", body, err)
+	}
+	x, err := e.portal.store.Get("fw", "a.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := "/" + e.cfg.Portal.Host + "/samples/" + x.SHA256 + "?project=fw&name=a.bin"
+	contains(t, e.get(page, http.StatusOK), "Analysis cache", "ready", got.Path, "Purge")
+	action := "/" + e.cfg.Portal.Host + "/samples/" + x.SHA256 + "/%s?project=fw&name=a.bin"
+	e.formTo("msg=cache-purge", fmt.Sprintf(action, "purge"), nil)
+	contains(t, e.get(page, http.StatusOK), "Analyse")
+	e.formTo("msg=cache-analyse", fmt.Sprintf(action, "analyse"), nil)
+	e.portal.opt.Cache.Wait()
+	e.apiTo(http.StatusOK, http.MethodDelete, path+"/cache", "")
+	e.apiTo(http.StatusAccepted, http.MethodPost, path+"/cache", "")
+	e.portal.opt.Cache.Wait()
+	e.apiTo(http.StatusNotFound, http.MethodGet, "/api/v1/projects/fw/samples/none.bin/cache", "")
+	e.apiTo(http.StatusNotFound, http.MethodPost, "/api/v1/projects/fw/samples/none.bin/cache", "")
+	// A kind without the cache has no cache section and no cache endpoint.
+	e.apiTo(http.StatusCreated, http.MethodPut, "/api/v1/projects/plain/samples/b.bin", "other")
+	e.apiTo(http.StatusNotFound, http.MethodGet, "/api/v1/projects/plain/samples/b.bin/cache", "")
+	y, err := e.portal.store.Get("plain", "b.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := e.get("/"+e.cfg.Portal.Host+"/samples/"+y.SHA256+"?project=plain&name=b.bin", http.StatusOK); strings.Contains(body, "Analysis cache") {
+		t.Error("a kind without the cache shows a cache")
+	}
+	e.formTo("msg=refused", "/"+e.cfg.Portal.Host+"/samples/"+y.SHA256+"/analyse?project=plain&name=b.bin", nil)
 }

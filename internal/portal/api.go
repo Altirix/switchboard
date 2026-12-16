@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 
+	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -45,6 +46,7 @@ func (p *Portal) routes() {
 		m.HandleFunc("POST /api/v1/projects/{project}/samples/{name}/verify", p.apiVerify)
 		m.HandleFunc("GET /api/v1/projects/{project}/samples/{name}/content", p.download)
 	}
+	p.cacheRoutes(m)
 
 	if p.opt.Units != nil {
 		m.HandleFunc("GET /api/v1/projects/{project}/units", p.apiUnits)
@@ -129,7 +131,8 @@ func statusOf(err error) int {
 	case errors.Is(err, gateway.ErrNoSession), errors.Is(err, store.ErrNotFound), errors.Is(err, errNoProject),
 		errors.Is(err, unitscap.ErrNotHeld):
 		return http.StatusNotFound
-	case errors.Is(err, gateway.ErrProjectExists), errors.Is(err, gateway.ErrProjectBusy), errors.Is(err, store.ErrExists):
+	case errors.Is(err, gateway.ErrProjectExists), errors.Is(err, gateway.ErrProjectBusy), errors.Is(err, store.ErrExists),
+		errors.Is(err, cachecap.ErrBuilding):
 		return http.StatusConflict
 	case errors.Is(err, store.ErrTooLarge), errors.Is(err, store.ErrQuota), errors.As(err, &mbe):
 		return http.StatusRequestEntityTooLarge
@@ -352,6 +355,7 @@ func (p *Portal) upload(r *http.Request, project, name string, body io.Reader) (
 	e := gateway.AuditEntry{Project: project, Action: "sample.upload", Target: name}
 	if err == nil {
 		e.Detail = fmt.Sprintf("sha256 %s, %d bytes", x.SHA256, x.Size)
+		defer p.buildOnUpload(project, name)
 	}
 	return x, same, p.record(r, e, "refused", err)
 }

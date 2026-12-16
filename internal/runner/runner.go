@@ -34,6 +34,9 @@ type Request struct {
 	Project string `json:"project,omitempty"`
 	Session string `json:"session,omitempty"`
 	Probe   bool   `json:"probe,omitempty"`
+	// Build runs a cache build: Session is the build's id, and its folder is the project's cache/.build/<id>. The
+	// unit has no network.
+	Build bool `json:"build,omitempty"`
 	// Command is the absolute path of the server, then its arguments.
 	Command []string `json:"command,omitempty"`
 	// Env is the whole environment of the server, as KEY=value.
@@ -52,6 +55,8 @@ type Request struct {
 type Response struct {
 	Unit  string `json:"unit,omitempty"`
 	Error string `json:"error,omitempty"`
+	// Exit is the build's exit code, in a second line after a build ends. -1 means it did not exit by itself.
+	Exit *int `json:"exit,omitempty"`
 }
 
 // maxLine is the longest request or response line.
@@ -63,6 +68,28 @@ var (
 	envKeyRE  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	unitRE    = regexp.MustCompile(`^switchboard-[a-z0-9-]+\.service$`)
 )
+
+// Build asks the runner at socket to run a build, and waits until it ends. It gives the build's exit code. When ctx
+// ends first, Build kills the unit.
+func Build(ctx context.Context, socket string, req Request) (int, error) {
+	req.Op, req.Build = OpSpawn, true
+	c, resp, err := roundTrip(ctx, socket, req)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = c.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = Signal(context.WithoutCancel(ctx), socket, resp.Unit, "KILL") })
+	defer stop()
+	line, err := readLine(c)
+	if err != nil {
+		return 0, errors.Join(context.Cause(ctx), fmt.Errorf("the build ended without a report: %w", err))
+	}
+	var end Response
+	if err := json.Unmarshal(line, &end); err != nil || end.Exit == nil {
+		return 0, fmt.Errorf("the build's report %q is not valid", line)
+	}
+	return *end.Exit, nil
+}
 
 // Signals that OpSignal may send.
 var Signals = []string{"TERM", "KILL"}
@@ -166,6 +193,9 @@ func (r *Request) check() error {
 	if !r.Probe && (!nameRE.MatchString(r.Project) || !sessionRE.MatchString(r.Session)) {
 		return errors.New("a project and a session id are required")
 	}
+	if r.Probe && r.Build {
+		return errors.New("a request is a probe or a build, not both")
+	}
 	if len(r.Command) == 0 || !strings.HasPrefix(r.Command[0], "/") {
 		return errors.New("command must start with an absolute path")
 	}
@@ -183,10 +213,14 @@ func (r *Request) check() error {
 	return nil
 }
 
-// unitName is the unit of a request: switchboard-<session>.service, or switchboard-probe-<kind>.service.
+// unitName is the unit of a request: switchboard-<session>.service, switchboard-probe-<kind>.service or
+// switchboard-build-<id>.service.
 func (r *Request) unitName() string {
 	if r.Probe {
 		return "switchboard-probe-" + r.Kind + ".service"
+	}
+	if r.Build {
+		return "switchboard-build-" + strings.ToLower(r.Session) + ".service"
 	}
 	return "switchboard-" + strings.ToLower(r.Session) + ".service"
 }

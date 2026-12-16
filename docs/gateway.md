@@ -27,6 +27,7 @@ Version 0.1 holds most of phase 1. This table shows each part of phase 1 and its
 | Sidecars: more processes for each session, with a socket each | Done in 0.2. See section 4.1. |
 | Shared state: owners, change requests, stale units and notices | Done in 0.2. See section 11.1. |
 | Lead role, `plan_units`, the plan file and reservations | Done in 0.2. See section 11.2. |
+| Analysis cache: one build for each sample, read only for sessions | Done in 0.2. See section 9.1. |
 
 ## 2. Run it
 
@@ -102,6 +103,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `memoryReserve` | 0 | The memory that one session of the kind reserves, in bytes. It must not be more than `memoryBudget`. |
 | `sidecars.<name>` | None | A process that starts before the server. It needs the `sidecars` capability. See section 4.1. |
 | `shared` | None | The shared units and what needs them. It needs the `shared` capability. See section 11.1. |
+| `cache` | None | How to build the analysis cache of a sample. It needs the `cache` capability. See section 9.1. |
 
 A size, a time or a limit that is below zero is an error, and the gateway does not start. Zero gives the default.
 
@@ -126,11 +128,12 @@ This table shows the capabilities that this version knows. A kind that names an 
 | `units` | `workspace` with `git` | Done. See section 11. |
 | `shared` | `units` | Done. See section 11.1. |
 | `store` | Nothing | Done. See section 9. |
+| `cache` | `store` | Done. See section 9.1. |
 | `sidecars` | Nothing | Done. See section 4.1. |
 
 A `git` workspace needs `projects`, because a repository belongs to a project.
 
-The gateway runs the hooks of a kind's capabilities in a fixed order: `workspace`, `store`, `units`, `shared`, `relay`. The order in the config does not change it.
+The gateway runs the hooks of a kind's capabilities in a fixed order: `workspace`, `store`, `cache`, `units`, `shared`, `relay`. The order in the config does not change it.
 
 ### 4.1 Sidecars
 
@@ -309,6 +312,56 @@ With the runner, the server sees the samples read only. The gateway does not tru
 
 When a kind has the `store` and `relay` capabilities, the relay gets the sha256 of each sample in the policy. The gate then refuses a push that holds a file with the same content as a sample.
 
+### 9.1 Analysis cache
+
+A builder, such as a headless analysis, can take minutes for each sample. The `cache` capability runs it one time for each sample, profile and version. Every session of the project then reads the result.
+
+```json
+"cache": {
+  "command": ["/run/current-system/sw/bin/analyse", "{sample}", "{out}"],
+  "env": {"HOME": "/tmp"},
+  "profile": "arm-le",
+  "version": "ghidra-11.3 export-2",
+  "timeout": "30m",
+  "onUpload": true
+}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `command` | Required | The builder's absolute path, then its arguments |
+| `env` | None | The builder's whole environment |
+| `profile` | `default` | The way of analysis, such as the loader. 1 to 63 of `a-z`, `0-9` and `-`. |
+| `version` | Required | The builder's tool versions. A new version makes new entries. |
+| `timeout` | `30m` | The gateway stops a build that takes longer |
+| `maxBytes` | 4 GiB | The largest entry |
+| `onUpload` | `false` | Start a build when the owner uploads a sample |
+
+The command and the env can hold `{sample}`, the sample's path, and `{out}`, the folder to fill. They can also hold `{name}` and `{sha256}`.
+
+| Path | Holds |
+|---|---|
+| `<stateDir>/projects/<p>/cache/<sha256>/<profile>-<hash>/` | One entry. The hash is from the version. |
+| `<entry>/manifest.json` | The sha256 of each file, the profile, the version and the build time |
+| `<stateDir>/projects/<p>/cache/.build/<id>/` | A build that runs. The gateway deletes it at the end. |
+
+A build follows these steps:
+
+1. The builder writes to the build's `out` folder.
+2. The gateway refuses the output when it holds a link or another special file, or is too large.
+3. The gateway writes `manifest.json` and renames the folder into place.
+
+At most two builds run at a time. A second request for the same entry does not start a second build. An entry has one of four states: `none`, `building`, `ready` or `failed`. A failed build keeps its error until the next build or a gateway restart.
+
+| Tool | Does |
+|---|---|
+| `cache_lookup` | Gives the state of a sample's entry, and its path when it is ready |
+| `cache_build` | Starts a build when the entry is `none` or `failed` |
+
+The portal shows the entry on the sample's page, with Analyse and Purge. The API is `GET`, `POST` and `DELETE` on `/api/v1/projects/<p>/samples/<name>/cache`. A purge waits for a build to end.
+
+With the runner, each build runs in a unit of its own. It sees the sample read only and has no network. Sessions see the project's cache read only. Without the runner, the builder and the servers run as the gateway's user. Then a server can change an entry, so check `manifest.json` before you trust it.
+
 ## 10. Portal
 
 The portal is the owner's web page. [portal.md](portal.md) gives its design. The gateway serves it on `portal.listen`. Put an edge with single sign-on in front of it.
@@ -327,7 +380,7 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/<host>/sessions` and `/<host>/sessions/<id>` | Sessions. You can end, restart or discard a session. |
 | `/<host>/projects` and `/<host>/projects/new` | Projects. You can add and remove a project. |
 | `/<host>/kinds` | Kinds, read-only |
-| `/<host>/samples` | Samples, when a kind has the `store` capability |
+| `/<host>/samples` | Samples, when a kind has the `store` capability. A sample's page shows its cache, with Analyse and Purge. |
 | `/<host>/audit` | The audit log |
 | `/<host>/drain` | Drain the host before a reset. See section 12. |
 | `/api/v1/...` | The same data as JSON. `/api/v1/events` is a stream of server-sent events. |
@@ -566,11 +619,13 @@ The runner then runs `systemd-run --pipe`. The server's standard input and outpu
 | `User`, `Group` | The kind's user, and `group` |
 | `TemporaryFileSystem` | The state directory. The server sees an empty folder. |
 | `BindPaths` | The session folder only |
-| `BindReadOnlyPaths` | The project's samples, when the folder is there |
+| `BindReadOnlyPaths` | The project's samples and cache, when the folders are there |
 | Hardening | `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `ProtectProc=invisible`, no capabilities, and more |
 | `UMask` | `0007`. The gateway reads and changes the files through the group. |
 | `TimeoutStopSec` | The kind's stop grace |
 
 To stop a server, the gateway first closes the server's input. After the grace, it asks the runner for SIGTERM, then SIGKILL. The runner sends a signal only to a unit that it started.
+
+A cache build runs with `systemd-run --wait`, in the unit `switchboard-build-<id>`. It is not connected to the gateway. Its output goes to the journal. The unit binds only the build's folder, sees the samples read only, and has `PrivateNetwork=yes`. The runner sends the exit code to the gateway when the unit ends.
 
 In this version, the runner does not work with sidecars. A config with `runner` and a kind with `sidecars` is refused.

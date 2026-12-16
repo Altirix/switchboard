@@ -299,3 +299,74 @@ func TestListenFailsWhenTheGroupCannotBeSet(t *testing.T) {
 		t.Fatal("listen in a missing folder worked")
 	}
 }
+
+func (e *env) build(t *testing.T, id, script string) (Request, string) {
+	t.Helper()
+	dir := BuildDir(filepath.Join(e.cfg.StateDir, "projects", "app"), id)
+	if err := os.MkdirAll(filepath.Join(dir, "out"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return Request{Kind: "code", Project: "app", Session: id, Dir: dir, Command: []string{"/bin/sh", "-c", script}}, dir
+}
+
+func TestBuildReportsTheExitCode(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	req, dir := e.build(t, "B1", "echo made > out/a.txt; exit 3")
+	code, err := Build(ctx(t), e.cfg.Socket, req)
+	if err != nil || code != 3 {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "out", "a.txt")) //nolint:gosec // G304: the test's own folder.
+	if err != nil || string(b) != "made\n" {
+		t.Fatalf("out = %q, %v", b, err)
+	}
+	b, err = os.ReadFile(filepath.Join(e.fakeDir, "switchboard-build-b1.service.args"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(string(b), "\n")
+	for _, want := range []string{"--wait", "--property=PrivateNetwork=yes", "--property=BindPaths=" + dir} {
+		if !slices.Contains(args, want) {
+			t.Errorf("no %s in %v", want, args)
+		}
+	}
+	if slices.Contains(args, "--pipe") {
+		t.Errorf("a build has no pipe: %v", args)
+	}
+	req, _ = e.build(t, "B2", "exit 0")
+	if code, err := Build(ctx(t), e.cfg.Socket, req); err != nil || code != 0 {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+}
+
+func TestBuildIsKilledWhenTheContextEnds(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	req, _ := e.build(t, "B3", "exec /bin/sleep 30")
+	c, cancel := context.WithTimeout(ctx(t), 500*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	code, err := Build(c, e.cfg.Socket, req)
+	if err != nil || code != -1 {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Fatal("the build was not killed")
+	}
+}
+
+func TestBuildRefusals(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	req, _ := e.build(t, "B4", "true")
+	req.Probe = true
+	if _, err := Build(ctx(t), e.cfg.Socket, req); err == nil || !strings.Contains(err.Error(), "not both") {
+		t.Errorf("probe and build: %v", err)
+	}
+	req, _ = e.build(t, "B5", "true")
+	req.Dir = filepath.Join(e.cfg.StateDir, "projects", "app", "sessions", "S1", "work")
+	if _, err := Build(ctx(t), e.cfg.Socket, req); err == nil {
+		t.Error("a build outside its folder ran")
+	}
+}

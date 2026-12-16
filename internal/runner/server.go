@@ -171,11 +171,25 @@ func (s *Server) run(c *net.UnixConn, unit string, args []string) {
 	s.answer(c, Response{Unit: unit}, nil)
 	//nolint:gosec,noctx // G204: the arguments come from the checked request and the runner's config. The unit outlives the request.
 	cmd := exec.Command(s.cfg.SystemdRun, args...)
-	cmd.Stdin, cmd.Stdout = f, f
 	cmd.Stderr = &logWriter{log: s.log, unit: unit}
+	build := slices.Contains(args, "--wait")
+	if !build {
+		cmd.Stdin, cmd.Stdout = f, f
+	}
 	s.log.Info("unit start", "unit", unit)
 	err = cmd.Run()
 	s.log.Info("unit end", "unit", unit, "result", fmt.Sprint(err))
+	if build {
+		// The build's output is in the journal. The runner, not the build, says how it ended.
+		code := 0
+		if err != nil {
+			code = -1
+			if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+				code = ee.ExitCode()
+			}
+		}
+		_ = writeResponse(bufio.NewWriter(c), Response{Unit: unit, Exit: &code})
+	}
 }
 
 func (s *Server) claim(unit string) bool {
@@ -219,12 +233,17 @@ func (s *Server) spawnArgs(r *Request) ([]string, error) {
 	if !ok {
 		return nil, fmt.Errorf("kind %s is not in the runner's config", r.Kind)
 	}
-	dir := filepath.Join(s.cfg.StateDir, "projects", r.Project, "sessions", r.Session)
+	project := filepath.Join(s.cfg.StateDir, "projects", r.Project)
+	dir := filepath.Join(project, "sessions", r.Session)
 	var ro []string
-	if r.Probe {
+	switch {
+	case r.Probe:
 		dir = filepath.Join(s.cfg.StateDir, "probe", r.Kind)
-	} else {
-		ro = append(ro, filepath.Join(s.cfg.StateDir, "projects", r.Project, "samples"))
+	case r.Build:
+		dir = BuildDir(project, r.Session)
+		ro = append(ro, filepath.Join(project, "samples"))
+	default:
+		ro = append(ro, filepath.Join(project, "samples"), filepath.Join(project, "cache"))
 	}
 	if err := realDir(dir); err != nil {
 		return nil, err
@@ -239,8 +258,12 @@ func (s *Server) spawnArgs(r *Request) ([]string, error) {
 	return UnitArgs(UnitSpec{
 		Unit: r.unitName(), User: k.User, Group: s.cfg.Group, MemoryMax: k.MemoryMax, TasksMax: k.TasksMax,
 		StateDir: s.cfg.StateDir, SessionDir: dir, ReadOnly: ro, Workdir: work, Grace: r.Grace, Env: r.Env, Command: r.Command,
+		Build: r.Build,
 	}), nil
 }
+
+// BuildDir is the folder of a cache build in a project's folder. Only the build unit may write it.
+func BuildDir(projectDir, id string) string { return filepath.Join(projectDir, "cache", ".build", id) }
 
 // realDir refuses a path that is not a folder, or that a symlink leads to.
 func realDir(path string) error {
@@ -265,6 +288,8 @@ type UnitSpec struct {
 	ReadOnly                               []string
 	Grace                                  time.Duration
 	Env, Command                           []string
+	// Build runs the unit with --wait in place of --pipe, and gives it no network but loopback.
+	Build bool
 }
 
 // hardening is the sandbox of every unit.
@@ -290,6 +315,10 @@ func UnitArgs(u UnitSpec) []string {
 	}
 	for _, h := range hardening {
 		args = append(args, "--property="+h)
+	}
+	if u.Build {
+		args[0] = "--wait"
+		args = append(args, "--property=PrivateNetwork=yes")
 	}
 	if u.MemoryMax != "" {
 		args = append(args, "--property=MemoryMax="+u.MemoryMax)
