@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/cap/relay"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
@@ -565,5 +566,73 @@ func TestRecoverWithoutStateParks(t *testing.T) {
 	}
 	if got := again.Sessions("app"); len(got) != 1 || !strings.Contains(got[0].Error, "workspace.json") {
 		t.Errorf("sessions without the file = %+v", got)
+	}
+}
+
+// relayEnv runs a gateway whose kind "app" uses the relay, so the workspace asks the relay to sync. No relay runs:
+// the test writes the reports.
+func relayEnv(t *testing.T) *env {
+	t.Helper()
+	dir := t.TempDir()
+	secret := filepath.Join(dir, "secret")
+	if err := os.WriteFile(secret, []byte("a-secret-of-thirty-two-characters"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(dir, "state")
+	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":` + quote(state) + `,"relay":{"listen":"y","secretFile":` + quote(secret) + `},
+		"kinds":{"code":{"capabilities":["relay","workspace"],"workspace":"git","projects":true,
+			"server":{"command":[` + quote(os.Args[0]) + `],"env":{"` + testmcp.EnvVar + `":"serve"}},"stopGrace":"5s"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := gateway.New(cfg, gateway.Options{Capabilities: map[string]gateway.Factory{workspace.Name: workspace.New, relay.Name: relay.New}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "code"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	if err := srv.Probe(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	t.Cleanup(srv.Shutdown)
+	return &env{t: t, srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: ts.Client()}, state: state}
+}
+
+// A new session waits for the report that answers its own sync request. A late report for an earlier request may
+// come from a fetch that started before the remote moved, so the session must not start from it.
+//
+// Not parallel: it changes workspace.SyncWait, and parallel tests start only after it ends.
+func TestASessionWaitsForTheAnswerToItsRequest(t *testing.T) { //nolint:paralleltest // See above.
+	old := workspace.SyncWait
+	workspace.SyncWait = 10 * time.Second
+	defer func() { workspace.SyncWait = old }()
+	e := relayEnv(t)
+	const delay = 300 * time.Millisecond
+	seq := e.srv.LastEvent()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		req, err := e.srv.WaitEvent(ctx, seq, func(ev gateway.Event) bool { return ev.Type == gateway.EventSyncRequested })
+		if err != nil {
+			return
+		}
+		// Two reports that do not answer this request: a timed sync, and the answer to an earlier request.
+		e.srv.Emit(gateway.Event{Type: gateway.EventSynced, Project: "app", Commit: "old"})
+		e.srv.Emit(gateway.Event{Type: gateway.EventSynced, Project: "app", Commit: "old", Answers: req.Seq - 1})
+		t := time.NewTimer(delay)
+		defer t.Stop()
+		<-t.C
+		e.srv.Emit(gateway.Event{Type: gateway.EventSynced, Project: "app", Commit: "new", Answers: req.Seq})
+	}()
+	begin := time.Now()
+	sid := e.mcp.Open("app", "")
+	e.mcp.OK("app", sid, "whoami", `{}`)
+	if got := time.Since(begin); got < delay || got >= workspace.SyncWait {
+		t.Errorf("the session started after %s; it must wait for its own answer, %s", got, delay)
 	}
 }

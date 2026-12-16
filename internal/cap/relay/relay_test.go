@@ -192,37 +192,3 @@ func TestPushWaitDefault(t *testing.T) {
 		t.Errorf("PushWait = %s", defaultPushWait)
 	}
 }
-
-// A new session waits for the report that answers its own sync request. A late report for an earlier request may
-// come from a fetch that started before the remote moved, so the session must not start from it.
-//
-// Not parallel: it changes workspace.SyncWait, and parallel tests start only after it ends.
-func TestASessionWaitsForTheAnswerToItsRequest(t *testing.T) { //nolint:paralleltest // See above.
-	old := workspace.SyncWait
-	workspace.SyncWait = 10 * time.Second
-	defer func() { workspace.SyncWait = old }()
-	e := newEnv(t)
-	const delay = 300 * time.Millisecond
-	seq := e.srv.LastEvent()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		req, err := e.srv.WaitEvent(ctx, seq, func(ev gateway.Event) bool { return ev.Type == gateway.EventSyncRequested })
-		if err != nil {
-			return
-		}
-		// Two reports that do not answer this request: a timed sync, and the answer to an earlier request.
-		e.srv.Emit(gateway.Event{Type: gateway.EventSynced, Project: "app", Commit: "old"})
-		e.srv.Emit(gateway.Event{Type: gateway.EventSynced, Project: "app", Commit: "old", Answers: req.Seq - 1})
-		t := time.NewTimer(delay)
-		defer t.Stop()
-		<-t.C
-		e.srv.Emit(gateway.Event{Type: gateway.EventSynced, Project: "app", Commit: "new", Answers: req.Seq})
-	}()
-	begin := time.Now()
-	sid := e.mcp.Open("app", "")
-	e.mcp.OK("app", sid, "whoami", `{}`)
-	if got := time.Since(begin); got < delay || got >= workspace.SyncWait {
-		t.Errorf("the session started after %s; it must wait for its own answer, %s", got, delay)
-	}
-}
