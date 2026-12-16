@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"iter"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/Altirix/switchboard/internal/child"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
+	"github.com/Altirix/switchboard/internal/sidecar"
 )
 
 // State is where a session is in its life (docs/design.md, section 5).
@@ -65,6 +67,8 @@ type Session struct {
 	// binding cancels the start of the server process while bind runs. The end path calls it.
 	binding context.CancelCauseFunc
 	stream  chan []byte
+	// sidecars run while the session's server may need them. bindLock orders their start and stop.
+	sidecars *sidecar.Group
 	// streamBytes counts the bytes that wait in stream.
 	streamBytes int
 	calls       []Call
@@ -433,7 +437,10 @@ func (s *Session) start(ctx context.Context) (*child.Process, error) {
 	if err := s.prepare(ctx); err != nil {
 		return nil, err
 	}
-	expand := templates(s.id, s.project.Name, s.Workdir(), s.Home())
+	expand := templates(s.id, s.project.Name, s.Workdir(), s.Home(), s.project.kind.sockets(SocketDir(s.srv.cfg.StateDir, s.id)))
+	if err := s.startSidecars(ctx, expand); err != nil {
+		return nil, err
+	}
 	proc, err := child.Start(child.Spec{
 		Path:      s.project.kind.Server.Command[0],
 		Args:      s.project.kind.args(expand),
@@ -477,9 +484,15 @@ func replayParams(init json.RawMessage, version string) (json.RawMessage, error)
 	return json.Marshal(p)
 }
 
-// templates replaces {session}, {project}, {workspace} and {home} (docs/design.md, section 3, rule 3).
-func templates(session, project, work, home string) func(string) string {
-	return strings.NewReplacer("{session}", session, "{project}", project, "{workspace}", work, "{home}", home).Replace
+// templates replaces {session}, {project}, {workspace}, {home} and {sidecar.<name>.socket} (docs/design.md, section
+// 3, rule 3).
+func templates(session, project, work, home string, sockets map[string]string) func(string) string {
+	pairs := make([]string, 0, 8+2*len(sockets))
+	pairs = append(pairs, "{session}", session, "{project}", project, "{workspace}", work, "{home}", home)
+	for name, path := range sockets {
+		pairs = append(pairs, "{sidecar."+name+".socket}", path)
+	}
+	return strings.NewReplacer(pairs...).Replace
 }
 
 // args are the server's arguments, with the templates replaced.
@@ -498,12 +511,24 @@ func (s *Session) env(expand func(string) string) []string {
 	for k, v := range s.project.kind.Server.Env {
 		vars[k] = expand(v)
 	}
+	maps.Copy(vars, s.envVars())
+	return environ(vars)
+}
+
+// envVars are the session's SWITCHBOARD_ variables, with SWITCHBOARD_SIDECAR_<NAME> for the socket of each sidecar.
+func (s *Session) envVars() map[string]string {
+	vars := sidecarVars(s.project.kind.sockets(SocketDir(s.srv.cfg.StateDir, s.id)))
 	vars["SWITCHBOARD_SESSION"] = s.id
 	vars["SWITCHBOARD_PROJECT"] = s.project.Name
 	vars["SWITCHBOARD_CLIENT"] = s.client
 	vars["SWITCHBOARD_WORKDIR"] = s.Workdir()
 	vars["SWITCHBOARD_HOME"] = s.Home()
 	vars["SWITCHBOARD_SAMPLES"] = filepath.Join(s.ProjectDir(), "samples")
+	return vars
+}
+
+// environ gives vars as KEY=value lines, sorted so the order does not change.
+func environ(vars map[string]string) []string {
 	out := make([]string, 0, len(vars))
 	for k, v := range vars {
 		out = append(out, k+"="+v)
@@ -576,6 +601,7 @@ func (s *Session) restart() error {
 	if proc != nil {
 		proc.Stop(s.grace())
 	}
+	s.stopSidecars()
 	s.srv.opt.Log.Info("session restart", "session", s.id)
 	return nil
 }
@@ -622,6 +648,8 @@ func (s *Session) finishEnd(reason string, proc *child.Process, stream chan []by
 	// Wait for a bind that runs: it stops the process that it started, so no server outlives the session.
 	s.bindLock.Lock()
 	s.bindLock.Unlock() //nolint:staticcheck // SA2001: the lock is a wait for bind, not a guard.
+	// The sidecars stop before the end steps, so the files that they write are complete in the WIP commit.
+	s.stopSidecars()
 	final := StateEnded
 	if err := s.runEnders(reason); err != nil {
 		final = StateParked

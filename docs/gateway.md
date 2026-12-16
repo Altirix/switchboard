@@ -24,6 +24,7 @@ Version 0.1 holds most of phase 1. This table shows each part of phase 1 and its
 | Admission by memory, eviction of an idle session, drain | Done. See section 12. |
 | Crash recovery after a gateway restart | Done. See section 13. |
 | Runner with transient systemd units | Not started. The gateway starts each server as its own child process. |
+| Sidecars: more processes for each session, with a socket each | Done in 0.2. See section 4.1. |
 
 ## 2. Run it
 
@@ -96,6 +97,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `maxSessions` | 3 | More sessions get HTTP 503. A project can set a lower limit. |
 | `evictAfterIdle` | 5m | At a limit, a new session ends the session that is idle longest, if it is idle for this time |
 | `memoryReserve` | 0 | The memory that one session of the kind reserves, in bytes. It must not be more than `memoryBudget`. |
+| `sidecars.<name>` | None | A process that starts before the server. It needs the `sidecars` capability. See section 4.1. |
 
 A size, a time or a limit that is below zero is an error, and the gateway does not start. Zero gives the default.
 
@@ -107,6 +109,7 @@ The command, its arguments and the `env` values can hold these templates:
 | `{project}` | The project name |
 | `{workspace}` | The work directory |
 | `{home}` | The session's home directory |
+| `{sidecar.<name>.socket}` | The socket path of the sidecar `<name>`. See section 4.1. |
 
 ## 4. Capabilities
 
@@ -118,10 +121,45 @@ This table shows the capabilities that this version knows. A kind that names an 
 | `relay` | `workspace` with `git` | Done. It needs the relay listener. |
 | `units` | `workspace` with `git` | Done. See section 11. |
 | `store` | Nothing | Done. See section 9. |
+| `sidecars` | Nothing | Done. See section 4.1. |
 
 A `git` workspace needs `projects`, because a repository belongs to a project.
 
 The gateway runs the hooks of a kind's capabilities in a fixed order: `workspace`, `store`, `units`, `relay`. The order in the config does not change it.
+
+### 4.1 Sidecars
+
+A sidecar is another process for each session, such as an engine that the server talks to. The server gets the sidecar's socket path from a template. Each sidecar listens on its socket.
+
+```json
+"capabilities": ["sidecars"],
+"server": {"command": ["/bin/cad-mcp", "--engine", "{sidecar.engine.socket}"]},
+"sidecars": {
+  "engine": {"command": ["/bin/cad-engine", "--listen", "{sidecar.engine.socket}"], "startTimeout": "2m"}
+}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `command` | Required | An absolute path, then the arguments. They can hold the templates of section 3. |
+| `env` | None | The sidecar's own variables. It also gets the `SWITCHBOARD_` variables of the server. |
+| `ready` | `socket` | `socket`: the server starts when the sidecar takes a connection on its socket. `start`: the server starts at once. |
+| `startTimeout` | 60s | The longest wait for the socket |
+
+The name of a sidecar is 1 to 32 of `a-z`, `0-9` and `-`. The server and each sidecar also get `SWITCHBOARD_SIDECAR_<NAME>` with the socket path. In `<NAME>`, a `-` becomes `_`.
+
+| Event | What the gateway does |
+|---|---|
+| The server starts | It starts the sidecars first, in the order of their names, and waits for each socket |
+| A sidecar fails to start | The call fails. The gateway stops the sidecars that run. The next call tries again. |
+| The server stops by itself | The sidecars keep running. When the server starts again, it uses them. A sidecar that stopped starts again. |
+| `workspace_restart` | It stops the server and the sidecars. The next call starts them all again. |
+| The session ends | The sidecars stop after the server, before the WIP commit. They get SIGTERM, then SIGKILL after `stopGrace`. |
+| The probe | The sidecars start for the probe too, and stop after it |
+
+The sockets are in `<stateDir>/sock/<session>`. A socket path can have at most 107 bytes, so the gateway refuses a `stateDir` that is too long. The probe's sockets are in `<stateDir>/sock/probe`. At start, the gateway removes the sockets of an earlier run.
+
+`workspace_status` shows each sidecar and whether it runs.
 
 ## 5. Projects
 

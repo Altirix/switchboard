@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Altirix/switchboard/internal/jsonrpc"
+	"github.com/Altirix/switchboard/internal/sidecar"
 )
 
 // coreTools are the injected tools of the core (docs/design.md, section 6.4). Capabilities add theirs.
@@ -212,16 +213,17 @@ func valueEnd(b []byte, i int) int {
 
 // Status is what workspace_status returns, as JSON text.
 type Status struct {
-	Session         string         `json:"session"`
-	Project         string         `json:"project"`
-	Kind            string         `json:"kind"`
-	Client          string         `json:"client"`
-	State           State          `json:"state"`
-	ProtocolVersion string         `json:"protocolVersion"`
-	Created         time.Time      `json:"created"`
-	LastActive      time.Time      `json:"lastActive"`
-	IdleTimeout     string         `json:"idleTimeout"`
-	Capabilities    map[string]any `json:"capabilities,omitempty"`
+	Session         string           `json:"session"`
+	Project         string           `json:"project"`
+	Kind            string           `json:"kind"`
+	Client          string           `json:"client"`
+	State           State            `json:"state"`
+	ProtocolVersion string           `json:"protocolVersion"`
+	Created         time.Time        `json:"created"`
+	LastActive      time.Time        `json:"lastActive"`
+	IdleTimeout     string           `json:"idleTimeout"`
+	Sidecars        []sidecar.Status `json:"sidecars,omitempty"`
+	Capabilities    map[string]any   `json:"capabilities,omitempty"`
 }
 
 func (s *Session) status() Status {
@@ -232,6 +234,7 @@ func (s *Session) status() Status {
 		IdleTimeout: time.Duration(s.project.kind.IdleTimeout).String(),
 	}
 	s.mu.Unlock()
+	st.Sidecars = s.sidecarStatus()
 	for name, r := range hooks[StatusReporter](s.project.kind.caps) {
 		if st.Capabilities == nil {
 			st.Capabilities = map[string]any{}

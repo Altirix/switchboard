@@ -112,7 +112,7 @@ A release also runs mutation testing, fuzzing, stress runs and a load run. It al
 
 - **Kinds in Nix.** A kind is one type of MCP server: its command, its environment, and the capabilities it uses.
 - **Projects as data.** Add a project from the portal, with a repository and a base branch. It is live at once, with no deploy.
-- **Capabilities.** A kind turns on only what it needs: `workspace`, `relay`, `units` or `store`.
+- **Capabilities.** A kind turns on only what it needs: `workspace`, `relay`, `units`, `store` or `sidecars`.
 
 <p align="center">
   <img src="docs/screenshots/new-project.png" width="400" alt="The new project form">
@@ -165,7 +165,7 @@ Switchboard runs any MCP server that speaks stdio. It starts the server from an 
 | A stdio server that writes files or keeps global state | Good. Use `workspace = "scratch"`, so each session has its own directory. |
 | A stdio server that already isolates each client | It works, but is not needed. The Playwright MCP server with `--isolated` is an example. |
 | A server that speaks only Streamable HTTP or SSE | Not in this version. The gateway speaks stdio to its servers. |
-| A server that needs a second process for each session | Not in this version. Sidecars are planned. |
+| A server that needs a second process for each session, such as an engine on a socket | Good. Use `sidecars`, so each session gets its own engine. |
 | A server with a display to show in the portal | Not in this version. Views are planned. |
 
 ## Good to know
