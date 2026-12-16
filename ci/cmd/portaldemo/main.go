@@ -33,15 +33,25 @@ import (
 
 func main() {
 	testmcp.MainIfChild()
-	listen := flag.String("listen", "127.0.0.1:8413", "address of the portal")
-	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx, *listen, func(addr string) { fmt.Printf("portal ready on http://%s\n", addr) })
+	code := cli(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "portaldemo:", err)
-		os.Exit(1)
+	os.Exit(code)
+}
+
+// cli parses the flags and runs the demo until ctx ends. It gives the exit code.
+func cli(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	f := flag.NewFlagSet("portaldemo", flag.ContinueOnError)
+	f.SetOutput(stderr)
+	listen := f.String("listen", "127.0.0.1:8413", "address of the portal")
+	if err := f.Parse(args); err != nil {
+		return 2
 	}
+	if err := run(ctx, *listen, func(addr string) { fmt.Fprintf(stdout, "portal ready on http://%s\n", addr) }); err != nil {
+		fmt.Fprintln(stderr, "portaldemo:", err)
+		return 1
+	}
+	return 0
 }
 
 // run serves the demo until ctx ends. It calls ready with the portal's address once the demo data is in.
