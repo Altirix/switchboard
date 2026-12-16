@@ -80,6 +80,19 @@ type env struct {
 func newEnv(t *testing.T, repo string) *env {
 	t.Helper()
 	state := t.TempDir()
+	srv, log := newServer(t, state)
+	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "code", Repo: repo}); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	return &env{t: t, srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: ts.Client()}, state: state, log: log}
+}
+
+// newServer makes a probed gateway on a state folder. A second server on the same folder is a gateway after a
+// restart.
+func newServer(t *testing.T, state string) (*gateway.Server, *mcptest.LogBuffer) {
+	t.Helper()
 	server := `"server":{"command":[` + quote(os.Args[0]) + `],"env":{"` + testmcp.EnvVar + `":"serve"}},"stopGrace":"5s"`
 	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":` + quote(state) + `,"kinds":{
 		"code":{"capabilities":["workspace"],"workspace":"git","projects":true,` + server + `},
@@ -103,18 +116,13 @@ func newEnv(t *testing.T, repo string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "code", Repo: repo}); err != nil {
-		t.Fatal(err)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	if err := srv.Probe(ctx); err != nil {
 		t.Fatal(err)
 	}
-	ts := httptest.NewServer(srv)
-	t.Cleanup(ts.Close)
 	t.Cleanup(srv.Shutdown)
-	return &env{t: t, srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: ts.Client()}, state: state, log: log}
+	return srv, log
 }
 
 func quote(s string) string {
@@ -506,5 +514,56 @@ func TestBranchAndSaveForOtherCapabilities(t *testing.T) {
 	e.mcp.OK("app", ro, "whoami", `{}`)
 	if got := e.mcp.OK("app", ro, "probe", `{}`); got != "main false 0 false "+workspace.ErrNoClone.Error() {
 		t.Errorf("read-only = %q", got)
+	}
+}
+
+func TestRecoverPushesTheOrphansWork(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, remote(t))
+	sid := e.mcp.Open("app", "?branch=agent/crash")
+	e.mcp.OK("app", sid, "write", `{"path":"c.txt","content":"c"}`)
+	// A second gateway on the same folder sees the session as an orphan, as after a crash.
+	after, _ := newServer(t, e.state)
+	if n, err := after.Recover(); n != 1 || err != nil {
+		t.Fatalf("Recover = %d, %v", n, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	ev, err := after.WaitEvent(ctx, 0, func(ev gateway.Event) bool { return ev.Type == gateway.EventSessionEnd })
+	if err != nil || ev.Detail != "ended: orphaned" {
+		t.Fatalf("end = %+v, %v", ev, err)
+	}
+	if got := e.show("agent/crash", "c.txt"); got != "c" {
+		t.Errorf("WIP c.txt = %q", got)
+	}
+}
+
+func TestRecoverWithoutStateParks(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, remote(t))
+	sid := e.mcp.Open("app", "?branch=agent/lost")
+	e.mcp.OK("app", sid, "whoami", `{}`)
+	if err := os.WriteFile(filepath.Join(e.sessionDir(sid), "workspace.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := newServer(t, e.state)
+	if n, err := after.Recover(); n != 0 || err != nil {
+		t.Fatalf("Recover = %d, %v", n, err)
+	}
+	if got := after.Sessions("app"); len(got) != 1 || got[0].State != gateway.StateParked || !strings.Contains(got[0].Error, "names no branch") {
+		t.Errorf("sessions = %+v", got)
+	}
+	if err := os.Remove(filepath.Join(e.sessionDir(sid), "workspace.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(e.sessionDir(sid), "parked.json")); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := newServer(t, e.state)
+	if _, err := again.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	if got := again.Sessions("app"); len(got) != 1 || !strings.Contains(got[0].Error, "workspace.json") {
+		t.Errorf("sessions without the file = %+v", got)
 	}
 }

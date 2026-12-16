@@ -157,7 +157,7 @@ func (s *Server) park(sess *Session, reason string, err error) {
 	s.mu.Unlock()
 	b, merr := json.MarshalIndent(info, "", "  ")
 	if merr == nil {
-		merr = WriteFileAtomic(filepath.Join(sess.dir(), "parked.json"), append(b, '\n'))
+		merr = WriteFileAtomic(filepath.Join(sess.dir(), parkedFile), append(b, '\n'))
 	}
 	if merr != nil {
 		s.opt.Log.Error("cannot save the parked session", "session", sess.id, "error", merr.Error())

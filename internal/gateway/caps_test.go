@@ -22,6 +22,7 @@ type fakeCap struct {
 	mu                                 sync.Mutex
 	calls                              []string
 	openErr, prepErr, endErr, checkErr error
+	recoverErr                         error
 	tools                              []Tool
 }
 
@@ -64,6 +65,11 @@ func (f *fakeCap) End(ctx context.Context, _ *Session, reason string) error {
 }
 
 func (f *fakeCap) Release(*Session) { f.record("release") }
+
+func (f *fakeCap) Recover(s *Session) error {
+	f.record("recover " + s.Client())
+	return f.recoverErr
+}
 
 func (f *fakeCap) Tools() []Tool { return f.tools }
 
@@ -183,6 +189,9 @@ func TestEndStepFailureParks(t *testing.T) {
 	s.end("idle")
 	if s.currentState() != StateParked {
 		t.Errorf("state = %s, want parked", s.currentState())
+	}
+	if got := e.srv.AuditTail(1, nil); len(got) != 1 || got[0].Action != "session.end" || got[0].Result != "parked" {
+		t.Errorf("audit = %+v", got)
 	}
 	if _, err := os.Stat(s.Dir()); err != nil {
 		t.Errorf("a parked session keeps its directory: %v", err)

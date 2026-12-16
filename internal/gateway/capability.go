@@ -37,6 +37,12 @@ type Preparer interface {
 	Prepare(ctx context.Context, s *Session) error
 }
 
+// Recoverer reads back what a capability keeps for a session from the session's directory, after a gateway restart.
+// The gateway then runs the end path of the orphaned session (docs/design.md, section 5.6). An error parks it.
+type Recoverer interface {
+	Recover(s *Session) error
+}
+
 // Ender is called on the end path, after the server has stopped, in the order of the kind's capability list. An
 // error parks the session: the gateway keeps its directory.
 type Ender interface {

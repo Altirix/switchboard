@@ -97,6 +97,8 @@ var messages = map[string]banner{
 	"upload-bad-name": {"danger", "The file name cannot be a sample name.", "A name has no / or control characters and does not start with a dot."},
 	"upload-empty":    {"danger", "No file was chosen.", ""},
 	"bad-tags":        {"danger", "A tag is not valid.", "A tag is 1 to 40 of a-z, 0-9, - and _."},
+	"draining":        {"warn", "The host drains.", "No new session starts. Each live session ends with a WIP push."},
+	"resumed":         {"ok", "The host takes new sessions again.", ""},
 	"claim-broken":    {"ok", "The claim was broken.", "The unit is free. Its holder may not take it again, and the gate refuses its push of the unit's files."},
 }
 

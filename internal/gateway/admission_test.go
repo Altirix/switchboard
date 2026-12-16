@@ -1,0 +1,134 @@
+package gateway
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+// waitEnd waits for the session_end event of a session and gives its detail.
+func (e *env) waitEnd(sid string) string {
+	e.t.Helper()
+	ev, err := e.srv.WaitEvent(e.t.Context(), 0, func(ev Event) bool {
+		return ev.Type == EventSessionEnd && ev.Session == sid
+	})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return ev.Detail
+}
+
+// refused opens a session that the gateway must refuse, and gives the error.
+func (e *env) refused(code int) string {
+	e.t.Helper()
+	r := e.do(http.MethodPost, "", initBody)
+	if r.status != http.StatusServiceUnavailable || len(r.msgs) != 1 || r.msgs[0].Error == nil || r.msgs[0].Error.Code != code {
+		e.t.Fatalf("initialize = %d %s, want 503 with code %d", r.status, r.body, code)
+	}
+	return r.msgs[0].Error.Message
+}
+
+func TestEvictTheIdlest(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *Config, _ *Options) {
+		editKind(c, func(k *Kind) { k.MaxSessions = 2; k.EvictAfterIdle = Duration(30 * time.Second) })
+	})
+	older := e.open()
+	e.clock.Add(40 * time.Second)
+	newer := e.open()
+	e.clock.Add(30 * time.Second)
+	// Both sessions are idle for the limit or more. The older one is idle longest.
+	third := e.open()
+	if got := e.waitEnd(older); got != "ended: evicted" {
+		t.Errorf("older session: %q", got)
+	}
+	if e.session(newer) == nil || e.session(third) == nil {
+		t.Error("the newer sessions must stay")
+	}
+}
+
+func TestRefuseWhenNoneIsIdle(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *Config, _ *Options) {
+		editKind(c, func(k *Kind) { k.MaxSessions = 2; k.EvictAfterIdle = Duration(time.Minute) })
+	})
+	e.open()
+	e.clock.Add(20 * time.Second)
+	e.open()
+	e.clock.Add(15 * time.Second)
+	msg := e.refused(CodeSessionLimit)
+	for _, want := range []string{"project p has its limit of 2 sessions", "tester on p (idle 15s); tester on p (idle 35s)", "Try again in 25s"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("refusal %q does not say %q", msg, want)
+		}
+	}
+	e.clock.Add(25 * time.Second)
+	e.open()
+}
+
+func TestMemoryBudget(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *Config, _ *Options) {
+		c.MemoryBudget = 3 << 20
+		editKind(c, func(k *Kind) { k.MaxSessions = 5; k.MemoryReserve = 1 << 20 })
+	})
+	for range 3 {
+		e.open()
+	}
+	msg := e.refused(CodeNoMemory)
+	if !strings.Contains(msg, "the sessions reserve the memory budget of 3 MiB") || !strings.Contains(msg, "Try again in 5m0s") {
+		t.Errorf("refusal %q", msg)
+	}
+}
+
+func TestNoBudgetNoMemoryLimit(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *Config, _ *Options) { editKind(c, func(k *Kind) { k.MemoryReserve = 1 << 20 }) })
+	e.open()
+	e.open()
+}
+
+func TestDrainStatusSafe(t *testing.T) {
+	t.Parallel()
+	for d, want := range map[DrainStatus]bool{
+		{Draining: true}: true, {}: false, {Draining: true, Live: 1}: false, {Draining: true, Parked: 1}: false,
+	} {
+		if d.Safe() != want {
+			t.Errorf("%+v.Safe() = %v", d, !want)
+		}
+	}
+}
+
+func TestDrain(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, nil)
+	sid := e.open()
+	e.srv.Drain()
+	if got := e.waitEnd(sid); got != "ended: drain" {
+		t.Errorf("drained session: %q", got)
+	}
+	if !strings.Contains(e.refused(CodeDraining), "draining") {
+		t.Error("the refusal must say that the gateway drains")
+	}
+	if got := e.srv.Drained(); got != (DrainStatus{Draining: true}) {
+		t.Errorf("Drained = %+v", got)
+	}
+	e.srv.Resume()
+	e.open()
+	if got := e.srv.Drained(); got != (DrainStatus{Live: 1}) {
+		t.Errorf("Drained after resume = %+v", got)
+	}
+}
+
+func TestSessionAudit(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, nil)
+	sid := e.open()
+	e.session(sid).end("test")
+	got := e.srv.AuditTail(10, nil)
+	if len(got) != 2 || got[0].Action != "session.end" || got[0].Detail != "test" || got[0].Actor != "tester" ||
+		got[1].Action != "session.start" || got[1].Session != sid || got[1].Project != "p" {
+		t.Errorf("audit = %+v", got)
+	}
+}

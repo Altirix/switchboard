@@ -387,8 +387,9 @@ func (s *Session) prepare(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	s.prepared = true
+	rec := sessionRecord{ID: s.id, Project: s.project.Name, Client: s.client, Version: s.version, Created: s.created.UTC(), Workdir: s.workdir}
 	s.mu.Unlock()
-	return nil
+	return writeRecord(filepath.Join(s.dir(), recordFile), rec)
 }
 
 // start runs the server process in the session's work directory and replays the client's initialize to it.
@@ -544,10 +545,17 @@ const endTimeout = 10 * time.Minute
 // end runs the end path (docs/design.md, section 5.5): stop the server, run the capabilities' end steps, then
 // delete the session's directory. When an end step fails, the session is parked and its directory stays.
 func (s *Session) end(reason string) {
+	if proc, stream, ok := s.startEnd(reason); ok {
+		s.finishEnd(reason, proc, stream)
+	}
+}
+
+// startEnd marks the session as ending and takes its process. It reports false when the session already ends.
+func (s *Session) startEnd(reason string) (*child.Process, chan []byte, bool) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.state == StateEnding || s.state == StateEnded {
-		s.mu.Unlock()
-		return
+		return nil, nil, false
 	}
 	s.state = StateEnding
 	proc, stream := s.proc, s.stream
@@ -555,7 +563,11 @@ func (s *Session) end(reason string) {
 	for _, cancel := range s.inflight {
 		cancel(errors.New("the session is ending: " + reason))
 	}
-	s.mu.Unlock()
+	return proc, stream, true
+}
+
+// finishEnd stops the process and runs the rest of the end path.
+func (s *Session) finishEnd(reason string, proc *child.Process, stream chan []byte) {
 	if stream != nil {
 		close(stream)
 	}
@@ -576,6 +588,11 @@ func (s *Session) end(reason string) {
 	s.mu.Unlock()
 	s.srv.remove(s.id)
 	s.Emit(Event{Type: EventSessionEnd, Detail: string(final) + ": " + reason})
+	entry := AuditEntry{Actor: s.client, Project: s.project.Name, Session: s.id, Action: "session.end", Detail: reason}
+	if final == StateParked {
+		entry.Result = "parked"
+	}
+	s.srv.Audit(entry)
 	s.srv.opt.Log.Info("session end", "session", s.id, "project", s.project.Name, "reason", reason, "state", string(final))
 }
 
