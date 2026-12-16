@@ -25,10 +25,7 @@ func projectEnv(t *testing.T) *env {
 func TestAddAndRemoveProject(t *testing.T) {
 	t.Parallel()
 	e := projectEnv(t)
-	got, err := e.srv.AddProject(Project{Name: "app", Kind: "code", Repo: "git@example.com:o/app.git", Protected: []string{"release", "main"}, MaxSessions: 99})
-	if err != nil {
-		t.Fatal(err)
-	}
+	got := e.addProject(Project{Name: "app", Kind: "code", Repo: "git@example.com:o/app.git", Protected: []string{"release", "main"}, MaxSessions: 99})
 	if got.BaseBranch != "main" || got.MaxSessions != DefaultMaxSessions {
 		t.Errorf("defaults: %+v", got)
 	}
@@ -49,16 +46,22 @@ func TestAddAndRemoveProject(t *testing.T) {
 	if names := projectNames(srv2.Projects()); !slices.Equal(names, []string{"app", "p"}) {
 		t.Errorf("projects after a restart = %v", names)
 	}
-	e.session(sid).end("test")
-	if err := e.srv.RemoveProject("app"); err != nil {
-		t.Fatal(err)
-	}
+	e.srv.session(sid).end("test")
+	must(t, e.srv.RemoveProject("app"))
 	if r := q.do(http.MethodPost, "", initBody); r.status != http.StatusNotFound {
 		t.Errorf("a removed project answers %d", r.status)
 	}
 	if names := projectNames(mustNew(t, e.cfg, Options{}).Projects()); !slices.Equal(names, []string{"p"}) {
 		t.Errorf("projects after remove and restart = %v", names)
 	}
+}
+
+// addProject adds a project that the test needs.
+func (e *env) addProject(p Project) Project {
+	e.t.Helper()
+	got, err := e.srv.AddProject(p)
+	must(e.t, err)
+	return got
 }
 
 func projectNames(ps []Project) []string {
@@ -72,9 +75,7 @@ func projectNames(ps []Project) []string {
 func TestAddProjectErrors(t *testing.T) {
 	t.Parallel()
 	e := projectEnv(t)
-	if _, err := e.srv.AddProject(Project{Name: "app", Kind: "code"}); err != nil {
-		t.Fatal(err)
-	}
+	e.addProject(Project{Name: "app", Kind: "code"})
 	for name, p := range map[string]Project{
 		"bad name":          {Name: "App", Kind: "code"},
 		"unknown kind":      {Name: "x", Kind: "nope"},
@@ -108,19 +109,13 @@ func TestProjectsFileErrors(t *testing.T) {
 		"version":     `{"version":2,"projects":[]}`,
 		"bad project": `{"version":1,"projects":[{"name":"x","kind":"nope"}]}`,
 	} {
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeFile(t, path, body)
 		if _, err := New(e.cfg, Options{}); err == nil {
 			t.Errorf("%s: New must fail", name)
 		}
 	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(path, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	must(t, os.Remove(path))
+	must(t, os.Mkdir(path, 0o700))
 	if _, err := New(e.cfg, Options{}); err == nil {
 		t.Error("a folder in place of the file must fail")
 	}
@@ -136,19 +131,11 @@ func TestProjectsFileErrors(t *testing.T) {
 func TestRemoveProjectSaveFailure(t *testing.T) {
 	t.Parallel()
 	e := projectEnv(t)
-	if _, err := e.srv.AddProject(Project{Name: "app", Kind: "code"}); err != nil {
-		t.Fatal(err)
-	}
+	e.addProject(Project{Name: "app", Kind: "code"})
 	path := projectsPath(e.cfg.StateDir)
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(path, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(path, "x"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	must(t, os.Remove(path))
+	must(t, os.Mkdir(path, 0o700))
+	writeFile(t, filepath.Join(path, "x"), "")
 	if err := e.srv.RemoveProject("app"); err == nil {
 		t.Error("RemoveProject must fail when it cannot save")
 	}
@@ -207,18 +194,13 @@ func TestProjectLimitsAndOrder(t *testing.T) {
 		name      string
 		max, want int
 	}{{"b", 0, 3}, {"a", 1, 1}, {"d", 3, 3}, {"c", 4, 3}, {"e", -1, 3}} {
-		p, err := e.srv.AddProject(Project{Name: c.name, Kind: "code", MaxSessions: c.max})
-		if err != nil {
-			t.Fatal(err)
-		}
+		p := e.addProject(Project{Name: c.name, Kind: "code", MaxSessions: c.max})
 		if p.MaxSessions != c.want {
 			t.Errorf("maxSessions %d gives %d, want %d", c.max, p.MaxSessions, c.want)
 		}
 	}
 	stored, err := loadProjects(e.cfg.StateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	if names := projectNames(stored); !slices.Equal(names, []string{"a", "b", "c", "d", "e"}) {
 		t.Errorf("stored order = %v", names)
 	}

@@ -37,7 +37,7 @@ func (s *Server) admit(sess *Session) (int, error) {
 			return code, s.refusal(code, sess.project, scope)
 		}
 		if proc, stream, ok := victim.startEnd("evicted"); ok {
-			go victim.finishEnd("evicted", proc, stream)
+			s.ending.Go(func() { victim.finishEnd("evicted", proc, stream) })
 		}
 	}
 }
@@ -96,7 +96,7 @@ func (s *Server) refusal(code int, p *project, scope []*Session) error {
 	retry := time.Duration(math.MaxInt64)
 	for _, sess := range scope {
 		idle := sess.idleFor(now)
-		live = append(live, fmt.Sprintf("%s on %s (idle %s)", sess.client, cmp.Or(sess.branch(), sess.project.Name), idle.Round(time.Second)))
+		live = append(live, fmt.Sprintf("%s on %s (idle %s)", sess.client, cmp.Or(sess.info().Branch(), sess.project.Name), idle.Round(time.Second)))
 		retry = min(retry, time.Duration(sess.project.kind.EvictAfterIdle)-idle)
 	}
 	what := fmt.Sprintf("project %s has its limit of %d sessions", p.Name, p.MaxSessions)
@@ -106,9 +106,6 @@ func (s *Server) refusal(code int, p *project, scope []*Session) error {
 	return fmt.Errorf("%s. Live: %s. Try again in %s, or ask the owner to end a session",
 		what, strings.Join(live, "; "), max(retry, time.Second).Round(time.Second))
 }
-
-// branch gives the session's branch from the workspace status, or "".
-func (s *Session) branch() string { return s.info().Branch() }
 
 // DrainStatus is what the portal shows while the gateway drains.
 type DrainStatus struct {
@@ -126,7 +123,7 @@ func (s *Server) Drain() {
 	s.mu.Unlock()
 	for _, sess := range s.all() {
 		if proc, stream, ok := sess.startEnd("drain"); ok {
-			go sess.finishEnd("drain", proc, stream)
+			s.ending.Go(func() { sess.finishEnd("drain", proc, stream) })
 		}
 	}
 }

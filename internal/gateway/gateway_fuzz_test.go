@@ -24,9 +24,7 @@ func FuzzPost(f *testing.F) {
 		f.Add([]byte(s), false)
 	}
 	cfg := Config{Listen: "x", StateDir: f.TempDir(), Kinds: map[string]Kind{"p": {Server: ServerCommand{Command: []string{"/nonexistent"}}, MaxSessions: 1 << 30}}}
-	if err := cfg.complete(); err != nil {
-		f.Fatal(err)
-	}
+	must(f, cfg.complete())
 	srv := mustNew(f, cfg, Options{})
 	sess := newSession(srv, srv.projects["p"], "fuzz", "fuzzer", SupportedVersions[0], []byte(`{}`))
 	sess.state = StateBroken

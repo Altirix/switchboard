@@ -54,18 +54,21 @@ func (i SessionInfo) Branch() string {
 
 func (s *Session) recordCall(c Call) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.calls) == maxCalls {
-		s.calls = slices.Delete(s.calls, 0, 1)
+	s.calls = appendCapped(s.calls, c, maxCalls)
+	s.mu.Unlock()
+}
+
+// appendCapped appends v, and drops the oldest entry when the slice holds limit entries.
+func appendCapped[T any](s []T, v T, limit int) []T {
+	if len(s) == limit {
+		s = slices.Delete(s, 0, 1)
 	}
-	s.calls = append(s.calls, c)
+	return append(s, v)
 }
 
 func (s *Session) info() SessionInfo {
 	st := s.status()
-	s.mu.Lock()
-	calls := slices.Clone(s.calls)
-	s.mu.Unlock()
+	calls := locked(&s.mu, func() []Call { return slices.Clone(s.calls) })
 	slices.Reverse(calls)
 	return SessionInfo{Status: st, Calls: calls}
 }
@@ -115,22 +118,18 @@ func (s *Server) SessionByID(id string) (SessionInfo, error) {
 
 // EndSession starts the end path of a live session, with a WIP commit and push, and returns at once.
 func (s *Server) EndSession(id, reason string) error {
-	s.mu.Lock()
-	sess, ok := s.sessions[id]
-	s.mu.Unlock()
-	if !ok {
+	sess := s.session(id)
+	if sess == nil {
 		return ErrNoSession
 	}
-	go sess.end(reason)
+	s.ending.Go(func() { sess.end(reason) })
 	return nil
 }
 
 // RestartSession stops a live session's server process. The next call starts a new one.
 func (s *Server) RestartSession(id string) error {
-	s.mu.Lock()
-	sess, ok := s.sessions[id]
-	s.mu.Unlock()
-	if !ok {
+	sess := s.session(id)
+	if sess == nil {
 		return ErrNoSession
 	}
 	return sess.restart()
@@ -152,15 +151,9 @@ func (s *Server) park(sess *Session, reason string, err error) {
 	info := sess.info()
 	info.State = StateParked
 	info.Reason, info.Error, info.Ended = reason, err.Error(), s.opt.Now().UTC()
-	s.mu.Lock()
-	s.parked[sess.id] = info
-	s.mu.Unlock()
-	b, merr := json.MarshalIndent(info, "", "  ")
-	if merr == nil {
-		merr = WriteFileAtomic(filepath.Join(sess.dir(), parkedFile), append(b, '\n'))
-	}
-	if merr != nil {
-		s.opt.Log.Error("cannot save the parked session", "session", sess.id, "error", merr.Error())
+	s.keepParked(sess.id, info)
+	if err := writeJSONFile(filepath.Join(sess.Dir(), parkedFile), info); err != nil {
+		s.opt.Log.Error("cannot save the parked session", "session", sess.id, "error", err.Error())
 	}
 }
 
@@ -232,10 +225,7 @@ func (s *Server) Audit(e AuditEntry) {
 	a := s.audit
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if len(a.entries) == maxAudit {
-		a.entries = slices.Delete(a.entries, 0, 1)
-	}
-	a.entries = append(a.entries, e)
+	a.entries = appendCapped(a.entries, e, maxAudit)
 	if err := appendLine(a.path, e); err != nil {
 		s.opt.Log.Error("cannot write the audit log", "error", err.Error())
 	}
@@ -288,13 +278,9 @@ func (a *auditLog) load() error {
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
 		var e AuditEntry
-		if json.Unmarshal(sc.Bytes(), &e) != nil {
-			continue
+		if json.Unmarshal(sc.Bytes(), &e) == nil {
+			a.entries = appendCapped(a.entries, e, maxAudit)
 		}
-		if len(a.entries) == maxAudit {
-			a.entries = slices.Delete(a.entries, 0, 1)
-		}
-		a.entries = append(a.entries, e)
 	}
 	return sc.Err()
 }
