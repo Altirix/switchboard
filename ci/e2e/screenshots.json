@@ -1,7 +1,8 @@
 {
-  "$comment": "The portal screenshots of README.md and docs/portal.md. Run: make screenshots. Each shot opens path, or follows the first link that matches follow on that page.",
+  "$comment": "The portal screenshots of README.md and docs/portal.md. Run: make screenshots. Each shot opens path, or follows the first link that matches follow on that page. A device is a Playwright device name: its size, scale and touch, in Chromium. A device shot is one screen, as a phone shows it. Other shots are the full page and use viewport at scale.",
   "out": "../../docs/screenshots",
   "viewport": { "width": 1280, "height": 800 },
+  "scale": 2,
   "shots": [
     { "name": "overview", "path": "/" },
     { "name": "overview-dark", "path": "/", "colorScheme": "dark" },
@@ -16,6 +17,9 @@
     { "name": "units", "path": "/local/units" },
     { "name": "drain", "path": "/local/drain" },
     { "name": "audit", "path": "/local/audit" },
-    { "name": "phone", "path": "/", "viewport": { "width": 360, "height": 780 } }
+    { "name": "phone-overview", "path": "/", "device": "iPhone 17" },
+    { "name": "phone-sessions", "path": "/local/sessions", "device": "iPhone 17" },
+    { "name": "phone-session", "path": "/local/sessions", "follow": "table a[href*=\"/sessions/\"]", "device": "iPhone 17" },
+    { "name": "phone-project", "path": "/local/projects/controller", "device": "iPhone 17", "colorScheme": "dark" }
   ]
 }

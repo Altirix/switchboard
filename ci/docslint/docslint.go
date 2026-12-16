@@ -71,6 +71,7 @@ var (
 	codeSpanRE  = regexp.MustCompile("`[^`]*`")
 	sentenceEnd = regexp.MustCompile(`[.!?:](\s+|$)`)
 	schemeRE    = regexp.MustCompile(`^[a-z][a-z0-9+.-]*:`)
+	altRE       = regexp.MustCompile(`\balt="([^"]*)"`)
 )
 
 // Check reads every file that the config's patterns match, below root.
@@ -126,7 +127,8 @@ type block struct {
 	text string
 }
 
-// blocks splits a document into paragraphs, list items, headings and table cells, without code.
+// blocks splits a document into paragraphs, list items, headings and table cells, without code. An HTML line is
+// not prose: only the alt texts of its images are checked, each as a block of its own.
 func blocks(text string) []block {
 	var out []block
 	var cur *block
@@ -156,6 +158,11 @@ func blocks(text string) []block {
 			flush()
 			for _, cell := range strings.Split(strings.Trim(trimmed, "|"), "|") {
 				out = append(out, block{i + 1, strings.TrimSpace(cell)})
+			}
+		case strings.HasPrefix(trimmed, "<"):
+			flush()
+			for _, m := range altRE.FindAllStringSubmatch(trimmed, -1) {
+				out = append(out, block{i + 1, m[1]})
 			}
 		case strings.HasPrefix(trimmed, "#"), isListItem(trimmed):
 			flush()
