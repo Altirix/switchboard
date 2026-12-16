@@ -76,6 +76,32 @@ type state struct {
 	// publishSeq is the number of the branch_updated event of the last publish, or 0 when the session has not
 	// published.
 	publishSeq int64
+	// capability is the git workspace that made the clone, or nil before bind.
+	capability *Capability
+}
+
+// Branch gives the session's branch and whether it may write it. The branch is "" before the session binds.
+func Branch(s *gateway.Session) (branch string, writable bool) {
+	st := get(s)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.Branch, st.Branch != "" && !st.ReadOnly
+}
+
+// ErrNoClone says that the session has no clone it may write.
+var ErrNoClone = errors.New("the session has no clone that it may write")
+
+// Save commits every change of the session and publishes it, as workspace_save does. It gives the branch's commit
+// and whether the cache changed.
+func Save(ctx context.Context, s *gateway.Session, message string) (string, bool, error) {
+	st := get(s)
+	st.mu.Lock()
+	c, ro := st.capability, st.ReadOnly
+	st.mu.Unlock()
+	if c == nil || ro {
+		return "", false, ErrNoClone
+	}
+	return c.commitAndPublish(ctx, s, message)
 }
 
 // Published gives the branch and commit that the session published last, and the number of that event. ok is false

@@ -65,6 +65,17 @@ func TestParseConfigErrors(t *testing.T) {
 		"relay, no secret":    `{"listen":"x","stateDir":"/s","relay":{"listen":"y"},"kinds":{"k":{` + cmd + `}}}`,
 		"relay, no address":   `{"listen":"x","stateDir":"/s","relay":{"secretFile":"/s"},"kinds":{"k":{` + cmd + `}}}`,
 		"relay, relative":     `{"listen":"x","stateDir":"/s","relay":{"listen":"y","secretFile":"s"},"kinds":{"k":{` + cmd + `}}}`,
+		"units, no cap":       kind(`{` + cmd + `,"units":{}}`),
+		"unit samples, no store": kind(`{` + cmd + `,"capabilities":["workspace","units"],"workspace":"git","projects":true,
+			"units":{"samples":{}}}`),
+		"a bad unit rule": kind(`{` + cmd + `,"capabilities":["workspace","units"],"workspace":"git","projects":true,
+			"units":{"discover":[{"match":"[","id":"x","paths":["x"]}]}}`),
+		"a bad claim kind": kind(`{` + cmd + `,"capabilities":["workspace","units"],"workspace":"git","projects":true,
+			"units":{"claims":[{"tool":"t","arg":"a","kind":"range"}]}}`),
+		"a claim without a tool": kind(`{` + cmd + `,"capabilities":["workspace","units"],"workspace":"git","projects":true,
+			"units":{"claims":[{"arg":"a","kind":"path"}]}}`),
+		"a claim without an arg": kind(`{` + cmd + `,"capabilities":["workspace","units"],"workspace":"git","projects":true,
+			"units":{"claims":[{"tool":"t","kind":"path"}]}}`),
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -89,6 +100,12 @@ func TestParseConfigCapabilities(t *testing.T) {
 	}
 	if b := c.Kinds["b"]; b.Workspace != "git" || !slices.Equal(b.Capabilities, []string{"workspace", "store", "units", "relay"}) || !b.Projects {
 		t.Errorf("b = %+v", b)
+	}
+	if b := c.Kinds["b"]; b.Units == nil || b.Units.MaxPerSession != 1 {
+		t.Errorf("units gets its defaults: %+v", b.Units)
+	}
+	if a := c.Kinds["a"]; a.Units != nil {
+		t.Errorf("a kind without units has no units config: %+v", a.Units)
 	}
 	if got := c.KindNames(); !slices.Equal(got, []string{"a", "b"}) {
 		t.Errorf("KindNames = %v", got)
@@ -124,5 +141,21 @@ func TestDurationMarshal(t *testing.T) {
 	b, err := json.Marshal(Duration(90 * time.Second))
 	if err != nil || string(b) != `"1m30s"` {
 		t.Errorf("Marshal = %s, %v", b, err)
+	}
+}
+
+func TestUnitsConfig(t *testing.T) {
+	t.Parallel()
+	c, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","kinds":{"k":{"server":{"command":["/x"]},
+		"capabilities":["workspace","units","store"],"workspace":"git","projects":true,
+		"units":{"discover":[{"match":"b/*.pcb","id":"board:{stem}","paths":["{dir}/"]}],"samples":{"paths":["n/{sha8}/"]},
+			"claims":[{"tool":"t","arg":"a.b","kind":"path"},{"tool":"u","arg":"s","kind":"sample"},{"tool":"v","arg":"u","kind":"unit"}],
+			"readOnly":["r"],"maxPerSession":3}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := c.Kinds["k"].Units
+	if len(u.Discover) != 1 || u.Samples == nil || len(u.Claims) != 3 || !slices.Equal(u.ReadOnly, []string{"r"}) || u.MaxPerSession != 3 {
+		t.Errorf("units = %+v", u)
 	}
 }

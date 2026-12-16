@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	unitscap "github.com/Altirix/switchboard/internal/cap/units"
+
 	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
@@ -81,7 +83,8 @@ func newWorld(t *testing.T) *world {
 	}
 	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":` + quote(w.state) + `,
 		"relay":{"listen":"y","secretFile":` + quote(secretFile) + `},
-		"kinds":{"code":{"capabilities":["workspace","relay","store"],"workspace":"git","projects":true,
+		"kinds":{"code":{"capabilities":["workspace","relay","store","units"],"workspace":"git","projects":true,
+			"units":{"samples":{"paths":["notes/{sha8}/"]}},
 			"server":{"command":[` + quote(os.Args[0]) + `],"env":{"` + testmcp.EnvVar + `":"serve"}},"stopGrace":"5s"}}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +111,7 @@ func newWorld(t *testing.T) *world {
 func (w *world) startGateway() {
 	w.t.Helper()
 	srv, err := gateway.New(w.gwCfg, gateway.Options{Log: slog.New(slog.NewTextHandler(w.log, nil)), Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, relaycap.Name: relaycap.New, storecap.Name: storecap.New,
+		workspace.Name: workspace.New, relaycap.Name: relaycap.New, storecap.Name: storecap.New, unitscap.Name: unitscap.New,
 	}})
 	if err != nil {
 		w.t.Fatal(err)
@@ -395,4 +398,28 @@ func TestASampleIsNotPushed(t *testing.T) {
 	if w.remoteTip("agent/leak") != "" {
 		t.Error("the sample reached the remote")
 	}
+}
+
+func TestAnotherBranchsUnitIsNotPushed(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	if _, _, err := storecap.Open(&w.gwCfg).Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
+		t.Fatal(err)
+	}
+	w.startRelay()
+	holder := w.mcp.Open("app", "?branch=agent/holder")
+	w.mcp.OK("app", holder, "claim_unit", `{"unit":"sample:fw.bin"}`)
+	w.mcp.OK("app", holder, "write", `{"path":"notes/c3bf47ea/names.jsonl","content":"{}"}`)
+	w.mcp.OK("app", holder, "workspace_save", `{"message":"names"}`)
+	other := w.mcp.Open("app", "?branch=agent/other")
+	w.mcp.OK("app", other, "write", `{"path":"notes/c3bf47ea/mine.jsonl","content":"{}"}`)
+	w.mcp.OK("app", other, "workspace_save", `{"message":"names too"}`)
+	w.waitFor("the refusal", func() bool {
+		push, _ := w.mcp.Status("app", other, "relay")["push"].(string)
+		return strings.Contains(push, `"notes/c3bf47ea/mine.jsonl" is in a unit that this branch does not hold`)
+	})
+	if w.remoteTip("agent/other") != "" {
+		t.Error("the other branch reached the remote")
+	}
+	w.waitFor("the holder's push", func() bool { return w.remoteTip("agent/holder") != "" })
 }

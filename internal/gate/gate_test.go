@@ -69,6 +69,22 @@ func TestCheck(t *testing.T) {
 		{name: "a folder name without its slash is refused", update: func(u *Update) { u.Paths = []string{"boards/main"} }, want: PathNotAllowed},
 		{name: "a sibling folder with the same prefix is refused", update: func(u *Update) { u.Paths = []string{"boards/main2/x"} }, want: PathNotAllowed},
 		{name: "a file entry does not allow a folder below it", update: func(u *Update) { u.Paths = []string{".gitattributes/x"} }, want: PathNotAllowed},
+		{
+			name:   "a denied path is refused with all paths allowed",
+			policy: func(p *Policy) { p.AllPaths = true; p.DeniedPaths = []string{"boards/power/"} },
+			update: func(u *Update) { u.Paths = []string{"x", "boards/power/p.kicad_pcb"} },
+			want:   PathNotAllowed,
+		},
+		{
+			name:   "a denied path wins over an allowed one",
+			policy: func(p *Policy) { p.DeniedPaths = []string{".gitattributes"} },
+			want:   PathNotAllowed,
+		},
+		{
+			name:   "a path next to a denied folder passes",
+			policy: func(p *Policy) { p.AllPaths = true; p.DeniedPaths = []string{"boards/power/"} },
+			update: func(u *Update) { u.Paths = []string{"boards/power2/x", "boards/power"} },
+		},
 		{name: "a path that climbs out is refused", update: func(u *Update) { u.Paths = []string{"boards/main/../../secrets"} }, want: BadPath},
 		{name: "an absolute path is refused", update: func(u *Update) { u.Paths = []string{"/etc/passwd"} }, want: BadPath},
 		{name: "a path of dot-dot is refused", update: func(u *Update) { u.Paths = []string{"../x"} }, want: BadPath},
@@ -125,6 +141,8 @@ func TestPolicyValidate(t *testing.T) {
 		{name: "a protected allowed branch is invalid", policy: func(p *Policy) { p.Protected = append(p.Protected, p.AllowedBranch) }},
 		{name: "an allowed path that climbs out is invalid", policy: func(p *Policy) { p.AllowedPaths = []string{"../"} }},
 		{name: "an empty allowed path is invalid", policy: func(p *Policy) { p.AllowedPaths = []string{"/"} }},
+		{name: "a denied path that climbs out is invalid", policy: func(p *Policy) { p.DeniedPaths = []string{"../"} }},
+		{name: "a clean denied folder is valid", policy: func(p *Policy) { p.DeniedPaths = []string{"boards/power/", "x"} }, ok: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

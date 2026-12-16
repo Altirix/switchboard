@@ -1,0 +1,29 @@
+{{define "content"}}{{$v := .}}{{$d := .Data}}
+<div class="page-head">
+  <div><h1>Units{{with $d.Project}} · {{.}}{{end}}</h1>
+  <p class="sub">{{if $d.Project}}{{len $d.Units}} units. A session holds one unit at a time.{{else}}No project has units.{{end}}</p></div>
+</div>
+{{if $d.Projects}}
+<div class="chips" role="group" aria-label="Project">
+  {{range $d.Projects}}<a class="chip" href="/{{$v.Host}}/units?project={{.Name}}"{{if eq .Name $d.Project}} aria-current="true"{{end}}>{{.Name}}</a>{{end}}
+</div>
+{{if $d.Units}}
+<div class="card"><table class="list" data-cards>
+  <caption class="sr-only">Units of {{$d.Project}}</caption>
+  <thead><tr><th scope="col">Unit</th><th scope="col">Kind</th><th scope="col">Holder</th><th scope="col">State</th><th scope="col">Since</th><th scope="col" class="right">Action</th></tr></thead>
+  <tbody>{{range $d.Units}}<tr>
+    <td data-label="Unit" class="mono clip" title="{{join .Paths ", "}}">{{.ID}}</td>
+    <td data-label="Kind">{{.Kind}}</td>
+    <td data-label="Holder">{{with .Claim}}{{or .Client "-"}} ({{short .Session}}){{with .Branch}} <span class="mono muted small">{{.}}</span>{{end}}{{else}}-{{end}}</td>
+    <td data-label="State">{{if eq .State "held"}}{{template "badge" (dict "Tone" "ok" "Mark" "●" "Word" "Held")}}{{else if eq .State "parked"}}{{template "badge" (dict "Tone" "warn" "Mark" "⚠" "Word" "Parked")}}{{else}}{{template "badge" (dict "Tone" "neutral" "Mark" "○" "Word" "Free")}}{{end}}</td>
+    <td data-label="Since">{{with .Claim}}<time datetime="{{iso .Since}}" title="{{when .Since}}">{{ago .Since $v.Now}}</time>{{else}}-{{end}}</td>
+    <td data-label="Action" class="right">{{if .Claim}}<form method="post" action="/{{$v.Host}}/units/break">{{template "csrf" $v.CSRF}}<input type="hidden" name="project" value="{{$d.Project}}"><input type="hidden" name="unit" value="{{.ID}}"><button class="btn" type="submit">Break claim</button></form>{{end}}</td>
+  </tr>{{end}}</tbody>
+</table></div>
+{{else}}
+{{template "empty" (dict "Title" "No units yet." "Text" "The kind's rules find no unit on the base branch. Agents claim units on first touch.")}}
+{{end}}
+{{else}}
+{{template "empty" (dict "Title" "No project has units." "Text" "A project's kind needs the units capability.")}}
+{{end}}
+{{end}}

@@ -1,0 +1,347 @@
+// Package units is the units capability: sessions claim units of work, and the gateway checks the claims on tool
+// arguments and on push (docs/design.md, section 9). The model is in internal/units.
+package units
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/Altirix/switchboard/internal/cap/workspace"
+	"github.com/Altirix/switchboard/internal/gate"
+	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/units"
+)
+
+// Name is the capability's name.
+const Name = "units"
+
+// EventClaimed and EventReleased are the events of a claim.
+const (
+	EventClaimed  = "unit_claimed"
+	EventReleased = "unit_released"
+)
+
+// Capability is the units capability of one kind.
+type Capability struct {
+	m   *Manager
+	cfg gateway.UnitsConfig
+}
+
+// New makes the capability for a kind.
+func New(env gateway.CapabilityEnv) (gateway.Capability, error) {
+	c := &Capability{m: Open(env.Config)}
+	if env.Kind.Units != nil {
+		c.cfg = *env.Kind.Units
+	}
+	return c, nil
+}
+
+// Name gives the capability's name.
+func (*Capability) Name() string { return Name }
+
+// Tools gives list_units, claim_unit and release_unit.
+func (c *Capability) Tools() []gateway.Tool {
+	return []gateway.Tool{
+		{
+			Definition: json.RawMessage(`{"name":"list_units","description":"List the project's units of work and who holds each. A tool that changes a unit's files claims the unit for you, so you only need this to plan, or when a call is refused.","inputSchema":{"type":"object"}}`),
+			Call:       c.list,
+		},
+		{
+			Definition: json.RawMessage(`{"name":"claim_unit","description":"Claim a unit before you work on it. Only one session holds a unit at a time.","inputSchema":{"type":"object","properties":{"unit":{"type":"string","description":"The unit id from list_units."}},"required":["unit"]}}`),
+			Call:       c.claim,
+		},
+		{
+			Definition: json.RawMessage(`{"name":"release_unit","description":"Save and push your work, then give a unit back so another session can take it.","inputSchema":{"type":"object","properties":{"unit":{"type":"string","description":"The unit id."}},"required":["unit"]}}`),
+			Call:       c.release,
+		},
+	}
+}
+
+// unitView is a unit as list_units gives it.
+type unitView struct {
+	ID     string   `json:"id"`
+	Paths  []string `json:"paths,omitempty"`
+	Sample string   `json:"sample,omitempty"`
+	// State is "free", "yours", "held", "parked" or "broken" (the owner took it from you).
+	State  string `json:"state"`
+	Branch string `json:"branch,omitempty"`
+	Since  string `json:"since,omitempty"`
+}
+
+func (c *Capability) list(ctx context.Context, s *gateway.Session, _ json.RawMessage) (string, error) {
+	p := s.Project()
+	list, err := c.m.Units(ctx, p)
+	if err != nil {
+		return "", err
+	}
+	var out []unitView
+	err = c.m.with(p.Name, func(t *Table) (bool, error) {
+		for _, u := range list {
+			v := unitView{ID: u.ID, Paths: u.Paths, Sample: u.Sample, State: "free"}
+			if h, ok := t.Holder(u.ID); ok {
+				v.State, v.Branch, v.Since = "held", h.Branch, h.Since.UTC().Format("2006-01-02T15:04:05Z")
+				switch {
+				case h.Session == s.ID():
+					v.State = "yours"
+				case !h.Parked.IsZero():
+					v.State = "parked"
+				}
+			} else if slices.Contains(t.Broken, Broken{Unit: u.ID, Session: s.ID()}) {
+				v.State = "broken"
+			}
+			out = append(out, v)
+		}
+		return false, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	b, err := json.Marshal(map[string]any{"units": out, "maxPerSession": c.cfg.MaxPerSession})
+	return string(b), err
+}
+
+func unitArg(args json.RawMessage) (string, error) {
+	var a struct {
+		Unit string `json:"unit"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil {
+		return "", fmt.Errorf("arguments: %w", err)
+	}
+	if a.Unit == "" {
+		return "", errors.New("unit is empty: call list_units for the ids")
+	}
+	return a.Unit, nil
+}
+
+func (c *Capability) claim(ctx context.Context, s *gateway.Session, args json.RawMessage) (string, error) {
+	id, err := unitArg(args)
+	if err != nil {
+		return "", err
+	}
+	list, err := c.m.Units(ctx, s.Project())
+	if err != nil {
+		return "", err
+	}
+	if _, ok := units.Find(list, id); !ok {
+		return "", fmt.Errorf("%s is not a unit of this project. %s", id, free(c.m, s.Project().Name, list))
+	}
+	if err := c.take(s, id, list); err != nil {
+		return "", err
+	}
+	return "You hold " + id + " until the session ends or you call release_unit.", nil
+}
+
+// take claims a unit for a session, or says why it cannot.
+func (c *Capability) take(s *gateway.Session, id string, list []units.Unit) error {
+	branch, _ := workspace.Branch(s)
+	claim := Claim{Unit: id, Session: s.ID(), Branch: branch, Client: s.Client(), Since: c.m.Now().UTC()}
+	var holder Claim
+	taken := false
+	err := c.m.with(s.Project().Name, func(t *Table) (bool, error) {
+		holder, _ = t.Holder(id)
+		taken = holder.Session != s.ID()
+		return taken, t.Take(claim, c.cfg.MaxPerSession)
+	})
+	switch {
+	case errors.Is(err, ErrHeld):
+		return fmt.Errorf("%s is held by branch %s since %s. %s", id, holder.Branch, holder.Since.UTC().Format("15:04 UTC"),
+			free(c.m, s.Project().Name, list))
+	case errors.Is(err, ErrBroken):
+		return fmt.Errorf("the owner took %s from this session. Work on another unit. %s", id, free(c.m, s.Project().Name, list))
+	case errors.Is(err, ErrTooMany):
+		return fmt.Errorf("this session holds %d units, the most it may. Call release_unit first", c.cfg.MaxPerSession)
+	case err != nil:
+		return err
+	}
+	if taken {
+		s.Emit(gateway.Event{Type: EventClaimed, Branch: branch, Detail: id})
+	}
+	return nil
+}
+
+// free names the free units, for an error that an agent reads.
+func free(m *Manager, project string, list []units.Unit) string {
+	var ids []string
+	_ = m.with(project, func(t *Table) (bool, error) {
+		for _, u := range list {
+			if _, ok := t.Holder(u.ID); !ok {
+				ids = append(ids, u.ID)
+			}
+		}
+		return false, nil
+	})
+	if len(ids) == 0 {
+		return "No unit is free."
+	}
+	if len(ids) > 10 {
+		ids = append(ids[:10], "and more: call list_units")
+	}
+	return "Free units: " + strings.Join(ids, ", ") + "."
+}
+
+func (c *Capability) release(ctx context.Context, s *gateway.Session, args json.RawMessage) (string, error) {
+	id, err := unitArg(args)
+	if err != nil {
+		return "", err
+	}
+	held := false
+	_ = c.m.with(s.Project().Name, func(t *Table) (bool, error) {
+		h, ok := t.Holder(id)
+		held = ok && h.Session == s.ID()
+		return false, nil
+	})
+	if !held {
+		return "", fmt.Errorf("this session does not hold %s", id)
+	}
+	note := "Nothing to save."
+	if _, writable := workspace.Branch(s); writable {
+		commit, changed, err := workspace.Save(ctx, s, "WIP: release "+id)
+		if err != nil {
+			return "", fmt.Errorf("the save before the release failed, so you still hold %s: %w", id, err)
+		}
+		if changed {
+			note = "Saved " + commit[:min(12, len(commit))] + "."
+		}
+	}
+	if err := c.m.with(s.Project().Name, func(t *Table) (bool, error) { return t.Release(id, s.ID()), nil }); err != nil {
+		return "", err
+	}
+	s.Emit(gateway.Event{Type: EventReleased, Detail: id})
+	return note + " Released " + id + ".", nil
+}
+
+// CheckCall claims the unit that a tool's argument touches, or refuses the call (docs/design.md, section 9.4).
+func (c *Capability) CheckCall(ctx context.Context, s *gateway.Session, tool string, args json.RawMessage) error {
+	i := slices.IndexFunc(c.cfg.Claims, func(r gateway.ClaimRule) bool { return r.Tool == tool })
+	if i < 0 {
+		if c.cfg.ReadOnly == nil || slices.Contains(c.cfg.ReadOnly, tool) {
+			return nil
+		}
+		return c.needsAClaim(s, tool)
+	}
+	rule := c.cfg.Claims[i]
+	value, ok := argument(args, rule.Arg)
+	if !ok {
+		return nil // the server answers a call without the argument
+	}
+	list, err := c.m.Units(ctx, s.Project())
+	if err != nil {
+		return err
+	}
+	u, ok, err := unitOf(s, rule.Kind, value, list)
+	if err != nil || !ok {
+		return err
+	}
+	return c.take(s, u.ID, list)
+}
+
+func (c *Capability) needsAClaim(s *gateway.Session, tool string) error {
+	n := 0
+	_ = c.m.with(s.Project().Name, func(t *Table) (bool, error) {
+		n = len(t.Held(s.ID()))
+		return false, nil
+	})
+	if n > 0 {
+		return nil
+	}
+	return fmt.Errorf("%s may change files, so it needs a unit. Call list_units, then claim_unit", tool)
+}
+
+// argument reads a string argument. A dot in name reaches into an object.
+func argument(args json.RawMessage, name string) (string, bool) {
+	var v any
+	if json.Unmarshal(args, &v) != nil {
+		return "", false
+	}
+	for part := range strings.SplitSeq(name, ".") {
+		obj, ok := v.(map[string]any)
+		if !ok {
+			return "", false
+		}
+		v = obj[part]
+	}
+	s, ok := v.(string)
+	return s, ok && s != ""
+}
+
+// unitOf finds the unit that a value touches. ok is false when no unit covers it: the call may go on.
+func unitOf(s *gateway.Session, kind, value string, list []units.Unit) (units.Unit, bool, error) {
+	switch kind {
+	case "sample":
+		u, ok := units.Find(list, "sample:"+filepath.Base(value))
+		return u, ok, nil
+	case "unit":
+		u, ok := units.Find(list, value)
+		if !ok {
+			return units.Unit{}, false, fmt.Errorf("%s is not a unit of this project", value)
+		}
+		return u, true, nil
+	}
+	rel := value
+	if filepath.IsAbs(value) {
+		r, err := filepath.Rel(s.Workdir(), value)
+		if err != nil {
+			return units.Unit{}, false, err
+		}
+		rel = r
+	}
+	rel = filepath.ToSlash(filepath.Clean(rel))
+	if rel == ".." || strings.HasPrefix(rel, "../") {
+		return units.Unit{}, false, fmt.Errorf("%s is outside the workspace", value)
+	}
+	u, ok := units.Owner(list, rel)
+	return u, ok, nil
+}
+
+// Prepare writes the session's branch into its claims: a claim made before the session bound has none.
+func (c *Capability) Prepare(_ context.Context, s *gateway.Session) error {
+	branch, _ := workspace.Branch(s)
+	return c.m.with(s.Project().Name, func(t *Table) (bool, error) { return t.SetBranch(s.ID(), branch), nil })
+}
+
+// Release frees the session's units. A parked session keeps them for ParkedFor, so no one else changes its
+// files before its work is pushed.
+func (c *Capability) Release(s *gateway.Session) {
+	parked := s.Parked()
+	err := c.m.with(s.Project().Name, func(t *Table) (bool, error) {
+		if parked {
+			return t.Park(s.ID(), c.m.Now().UTC()), nil
+		}
+		return t.Forget(s.ID()), nil
+	})
+	if err != nil {
+		s.Log().Error("cannot release the units", "error", err.Error())
+	}
+}
+
+// Policy denies the paths of the units that the branch does not hold.
+func (c *Capability) Policy(p gateway.Project, branch string, pol *gate.Policy) error {
+	list, err := c.m.Units(context.Background(), p)
+	if err != nil {
+		return err
+	}
+	return c.m.with(p.Name, func(t *Table) (bool, error) {
+		pol.DeniedPaths = append(pol.DeniedPaths, t.Denied(list, branch)...)
+		return false, nil
+	})
+}
+
+// Status gives the session's units.
+func (c *Capability) Status(s *gateway.Session) any {
+	var held []string
+	err := c.m.with(s.Project().Name, func(t *Table) (bool, error) {
+		for _, h := range t.Held(s.ID()) {
+			held = append(held, h.Unit)
+		}
+		return false, nil
+	})
+	if err != nil {
+		return map[string]any{"error": err.Error()}
+	}
+	return map[string]any{"held": held, "maxPerSession": c.cfg.MaxPerSession}
+}

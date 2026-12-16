@@ -20,7 +20,8 @@ Phase 1 is not complete. This table shows each part of phase 1 and its state.
 | Push to the remote through the relay, with the gate checks | Done. See [relay.md](relay.md). |
 | Sample store and `samples_list`. The gate refuses a push that holds a sample. | Done. See section 9. |
 | Portal: projects, sessions, kinds, samples, audit, live updates | Done. See section 10. |
-| Units, admission by memory, drain | Not started |
+| Units and claims: claim on touch, `list_units`, `claim_unit`, `release_unit`, the gate's path check | Done. See section 11. |
+| Admission by memory, drain | Not started |
 | Crash recovery after a gateway restart | Not started |
 | Runner with transient systemd units | Not started. The gateway starts each server as its own child process. |
 
@@ -81,6 +82,7 @@ The config is one JSON file. The NixOS module will write it. An unknown field is
 | `portal.signOutURL` | None | The edge's sign-out address |
 | `samples.maxFile` | 1 GiB | The largest sample, in bytes |
 | `samples.quota` | 50 GiB | The most that the samples of one project can use, in bytes. Each blob counts once. |
+| `units` | None | How the `units` capability finds units and checks claims. See section 11. |
 | `kinds.<name>` | Required | 1 to 63 of `a-z`, `0-9` and `-` |
 | `capabilities` | None | The capabilities of the kind. See section 4. |
 | `workspace` | `scratch` | `scratch` or `git`. It needs the `workspace` capability. |
@@ -109,7 +111,7 @@ This table shows the capabilities that this version knows. A kind that names an 
 |---|---|---|
 | `workspace` | Nothing | Done |
 | `relay` | `workspace` with `git` | Done. It needs the relay listener. |
-| `units` | `workspace` with `git` | Not started |
+| `units` | `workspace` with `git` | Done. See section 11. |
 | `store` | Nothing | Done. See section 9. |
 
 A `git` workspace needs `projects`, because a repository belongs to a project.
@@ -260,4 +262,50 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/<host>/audit` | The audit log |
 | `/api/v1/...` | The same data as JSON. `/api/v1/events` is a stream of server-sent events. |
 
-These screens of portal.md are not in this version: hosts, endpoints, views, units, changes, branches, evidence and resources. The deploy key panel and the access check are also not in this version.
+| `/<host>/units` | Units and their holders, when a kind has the `units` capability. You can break a claim. |
+
+These screens of portal.md are not in this version: hosts, endpoints, views, changes, branches, evidence and resources. The deploy key panel and the access check are also not in this version.
+
+## 11. Units
+
+A unit is a part of a project, such as a board or a sample. One session holds a unit at a time. The `units` capability keeps the claims in `<stateDir>/projects/<p>/claims.json`. A kind sets the rules in its `units` field:
+
+```json
+"units": {
+  "discover": [{"match": "boards/*/*.kicad_pcb", "id": "board:{stem}", "paths": ["{dir}/"]}],
+  "samples": {"paths": ["notes/{sha8}/"]},
+  "claims": [{"tool": "file_write", "arg": "path", "kind": "path"}],
+  "readOnly": ["file_read"],
+  "maxPerSession": 1
+}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `discover` | None | Rules over the files of the base branch. Each matching file gives one unit. The templates are `{dir}`, `{name}` and `{stem}` of the file. |
+| `samples` | None | One unit for each sample, with the id `sample:<name>`. The templates are `{name}` and `{sha8}`. It needs the `store` capability. |
+| `claims` | None | The tools whose argument a claim must cover. A dot in `arg` reaches into an object. |
+| `claims[].kind` | Required | `path`: a file in the work tree. `sample`: a sample's name or path. `unit`: a unit id. |
+| `readOnly` | None | Tools that change nothing. When it is set, a tool in neither list needs a held unit. A new tool then fails closed. |
+| `maxPerSession` | 1 | The most units that one session holds |
+
+A `paths` entry that ends in `/` covers a folder. Any other entry covers one file.
+
+| Rule | Detail |
+|---|---|
+| Claim on touch | A call in `claims` claims the unit that its argument touches. A path that no unit covers is free. |
+| A held unit | The call fails. The error names the holder's branch and the free units. |
+| `release_unit` | It saves and pushes the work first. If the save fails, the session keeps the unit. |
+| The session ends | Its units are free. A parked session keeps them for 24 hours. |
+| A gateway restart | The claims of earlier sessions are kept as parked, for 24 hours |
+| The owner breaks a claim | The unit is free. The old holder cannot take it again. Its work stays on its branch. |
+| Push | The gate refuses a change to a unit that the branch does not hold |
+
+Two units can cover the same path. The gate then refuses that path to a branch that holds only one of them. Do not let units overlap.
+
+These parts of design.md section 9 are not in this version:
+
+- The lead role, `plan_units` and `units.yaml`
+- Ranges of addresses, reservations and dependencies
+- Change requests
+- The WIP push when the owner breaks a claim

@@ -93,7 +93,14 @@ func TestParkedSessionsForThePortal(t *testing.T) {
 	e.tool(parked, "whoami")
 	e.clock.Add(time.Minute)
 	e.tool(live, "whoami")
-	e.session(parked).end("test")
+	ps := e.session(parked)
+	if ps.Parked() || e.session(live).Parked() {
+		t.Error("a live session is not parked")
+	}
+	ps.end("test")
+	if !ps.Parked() {
+		t.Error("the session ended parked")
+	}
 	got := e.srv.Sessions("p")
 	if len(got) != 2 || got[0].Session != parked || got[0].State != StateParked || got[1].Session != live {
 		t.Fatalf("a parked session comes first: %+v", got)

@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strconv"
 
+	unitscap "github.com/Altirix/switchboard/internal/cap/units"
+
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/store"
 )
@@ -39,6 +41,12 @@ func (p *Portal) routes() {
 		m.HandleFunc("GET /api/v1/projects/{project}/samples/{name}/content", p.download)
 	}
 
+	if p.opt.Units != nil {
+		m.HandleFunc("GET /api/v1/projects/{project}/units", p.apiUnits)
+		m.HandleFunc("DELETE /api/v1/projects/{project}/claims/{unit...}", p.apiBreak)
+		m.HandleFunc("GET "+h+"/units", p.unitsPage)
+		m.HandleFunc("POST "+h+"/units/break", p.breakForm)
+	}
 	m.HandleFunc("GET /static/{file}", p.static)
 	m.HandleFunc("GET /{$}", p.overview)
 	m.HandleFunc("GET /sessions", func(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +87,8 @@ func apiError(w http.ResponseWriter, err error) {
 func statusOf(err error) int {
 	var mbe *http.MaxBytesError
 	switch {
-	case errors.Is(err, gateway.ErrNoSession), errors.Is(err, store.ErrNotFound), errors.Is(err, errNoProject):
+	case errors.Is(err, gateway.ErrNoSession), errors.Is(err, store.ErrNotFound), errors.Is(err, errNoProject),
+		errors.Is(err, unitscap.ErrNotHeld):
 		return http.StatusNotFound
 	case errors.Is(err, gateway.ErrProjectExists), errors.Is(err, gateway.ErrProjectBusy), errors.Is(err, store.ErrExists):
 		return http.StatusConflict

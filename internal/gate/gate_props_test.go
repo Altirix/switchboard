@@ -74,7 +74,7 @@ func mayPass(p Policy, u Update) bool {
 	ok := strings.HasPrefix(u.Ref, branchRefPrefix) && branch != "" && branch == p.AllowedBranch &&
 		!slices.Contains(p.Protected, branch) && !isZeroID(u.New) && (isZeroID(u.Old) || u.FastForward)
 	for _, path := range u.Paths {
-		ok = ok && validPath(path) && pathAllowed(p.AllowedPaths, path)
+		ok = ok && validPath(path) && Covered(p.AllowedPaths, path)
 	}
 	for _, b := range u.Blobs {
 		ok = ok && b.Size <= limit && !slices.ContainsFunc(p.SampleHashes, func(h string) bool {
