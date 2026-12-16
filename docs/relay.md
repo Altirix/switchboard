@@ -80,6 +80,8 @@ The gateway serves this API on `relay.listen`. Every request needs the header `A
 | `POST /v1/reports` | A report: `synced`, `branch_pushed` or `push_refused` |
 | `/v1/git/<project>/cache.git` | Git smart HTTP for the project's cache |
 
+A new session of a project asks for a fetch with a `sync_requested` event. The `synced` report that answers it gives the event's number in `answers`. The session waits only for that report. An older report can come from a fetch that started before the remote moved. A sync that no session asked for has no `answers`.
+
 The reply to `/v1/events` has an `epoch`. It changes when the gateway restarts, and the event numbers start again. The relay then looks at every branch again.
 
 The cache refuses deletes and updates that are not fast-forwards, also from the relay.

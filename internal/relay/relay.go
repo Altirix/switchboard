@@ -167,9 +167,9 @@ func (r *Relay) handle(ctx context.Context, e gateway.Event) {
 		if err := r.refresh(ctx); err != nil {
 			r.log.Warn("cannot read the projects", "error", err.Error())
 		}
-		r.syncReport(ctx, e.Project)
+		r.syncReport(ctx, e.Project, 0)
 	case gateway.EventSyncRequested:
-		r.syncReport(ctx, e.Project)
+		r.syncReport(ctx, e.Project, e.Seq)
 	case gateway.EventBranchUpdated:
 		r.pushReport(ctx, e.Project, e.Branch)
 	default:
@@ -183,7 +183,7 @@ func (r *Relay) syncAll(ctx context.Context, scan bool) {
 		return
 	}
 	for _, p := range r.projectList() {
-		r.syncReport(ctx, p.Name)
+		r.syncReport(ctx, p.Name, 0)
 		if !scan {
 			continue
 		}
@@ -230,7 +230,8 @@ func (r *Relay) refresh(ctx context.Context) error {
 	return nil
 }
 
-func (r *Relay) syncReport(ctx context.Context, name string) {
+// syncReport syncs a project and reports it. answers is the seq of the request that it answers, or 0.
+func (r *Relay) syncReport(ctx context.Context, name string, answers int64) {
 	p, ok := r.project(name)
 	if !ok {
 		return
@@ -239,10 +240,10 @@ func (r *Relay) syncReport(ctx context.Context, name string) {
 	if err != nil {
 		r.log.Warn("sync failed", "project", name, "error", err.Error())
 		// The waiting session starts from the cache as it is.
-		r.report(ctx, gateway.Report{Type: gateway.EventSynced, Project: name, Detail: "failed: " + err.Error()})
+		r.report(ctx, gateway.Report{Type: gateway.EventSynced, Project: name, Detail: "failed: " + err.Error(), Answers: answers})
 		return
 	}
-	r.report(ctx, gateway.Report{Type: gateway.EventSynced, Project: name, Commit: base})
+	r.report(ctx, gateway.Report{Type: gateway.EventSynced, Project: name, Commit: base, Answers: answers})
 }
 
 func (r *Relay) pushReport(ctx context.Context, name, branch string) {

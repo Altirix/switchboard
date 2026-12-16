@@ -133,11 +133,11 @@ func TestRelayAPIReports(t *testing.T) {
 	e, ts := relayEnv(t)
 	for body, want := range map[string]int{
 		`{`: http.StatusBadRequest,
-		`{"type":"synced","project":"app","extra":1}`:      http.StatusBadRequest,
-		`{"type":"nonsense","project":"app"}`:              http.StatusBadRequest,
-		`{"type":"branch_updated","project":"app"}`:        http.StatusBadRequest,
-		`{"type":"synced","project":"p"}`:                  http.StatusNotFound,
-		`{"type":"synced","project":"app","commit":"abc"}`: http.StatusNoContent,
+		`{"type":"synced","project":"app","extra":1}`:                  http.StatusBadRequest,
+		`{"type":"nonsense","project":"app"}`:                          http.StatusBadRequest,
+		`{"type":"branch_updated","project":"app"}`:                    http.StatusBadRequest,
+		`{"type":"synced","project":"p"}`:                              http.StatusNotFound,
+		`{"type":"synced","project":"app","commit":"abc","answers":7}`: http.StatusNoContent,
 		`{"type":"push_refused","project":"app","branch":"agent/x","commit":"c","detail":"` + strings.Repeat("d", 5000) + `"}`: http.StatusNoContent,
 		`{"type":"branch_pushed","project":"app","branch":"agent/x","commit":"c"}`:                                             http.StatusNoContent,
 	} {
@@ -150,6 +150,10 @@ func TestRelayAPIReports(t *testing.T) {
 	refused, err := e.srv.WaitEvent(ctx, 0, func(ev Event) bool { return ev.Type == EventPushRefused })
 	if err != nil || len(refused.Detail) != 4000 || refused.Branch != "agent/x" || refused.Project != "app" {
 		t.Errorf("refused event = %+v, %v", refused, err)
+	}
+	synced, err := e.srv.WaitEvent(ctx, 0, func(ev Event) bool { return ev.Type == EventSynced })
+	if err != nil || synced.Answers != 7 || synced.Commit != "abc" {
+		t.Errorf("synced event = %+v, %v", synced, err)
 	}
 }
 
