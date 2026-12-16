@@ -1,6 +1,6 @@
-// axe (WCAG 2.2 AA) on each portal page, in light and dark. A new page gets a line here.
+// axe (WCAG 2.2 AA) on each portal page, in light and dark, and the HTML rules of .htmlvalidate.json. A new page gets a line here.
 import { expect, test } from '@playwright/test';
-import { expectAccessible, host, open } from './support';
+import { expectAccessible, expectValidHTML, host, open } from './support';
 
 const pages: [string, string][] = [
   ['Overview', '/'],
@@ -29,6 +29,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
           await open(page, path);
         }
         await expectAccessible(page, name);
+        await expectValidHTML(page, name);
       });
     }
 
@@ -37,11 +38,13 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await page.locator('table a[href*="/sessions/"]').first().click();
       await expect(page.locator('h1')).toBeVisible();
       await expectAccessible(page, 'Session');
+      await expectValidHTML(page, 'Session');
 
       await open(page, `/${host}/samples`);
       await page.locator('table a[href*="/samples/"]').first().click();
       await expect(page.locator('h1')).toBeVisible();
       await expectAccessible(page, 'Sample');
+      await expectValidHTML(page, 'Sample');
     });
   });
 }

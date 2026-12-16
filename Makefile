@@ -23,10 +23,14 @@ BENCH_BASE := coverage/bench-base
 LOADTIME ?=
 SHELLCHECK ?= shellcheck
 E2E      := cd ci/e2e &&
+# Set to --offline to skip the zizmor audits that ask GitHub, such as impostor commits and known bad actions.
+ZIZMOR_FLAGS ?=
+NIX_FILES := flake.nix $(wildcard nix/*.nix nix/*/*.nix)
 
 .DEFAULT_GOAL := fast
 .PHONY: help fast fmt fmt-check tidy-check lint test floor cover deadcode vuln docs design workflows shell check \
-	diff-cover mutation-changed mutation bench bench-compare load badges e2e-deps e2e lighthouse fuzz stress props nix release-check
+	diff-cover mutation-changed mutation bench bench-compare load badges e2e-deps e2e-types e2e lighthouse fuzz stress props nix \
+	audit nix-lint audit-workflows secrets osv release-check
 
 help: ## List the targets.
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -113,6 +117,9 @@ shell: ## Lint the shell scripts of ci/ with shellcheck.
 e2e-deps: ## Install the pinned packages of the browser checks, and Chromium for Playwright.
 	$(E2E) npm ci && npx playwright install chromium
 
+e2e-types: ## Type checks of the browser check code, with the rules of ci/e2e/tsconfig.json.
+	$(E2E) npx tsc -p .
+
 e2e: ## The browser checks of the portal: Playwright with axe on each page, in light and dark, and the owner's flows.
 	$(E2E) npx playwright test
 
@@ -137,4 +144,22 @@ nix: ## The Nix package and its checks, then a second build that must give the s
 	nix flake check -L
 	nix build -L .#switchboard --rebuild
 
-release-check: check e2e mutation lighthouse fuzz stress props load nix ## Everything a release runs.
+# The audit tools come from the flake: nix develop .#audit --command make audit
+audit: nix-lint audit-workflows secrets osv ## Every audit of the project: Nix lint, workflow security, secrets, dependencies.
+
+nix-lint: ## Lint and format checks of the Nix files: statix, deadnix and nixfmt.
+	statix check .
+	deadnix --fail $(NIX_FILES)
+	nixfmt --check $(NIX_FILES)
+
+audit-workflows: ## Security lint of the workflows and dependabot.yml with zizmor, rules in .github/zizmor.yml.
+	zizmor $(ZIZMOR_FLAGS) --config .github/zizmor.yml .github
+
+secrets: ## Secrets in every commit of the history and in the files of this tree, with gitleaks.
+	gitleaks git --no-banner --redact .
+	gitleaks dir --no-banner --redact .
+
+osv: ## Known vulnerabilities of the Go, tools and npm dependencies and the pinned actions, from osv.dev.
+	osv-scanner scan source -r .
+
+release-check: check e2e-types audit e2e mutation lighthouse fuzz stress props load nix ## Everything a release runs.

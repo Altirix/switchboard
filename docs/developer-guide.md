@@ -35,6 +35,7 @@ Use the fast loop while you work. CI runs the full check on each pull request. T
 | Fast | `make fast` | Seconds | Build, vet, tests in short mode |
 | Pull request | `make check` | A few minutes | Format, lint, all tests with the race detector, coverage, dead code, vulnerabilities, docs, design map |
 | Pull request, compared with the base | `make diff-cover mutation-changed BASE=origin/main` | Minutes | Coverage and mutation testing of the changed lines |
+| Audits | `nix develop .#audit --command make audit` | A minute | Nix lint, workflow security, secrets, known vulnerabilities of every dependency |
 | Release | `make release-check` | Hours | All of the above, then full mutation testing, fuzzing, stress runs, deep property tests and the Nix build |
 
 `make help` lists every target. Each CI step runs one target, so you can run a failed step on your machine.
@@ -57,7 +58,15 @@ A slow test can return early when `testing.Short()` is true. The fast loop then 
 | `forbidigo` | No `t.Skip` and no `time.Sleep` |
 | `paralleltest`, `tparallel` | Tests call `t.Parallel()` |
 | `nolintlint` | Each `nolint` names its linter and gives a reason |
+| `staticcheck` | All checks, the style checks too |
+| `forcetypeassert`, `errname`, `recvcheck` | Type assertions are checked. Error names and receivers are consistent. In tests, an unchecked assertion is allowed. |
+| `perfsprint`, `prealloc`, `mirror` | No slow formatting of numbers, no slice that grows when its size is known. Tests are not checked for slices. |
+| `containedctx`, `fatcontext`, `contextcheck` | A struct does not keep a context, and contexts pass down the calls |
+| `bidichk`, `gocheckcompilerdirectives` | No hidden text direction marks, and no broken `//go:` lines |
+| `godot`, `dupword`, `whitespace`, `misspell` | Comments end with a period, and have no repeated word or misspelling |
 | `gofumpt`, `goimports` | Formatting |
+
+The list in `.golangci.yml` has more linters that each find one kind of bug, such as `nilnil`, `musttag` or `copyloopvar`. Each passes with no finding today.
 
 A pure package gets its data from the caller and returns a result. It does no I/O. List each new pure package in the `pure` rule of `.golangci.yml`. Pure code is fast to test, and mutation testing works well on it.
 
@@ -110,14 +119,15 @@ A flaky test is a bug in the test or in the code. Fix it. Do not add retries.
 |---|---|
 | `static` | `make fmt-check tidy-check lint deadcode vuln docs design workflows shell` |
 | `test` | `make test floor`, and on a pull request `make diff-cover` |
-| `e2e` | `make e2e`: the browser checks of section 11 |
+| `e2e` | `make e2e-types e2e`: the type checks and the browser checks of section 11 |
+| `audit` | `make audit` in the flake's audit shell: the audits of section 13 |
 | `mutation-changed` | On a pull request: `make mutation-changed`. It does nothing when no product Go file changed. |
 | `bench` | On a pull request: `make bench-compare`, the benchmark gate of section 12 |
 | `nix` | `nix flake check`: the package builds, its tests pass in the Nix sandbox, and the VM test of the NixOS module passes |
 
 `.github/workflows/codeql.yml` scans the Go code and the workflows for security problems. It runs once the repository is public.
 
-Actions are pinned by commit SHA. Dependabot opens weekly update pull requests for actions, the module and the tools.
+Actions are pinned by commit SHA. Dependabot opens weekly update pull requests for actions, the module and the tools. It waits seven days after a release, so that a bad release can be found and pulled first. Checkouts keep no credentials.
 
 A change to `go.mod` or `go.sum` changes the vendor hash of the Nix package. Set `vendorHash` to `lib.fakeHash` in `nix/package.nix`. Run `nix build`, then copy the hash that Nix prints.
 
@@ -168,12 +178,16 @@ The portal is a web page, so CI also checks it in a browser. `ci/cmd/portaldemo`
 | Check | Command | Fails when |
 |---|---|---|
 | Accessibility | `make e2e` | axe finds a WCAG 2.2 AA problem on a portal page, in light or dark mode. A page with a console error also fails. |
+| HTML | `make e2e` | The HTML that the server sends for a page breaks a rule of `ci/e2e/.htmlvalidate.json` (html-validate). Trailing spaces from the templates are allowed. |
+| Types | `make e2e-types` | `tsc` finds a type error in the specs, with the strict rules of `ci/e2e/tsconfig.json` |
 | Owner flows | `make e2e` | Add and remove a project, break a claim, or drain and resume does not work through the pages |
 | Lighthouse | `make lighthouse` | A main page scores under 90 for performance or best practices, or under 95 for accessibility (`ci/e2e/lighthouserc.json`) |
 | Workflows | `make workflows` | actionlint finds a problem in a workflow. With shellcheck on `PATH`, it also checks the scripts in the workflows. |
 | Shell scripts | `make shell` | shellcheck finds a problem in a script of `ci/` |
 
 A new portal page gets a line in `ci/e2e/tests/pages.spec.ts`.
+
+The `overrides` entry of `ci/e2e/package.json` keeps the axe plugin on the Playwright version of the tests. Without it, two versions of Playwright are installed, and their types do not match.
 
 The checks need Node and the packages of `ci/e2e/package-lock.json`. Run `make e2e-deps` once. `nix develop` gives Node and shellcheck. The flows change the demo data, so they run after the page checks.
 
@@ -203,3 +217,22 @@ The contention tests are in `internal/gateway/contention_test.go`. They are norm
 The release runs it for ten minutes. To run it for a different time, set `LOADTIME`, for example `make load LOADTIME=2m`. The report is `coverage/load.md`.
 
 Do not raise a limit to make a check pass. Find the cause first. If the change is correct and costs more, raise the limit in the same pull request and say why.
+
+## 13. Audits
+
+These checks audit the project, not only the Go code. The tools come from the `audit` shell of the flake, at the versions of `flake.lock`. Run them all with `nix develop .#audit --command make audit`.
+
+| Check | Command | Fails when |
+|---|---|---|
+| Nix lint | `make nix-lint` | statix finds an anti-pattern, deadnix finds an unused binding, or a Nix file is not formatted with nixfmt |
+| Workflow security | `make audit-workflows` | zizmor finds a risk in a workflow or in `dependabot.yml`, with the rules of `.github/zizmor.yml` |
+| Secrets | `make secrets` | gitleaks finds a secret in a commit of the history, or in a file of the tree |
+| Dependencies | `make osv` | osv-scanner finds a known vulnerability in `go.mod`, `tools/go.mod` or `ci/e2e/package-lock.json` |
+
+`make vuln` checks only the Go code paths that run. `make osv` checks every dependency, the tools and the npm packages too.
+
+zizmor asks GitHub if each pinned SHA is a real commit of its action. That needs `GH_TOKEN`. Without a token, run `make audit-workflows ZIZMOR_FLAGS=--offline`.
+
+To format the Nix files, run `nix develop .#audit --command nixfmt flake.nix nix/*.nix nix/*/*.nix`.
+
+To silence a zizmor finding on one line, add `# zizmor: ignore[<audit>]` and say why in the comment above.

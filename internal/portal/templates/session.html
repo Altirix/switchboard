@@ -50,7 +50,7 @@
 <div class="danger-zone">
   <div><strong>Discard</strong><p>Deletes the session's folder and the work in it. Push it by hand first if you need it. Type <code>{{$s.Session}}</code> to confirm.</p></div>
   <form method="post" action="/{{.Host}}/sessions/{{$s.Session}}/discard">{{template "csrf" .CSRF}}
-    <label><span class="sr-only">Session id</span><input name="confirm" required autocomplete="off" placeholder="{{$s.Session}}"></label>
+    <label><span class="sr-only">Session id</span><input type="text" name="confirm" required autocomplete="off" placeholder="{{$s.Session}}"></label>
     <button class="btn danger" type="submit">Discard…</button></form>
 </div>
 {{end}}

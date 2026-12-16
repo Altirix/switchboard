@@ -24,7 +24,9 @@
         { lib, pkgs, ... }:
         {
           imports = [ ./nix/module.nix ];
-          services.switchboard.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.switchboard;
+          services.switchboard.package =
+            lib.mkDefault
+              self.packages.${pkgs.stdenv.hostPlatform.system}.switchboard;
         };
 
       # `nix flake check` builds the package, which runs the Go tests, and runs the module's VM test.
@@ -48,6 +50,19 @@
             pkgs.nodejs
           ];
           env.GOTOOLCHAIN = "local";
+        };
+        # The audit tools of `make audit`: Nix lint, workflow security, secrets in the history, and known
+        # vulnerabilities of every dependency. Run: nix develop .#audit --command make audit
+        audit = pkgs.mkShell {
+          packages = [
+            pkgs.gnumake
+            pkgs.statix
+            pkgs.deadnix
+            pkgs.nixfmt
+            pkgs.zizmor
+            pkgs.gitleaks
+            pkgs.osv-scanner
+          ];
         };
       });
     };
