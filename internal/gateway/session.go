@@ -165,6 +165,13 @@ func (s *Session) finish() {
 	s.mu.Unlock()
 }
 
+// leaving reports whether the session has started its end path, or finished it. A session that ended stays in the
+// server's list until its end path takes the server's lock to remove it.
+func (s *Session) leaving() bool {
+	st := s.currentState()
+	return st == StateEnding || st == StateEnded || st == StateParked
+}
+
 func (s *Session) currentState() State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -192,7 +199,7 @@ func (s *Session) handleAll(ctx context.Context, msgs []jsonrpc.Message) []jsonr
 }
 
 func (s *Session) request(ctx context.Context, m jsonrpc.Message) jsonrpc.Message {
-	if st := s.currentState(); st == StateEnding || st == StateEnded || st == StateParked {
+	if s.leaving() {
 		return jsonrpc.NewError(m.ID, CodeSessionEnding, "the session is ending; initialize a new one")
 	}
 	switch m.Method {

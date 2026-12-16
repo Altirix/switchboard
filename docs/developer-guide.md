@@ -79,7 +79,7 @@ The floor is just under today's coverage. When coverage goes up, raise the floor
 | Mutation testing | `make mutation` | The scores fall under the thresholds of `.gremlins.yaml` |
 | Mutation testing of changed lines | `make mutation-changed BASE=origin/main` | The same, for the mutants on changed lines only |
 | Fuzzing | `make fuzz FUZZTIME=10m` | A fuzz target finds an input that fails |
-| Stress | `make stress STRESS=50` | A test fails in one of many runs in random order |
+| Stress | `make stress STRESS=50` | A test fails in one of many runs in random order. Each package has `STRESS_TIMEOUT`, 90m by default, for all its runs. |
 | Property tests | `make props RAPID=200000` | A property fails on any of many generated cases |
 
 Mutation testing changes the product code one small edit at a time. Then it runs the tests. A change that no test notices is a "lived" mutant: a test is missing or too weak. Write the test that kills it. Do not change the thresholds to pass.
