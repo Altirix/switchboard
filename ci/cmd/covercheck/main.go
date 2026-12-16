@@ -106,6 +106,7 @@ func changed(w io.Writer, p *coverage.Profile, diff io.Reader, base string, cfg 
 	fmt.Fprintf(w, "### Changed-line coverage against `%s`\n\n%d of %d changed code lines run in a test: %.1f%%.\n",
 		base, d.Covered, d.Total, d.Percent())
 	listed := 0
+files:
 	for _, file := range slices.Sorted(maps.Keys(d.Uncovered)) {
 		for _, r := range coverage.Ranges(d.Uncovered[file]) {
 			if listed == 0 {
@@ -113,7 +114,7 @@ func changed(w io.Writer, p *coverage.Profile, diff io.Reader, base string, cfg 
 			}
 			if listed == cfg.MaxListedRanges {
 				fmt.Fprintln(w, "- and more")
-				break
+				break files
 			}
 			fmt.Fprintf(w, "- `%s:%s`\n", file, r)
 			listed++
