@@ -27,8 +27,14 @@ func (s *Session) Notify(text string) {
 
 // NotifySession gives a notice to another live session of the same project. It reports whether that session lives.
 func (s *Session) NotifySession(id, text string) bool {
-	o := s.srv.session(id)
-	if o == nil || o.project.Name != s.project.Name || o.leaving() {
+	return s.srv.NotifySession(s.project.Name, id, text)
+}
+
+// NotifySession gives a notice to a live session of a project, such as from the portal. It reports whether that
+// session lives.
+func (s *Server) NotifySession(project, id, text string) bool {
+	o := s.session(id)
+	if o == nil || o.project.Name != project || o.leaving() {
 		return false
 	}
 	o.Notify(text)

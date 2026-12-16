@@ -50,6 +50,7 @@
     <li><a href="/{{.Host}}/projects"{{if eq .Nav "projects"}} aria-current="page"{{end}}>Projects</a></li>
     <li><a href="/{{.Host}}/kinds"{{if eq .Nav "kinds"}} aria-current="page"{{end}}>Kinds</a></li>
     {{if .Units}}<li><a href="/{{.Host}}/units"{{if eq .Nav "units"}} aria-current="page"{{end}}>Units</a></li>{{end}}
+    {{if .Changes}}<li><a href="/{{.Host}}/changes"{{if eq .Nav "changes"}} aria-current="page"{{end}}>Changes</a></li>{{end}}
     {{if .Samples}}<li><a href="/{{.Host}}/samples"{{if eq .Nav "samples"}} aria-current="page"{{end}}>Samples</a></li>{{end}}
     <li><a href="/{{.Host}}/audit"{{if eq .Nav "audit"}} aria-current="page"{{end}}>Audit</a></li>
   </ul>

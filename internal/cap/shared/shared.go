@@ -257,11 +257,8 @@ func (c *Capability) resolve(ctx context.Context, s *gateway.Session, raw json.R
 	if err != nil {
 		return "", err
 	}
-	if !slices.Contains([]string{StatusAccepted, StatusRejected, StatusSuperseded}, a.Status) {
-		return "", errors.New("status must be accepted, rejected or superseded")
-	}
-	if utf8.RuneCountInString(a.Note) > maxText {
-		return "", fmt.Errorf("note must have at most %d characters", maxText)
+	if err := checkResolve(a.Status, a.Note); err != nil {
+		return "", err
 	}
 	_, claims, err := c.lookup(ctx, s.Project())
 	if err != nil {
@@ -271,34 +268,93 @@ func (c *Capability) resolve(ctx context.Context, s *gateway.Session, raw json.R
 	if err != nil {
 		return "", err
 	}
-	var ch Change
-	err = c.store.with(s.Project().Name, func(st *State) (bool, error) {
-		i := slices.IndexFunc(st.Changes, func(x Change) bool { return x.ID == a.ID })
-		if i < 0 {
-			return false, fmt.Errorf("there is no change %s: call list_changes", a.ID)
-		}
-		ch = st.Changes[i]
-		if ch.Status != StatusOpen {
-			return false, fmt.Errorf("change %s is %s already", a.ID, ch.Status)
-		}
+	may := func(ch Change) error {
 		if h, ok := holder(claims, ch.Target); (!ok || h.Session != s.ID()) && !isLead(lead, s.ID()) {
-			return false, fmt.Errorf("only the holder of %s or the lead may resolve change %s", ch.Target, a.ID)
+			return fmt.Errorf("only the holder of %s or the lead may resolve change %s", ch.Target, ch.ID)
 		}
-		ch.Status, ch.Note, ch.Resolved, ch.ResolvedBy = a.Status, a.Note, c.Now().UTC(), s.ID()
-		st.Changes[i] = ch
-		return true, nil
-	})
+		return nil
+	}
+	ch, err := resolveIn(c.store, s.Project().Name, a.ID, a.Status, a.Note, s.ID(), c.Now().UTC(), may)
 	if err != nil {
 		return "", err
 	}
 	branch, _ := workspace.Branch(s)
 	s.Emit(gateway.Event{Type: EventChangeResolved, Branch: branch, Detail: ch.ID + " " + ch.Status})
-	note := fmt.Sprintf("your change %s to %s is %s.", ch.ID, ch.Target, ch.Status)
-	if a.Note != "" {
-		note += fmt.Sprintf(" Note: %q.", clip(a.Note))
-	}
-	s.NotifySession(ch.From, note)
+	s.NotifySession(ch.From, ResolvedNotice(ch))
 	return fmt.Sprintf("Change %s is %s.", ch.ID, ch.Status), nil
+}
+
+// checkResolve refuses a status or a note that a resolve may not set.
+func checkResolve(status, note string) error {
+	if !slices.Contains([]string{StatusAccepted, StatusRejected, StatusSuperseded}, status) {
+		return errors.New("status must be accepted, rejected or superseded")
+	}
+	if utf8.RuneCountInString(note) > maxText {
+		return fmt.Errorf("note must have at most %d characters", maxText)
+	}
+	return nil
+}
+
+// resolveIn resolves an open change of a project, when may allows it.
+func resolveIn(st *store, project, id, status, note, by string, now time.Time, may func(Change) error) (Change, error) {
+	var ch Change
+	err := st.with(project, func(state *State) (bool, error) {
+		i := slices.IndexFunc(state.Changes, func(x Change) bool { return x.ID == id })
+		if i < 0 {
+			return false, fmt.Errorf("%w: there is no change %s: call list_changes", ErrNoChange, id)
+		}
+		ch = state.Changes[i]
+		if ch.Status != StatusOpen {
+			return false, fmt.Errorf("change %s is %s already", id, ch.Status)
+		}
+		if err := may(ch); err != nil {
+			return false, err
+		}
+		ch.Status, ch.Note, ch.Resolved, ch.ResolvedBy = status, note, now, by
+		state.Changes[i] = ch
+		return true, nil
+	})
+	return ch, err
+}
+
+// ErrNoChange says that a project has no change with the id.
+var ErrNoChange = errors.New("no such change")
+
+// ResolvedNotice is the notice that the session that asked for a change gets when the change is resolved.
+func ResolvedNotice(ch Change) string {
+	note := fmt.Sprintf("your change %s to %s is %s.", ch.ID, ch.Target, ch.Status)
+	if ch.Note != "" {
+		note += fmt.Sprintf(" Note: %q.", clip(ch.Note))
+	}
+	return note
+}
+
+// Book is the change requests of every project of a gateway, for the portal: the owner may resolve any of them.
+type Book struct {
+	store *store
+	// Now is the clock. Tests change it.
+	Now func() time.Time
+}
+
+// OpenBook gives the change requests of a gateway.
+func OpenBook(cfg *gateway.Config) *Book { return &Book{store: open(cfg.StateDir), Now: time.Now} }
+
+// Changes gives a project's change requests, newest first.
+func (b *Book) Changes(project string) ([]Change, error) {
+	var out []Change
+	err := b.store.read(project, func(st *State) {
+		out = slices.Clone(st.Changes)
+		slices.Reverse(out)
+	})
+	return out, err
+}
+
+// Resolve resolves an open change as the owner.
+func (b *Book) Resolve(project, id, status, note, by string) (Change, error) {
+	if err := checkResolve(status, note); err != nil {
+		return Change{}, err
+	}
+	return resolveIn(b.store, project, id, status, note, by, b.Now().UTC(), func(Change) error { return nil })
 }
 
 func (c *Capability) sync(ctx context.Context, s *gateway.Session, raw json.RawMessage) (string, error) {
