@@ -11,6 +11,8 @@ COVER    := coverage/cover.out
 MUTATE   := ./internal/... ./cmd/...
 FUZZTIME ?= 5m
 STRESS   ?= 30
+# The time for each package in make stress. 50 runs of a slow package take more than the 10m default of go test.
+STRESS_TIMEOUT ?= 90m
 RAPID    ?= 100000
 SHELLCHECK ?= shellcheck
 E2E      := cd ci/e2e &&
@@ -99,7 +101,7 @@ fuzz: ## Every fuzz target for FUZZTIME.
 	GO="$(GO)" FUZZTIME=$(FUZZTIME) ci/fuzz.sh
 
 stress: ## All tests STRESS times, with the race detector, in random order, to find flaky tests.
-	$(GO) test -race -shuffle=on -count=$(STRESS) ./...
+	$(GO) test -race -shuffle=on -count=$(STRESS) -timeout=$(STRESS_TIMEOUT) ./...
 
 props: ## Property tests of the packages that use rapid, with RAPID cases each.
 	$(GO) test -count=1 $$($(GO) list -f '{{range .TestImports}}{{if eq . "pgregory.net/rapid"}}{{$$.ImportPath}}{{end}}{{end}}' ./...) \

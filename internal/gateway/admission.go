@@ -47,7 +47,7 @@ func (s *Server) overLimit(p *project) (int, []*Session) {
 	var mine, all []*Session
 	var reserved int64
 	for _, sess := range s.sessions {
-		if sess.currentState() == StateEnding {
+		if sess.leaving() {
 			continue
 		}
 		all = append(all, sess)

@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -45,6 +46,28 @@ func TestEvictTheIdlest(t *testing.T) {
 	}
 	if e.session(newer) == nil || e.session(third) == nil {
 		t.Error("the newer sessions must stay")
+	}
+}
+
+// An evicted session that has ended, but that its end path has not yet removed from the list, is not counted. Its
+// end path waits for the server's lock, which admit holds: counting it made admit pick it again without end.
+func TestAnEndedSessionIsNotCounted(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *Config, _ *Options) { editKind(c, func(k *Kind) { k.MaxSessions = 1 }) })
+	for _, final := range []State{StateEnded, StateParked} {
+		sid := e.open()
+		s := e.session(sid)
+		s.mu.Lock()
+		s.state = final
+		s.mu.Unlock()
+		ctx, cancel := context.WithTimeout(t.Context(), wait)
+		r, err := e.send(ctx, http.MethodPost, "", initBody)
+		cancel()
+		if err != nil || r.status != http.StatusOK {
+			t.Fatalf("a new session beside a session in state %s: %d, %v", final, r.status, err)
+		}
+		e.srv.remove(sid)
+		e.srv.remove(r.header.Get(HeaderSession))
 	}
 }
 
