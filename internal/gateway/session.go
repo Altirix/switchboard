@@ -56,12 +56,14 @@ type Session struct {
 	created  time.Time
 	bindLock sync.Mutex
 
-	mu         sync.Mutex
-	state      State
-	workdir    string
-	prepared   bool
-	values     map[string]any
-	proc       *child.Process
+	mu       sync.Mutex
+	state    State
+	workdir  string
+	prepared bool
+	values   map[string]any
+	proc     *child.Process
+	// startedFor is the process that the Starters ran for.
+	startedFor *child.Process
 	lastActive time.Time
 	running    int
 	inflight   map[string]context.CancelCauseFunc

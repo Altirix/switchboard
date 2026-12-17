@@ -152,7 +152,7 @@ type Plan struct {
 	Units []Unit `json:"units"`
 }
 
-// ParsePlan reads and checks a plan. A unit of a plan has no sample.
+// ParsePlan reads and checks a plan. A unit of a plan names a sample only when it has ranges, such as a region.
 func ParsePlan(b []byte) (Plan, error) {
 	var p Plan
 	d := json.NewDecoder(bytes.NewReader(b))
@@ -185,8 +185,8 @@ func (u Unit) check() error {
 	switch {
 	case !ValidID(u.ID):
 		return fmt.Errorf("unit id %q is not valid", u.ID)
-	case u.Sample != "":
-		return fmt.Errorf("unit %q: a plan cannot make a sample unit", u.ID)
+	case u.Sample != "" && len(u.Ranges) == 0:
+		return fmt.Errorf("unit %q: a plan cannot make a sample unit. Only a unit with ranges names its sample", u.ID)
 	case len(u.Paths) == 0 && len(u.Ranges) == 0:
 		return fmt.Errorf("unit %q: paths and ranges are empty", u.ID)
 	}

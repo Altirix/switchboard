@@ -63,6 +63,7 @@ func (s *Session) call(ctx context.Context, m jsonrpc.Message) jsonrpc.Message {
 			return toolResult(m.ID, "", err)
 		}
 	}
+	s.runStarters(ctx)
 	reply := s.forward(ctx, m)
 	ok := answered(reply)
 	for _, o := range hooks[CallObserver](s.project.kind.caps) {
@@ -71,6 +72,31 @@ func (s *Session) call(ctx context.Context, m jsonrpc.Message) jsonrpc.Message {
 		}
 	}
 	return reply
+}
+
+// runStarters starts the server, then runs the Starters once for its process. A start that fails is left to
+// forward, which reports it.
+func (s *Session) runStarters(ctx context.Context) {
+	var starters []Starter
+	for _, st := range hooks[Starter](s.project.kind.caps) {
+		starters = append(starters, st)
+	}
+	if len(starters) == 0 {
+		return
+	}
+	proc, err := s.bind(ctx)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	fresh := s.startedFor != proc
+	s.startedFor = proc
+	s.mu.Unlock()
+	if fresh {
+		for _, st := range starters {
+			st.Started(ctx, s)
+		}
+	}
 }
 
 // answered reports whether a tools/call reply is a result without isError.
