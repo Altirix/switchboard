@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,11 +14,12 @@ import (
 
 	"github.com/Altirix/switchboard/internal/child"
 	"github.com/Altirix/switchboard/internal/runnertest"
+	"github.com/Altirix/switchboard/internal/testcmd"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
 func TestMain(m *testing.M) {
-	runnertest.RunIfFake()
+	testcmd.Main(testcmd.Tools, runnertest.Commands)
 	testmcp.MainIfChild()
 	os.Exit(m.Run())
 }
@@ -43,15 +43,6 @@ func shortDir(t *testing.T) string {
 	return dir
 }
 
-func script(t *testing.T, dir, mode, fakeDir string) string {
-	t.Helper()
-	path, err := runnertest.Script(dir, mode, fakeDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	dir := shortDir(t)
@@ -64,7 +55,7 @@ func newEnv(t *testing.T) *env {
 	}
 	cfg := Config{
 		Socket: filepath.Join(dir, "r.sock"), StateDir: state, Group: "switchboard",
-		SystemdRun: script(t, dir, "systemd-run", fake), Systemctl: script(t, dir, "systemctl", fake),
+		SystemdRun: runnertest.Link(t, fake, "systemd-run"), Systemctl: runnertest.Link(t, fake, "systemctl"),
 		Kinds: map[string]Kind{"code": {User: "switchboard-server", MemoryMax: "1G", TasksMax: "64"}},
 	}
 	if err := cfg.complete(); err != nil {
@@ -301,19 +292,19 @@ func TestListenFailsWhenTheGroupCannotBeSet(t *testing.T) {
 	}
 }
 
-func (e *env) build(t *testing.T, id, script string) (Request, string) {
+func (e *env) build(t *testing.T, id string, command []string) (Request, string) {
 	t.Helper()
 	dir := BuildDir(filepath.Join(e.cfg.StateDir, "projects", "app"), id)
 	if err := os.MkdirAll(filepath.Join(dir, "out"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	return Request{Kind: "code", Project: "app", Session: id, Dir: dir, Command: []string{"/bin/sh", "-c", script}}, dir
+	return Request{Kind: "code", Project: "app", Session: id, Dir: dir, Command: command}, dir
 }
 
 func TestBuildReportsTheExitCode(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	req, dir := e.build(t, "B1", "echo made > out/a.txt; exit 3")
+	req, dir := e.build(t, "B1", testcmd.Command(t, "write", "out/a.txt", "made\n", "3"))
 	code, err := Build(ctx(t), e.cfg.Socket, req)
 	if err != nil || code != 3 {
 		t.Fatalf("code %d, err %v", code, err)
@@ -335,7 +326,7 @@ func TestBuildReportsTheExitCode(t *testing.T) {
 	if slices.Contains(args, "--pipe") {
 		t.Errorf("a build has no pipe: %v", args)
 	}
-	req, _ = e.build(t, "B2", "exit 0")
+	req, _ = e.build(t, "B2", testcmd.Command(t, "exit", "0"))
 	if code, err := Build(ctx(t), e.cfg.Socket, req); err != nil || code != 0 {
 		t.Fatalf("code %d, err %v", code, err)
 	}
@@ -343,12 +334,8 @@ func TestBuildReportsTheExitCode(t *testing.T) {
 
 func TestBuildIsKilledWhenTheContextEnds(t *testing.T) {
 	t.Parallel()
-	sleep, err := exec.LookPath("sleep") // The Nix build sandbox has no /bin/sleep.
-	if err != nil {
-		t.Fatal(err)
-	}
 	e := newEnv(t)
-	req, _ := e.build(t, "B3", "exec "+sleep+" 30")
+	req, _ := e.build(t, "B3", testcmd.Command(t, "wait"))
 	c, cancel := context.WithTimeout(ctx(t), 500*time.Millisecond)
 	defer cancel()
 	start := time.Now()
@@ -364,12 +351,12 @@ func TestBuildIsKilledWhenTheContextEnds(t *testing.T) {
 func TestBuildRefusals(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	req, _ := e.build(t, "B4", "true")
+	req, _ := e.build(t, "B4", testcmd.Command(t, "exit", "0"))
 	req.Probe = true
 	if _, err := Build(ctx(t), e.cfg.Socket, req); err == nil || !strings.Contains(err.Error(), "not both") {
 		t.Errorf("probe and build: %v", err)
 	}
-	req, _ = e.build(t, "B5", "true")
+	req, _ = e.build(t, "B5", testcmd.Command(t, "exit", "0"))
 	req.Dir = filepath.Join(e.cfg.StateDir, "projects", "app", "sessions", "S1", "work")
 	if _, err := Build(ctx(t), e.cfg.Socket, req); err == nil {
 		t.Error("a build outside its folder ran")

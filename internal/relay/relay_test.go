@@ -21,10 +21,12 @@ import (
 	"github.com/Altirix/switchboard/internal/gitx"
 	"github.com/Altirix/switchboard/internal/mcptest"
 	"github.com/Altirix/switchboard/internal/relay"
+	"github.com/Altirix/switchboard/internal/testcmd"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
 func TestMain(m *testing.M) {
+	testcmd.Main(testcmd.Commands{"read-only-host": readOnlyHost})
 	testmcp.MainIfChild()
 	// A test that fails must not wait five minutes for a report in its cleanup.
 	relaycap.PushWait = 20 * time.Second

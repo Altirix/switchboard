@@ -3,33 +3,27 @@ package render
 import (
 	"context"
 	"errors"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
+	"github.com/Altirix/switchboard/internal/testcmd"
 )
 
-// helperEnv makes the test binary act as the render command of the tests (see TestMain). The command needs no tool
-// of the host, so the tests run the same in any build sandbox.
-const helperEnv = "RENDER_TEST_HELPER"
-
-// TestMain runs the tests, or, with helperEnv set, the render command of the tests.
+// TestMain runs the tests, or the render command of the tests: docs/testing.md, rule 5.6.
 func TestMain(m *testing.M) {
-	if os.Getenv(helperEnv) == "1" {
-		if err := fakeRender(os.Args[1], os.Args[2]); err != nil {
+	testcmd.Main(testcmd.Commands{"render": func(args []string) int {
+		if err := fakeRender(args[0], args[1]); err != nil {
 			_, _ = os.Stderr.WriteString(err.Error() + "\n")
-			syscall.Exit(1)
+			return 1
 		}
-		// syscall.Exit skips the race detector's sleep at exit (docs/testing.md, rule 7.3).
-		syscall.Exit(0)
-	}
+		return 0
+	}})
 	os.Exit(m.Run())
 }
 
@@ -72,19 +66,10 @@ func gitRun(t *testing.T, dir string, args ...string) string {
 // setup gives a manager with a project "board" of a kind with a render view, and the commit of its cache's main.
 func setup(t *testing.T, env map[string]string) (*Manager, gateway.Project, string) {
 	t.Helper()
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	env = maps.Clone(env)
-	if env == nil {
-		env = map[string]string{}
-	}
-	env[helperEnv] = "1"
 	state := t.TempDir()
 	cfg := gateway.Config{StateDir: state, Kinds: map[string]gateway.Kind{
 		"cad": {View: &gateway.ViewConfig{
-			Type: gateway.ViewRender, Command: []string{self, "{src}", "{out}"},
+			Type: gateway.ViewRender, Command: testcmd.Command(t, "render", "{src}", "{out}"),
 			Env: env, Timeout: gateway.Duration(30e9), MaxBytes: 1 << 20,
 		}},
 		"plain": {},

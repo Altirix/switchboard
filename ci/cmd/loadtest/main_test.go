@@ -11,10 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/testcmd"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
 func TestMain(m *testing.M) {
+	testcmd.Main(testcmd.Tools)
 	testmcp.MainIfChild()
 	os.Exit(m.Run())
 }
@@ -133,7 +135,8 @@ func TestCapOf(t *testing.T) {
 func TestCountChildren(t *testing.T) {
 	t.Parallel()
 	before := countChildren()
-	cmd := exec.CommandContext(t.Context(), "sleep", "30")
+	argv := testcmd.Command(t, "wait")
+	cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...) //nolint:gosec // G204: the test binary.
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

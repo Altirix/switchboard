@@ -11,10 +11,11 @@ import (
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/runnertest"
+	"github.com/Altirix/switchboard/internal/testcmd"
 )
 
 func TestMain(m *testing.M) {
-	runnertest.RunIfFake()
+	testcmd.Main(testcmd.Tools, runnertest.Commands)
 	os.Exit(m.Run())
 }
 
@@ -34,14 +35,8 @@ func withRunner(t *testing.T) (*gateway.Config, string) {
 			t.Fatal(err)
 		}
 	}
-	run, err := runnertest.Script(dir, "systemd-run", fake)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctl, err := runnertest.Script(dir, "systemctl", fake)
-	if err != nil {
-		t.Fatal(err)
-	}
+	run := runnertest.Link(t, fake, "systemd-run")
+	ctl := runnertest.Link(t, fake, "systemctl")
 	rc := runner.Config{
 		Socket: filepath.Join(dir, "r.sock"), StateDir: state, Group: "switchboard", SystemdRun: run, Systemctl: ctl,
 		Kinds: map[string]runner.Kind{"re": {User: "switchboard-server"}},
@@ -61,7 +56,7 @@ func TestABuildRunsThroughTheRunnerInItsFolder(t *testing.T) {
 	t.Parallel()
 	cfg, work := withRunner(t)
 
-	err := Exec(t.Context(), cfg, app, "B1", work, []string{"/bin/sh", "-c", `echo built > "$OUT/a"`}, []string{"OUT=" + work})
+	err := Exec(t.Context(), cfg, app, "B1", work, testcmd.Command(t, "write", "$OUT/a", "built\n"), []string{"OUT=" + work})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +70,7 @@ func TestAFailedBuildNamesItsCodeAndUnit(t *testing.T) {
 	t.Parallel()
 	cfg, work := withRunner(t)
 
-	err := Exec(t.Context(), cfg, app, "B1", work, []string{"/bin/sh", "-c", "exit 3"}, nil)
+	err := Exec(t.Context(), cfg, app, "B1", work, testcmd.Command(t, "exit", "3"), nil)
 
 	if err == nil || !strings.Contains(err.Error(), "code 3") || !strings.Contains(err.Error(), "switchboard-build-b1") {
 		t.Errorf("err = %v", err)
@@ -86,7 +81,7 @@ func TestABuildOutsideItsFolderIsRefused(t *testing.T) {
 	t.Parallel()
 	cfg, _ := withRunner(t)
 
-	err := Exec(t.Context(), cfg, app, "B1", t.TempDir(), []string{"/bin/true"}, nil)
+	err := Exec(t.Context(), cfg, app, "B1", t.TempDir(), testcmd.Command(t, "exit", "0"), nil)
 
 	if err == nil || !strings.Contains(err.Error(), "not inside") {
 		t.Errorf("err = %v", err)
@@ -99,7 +94,7 @@ func TestABuildPastItsTimeoutSaysSo(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	err := Exec(ctx, cfg, app, "B1", work, []string{"/bin/true"}, nil)
+	err := Exec(ctx, cfg, app, "B1", work, testcmd.Command(t, "exit", "0"), nil)
 
 	if err == nil || !strings.Contains(err.Error(), "longer than its timeout") {
 		t.Errorf("err = %v", err)
@@ -109,7 +104,7 @@ func TestABuildPastItsTimeoutSaysSo(t *testing.T) {
 func TestALocalBuildGivesTheEndOfItsOutputWhenItFails(t *testing.T) {
 	t.Parallel()
 
-	err := Exec(t.Context(), &gateway.Config{}, app, "B1", t.TempDir(), []string{"/bin/sh", "-c", "echo broken; exit 1"}, nil)
+	err := Exec(t.Context(), &gateway.Config{}, app, "B1", t.TempDir(), testcmd.Command(t, "exit", "1", "broken"), nil)
 
 	if err == nil || !strings.Contains(err.Error(), "broken") {
 		t.Errorf("err = %v", err)

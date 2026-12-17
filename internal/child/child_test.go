@@ -13,10 +13,12 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/jsonrpc"
+	"github.com/Altirix/switchboard/internal/testcmd"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
 func TestMain(m *testing.M) {
+	testcmd.Main(testcmd.Tools)
 	testmcp.MainIfChild()
 	os.Exit(m.Run())
 }
