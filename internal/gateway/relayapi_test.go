@@ -114,6 +114,11 @@ func TestRelayAPIEvents(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &ev); err != nil || len(ev.Events) != 0 || ev.Events == nil || ev.Last != 1 {
 		t.Errorf("empty poll = %s, %v", body, err)
 	}
+	// A number from the future, such as one from before a restart, gives nothing at once, with the true newest number.
+	_, body = relayDo(t, ts, http.MethodGet, "/v1/events?since=99", "", testSecret)
+	if err := json.Unmarshal([]byte(body), &ev); err != nil || len(ev.Events) != 0 || ev.Last != 1 {
+		t.Errorf("poll from the future = %s, %v", body, err)
+	}
 }
 
 func TestRelayAPIReports(t *testing.T) {
