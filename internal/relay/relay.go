@@ -138,10 +138,7 @@ func (r *Relay) Run(ctx context.Context) error {
 			}
 			epoch, last = ev.Epoch, ev.Last
 			nextSync = time.Time{}
-			// A new gateway run may have lost no key, but a report costs little: send each key again.
-			r.mu.Lock()
-			clear(r.reported)
-			r.mu.Unlock()
+			r.forgetKeyReports()
 		}
 		if time.Now().After(nextSync) {
 			r.syncAll(ctx)
@@ -153,8 +150,12 @@ func (r *Relay) Run(ctx context.Context) error {
 			continue
 		}
 		if ev.Epoch != epoch {
+			// Read the new run from its first event, as the gateway's Events says. A session of the new run may wait
+			// for the answer to a request made before this relay saw the restart.
 			r.log.Info("the gateway restarted; looking at every branch again")
-			epoch = ""
+			epoch, last = ev.Epoch, 0
+			nextSync = time.Time{}
+			r.forgetKeyReports()
 			continue
 		}
 		if len(ev.Events) > 0 && ev.Events[0].Seq > last+1 {
@@ -169,6 +170,14 @@ func (r *Relay) Run(ctx context.Context) error {
 		last = ev.Last
 	}
 	return nil
+}
+
+// forgetKeyReports makes the relay report each key again. A new gateway run may have lost no key, but a report
+// costs little.
+func (r *Relay) forgetKeyReports() {
+	r.mu.Lock()
+	clear(r.reported)
+	r.mu.Unlock()
 }
 
 func (r *Relay) wait(ctx context.Context, msg string, err error) {

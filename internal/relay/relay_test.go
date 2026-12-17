@@ -110,6 +110,13 @@ func newWorld(t *testing.T) *world {
 // startGateway starts a gateway on the world's config and puts it behind the world's addresses.
 func (w *world) startGateway() {
 	w.t.Helper()
+	w.apiH.set(w.newGateway())
+}
+
+// newGateway starts a gateway for MCP clients and gives its relay API, which the relay does not see until the test
+// sets it.
+func (w *world) newGateway() http.Handler {
+	w.t.Helper()
 	srv, err := gateway.New(w.gwCfg, gateway.Options{Log: slog.New(slog.NewTextHandler(w.log, nil)), Capabilities: map[string]gateway.Factory{
 		workspace.Name: workspace.New, relaycap.Name: relaycap.New, storecap.Name: storecap.New, unitscap.Name: unitscap.New,
 	}})
@@ -128,7 +135,7 @@ func (w *world) startGateway() {
 	api.Poll = 200 * time.Millisecond
 	w.srv = srv
 	w.mcpH.set(srv)
-	w.apiH.set(api)
+	return api
 }
 
 func quote(s string) string { return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"` }
@@ -343,6 +350,38 @@ func TestAGatewayRestart(t *testing.T) {
 	w.waitPush("the push report", sid, pushed)
 	if !strings.Contains(w.log.String(), "the gateway restarted") {
 		t.Error("the relay must see the new epoch")
+	}
+}
+
+// A session of a new gateway run can ask for a sync before the relay sees the restart. The relay answers it, so the
+// session does not wait for the sync to time out.
+func TestARequestMadeBeforeTheRelaySeesARestartIsAnswered(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.startRelay()
+	w.waitFor("the relay's first sync", func() bool { return strings.Contains(w.log.String(), "type=synced") })
+	w.apiH.set(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) { rw.WriteHeader(http.StatusServiceUnavailable) }))
+	w.srv.Shutdown()
+	api, srv := w.newGateway(), w.srv
+	// The relay sees the new run only once the session's request is in its log.
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), wait)
+		defer cancel()
+		for since := int64(0); ctx.Err() == nil; {
+			for _, e := range srv.EventsSince(ctx, since) {
+				if e.Type == gateway.EventSyncRequested {
+					w.apiH.set(api)
+					return
+				}
+				since = e.Seq
+			}
+		}
+	}()
+
+	w.mcp.Open("app", "?branch=agent/after")
+
+	if strings.Contains(w.log.String(), "did not sync the cache in time") {
+		t.Error("the session waited for a sync that the relay did not answer")
 	}
 }
 
