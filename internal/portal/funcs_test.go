@@ -94,7 +94,7 @@ func TestUserEdges(t *testing.T) {
 func TestOverviewCounts(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	// Capacity counts app (2), one (1) and the notes kind (3).
+	// Capacity counts app (2), one (1), the browser kind (3) and the notes kind (3).
 	e.addProject("app", "code")
 	if _, err := e.srv.AddProject(gateway.Project{Name: "one", Kind: "code", MaxSessions: 1}); err != nil {
 		t.Fatal(err)
@@ -102,7 +102,7 @@ func TestOverviewCounts(t *testing.T) {
 	e.mcp.Open("app", "")
 	e.mcp.Open("one", "")
 	body := e.get("/", http.StatusOK)
-	contains(t, body, "2 of 6", "one: 1 of 1 sessions")
+	contains(t, body, "2 of 9", "one: 1 of 1 sessions")
 	if strings.Contains(body, "app: 1 of 2 sessions") {
 		t.Error("a project below its cap needs nothing")
 	}

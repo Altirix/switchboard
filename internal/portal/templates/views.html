@@ -1,0 +1,14 @@
+{{define "content"}}{{$v := .}}
+<div class="page-head"><div><h1>Views · {{.Host}}</h1><p class="sub">The live displays of this host's servers.</p></div><span class="tag">Managed by Nix</span></div>
+<div class="card"><table class="list" data-cards>
+  <caption class="sr-only">Views</caption>
+  <thead><tr><th scope="col">Kind</th><th scope="col">Type</th><th scope="col">Sessions</th><th scope="col" class="right"><span class="sr-only">Open</span></th></tr></thead>
+  <tbody>{{range .Data.Views}}<tr>
+    <td data-label="Kind"><a href="/{{$v.Host}}/views/{{.Kind}}">{{.Kind}}</a></td>
+    <td data-label="Type">{{.Type}}</td>
+    <td data-label="Sessions">{{len .Sessions}}</td>
+    <td data-label="Open" class="right"><a class="btn" href="/{{$v.Host}}/views/{{.Kind}}">Open</a></td>
+  </tr>{{end}}</tbody>
+</table></div>
+<p class="muted small">A kind gets a view with the <code>view</code> capability in the gateway's Nix config (docs/design.md, section 12.6).</p>
+{{end}}

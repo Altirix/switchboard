@@ -6,6 +6,7 @@
     <p class="sub">{{$s.Project}} · host {{.Host}} · client {{$s.Client}} · kind {{$s.Kind}} · started <time datetime="{{iso $s.Created}}" title="{{when $s.Created}}">{{clock $s.Created}}</time></p>
   </div>
   <div class="actions">
+  {{with $v.Data.View}}<a class="btn" href="{{.}}">View</a>{{end}}
   {{if eq $st.Key "parked"}}
   {{else if ne $st.Key "ending"}}
     <form method="post" action="/{{.Host}}/sessions/{{$s.Session}}/end">{{template "csrf" .CSRF}}<button class="btn" type="submit">End with WIP push</button></form>

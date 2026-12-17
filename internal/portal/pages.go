@@ -72,8 +72,10 @@ type view struct {
 	// Evidence is true when a kind keeps evidence of samples in git.
 	Evidence bool
 	Banner   *banner
-	Now      time.Time
-	Data     any
+	// Views is true when a kind has a view.
+	Views bool
+	Now   time.Time
+	Data  any
 }
 
 type banner struct {
@@ -120,7 +122,7 @@ func (p *Portal) render(w http.ResponseWriter, r *http.Request, status int, name
 	u := user(r.Context())
 	v := view{
 		Title: title, Nav: nav, Host: p.cfg.Host, User: u, SignOut: p.cfg.SignOutURL, CSRF: p.token(u),
-		Samples: len(p.stores) > 0, Units: p.opt.Units != nil, Changes: p.opt.Changes != nil, Branches: len(p.gitKinds) > 0, Evidence: len(p.evidence) > 0, Now: p.opt.Now(), Data: data,
+		Samples: len(p.stores) > 0, Units: p.opt.Units != nil, Changes: p.opt.Changes != nil, Branches: len(p.gitKinds) > 0, Evidence: len(p.evidence) > 0, Views: p.views, Now: p.opt.Now(), Data: data,
 	}
 	if b, ok := messages[r.URL.Query().Get("msg")]; ok {
 		v.Banner = &b
@@ -257,6 +259,9 @@ func (p *Portal) sessionPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := map[string]any{"S": s}
+	if p.views && slices.ContainsFunc(p.viewKinds(), func(v viewRow) bool { return v.Kind == s.Kind }) {
+		data["View"] = p.link("/views/" + s.Kind)
+	}
 	if p.opt.Units != nil {
 		if lead, err := p.opt.Units.LeadOf(s.Project); err == nil {
 			data["Lead"] = lead != nil && lead.Session == s.Session

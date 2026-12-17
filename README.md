@@ -106,6 +106,7 @@ A release also runs mutation testing, fuzzing, stress runs and a load run. It al
 - **Limits.** Each project has a session limit, and the host has a memory budget. At a limit, a new session can end the session that is idle longest.
 - **Crash recovery.** The gateway finds a crashed server, and `workspace_restart` starts it again. After a gateway restart, the work of each old session is committed and pushed.
 - **Live view.** The portal shows each session's client, branch, state, idle time and last tool calls. End it with a WIP push, or restart it.
+- **Views.** A kind can name a display, such as noVNC for a browser. The portal embeds it, so you can watch an agent work.
 
 <p align="center">
   <img src="docs/screenshots/sessions.png" width="400" alt="The sessions list">
@@ -116,7 +117,7 @@ A release also runs mutation testing, fuzzing, stress runs and a load run. It al
 
 - **Kinds in Nix.** A kind is one type of MCP server: its command, its environment, and the capabilities it uses.
 - **Projects as data.** Add a project from the portal, with a repository and a base branch. It is live at once, with no deploy.
-- **Capabilities.** A kind turns on only what it needs: `workspace`, `relay`, `units`, `shared`, `records`, `store`, `cache` or `sidecars`.
+- **Capabilities.** A kind turns on only what it needs: `workspace`, `relay`, `units`, `shared`, `records`, `store`, `cache`, `sidecars` or `view`.
 
 <p align="center">
   <img src="docs/screenshots/new-project.png" width="400" alt="The new project form">

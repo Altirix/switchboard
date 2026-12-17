@@ -10,6 +10,7 @@ package main
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"flag"
 	"fmt"
 	"io"
@@ -31,6 +32,11 @@ import (
 	"github.com/Altirix/switchboard/internal/portal"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
+
+// display is the stand-in for a browser kind's noVNC page.
+//
+//go:embed display.html
+var display []byte
 
 func main() {
 	testmcp.MainIfChild()
@@ -66,7 +72,14 @@ func run(ctx context.Context, listen string, ready func(addr string)) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := gateway.ParseConfig([]byte(config(state, self, listen)))
+	screen, err := serve(ctx, "127.0.0.1:0", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(display)
+	}))
+	if err != nil {
+		return err
+	}
+	cfg, err := gateway.ParseConfig([]byte(config(state, self, listen, "http://"+screen+"/vnc.html")))
 	if err != nil {
 		return err
 	}
@@ -103,8 +116,9 @@ func run(ctx context.Context, listen string, ready func(addr string)) error {
 	return nil
 }
 
-// config is the gateway config of the demo: a scratch kind with samples, and a git kind with units.
-func config(state, self, listen string) string {
+// config is the gateway config of the demo: a scratch kind with samples, a git kind with units, and a kind with a
+// view at the display address.
+func config(state, self, listen, display string) string {
 	server := fmt.Sprintf(`"server":{"command":[%q],"env":{%q:"serve"}}`, self, testmcp.EnvVar)
 	return fmt.Sprintf(`{"listen":"127.0.0.1:0","stateDir":%q,
 		"portal":{"listen":%q,"trustedProxies":["127.0.0.1"],"mcpBase":"https://edge.example/local"},
@@ -112,7 +126,8 @@ func config(state, self, listen string) string {
 			"firmware":{"capabilities":["workspace","store"],"projects":true,%s},
 			"boards":{"capabilities":["workspace","store","units"],"workspace":"git","projects":true,
 				"units":{"samples":{"paths":["notes/{sha8}/"]}},%s},
-			"notes":{%s}}}`, state, listen, server, server, server)
+			"browser":{"capabilities":["view"],"view":{"type":"vnc","url":%q},%s},
+			"notes":{%s}}}`, state, listen, server, server, display, server, server)
 }
 
 func serve(ctx context.Context, addr string, h http.Handler) (string, error) {
@@ -141,7 +156,7 @@ func seed(ctx context.Context, web, mcp string) error {
 			return err
 		}
 	}
-	for _, project := range []string{"controller", "mainboard"} {
+	for _, project := range []string{"controller", "mainboard", "browser"} {
 		if err := session(ctx, mcp+"/"+project+"/mcp", project == "mainboard"); err != nil {
 			return err
 		}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -147,6 +148,9 @@ type Kind struct {
 	// Sidecars are more processes for each session, by name. They start before the server and stop after it
 	// (docs/design.md, section 14c). They need the sidecars capability.
 	Sidecars map[string]SidecarConfig `json:"sidecars,omitempty"`
+	// View is what the portal shows of the kind's servers (docs/design.md, section 12.6). It needs the view
+	// capability.
+	View *ViewConfig `json:"view,omitempty"`
 }
 
 // SidecarConfig is how to start one sidecar. Its command, arguments and env values may hold the templates of
@@ -494,13 +498,38 @@ var capabilityNeeds = map[string][]string{
 	"store":     nil,
 	"sidecars":  nil,
 	"records":   {"units"},
+	"view":      nil,
 }
 
 // coreCapabilities are part of the gateway: they need no Factory. The sidecars start with the server, and the
 // probe has no session for a hook to run in.
-var coreCapabilities = []string{"sidecars"}
+var coreCapabilities = []string{"sidecars", "view"}
 
-var capabilityOrder = []string{"workspace", "store", "cache", "units", "shared", "records", "relay", "sidecars"}
+var capabilityOrder = []string{"workspace", "store", "cache", "units", "shared", "records", "relay", "sidecars", "view"}
+
+// ViewConfig is a kind's view in the portal.
+type ViewConfig struct {
+	// Type is "vnc": a live display, such as a browser's, that the portal embeds.
+	Type string `json:"type"`
+	// URL is the display's address through the edge, such as "https://edge.example/novnc/vnc.html?path=chromium".
+	URL string `json:"url"`
+}
+
+func (v *ViewConfig) complete() error {
+	if v.Type != "vnc" {
+		return fmt.Errorf("view type %q: use vnc", v.Type)
+	}
+	if !httpURL(v.URL) {
+		return errors.New("view.url must be an http or https address")
+	}
+	return nil
+}
+
+// httpURL reports whether s is an http or https address with a host.
+func httpURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
 
 // LoadConfig reads, checks and completes a config file.
 func LoadConfig(path string) (Config, error) {
@@ -683,7 +712,23 @@ func (k *Kind) checkCapabilities() error {
 	if err := k.completeSidecars(); err != nil {
 		return err
 	}
+	if err := k.completeView(); err != nil {
+		return err
+	}
 	return k.completeUnits()
+}
+
+// completeView checks the view against the capability.
+func (k *Kind) completeView() error {
+	switch {
+	case k.Has("view") && k.View == nil:
+		return errors.New("the view capability needs view.type and view.url")
+	case !k.Has("view") && k.View != nil:
+		return errors.New("view is set, but the view capability is not")
+	case k.View != nil:
+		return k.View.complete()
+	}
+	return nil
 }
 
 // completeSidecars checks the sidecars against the capability, and sets their defaults.

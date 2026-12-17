@@ -106,7 +106,7 @@ func TestProjectsThroughTheAPI(t *testing.T) {
 		e.apiTo(http.StatusBadRequest, http.MethodPost, "/api/v1/projects", bad)
 	}
 	var list []ProjectInfo
-	if err := json.Unmarshal([]byte(e.get("/api/v1/projects", http.StatusOK)), &list); err != nil || len(list) != 2 {
+	if err := json.Unmarshal([]byte(e.get("/api/v1/projects", http.StatusOK)), &list); err != nil || len(list) != 3 {
 		t.Errorf("list = %+v, %v", list, err)
 	}
 	sid := e.mcp.Open("app", "")
