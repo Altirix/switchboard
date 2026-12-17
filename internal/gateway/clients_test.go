@@ -111,6 +111,18 @@ func TestANameFromClientInfoDoesNotCount(t *testing.T) {
 	e.open()
 }
 
+// An agent can put the edge's name for another client in clientInfo. Its session must not use up that client's limit.
+func TestAnAgentCannotTakeTheLimitOfAnotherClient(t *testing.T) {
+	t.Parallel()
+	e := clientLimit(t, asEdge, 1)
+	r := e.do(http.MethodPost, "", strings.Replace(initBody, `"name":"tester"`, `"name":"ci-bot"`, 1))
+	if r.status != http.StatusOK {
+		t.Fatalf("initialize with the name ci-bot in clientInfo = %d %s", r.status, r.body)
+	}
+
+	e.openAs("ci-bot")
+}
+
 func TestAClientAtItsLimitEndsItsIdlestSession(t *testing.T) {
 	t.Parallel()
 	e := clientLimit(t, asEdge, 1)
