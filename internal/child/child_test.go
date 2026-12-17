@@ -349,17 +349,44 @@ func fillInput(t *testing.T, p *Process) {
 	}
 }
 
+// enteredInput tells when a write to the child's input begins.
+type enteredInput struct {
+	Input
+	once    sync.Once
+	entered chan struct{}
+}
+
+func (in *enteredInput) Write(b []byte) (int, error) {
+	in.once.Do(func() { close(in.entered) })
+	return in.Input.Write(b)
+}
+
 func TestSendStopsWhenTheContextEnds(t *testing.T) {
 	t.Parallel()
 	p := startDeaf(t, wait)
 	fillInput(t, p)
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	in := &enteredInput{Input: p.stdin, entered: make(chan struct{})}
+	p.stdin = in
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if err := p.Send(ctx, big); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "killed") {
+	sent := make(chan error, 1)
+	go func() { sent <- p.Send(ctx, big) }()
+	// End the context only once the write has begun. The input is full, so the write waits for the child.
+	select {
+	case <-in.entered:
+	case <-time.After(wait):
+		t.Fatal("Send did not begin to write")
+	}
+	cancel()
+	if err := <-sent; !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "killed") {
 		t.Fatalf("Send = %v, want the context's error and a kill", err)
 	}
 	// A write that waited for the child may leave part of a line in its input: Send killed it.
-	<-p.Done()
+	select {
+	case <-p.Done():
+	case <-time.After(wait):
+		t.Fatal("the child still runs: Send did not kill it")
+	}
 	if p.Err() == nil {
 		t.Error("a killed child must give an exit error")
 	}
