@@ -37,7 +37,8 @@ Version 0.2 holds most of phase 1 and the parts marked 0.2. This table shows eac
 | Drain for each project | Done in 0.3. See section 12. |
 | Portal: several hosts, with the Hosts page | Done in 0.3. See section 10.1. |
 | Portal: views of the `vnc` and `render` types | Done in 0.3. See section 10.3. |
-| Portal: endpoints, the deploy key panel and the access check | Not in this version |
+| Portal: the Endpoints page, from the metrics store | Done in 0.3. See section 10.2. |
+| Portal: the deploy key panel and the access check | Not in this version |
 
 ## 2. Run it
 
@@ -92,13 +93,17 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `runner.socket` | None | An absolute path: the runner's socket. With it, the runner starts each server. See section 15. |
 | `portal.listen` | None | The address of the portal. Only the edge may reach it. Without `portal`, there is no portal. |
 | `portal.trustedProxies` | Required | The addresses or CIDR prefixes of the edge |
-| `portal.host` | `local` | The name of this gateway in the portal's paths. It cannot be `api`, `static` or `hosts`, because the portal uses these paths. |
+| `portal.host` | `local` | The name of this gateway in the portal's paths. It cannot be `api`, `static`, `hosts` or `endpoints`, because the portal uses these paths. |
 | `portal.mcpBase` | None | The address that agents use for this gateway. The portal shows `<mcpBase>/<project>/mcp`. |
 | `portal.signOutURL` | None | The edge's sign-out address |
 | `portal.hub.address` | None | On a peer: the hub's IP address. See section 10.1. |
 | `portal.hub.tokenFile` | None | On a peer: an absolute path. The file holds the hub's token, at least 16 characters. |
 | `portal.peers.<host>.url` | None | On the hub: the address of a peer's portal, such as `http://192.0.2.14:8102`. The name is the peer's `portal.host`. |
 | `portal.peers.<host>.tokenFile` | None | On the hub: an absolute path. The file holds the token that the peer expects. |
+| `portal.endpoints.metricsUrl` | None | The address of the metrics store's HTTP API. Without it, there is no Endpoints page. See section 10.2. |
+| `portal.endpoints.dashboardUrl` | None | The address of an endpoint's dashboard. `{target}` in it is the endpoint's target. |
+| `portal.endpoints.callsQuery` | None | PromQL that gives the calls of the last hour, with one value for each `target` label |
+| `portal.endpoints.errorsQuery` | None | PromQL that gives the errors of the last hour, with one value for each `target` label |
 | `samples.maxFile` | 1 GiB | The largest sample, in bytes |
 | `samples.quota` | 50 GiB | The most that the samples of one project can use, in bytes. Each blob counts once. |
 | `memoryBudget` | None | The memory that all sessions can reserve, in bytes. See section 12. |
@@ -403,6 +408,7 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/<host>/projects/<name>/drain` | Drain one project. See section 12. |
 | `/api/v1/...` | The same data as JSON. `/api/v1/events` is a stream of server-sent events. `/<host>/api/v1/...` is the same. |
 | `/hosts` | The hub's hosts, with their sessions, memory, CPU and gateway version. Only on the hub. See section 10.1. |
+| `/endpoints` | Every MCP endpoint that the probe checks, from the metrics store. Only with `portal.endpoints`. See section 10.2. |
 | `/<host>/changes` | Change requests to shared units, when a kind has the `shared` capability. You can resolve an open request. |
 | `/<host>/branches` | The branches of each project's cache, when a kind has a git workspace. It shows ahead and behind the base branch, the session, and a GitHub compare link. |
 | `/<host>/evidence` | The evidence of a sample, when a kind has a git workspace with `records` or units for each sample. It shows the merged records, the files, and a link to the conflicts. |
@@ -410,7 +416,7 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/<host>/views` and `/<host>/views/<kind>` | The display or the renders of each kind with a view. See section 10.3. |
 | `/<host>/units` | Units and their holders, when a kind has the `units` capability. You can break a claim, and mark a ready unit as reviewed. With `records`, it also shows the record conflicts, and you can pick a winner. |
 
-These screens of portal.md are not in this version: endpoints. The deploy key panel and the access check are also not in this version.
+The deploy key panel and the access check of portal.md are not in this version.
 
 The branches page reads the project's cache, not GitHub. It shows no pull request state. A branch without a session, with a last commit older than 14 days, shows "Old". The `?filter=old` query shows only these. The portal deletes no branch. The API is `GET /api/v1/projects/<p>/branches`.
 
@@ -442,6 +448,22 @@ openssl rand -hex 32
 ```
 
 Put the same token in the hub's `peerTokenFiles.<host>` and the peer's `hubTokenFile`. See [nixos.md](nixos.md).
+
+### 10.2 Endpoints
+
+The Endpoints page shows every MCP endpoint of the lab, read-only. The portal measures nothing itself. It reads the metrics store with PromQL over HTTP, at `portal.endpoints.metricsUrl`. It keeps an answer for 30 seconds.
+
+| Column | Query |
+|---|---|
+| Target and State | `mcp_probe_up`. Each series with a `target` label is a row. 1 is up. Its `profile` label is the profile. |
+| Tools | `mcp_probe_tools` |
+| Probe | `mcp_probe_seconds` |
+| Calls/h | `portal.endpoints.callsQuery`. Without it, the page has no such column. |
+| Errors/h | `portal.endpoints.errorsQuery`. Without it, the page has no such column. |
+
+The page shows the endpoints that are down first. You can filter them by profile and state. A row links to its dashboard, with `portal.endpoints.dashboardUrl`. It also links to its sessions when this gateway runs the endpoint: a project, or a kind without projects. The overview lists each endpoint that is down. When a query fails, the page and the overview say why. The API is `GET /api/v1/endpoints`.
+
+The portal cannot restart or change an endpoint. History, graphs and alerts stay in the dashboards.
 
 ### 10.3 Views
 

@@ -77,8 +77,10 @@ type view struct {
 	// Hub is the hub's host, and Hosts the hosts it shows, when the portal has a hub.
 	Hub   string
 	Hosts []string
-	Now   time.Time
-	Data  any
+	// Endpoints is true when the portal has an Endpoints page.
+	Endpoints bool
+	Now       time.Time
+	Data      any
 }
 
 type banner struct {
@@ -126,7 +128,7 @@ func (p *Portal) render(w http.ResponseWriter, r *http.Request, status int, name
 	u := user(r.Context())
 	v := view{
 		Title: title, Nav: nav, Host: p.cfg.Host, User: u, SignOut: p.cfg.SignOutURL, CSRF: p.token(u),
-		Samples: len(p.stores) > 0, Units: p.opt.Units != nil, Changes: p.opt.Changes != nil, Branches: len(p.gitKinds) > 0, Evidence: len(p.evidence) > 0, Views: p.views, Now: p.opt.Now(), Data: data,
+		Samples: len(p.stores) > 0, Units: p.opt.Units != nil, Changes: p.opt.Changes != nil, Branches: len(p.gitKinds) > 0, Evidence: len(p.evidence) > 0, Views: p.views, Endpoints: p.cfg.Endpoints != nil, Now: p.opt.Now(), Data: data,
 	}
 	if b, ok := messages[r.URL.Query().Get("msg")]; ok {
 		v.Banner = &b
@@ -227,6 +229,7 @@ func (p *Portal) overview(w http.ResponseWriter, r *http.Request) {
 		live++
 	}
 	needs = append(needs, p.hostNeeds()...)
+	needs = append(needs, p.endpointNeeds(r.Context())...)
 	rows := p.projectRows()
 	for _, pr := range rows {
 		capacity += pr.MaxSessions

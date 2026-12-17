@@ -6,6 +6,7 @@ const pages: [string, string][] = [
   ['Overview', '/'],
   ['Hosts', '/hosts'],
   ['Peer sessions, through the hub', '/lab2/sessions'],
+  ['Endpoints', '/endpoints'],
   ['Sessions', `/${host}/sessions`],
   ['Projects', `/${host}/projects`],
   ['New project', `/${host}/projects/new`],

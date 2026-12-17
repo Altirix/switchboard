@@ -79,6 +79,8 @@ type PortalListener struct {
 	Hub *PortalHub `json:"hub,omitempty"`
 	// Peers, on the hub, are the other gateways that its portal shows, by their host name.
 	Peers map[string]PortalPeer `json:"peers,omitempty"`
+	// Endpoints is where the Endpoints page reads its data (docs/design.md, section 12.5). Without it, there is no page.
+	Endpoints *PortalEndpoints `json:"endpoints,omitempty"`
 }
 
 // PortalHub is the hub that may call a peer's portal for the owner.
@@ -108,6 +110,18 @@ func ReadSecret(path, what string) ([]byte, error) {
 		return nil, fmt.Errorf("%s: use at least 16 characters", what)
 	}
 	return secret, nil
+}
+
+// PortalEndpoints is the metrics store that the Endpoints page reads, with PromQL over HTTP.
+type PortalEndpoints struct {
+	// MetricsURL is the address of the metrics store's HTTP API, such as "http://192.0.2.20:9090".
+	MetricsURL string `json:"metricsUrl"`
+	// DashboardURL is the address of an endpoint's dashboard. "{target}" in it is the endpoint's target label.
+	DashboardURL string `json:"dashboardUrl,omitempty"`
+	// CallsQuery and ErrorsQuery are PromQL with one value for each target label: the calls and the errors of the
+	// last hour. Without one, the page has no such column.
+	CallsQuery  string `json:"callsQuery,omitempty"`
+	ErrorsQuery string `json:"errorsQuery,omitempty"`
 }
 
 // Prefixes parses TrustedProxies.
@@ -900,7 +914,7 @@ func setDefault(d *Duration, v time.Duration) {
 }
 
 // reservedHosts are the first parts of the portal's own paths, so a host cannot use them.
-var reservedHosts = []string{"api", "static", "hosts"}
+var reservedHosts = []string{"api", "static", "hosts", "endpoints"}
 
 func (p *PortalListener) complete() error {
 	if p.Listen == "" || len(p.TrustedProxies) == 0 {
@@ -916,6 +930,12 @@ func (p *PortalListener) complete() error {
 		return fmt.Errorf("portal: host %q: use 1 to 63 of a-z, 0-9 and -, but not %s", p.Host, strings.Join(reservedHosts, " or "))
 	}
 	p.MCPBase = strings.TrimSuffix(p.MCPBase, "/")
+	if e := p.Endpoints; e != nil {
+		if !httpURL(e.MetricsURL) || (e.DashboardURL != "" && !httpURL(strings.ReplaceAll(e.DashboardURL, "{target}", "t"))) {
+			return errors.New("portal: endpoints.metricsUrl and endpoints.dashboardUrl must be http or https addresses")
+		}
+		e.MetricsURL = strings.TrimSuffix(e.MetricsURL, "/")
+	}
 	return p.checkHub()
 }
 

@@ -44,6 +44,7 @@
   <ul>
     <li><a href="/"{{if eq .Nav "overview"}} aria-current="page"{{end}}>Overview</a></li>
     {{if .Hub}}<li><a href="/hosts"{{if eq .Nav "hosts"}} aria-current="page"{{end}}>Hosts</a></li>{{end}}
+    {{if .Endpoints}}<li><a href="/endpoints"{{if eq .Nav "endpoints"}} aria-current="page"{{end}}>Endpoints</a></li>{{end}}
   </ul>
   <h2 class="nav-group">Host {{.Host}}</h2>
   <ul>
