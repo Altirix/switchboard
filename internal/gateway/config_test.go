@@ -347,3 +347,16 @@ func TestPortalAcceptsAHubAndPeersOverHTTPAndHTTPS(t *testing.T) {
 		t.Errorf("portal = %+v", c.Portal)
 	}
 }
+
+func TestPortalEndpointsNeedNoDashboard(t *testing.T) {
+	t.Parallel()
+
+	c, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s",
+		"portal":{"listen":"z","trustedProxies":["::1"],"endpoints":{"metricsUrl":"http://192.0.2.20:9090/"}},
+		"kinds":{"k":{"server":{"command":["/x"]}}}}`))
+
+	must(t, err)
+	if c.Portal.Endpoints.MetricsURL != "http://192.0.2.20:9090" {
+		t.Errorf("metricsUrl = %q, want it without the trailing slash", c.Portal.Endpoints.MetricsURL)
+	}
+}
