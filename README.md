@@ -103,7 +103,7 @@ A release also runs mutation testing, fuzzing, stress runs and a load run. It al
 ### Sessions
 
 - **One process for each session.** The server starts on the first call that needs it. It ends after an idle time, or when the client ends the session.
-- **Limits.** Each project has a session limit, and the host has a memory budget. At a limit, a new session can end the session that is idle longest.
+- **Limits.** Each project has a session limit, and the host has a memory budget. Each client that the edge names can have a limit too. At a limit, a new session can end the session that is idle longest.
 - **Crash recovery.** The gateway finds a crashed server, and `workspace_restart` starts it again. After a gateway restart, the work of each old session is committed and pushed.
 - **Live view.** The portal shows each session's client, branch, state, idle time and last tool calls. End it with a WIP push, or restart it.
 - **Views.** A kind can name a display, such as noVNC for a browser. You can then watch an agent work. A `render` view shows images of each commit, such as board sheets, with a diff to the base branch.
@@ -130,7 +130,7 @@ A release also runs mutation testing, fuzzing, stress runs and a load run. It al
 
 - **A branch for each session.** A `git` workspace is a clone on a branch of its own. A `scratch` workspace is an empty directory, deleted at the end.
 - **Push through a gate.** The relay pushes each branch to the remote. The gate refuses protected branches, files outside a claim, and samples.
-- **Nothing is lost.** When a session ends, its work becomes a WIP commit and is pushed. A failed push parks the session for the owner.
+- **Nothing is lost.** When a session ends, its work becomes a WIP commit and is pushed. A failed push parks the session for the owner, for 7 days by default.
 - **Branches page.** The portal lists each project's branches, ahead and behind the base branch, with a GitHub compare link. Old branches are marked.
 - **Deploy keys.** The relay can make a key for each project. The portal shows it, and "Check access" tests it against the remote.
 
