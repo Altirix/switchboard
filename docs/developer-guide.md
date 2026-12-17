@@ -153,11 +153,11 @@ A change to `go.mod` or `go.sum` changes the vendor hash of the Nix package. Set
 
 ## 9. Make a release
 
-A release is a run of the Release workflow. Open Actions, then Release, then Run workflow. Give a version such as `0.1.0`.
+A release is a run of the Release workflow. First write its notes. Copy `docs/releases/TEMPLATE.md` to `docs/releases/<version>.md`, such as `docs/releases/0.3.0.md`. Fill it in by the comments in the template, and merge it. Then open Actions, then Release, then Run workflow. Give a version such as `0.3.0`.
 
 | Job | What it does |
 |---|---|
-| `version` | Checks the version format and that its tag does not exist |
+| `version` | Checks the version format, that its tag does not exist, and that its notes file exists |
 | `codeql` | Runs `codeql.yml` on the released commit. Any result stops the release. |
 | `alerts` | Stops the release while code scanning has an open alert on `main`, from any tool. Fix the alert, or dismiss it with a reason, then run the release again. |
 | `ci` | Runs every job of the CI workflow |
@@ -171,9 +171,19 @@ A release is a run of the Release workflow. Open Actions, then Release, then Run
 | `load` | `make load LOADTIME=10m`, the load run of section 12. The report is the `load` artifact. |
 | `bench` | `make bench-compare` against the last release tag, the benchmark gate of section 12. With no earlier release, `make bench` only. |
 | `nix` | The flake checks, then a second build that must give the same bytes. The flake checks build the package and run its tests and the VM test of the NixOS module. |
-| `draft` | Builds static Linux binaries for amd64 and arm64 with `SHA256SUMS`. Opens a draft GitHub release with them and notes from the merged pull requests. |
+| `draft` | Builds static Linux binaries for amd64 and arm64 with `SHA256SUMS`. Opens a draft GitHub release with them. The notes are the notes file, then GitHub's list of the merged pull requests. |
 
 Read the draft notes, then publish the draft. Publishing creates the tag `v<version>` on the commit that was checked. Tick "Run the checks only" to run every check with no draft.
+
+To change the notes of a published release, edit its notes file and merge it. Then put the notes and the pull request list on the release:
+
+```bash
+{ cat docs/releases/0.3.0.md; echo; gh api -X POST repos/Altirix/switchboard/releases/generate-notes -f tag_name=v0.3.0 --jq .body; } > notes.md
+```
+
+```bash
+gh release edit v0.3.0 --repo Altirix/switchboard --notes-file notes.md
+```
 
 The mutation shard jobs can run on your own machine. Add a self-hosted runner with a label such as `switchboard-release`. Then set the repository variable `RELEASE_RUNNER_LABELS` to `["self-hosted", "switchboard-release"]`.
 

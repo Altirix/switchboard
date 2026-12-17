@@ -206,6 +206,7 @@ The gateway speaks Streamable HTTP to the clients and stdio to the servers. It k
 | [Portal](docs/portal.md) | What does each portal screen show, and how does the owner use it? |
 | [Screenshots](docs/screenshots) | All portal pages, made with `make screenshots` from the demo data |
 | [Design map](design/README.md) | Which board on the design canvas belongs to which screen, and how is that checked? |
+| [Release notes](docs/releases) | What did each release add, change and fix? |
 | [Developer guide](docs/developer-guide.md) | How do I build, test and release it? Which checks run, and when? |
 | [Testing rulebook](docs/testing.md) | How must a test be written? What may it check? |
 | [Contributing](CONTRIBUTING.md) | What does a change need before review? |

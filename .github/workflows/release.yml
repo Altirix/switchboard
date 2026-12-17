@@ -33,10 +33,14 @@ jobs:
     outputs:
       prerelease: ${{ steps.check.outputs.prerelease }}
     steps:
-      - name: Check the version and that it is new
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the version, that it is new, and that it has release notes
         id: check
         env:
           VERSION: ${{ inputs.version }}
+          CHECKS_ONLY: ${{ inputs.checks_only }}
           GH_TOKEN: ${{ github.token }}
         run: |
           if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
@@ -45,6 +49,11 @@ jobs:
           fi
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" > /dev/null 2>&1; then
             echo "Tag v$VERSION already exists." >&2
+            exit 1
+          fi
+          # A run for the checks only opens no release, so it needs no notes.
+          if [ "$CHECKS_ONLY" != 'true' ] && [ ! -f "docs/releases/$VERSION.md" ]; then
+            echo "No release notes: copy docs/releases/TEMPLATE.md to docs/releases/$VERSION.md and fill it in." >&2
             exit 1
           fi
           case "$VERSION" in *-*) echo prerelease=true ;; *) echo prerelease=false ;; esac >> "$GITHUB_OUTPUT"
@@ -339,19 +348,26 @@ jobs:
               -ldflags "-s -w -X main.version=$VERSION" -o "dist/switchboard-linux-$arch" ./cmd/switchboard
           done
           (cd dist && sha256sum switchboard-linux-* > SHA256SUMS)
-      - name: Open a draft release with generated notes and the binaries
+      # The notes of docs/releases, then GitHub's list of the merged pull requests.
+      - name: Open a draft release with the notes and the binaries
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: |
+          {
+            cat "docs/releases/$VERSION.md"
+            echo
+            gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+              -f tag_name="v$VERSION" -f target_commitish="$GITHUB_SHA" --jq .body
+          } > notes.md
           release=$(gh api "repos/$GITHUB_REPOSITORY/releases" \
             -f tag_name="v$VERSION" \
             -f target_commitish="$GITHUB_SHA" \
             -f name="v$VERSION" \
             -F draft=true \
             -F prerelease="$PRERELEASE" \
-            -F generate_release_notes=true)
+            -F body=@notes.md)
           id=$(jq -r .id <<< "$release")
           for f in dist/*; do
             gh api -X POST -H "Content-Type: application/octet-stream" --input "$f" \
