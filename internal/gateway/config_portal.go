@@ -1,0 +1,128 @@
+package gateway
+
+import (
+	"errors"
+	"fmt"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// This file is the portal part of the config (docs/gateway.md, section 10).
+
+// PortalListener is where the edge reaches the portal (docs/design.md, section 12.3).
+type PortalListener struct {
+	// Listen is the address, such as "127.0.0.1:8413". Only the edge may reach it.
+	Listen string `json:"listen"`
+	// TrustedProxies are the addresses or CIDR prefixes of the edge. Only they may call the portal, and the portal
+	// takes the signed-in user from their X-Forwarded-User header.
+	TrustedProxies []string `json:"trustedProxies"`
+	// Host names this gateway in the portal's paths, such as "rea". The default is "local".
+	Host string `json:"host,omitempty"`
+	// MCPBase is the address that agents use for this gateway, such as "https://edge.example/rea". The portal shows
+	// <MCPBase>/<project>/mcp.
+	MCPBase string `json:"mcpBase,omitempty"`
+	// SignOutURL is the edge's sign-out address.
+	SignOutURL string `json:"signOutURL,omitempty"`
+	// Hub, on a peer, is the gateway whose portal shows this one (docs/design.md, section 12.7).
+	Hub *PortalHub `json:"hub,omitempty"`
+	// Peers, on the hub, are the other gateways that its portal shows, by their host name.
+	Peers map[string]PortalPeer `json:"peers,omitempty"`
+	// Endpoints is where the Endpoints page reads its data (docs/design.md, section 12.5). Without it, there is no page.
+	Endpoints *PortalEndpoints `json:"endpoints,omitempty"`
+}
+
+// PortalHub is the hub that may call a peer's portal for the owner.
+type PortalHub struct {
+	// Address is the hub's IP address. A request from it must carry the token.
+	Address string `json:"address"`
+	// TokenFile holds the token that the hub sends as a bearer token. It is not in the Nix store.
+	TokenFile string `json:"tokenFile"`
+}
+
+// PortalPeer is a gateway that the hub's portal shows.
+type PortalPeer struct {
+	// URL is the address of the peer's portal listener, such as "http://192.0.2.14:8102".
+	URL string `json:"url"`
+	// TokenFile holds the token that the peer expects from the hub. It is not in the Nix store.
+	TokenFile string `json:"tokenFile"`
+}
+
+// ReadSecret reads a secret file, such as a token. It trims white space and needs at least 16 characters.
+func ReadSecret(path, what string) ([]byte, error) {
+	b, err := os.ReadFile(path) //nolint:gosec // The path is the owner's config.
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	secret := []byte(strings.TrimSpace(string(b)))
+	if len(secret) < 16 {
+		return nil, fmt.Errorf("%s: use at least 16 characters", what)
+	}
+	return secret, nil
+}
+
+// PortalEndpoints is the metrics store that the Endpoints page reads, with PromQL over HTTP.
+type PortalEndpoints struct {
+	// MetricsURL is the address of the metrics store's HTTP API, such as "http://192.0.2.20:9090".
+	MetricsURL string `json:"metricsUrl"`
+	// DashboardURL is the address of an endpoint's dashboard. "{target}" in it is the endpoint's target label.
+	DashboardURL string `json:"dashboardUrl,omitempty"`
+	// CallsQuery and ErrorsQuery are PromQL with one value for each target label: the calls and the errors of the
+	// last hour. Without one, the page has no such column.
+	CallsQuery  string `json:"callsQuery,omitempty"`
+	ErrorsQuery string `json:"errorsQuery,omitempty"`
+}
+
+// Prefixes parses TrustedProxies.
+func (p *PortalListener) Prefixes() ([]netip.Prefix, error) { return ParsePrefixes(p.TrustedProxies) }
+
+// reservedHosts are the first parts of the portal's own paths, so a host cannot use them.
+var reservedHosts = []string{"api", "static", "hosts", "endpoints"}
+
+func (p *PortalListener) complete() error {
+	if p.Listen == "" || len(p.TrustedProxies) == 0 {
+		return errors.New("portal: listen and trustedProxies are required")
+	}
+	if _, err := p.Prefixes(); err != nil {
+		return fmt.Errorf("portal: %w", err)
+	}
+	if p.Host == "" {
+		p.Host = "local"
+	}
+	if !ValidName(p.Host) || slices.Contains(reservedHosts, p.Host) {
+		return fmt.Errorf("portal: host %q: use 1 to 63 of a-z, 0-9 and -, but not %s", p.Host, strings.Join(reservedHosts, " or "))
+	}
+	p.MCPBase = strings.TrimSuffix(p.MCPBase, "/")
+	if e := p.Endpoints; e != nil {
+		if !httpURL(e.MetricsURL) || (e.DashboardURL != "" && !httpURL(strings.ReplaceAll(e.DashboardURL, "{target}", "t"))) {
+			return errors.New("portal: endpoints.metricsUrl and endpoints.dashboardUrl must be http or https addresses")
+		}
+		e.MetricsURL = strings.TrimSuffix(e.MetricsURL, "/")
+	}
+	return p.checkHub()
+}
+
+// checkHub checks the hub of a peer and the peers of a hub (docs/design.md, section 12.7).
+func (p *PortalListener) checkHub() error {
+	if h := p.Hub; h != nil {
+		if _, err := netip.ParseAddr(h.Address); err != nil || !filepath.IsAbs(h.TokenFile) {
+			return errors.New("portal: hub needs an IP address and an absolute tokenFile")
+		}
+	}
+	for name, peer := range p.Peers {
+		if !ValidName(name) || slices.Contains(reservedHosts, name) || name == p.Host {
+			return fmt.Errorf("portal: peer %q: use a host name of 1 to 63 of a-z, 0-9 and -, not this host's own, and not %s", name, strings.Join(reservedHosts, " or "))
+		}
+		u, err := url.Parse(peer.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.Trim(u.Path, "/") != "" {
+			return fmt.Errorf("portal: peer %s: url must be http or https with a host and no path", name)
+		}
+		if !filepath.IsAbs(peer.TokenFile) {
+			return fmt.Errorf("portal: peer %s: an absolute tokenFile is required", name)
+		}
+	}
+	return nil
+}
