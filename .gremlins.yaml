@@ -8,3 +8,5 @@ unleash:
   exclude-files:
     - internal/testmcp/
     - internal/mcptest/
+    - internal/testcmd/
+    - internal/runnertest/

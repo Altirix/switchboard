@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/testcmd"
 )
 
 func write(t *testing.T, path, text string) {
@@ -58,7 +60,8 @@ func TestCgroupUsage(t *testing.T) {
 
 func TestProcessUsage(t *testing.T) {
 	t.Parallel()
-	p, err := Start(Spec{Path: "/bin/sh", Args: []string{"-c", "read x"}})
+	cmd := testcmd.Command(t, "wait")
+	p, err := Start(Spec{Path: cmd[0], Args: cmd[1:]})
 	if err != nil {
 		t.Fatal(err)
 	}

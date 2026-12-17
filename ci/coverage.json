@@ -6,6 +6,6 @@
   "_changedLinesMinPercentDoc": "Share of the code lines that a pull request adds or changes that a test must run. Comments, blank lines and declarations do not count.",
   "maxListedRanges": 30,
   "_maxListedRangesDoc": "Uncovered line ranges listed in the report, at most.",
-  "childOnlyFiles": ["internal/testmcp/child.go"],
+  "childOnlyFiles": ["internal/runnertest/fake.go", "internal/testcmd/child.go", "internal/testmcp/child.go"],
   "_childOnlyFilesDoc": "Files with only code that a child process runs. A child reports no coverage to its test, so the changed-line check leaves these files out. Keep each such file small, and put no code in it that a test can run in the test process."
 }

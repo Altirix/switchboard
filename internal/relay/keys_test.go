@@ -1,30 +1,47 @@
 package relay_test
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/sshkey"
+	"github.com/Altirix/switchboard/internal/testcmd"
 )
 
 // readOnlyMessage is what the fake host of readOnlySSH says to a write.
 const readOnlyMessage = "ERROR: The key you are authenticating with has been marked as read only."
 
 // readOnlySSH is an ssh command for a fake host that serves the remote for reads and refuses writes, as GitHub does
-// for a deploy key without write access.
+// for a deploy key without write access. git runs it in a shell, so each argument is quoted.
 func readOnlySSH(t *testing.T, remote string) string {
 	t.Helper()
-	script := filepath.Join(t.TempDir(), "ssh")
-	body := "#!/bin/sh\nfor a; do last=$a; done\ncase \"$last\" in\n" +
-		"git-upload-pack*) exec git upload-pack '" + remote + "' ;;\n" +
-		"*) echo '" + readOnlyMessage + "' >&2; exit 1 ;;\nesac\n"
-	if err := os.WriteFile(script, []byte(body), 0o700); err != nil { //nolint:gosec // G306: the test runs the script.
-		t.Fatal(err)
+	argv := testcmd.Command(t, "read-only-host", remote)
+	for i, a := range argv {
+		argv[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 	}
-	return script
+	return strings.Join(argv, " ")
+}
+
+// readOnlyHost is the fake host of readOnlySSH: read-only-host REMOTE, then the arguments of ssh from git. The last
+// of these is the command on the host.
+func readOnlyHost(args []string) int {
+	remote, command := args[0], args[len(args)-1]
+	if !strings.HasPrefix(command, "git-upload-pack") {
+		_, _ = fmt.Fprintln(os.Stderr, readOnlyMessage)
+		return 1
+	}
+	git, err := exec.LookPath("git")
+	if err == nil {
+		err = syscall.Exec(git, []string{"git", "upload-pack", remote}, os.Environ()) //nolint:gosec // G204: a test fake.
+	}
+	_, _ = fmt.Fprintln(os.Stderr, "read-only-host:", err)
+	return 1
 }
 
 func (w *world) check(project string) gateway.AccessCheck {

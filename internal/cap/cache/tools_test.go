@@ -13,17 +13,19 @@ import (
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/mcptest"
+	"github.com/Altirix/switchboard/internal/testcmd"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
 func TestMain(m *testing.M) {
+	testcmd.Main(testcmd.Tools, builders)
 	testmcp.MainIfChild()
 	os.Exit(m.Run())
 }
 
 func TestTools(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, good, "")
+	e := newEnv(t, good(t), "")
 	e.cfg.Kinds["re"] = func(k gateway.Kind) gateway.Kind {
 		k.Server.Command = []string{os.Args[0]}
 		k.Server.Env = map[string]string{testmcp.EnvVar: testmcp.ModeServe}

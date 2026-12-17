@@ -23,13 +23,35 @@ import (
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/mcptest"
+	"github.com/Altirix/switchboard/internal/testcmd"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
 func TestMain(m *testing.M) {
+	testcmd.Main(testcmd.Tools, testcmd.Commands{"render": fakeRender})
 	testmcp.MainIfChild()
 	workspace.SyncWait = 10 * time.Millisecond
 	os.Exit(m.Run())
+}
+
+// fakeRender is the renderer of these tests: render SRC OUT copies the *.svg files of SRC to OUT.
+func fakeRender(args []string) int {
+	src, out := args[0], args[1]
+	names, err := filepath.Glob(filepath.Join(src, "*.svg"))
+	for _, name := range names {
+		var b []byte
+		if b, err = os.ReadFile(name); err == nil { //nolint:gosec // G304: a file of the test's work tree.
+			err = os.WriteFile(filepath.Join(out, filepath.Base(name)), b, 0o600) //nolint:gosec // G703: the test's own folder.
+		}
+		if err != nil {
+			break
+		}
+	}
+	if err != nil {
+		_, _ = os.Stderr.WriteString(err.Error() + "\n")
+		return 1
+	}
+	return 0
 }
 
 type env struct {
@@ -66,15 +88,13 @@ func newEnvWith(t *testing.T, edit func(*gateway.PortalListener)) *env {
 	}
 	state := filepath.Join(dir, "state")
 	builder, err := json.Marshal(map[string]any{
-		"command": []string{"/bin/sh", "-c", `echo "$1" > "$2/a"`, "sh", "{name}", "{out}"},
-		"env":     map[string]string{"PATH": os.Getenv("PATH")}, "version": "v1", "onUpload": true,
+		"command": testcmd.Command(t, "write", "{out}/a", "{name}\n"), "version": "v1", "onUpload": true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	renderer, err := json.Marshal(map[string]any{
-		"type": "render", "command": []string{"/bin/sh", "-c", `cp "$1"/*.svg "$2"/`, "sh", "{src}", "{out}"},
-		"env": map[string]string{"PATH": os.Getenv("PATH")},
+		"type": "render", "command": testcmd.Command(t, "render", "{src}", "{out}"),
 	})
 	if err != nil {
 		t.Fatal(err)

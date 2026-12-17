@@ -17,11 +17,12 @@ import (
 
 	"github.com/Altirix/switchboard/internal/jsonrpc"
 	"github.com/Altirix/switchboard/internal/runnertest"
+	"github.com/Altirix/switchboard/internal/testcmd"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
 func TestMain(m *testing.M) {
-	runnertest.RunIfFake()
+	testcmd.Main(runnertest.Commands)
 	testmcp.MainIfChild()
 	os.Exit(m.Run())
 }

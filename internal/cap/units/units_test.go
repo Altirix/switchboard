@@ -22,12 +22,13 @@ import (
 	"github.com/Altirix/switchboard/internal/mcptest"
 	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/runnertest"
+	"github.com/Altirix/switchboard/internal/testcmd"
 	"github.com/Altirix/switchboard/internal/testmcp"
 	"github.com/Altirix/switchboard/internal/units"
 )
 
 func TestMain(m *testing.M) {
-	runnertest.RunIfFake()
+	testcmd.Main(runnertest.Commands)
 	testmcp.MainIfChild()
 	// No relay answers a sync in these tests, and a test that fails must not wait five minutes for a push report in
 	// its cleanup.
@@ -159,14 +160,8 @@ func startRunner(t *testing.T, state string) (string, string) {
 	if err := os.MkdirAll(fake, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	run, err := runnertest.Script(dir, "systemd-run", fake)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctl, err := runnertest.Script(dir, "systemctl", fake)
-	if err != nil {
-		t.Fatal(err)
-	}
+	run := runnertest.Link(t, fake, "systemd-run")
+	ctl := runnertest.Link(t, fake, "systemctl")
 	rc := runner.Config{
 		Socket: filepath.Join(dir, "r.sock"), StateDir: state, Group: "switchboard", SystemdRun: run, Systemctl: ctl,
 		Kinds: map[string]runner.Kind{"eda": {User: "switchboard-server"}},

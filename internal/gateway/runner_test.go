@@ -20,10 +20,7 @@ func withRunner(t *testing.T, c *Config) string {
 	dir := shortDir(t)
 	fake := filepath.Join(dir, "fake")
 	must(t, os.MkdirAll(fake, 0o700))
-	run, err := runnertest.Script(dir, "systemd-run", fake)
-	must(t, err)
-	ctl, err := runnertest.Script(dir, "systemctl", fake)
-	must(t, err)
+	run, ctl := runnertest.Link(t, fake, "systemd-run"), runnertest.Link(t, fake, "systemctl")
 	rc := runner.Config{
 		Socket: filepath.Join(dir, "r.sock"), StateDir: c.StateDir, Group: "switchboard", SystemdRun: run, Systemctl: ctl,
 		Kinds: map[string]runner.Kind{"p": {User: "switchboard-server"}},

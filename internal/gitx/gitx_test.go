@@ -8,7 +8,31 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/Altirix/switchboard/internal/testcmd"
 )
+
+func TestMain(m *testing.M) {
+	testcmd.Main(testcmd.Tools, testcmd.Commands{"pre-commit": preCommit})
+	os.Exit(m.Run())
+}
+
+// preCommit is the hook of these tests. It writes "ran" in the folder of the hook.
+func preCommit([]string) int {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(os.Args[0]), "ran"), nil, 0o600); err != nil { //nolint:gosec // G703: the folder of the test's hook.
+		return 1
+	}
+	return 0
+}
+
+// shell quotes the arguments of a command line that git runs in a shell.
+func shell(argv []string) string {
+	quoted := make([]string, len(argv))
+	for i, a := range argv {
+		quoted[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+	}
+	return strings.Join(quoted, " ")
+}
 
 func TestRunIgnoresTheRepositorysHooksAndConfig(t *testing.T) {
 	t.Parallel()
@@ -16,19 +40,17 @@ func TestRunIgnoresTheRepositorysHooksAndConfig(t *testing.T) {
 	g := Git{Name: "Gate", Email: "gate@example.com"}
 	dir := t.TempDir()
 	// A hook and a config that a session could write. Neither may run.
-	marker := filepath.Join(t.TempDir(), "ran")
 	hooks := filepath.Join(dir, "myhooks")
+	marker := filepath.Join(hooks, "ran")
 	if err := os.MkdirAll(hooks, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(hooks, "pre-commit"), []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o700); err != nil { //nolint:gosec // G306: a hook must be executable.
-		t.Fatal(err)
-	}
+	testcmd.Link(t, filepath.Join(hooks, "pre-commit"))
 	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	err := g.RunSteps(ctx, dir, []string{"init", "--quiet"}, []string{"config", "core.hooksPath", hooks}, []string{"config", "user.name", "Mallory"},
-		[]string{"config", "core.fsmonitor", "touch " + marker}, []string{"add", "f"}, []string{"commit", "--quiet", "-m", "c"})
+		[]string{"config", "core.fsmonitor", shell(testcmd.Command(t, "write", marker, ""))}, []string{"add", "f"}, []string{"commit", "--quiet", "-m", "c"})
 	if err != nil {
 		t.Fatal(err)
 	}
