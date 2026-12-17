@@ -218,7 +218,7 @@ The portal is a web page, so CI also checks it in a browser. `ci/cmd/portaldemo`
 | Accessibility | `make e2e` | axe finds a WCAG 2.2 AA problem on a portal page, in light or dark mode. A page with a console error also fails. |
 | HTML | `make e2e` | The HTML that the server sends for a page breaks a rule of `ci/e2e/.htmlvalidate.json` (html-validate). Trailing spaces from the templates are allowed. |
 | Types | `make e2e-types` | `tsc` finds a type error in the specs, with the strict rules of `ci/e2e/tsconfig.json` |
-| Owner flows | `make e2e` | Add and remove a project, break a claim, or drain and resume does not work through the pages |
+| Owner flows | `make e2e` | An owner flow fails through the pages: a project, a host, a claim, or a drain |
 | Lighthouse | `make lighthouse` | A main page scores under 90 for performance or best practices, or under 95 for accessibility (`ci/e2e/lighthouserc.json`) |
 | Workflows | `make workflows` | actionlint finds a problem in a workflow. With shellcheck on `PATH`, it also checks the scripts in the workflows. |
 | Shell scripts | `make shell` | shellcheck finds a problem in a script of `ci/` |

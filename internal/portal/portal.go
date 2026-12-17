@@ -86,9 +86,9 @@ type Portal struct {
 	views bool
 	// renders makes the images of the render views, or is nil when no kind has one.
 	renders *render.Manager
-	// hub is, on a peer, the hub that may call this portal. peers are, on the hub, the gateways it shows.
+	// hub is, on a peer, the hub that may call this portal. hosts are, on the hub, the gateways it shows.
 	hub   *hubAuth
-	peers map[string]*peer
+	hosts hostBook
 	// endpointsCache keeps the last read of the metrics store.
 	endpointsCache endpointsCache
 }

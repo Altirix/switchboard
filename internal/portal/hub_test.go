@@ -71,11 +71,11 @@ func TestHub(t *testing.T) {
 	// A peer that does not answer: the page says so, the overview lists it, and the hub waits longer.
 	rea.web.Close()
 	contains(t, hub.get("/rea/sessions", http.StatusBadGateway), "Host rea does not answer")
-	hub.portal.peers["rea"].next = time.Time{}
+	hub.portal.peers()["rea"].next = time.Time{}
 	hub.portal.PollPeers(t.Context())
 	contains(t, hub.get("/hosts", http.StatusOK), "Unreachable")
 	contains(t, hub.get("/", http.StatusOK), "Host rea does not answer")
-	if pe := hub.portal.peers["rea"]; pe.wait != 2*peerEvery || pe.due(hub.portal.opt.Now()) {
+	if pe := hub.portal.peers()["rea"]; pe.wait != 2*peerEvery || pe.due(hub.portal.opt.Now()) {
 		t.Errorf("backoff = %s", pe.wait)
 	}
 }
@@ -97,15 +97,44 @@ func TestHubWrongTokenAndName(t *testing.T) {
 	contains(t, named.get("/hosts", http.StatusOK), "Calls itself rea")
 }
 
-func TestPortalWithoutHub(t *testing.T) {
+func TestAPortalWithoutPeersOffersToAddOne(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	e.get("/hosts", http.StatusNotFound)
+
 	page := e.get("/local/sessions", http.StatusOK)
-	if strings.Contains(page, "/hosts") {
-		t.Error("a portal without peers has no Hosts page")
+
+	contains(t, page, `href="/hosts"`)
+	contains(t, e.get("/hosts", http.StatusOK), "This portal", `action="/hosts"`)
+}
+
+func TestAPeerHasNoHostsOfItsOwn(t *testing.T) {
+	t.Parallel()
+	token := hubToken(t, "a-hub-token-of-enough-characters")
+	rea := newEnvWith(t, func(c *gateway.PortalListener) {
+		c.Host = "rea"
+		c.Hub = &gateway.PortalHub{Address: "192.0.2.1", TokenFile: token}
+	})
+	for _, c := range []struct{ method, path, body string }{
+		{http.MethodGet, "/hosts", ""},
+		{http.MethodGet, "/api/v1/hosts", ""},
+		{http.MethodPost, "/api/v1/hosts", `{"name":"x","url":"http://192.0.2.9","token":"a-token-of-enough-characters"}`},
+	} {
+		t.Run(c.method+" "+c.path, func(t *testing.T) {
+			t.Parallel()
+
+			code, _ := rea.api(c.method, c.path, c.body)
+
+			if code != http.StatusNotFound {
+				t.Errorf("%s %s on a peer = %d, want 404", c.method, c.path, code)
+			}
+		})
 	}
-	// A hub header from the edge, without the token, changes nothing.
+}
+
+func TestHubHeadersFromTheEdgeChangeNothing(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+
 	resp := e.do(http.MethodGet, "/local/sessions", nil, map[string]string{HeaderHub: "evil", HeaderHosts: "evil"})
 	if strings.Contains(resp.Body, "evil") {
 		t.Error("the hub headers count only with the hub's token")
@@ -183,7 +212,7 @@ func TestHubOverviewListsAPeerWithParkedSessions(t *testing.T) {
 		t.FailNow()
 	}
 	waitEnd(t, rea, sid)
-	hub.portal.peers["rea"].next = time.Time{}
+	hub.portal.peers()["rea"].next = time.Time{}
 
 	hub.portal.PollPeers(t.Context())
 

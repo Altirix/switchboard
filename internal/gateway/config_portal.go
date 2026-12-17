@@ -57,6 +57,12 @@ func ReadSecret(path, what string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
+	return CheckSecret(b, what)
+}
+
+// CheckSecret trims white space from a secret, such as a token, and needs at least 16 characters. Its error never
+// holds the secret.
+func CheckSecret(b []byte, what string) ([]byte, error) {
 	secret := []byte(strings.TrimSpace(string(b)))
 	if len(secret) < 16 {
 		return nil, fmt.Errorf("%s: use at least 16 characters", what)
@@ -113,16 +119,35 @@ func (p *PortalListener) checkHub() error {
 		}
 	}
 	for name, peer := range p.Peers {
-		if !ValidName(name) || slices.Contains(reservedHosts, name) || name == p.Host {
-			return fmt.Errorf("portal: peer %q: use a host name of 1 to 63 of a-z, 0-9 and -, not this host's own, and not %s", name, strings.Join(reservedHosts, " or "))
+		if err := CheckPeerName(name, p.Host); err != nil {
+			return fmt.Errorf("portal: peer %q: %w", name, err)
 		}
-		u, err := url.Parse(peer.URL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.Trim(u.Path, "/") != "" {
-			return fmt.Errorf("portal: peer %s: url must be http or https with a host and no path", name)
+		if err := CheckPeerURL(peer.URL); err != nil {
+			return fmt.Errorf("portal: peer %s: %w", name, err)
 		}
 		if !filepath.IsAbs(peer.TokenFile) {
 			return fmt.Errorf("portal: peer %s: an absolute tokenFile is required", name)
 		}
+	}
+	return nil
+}
+
+// CheckPeerName checks the name of a peer on the hub whose own host is self. The name is a path's first part, so it
+// is a valid name, not the hub's own and not a path of the portal.
+func CheckPeerName(name, self string) error {
+	if !ValidName(name) || slices.Contains(reservedHosts, name) || name == self {
+		return fmt.Errorf("use a host name of 1 to 63 of a-z, 0-9 and -, not this host's own, and not %s", strings.Join(reservedHosts, " or "))
+	}
+	return nil
+}
+
+// CheckPeerURL checks the address of a peer's portal: http or https, with a host, and no user, path or query. The
+// error does not repeat the address, which may hold a secret by mistake.
+func CheckPeerURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
+		strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("url must be http or https with a host, and no user, path or query")
 	}
 	return nil
 }
