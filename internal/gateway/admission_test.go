@@ -133,7 +133,7 @@ func TestReserveOverBudgetEvictsNothing(t *testing.T) {
 func TestRefusalWithNoSessionNamesNoTime(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, nil)
-	msg := e.srv.refusal(CodeNoMemory, e.srv.project("p"), nil).Error()
+	msg := e.srv.refusal(CodeNoMemory, &Session{project: e.srv.project("p")}, nil).Error()
 	if strings.Contains(msg, "Try again") || !strings.Contains(msg, "No live session holds it") {
 		t.Errorf("refusal %q", msg)
 	}

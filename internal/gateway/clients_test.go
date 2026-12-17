@@ -1,0 +1,128 @@
+package gateway
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The test server listens on 127.0.0.1, so a config that trusts it makes the test client the edge.
+const (
+	asEdge     = "127.0.0.1"
+	notTheEdge = "192.0.2.1"
+)
+
+// openAs opens a session with the client name that the edge sets, and gives its id.
+func (e *env) openAs(client string) string {
+	e.t.Helper()
+	r := e.do(http.MethodPost, "", initBody, HeaderClient, client)
+	if r.status != http.StatusOK || r.header.Get(HeaderSession) == "" {
+		e.t.Fatalf("initialize as %s = %d %s", client, r.status, r.body)
+	}
+	return r.header.Get(HeaderSession)
+}
+
+// refusedAs opens a session as client that the gateway must refuse with code, and gives the error.
+func (e *env) refusedAs(client string, code int) string {
+	e.t.Helper()
+	r := e.do(http.MethodPost, "", initBody, HeaderClient, client)
+	if r.status != http.StatusServiceUnavailable || len(r.msgs) != 1 || r.msgs[0].Error == nil || r.msgs[0].Error.Code != code {
+		e.t.Fatalf("initialize as %s = %d %s, want 503 with code %d", client, r.status, r.body, code)
+	}
+	return r.msgs[0].Error.Message
+}
+
+// clientLimit makes an env whose edge is proxy, with a limit of perClient sessions for each client.
+func clientLimit(t *testing.T, proxy string, perClient int) *env {
+	t.Helper()
+	return newEnv(t, func(c *Config, _ *Options) {
+		c.TrustedProxies = []string{proxy}
+		c.MaxSessionsPerClient = perClient
+		editKind(c, func(k *Kind) { k.MaxSessions = 10; k.EvictAfterIdle = Duration(time.Minute) })
+	})
+}
+
+func TestTheEdgeNamesTheClient(t *testing.T) {
+	t.Parallel()
+	e := clientLimit(t, asEdge, 0)
+
+	sid := e.openAs("ci-bot")
+
+	if got := e.srv.session(sid).Client(); got != "ci-bot" {
+		t.Errorf("client = %q, want the edge's name ci-bot", got)
+	}
+}
+
+func TestOnlyTheEdgeCanNameTheClient(t *testing.T) {
+	t.Parallel()
+	e := clientLimit(t, notTheEdge, 0)
+
+	sid := e.openAs("ci-bot")
+
+	if got := e.srv.session(sid).Client(); got != "tester" {
+		t.Errorf("client = %q, want the clientInfo name tester", got)
+	}
+}
+
+func TestAClientAtItsLimitIsRefused(t *testing.T) {
+	t.Parallel()
+	e := clientLimit(t, asEdge, 2)
+	e.openAs("ci-bot")
+	e.openAs("ci-bot")
+
+	msg := e.refusedAs("ci-bot", CodeClientLimit)
+
+	for _, want := range []string{"client ci-bot has its limit of 2 sessions", "Try again in 1m0s"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("refusal %q does not say %q", msg, want)
+		}
+	}
+}
+
+func TestOneClientAtItsLimitDoesNotStopAnother(t *testing.T) {
+	t.Parallel()
+	e := clientLimit(t, asEdge, 1)
+	e.openAs("ci-bot")
+
+	e.openAs("review-bot")
+}
+
+func TestTheClientLimitCountsEveryProject(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *Config, _ *Options) {
+		c.TrustedProxies = []string{asEdge}
+		c.MaxSessionsPerClient = 1
+		c.Kinds["q"] = c.Kinds["p"]
+	})
+	e.openAs("ci-bot")
+	e.url = e.http.URL + "/q/mcp"
+
+	e.refusedAs("ci-bot", CodeClientLimit)
+}
+
+// A name from clientInfo is the agent's choice. If it counted, an agent could take another client's name and fill
+// that client's limit.
+func TestANameFromClientInfoDoesNotCount(t *testing.T) {
+	t.Parallel()
+	e := clientLimit(t, asEdge, 1)
+
+	e.open()
+	e.open()
+}
+
+func TestAClientAtItsLimitEndsItsIdlestSession(t *testing.T) {
+	t.Parallel()
+	e := clientLimit(t, asEdge, 1)
+	older := e.openAs("ci-bot")
+	e.clock.Add(2 * time.Minute)
+
+	newer := e.openAs("ci-bot")
+
+	if got := e.waitEnd(older); got != "ended: evicted" {
+		t.Errorf("older session: %q", got)
+	}
+	if e.srv.session(newer) == nil {
+		t.Error("the new session must stay")
+	}
+}

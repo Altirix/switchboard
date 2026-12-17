@@ -14,6 +14,7 @@ import (
 	"maps"
 	"mime"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -35,6 +36,9 @@ var SupportedVersions = []string{"2025-06-18", "2025-03-26"}
 const (
 	HeaderSession = "Mcp-Session-Id"
 	HeaderVersion = "Mcp-Protocol-Version"
+	// HeaderClient is the client's name that the edge sets from the token (docs/design.md, section 12.3). The docs
+	// write it X-MCP-Client. Header names ignore case, and this is the canonical form.
+	HeaderClient = "X-Mcp-Client"
 )
 
 // The gateway's own JSON-RPC error codes.
@@ -47,6 +51,7 @@ const (
 	CodeNoMemory      = -32006
 	CodeDraining      = -32007
 	CodeReplyTooLarge = -32008
+	CodeClientLimit   = -32009
 )
 
 // maxBatch is the most messages in one POST.
@@ -68,6 +73,8 @@ type Server struct {
 	cfg   Config
 	opt   Options
 	kinds map[string]*kindState
+	// edge are the prefixes of cfg.TrustedProxies.
+	edge []netip.Prefix
 
 	events *eventLog
 	epoch  string
@@ -130,6 +137,11 @@ func New(cfg Config, opt Options) (*Server, error) {
 	if err := s.audit.load(); err != nil {
 		return nil, err
 	}
+	edge, err := ParsePrefixes(cfg.TrustedProxies)
+	if err != nil {
+		return nil, err
+	}
+	s.edge = edge
 	for _, name := range cfg.KindNames() {
 		k, err := s.newKind(name, cfg.Kinds[name])
 		if err != nil {
@@ -425,6 +437,9 @@ func (s *Server) initialize(w http.ResponseWriter, r *http.Request, p *project, 
 	}
 	version := negotiate(params.ProtocolVersion)
 	sess := newSession(s, p, s.opt.NewID(), params.ClientInfo.Name, version, m.Params)
+	if name := r.Header.Get(HeaderClient); name != "" && FromPrefixes(r, s.edge) {
+		sess.client, sess.named = bounded(name, maxClient), true
+	}
 	if code, err := s.admit(sess); err != nil {
 		writeError(w, http.StatusServiceUnavailable, m.ID, code, err.Error())
 		return
