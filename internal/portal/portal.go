@@ -11,11 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 
@@ -214,15 +212,7 @@ func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.mux.ServeHTTP(w, r)
 }
 
-func (p *Portal) fromEdge(r *http.Request) bool {
-	// A bad address gives an empty host, which does not parse.
-	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	a, err := netip.ParseAddr(host)
-	if err != nil {
-		return false
-	}
-	return slices.ContainsFunc(p.trusted, func(pre netip.Prefix) bool { return pre.Contains(a.Unmap()) })
-}
+func (p *Portal) fromEdge(r *http.Request) bool { return gateway.FromPrefixes(r, p.trusted) }
 
 // checkChange is the CSRF defence: the Origin, or else the Referer, must be the portal's own, and a change must
 // carry the X-Portal-Request header (API) or the form token (pages).

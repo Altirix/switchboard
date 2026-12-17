@@ -963,8 +963,9 @@ Edge uploads: 1 GiB bodies need `proxy_request_buffering off` and a body limit o
 (`maxBodySize` in `modules/services/web`). Check that the sso check does not buffer the body.
 
 The edge adds a client name header for MCP (`X-MCP-Client`) from the token name (`config/token-map.conf` already maps token
-to client). The gateway uses it as `client` in the session table and the branch name. Without it the gateway falls back to
-`clientInfo.name`. The header is only trusted from `trustedProxies`.
+to client). The gateway uses it as `client` in the session table and the audit. Without it the gateway falls back to
+`clientInfo.name`. The header is only trusted from `trustedProxies`. Built in 0.3.1: the MCP listener has its own
+`trustedProxies`, and `maxSessionsPerClient` counts only the sessions that the edge named.
 
 ### 12.4 Audit log
 
@@ -974,7 +975,7 @@ shipping picks it up:
 `{ts, actor (user or client), project, session, action, target, result, detail}`
 
 The actor of a client is `client:<name>`. The agent chooses the name, so the prefix keeps it apart from an SSO user.
-The `X-MCP-Client` header is not built yet.
+With `X-MCP-Client` from the edge, the name is the token's name. Without it, the agent chooses the name.
 
 Logged: session start, bind, claim, release, break, end (reason), push result, upload, delete, download, tag change,
 role change, drain, change request and resolution, any rejected claim check, any gate refusal. Tool arguments are not
@@ -1460,7 +1461,7 @@ Tests: browser-free API tests, a check that every mutating route has CSRF defenc
 | 14 | Are some samples too sensitive to leave the VM even as portal downloads? | Add a `no-download` tag. |
 | 15 | Blob policy size limit in the gate (1 MiB)? Does any legitimate commit exceed it (for example a large KiCad board or a render)? | Raise per project if needed. |
 | 16 | One portal site for all hosts, or one site per host? | One site, served by the hub (12.7). The edge routes the portal site to the hub only. |
-| 17 | Per-client caps (by token name), not only per project? | Add in phase 3. |
+| 17 | Per-client caps (by token name), not only per project? | Decided: `maxSessionsPerClient`, in all projects. It counts only names from `X-MCP-Client`. |
 | 18 | Language? | Decided: Go, in its own repo. |
 | 19 | Memory sizing: the REA VM has room for about a dozen Ghidra sessions at a 1G heap. Is a default cap of 3 per project right, with a global limit by memory? | Yes. |
 | 20 | Retention of session clones that stay `parked` (push failed): 24 h, 7 d, or never delete? | Decided: 7 d by default. The portal shows the time. `parkedRetention` changes it, and `0s` keeps them. |

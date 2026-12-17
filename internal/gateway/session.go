@@ -47,10 +47,12 @@ var errEnding = errors.New("the session is ending")
 
 // Session is one MCP session and, once bound, its server process.
 type Session struct {
-	srv      *Server
-	project  *project
-	id       string
-	client   string
+	srv     *Server
+	project *project
+	id      string
+	client  string
+	// named is true when the edge named the client with X-MCP-Client. Only such a name counts for maxSessionsPerClient.
+	named    bool
 	version  string
 	init     json.RawMessage
 	created  time.Time
@@ -92,7 +94,7 @@ func (s *Session) grace() time.Duration { return time.Duration(s.project.kind.St
 // ID is the session id.
 func (s *Session) ID() string { return s.id }
 
-// Client is the client's name, from clientInfo, made safe by bounded.
+// Client is the client's name, made safe by bounded: from the edge's X-MCP-Client header, else from clientInfo.
 func (s *Session) Client() string { return s.client }
 
 // actor is the session's actor in the audit. The prefix keeps an agent's chosen name apart from an SSO user.

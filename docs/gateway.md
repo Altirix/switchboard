@@ -22,6 +22,7 @@ Version 0.2 holds most of phase 1 and the parts marked 0.2. This table shows eac
 | Portal: projects, sessions, kinds, samples, audit, live updates | Done. See section 10. |
 | Units and claims: claim on touch, `list_units`, `claim_unit`, `release_unit`, the gate's path check | Done. See section 11. |
 | Admission by memory, eviction of an idle session, drain | Done. See section 12. |
+| Client names from the edge, and a session limit for each client | Done in 0.3.1. See section 12.1. |
 | Crash recovery after a gateway restart | Done. See section 13. |
 | Runner with transient systemd units | Done in 0.2. See section 15. Without it, the gateway starts each server as its own child process. |
 | Sidecars: more processes for each session, with a socket each | Done in 0.2. See section 4.1. |
@@ -84,6 +85,8 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | Field | Default | Meaning |
 |---|---|---|
 | `listen` | Required | The address of the MCP listener |
+| `trustedProxies` | None | The addresses or CIDR prefixes of the edge in front of the MCP listener. From them, `X-MCP-Client` names the client. See section 12.1. |
+| `maxSessionsPerClient` | None | The live sessions that one client, named by the edge, can hold in all projects. See section 12.1. |
 | `stateDir` | Required | An absolute path. It holds projects, caches and session directories. |
 | `allowedOrigins` | None | Browser origins that may call the gateway. A request without an `Origin` header is always allowed. |
 | `maxBody` | 4 MiB | The largest request body, in bytes |
@@ -291,7 +294,7 @@ To stop a server, the gateway closes its input and waits for `stopGrace`. Then i
 | 409 | A second GET stream for one session |
 | 413 | A body over `maxBody` |
 | 415 | A POST that is not `application/json` |
-| 503 | The project has `maxSessions` sessions, the memory budget is full, or the gateway drains |
+| 503 | The project has `maxSessions` sessions, the client has `maxSessionsPerClient` sessions, the memory budget is full, or the gateway drains |
 
 | JSON-RPC code | Cause |
 |---|---|
@@ -303,6 +306,7 @@ To stop a server, the gateway closes its input and waits for `stopGrace`. Then i
 | -32006 | The sessions reserve all of `memoryBudget` |
 | -32007 | The gateway or the project drains before a reset |
 | -32008 | The replies of the POST passed 16 MiB, so this request did not run |
+| -32009 | The client has `maxSessionsPerClient` sessions |
 
 ## 9. Samples
 
@@ -729,14 +733,25 @@ With `import`, the gateway loads the merged files into each new server process. 
 
 ## 12. Admission and drain
 
-The gateway checks two limits before a new session starts. Ending sessions do not count.
+The gateway checks these limits before a new session starts. Ending sessions do not count.
 
 | Limit | Check |
 |---|---|
+| Client | The client has fewer than `maxSessionsPerClient` live sessions in all projects. See section 12.1. |
 | Sessions | The project has fewer than `maxSessions` live sessions |
 | Memory | The `memoryReserve` of each live session, plus the new one, is not more than `memoryBudget` |
 
 At a limit, the gateway ends the session that is idle longest. It does this only when that session is idle for its kind's `evictAfterIdle` or more. The session ends with the reason `evicted`, and its end path pushes its WIP commit. When no session is idle for that time, the new session gets HTTP 503. The error names each live session, its client, its branch and its idle time. It also tells when to try again.
+
+### 12.1 Clients
+
+Each session has a client name. The gateway shows it in the portal, the audit and the log. By default the name comes from `clientInfo.name` in `initialize`. The agent chooses that name.
+
+Set `trustedProxies` to the addresses of the edge. Then the edge can name the client with the `X-MCP-Client` header, for example from the name of the token. The gateway reads the header only from those addresses. From other addresses, it ignores the header.
+
+`maxSessionsPerClient` counts only sessions that the edge named. A name from `clientInfo` does not count. If it did, an agent could take the name of another client and fill its limit. At the limit, the gateway ends the idle session of that client that is idle longest, as above.
+
+### 12.2 Drain
 
 A drain stops new sessions and ends each live session with the reason `drain`. Drain the host before a host reset. Drain one project to stop its work and keep the other projects running.
 

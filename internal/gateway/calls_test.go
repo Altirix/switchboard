@@ -313,8 +313,8 @@ func TestNewSessionID(t *testing.T) {
 // The codes are part of the documented contract (docs/gateway.md, section 6).
 func TestErrorCodes(t *testing.T) {
 	t.Parallel()
-	got := []int{CodeSessionEnding, CodeServerStopped, CodeServerStart, CodeCallTimeout, CodeSessionLimit, CodeNoMemory, CodeDraining, CodeReplyTooLarge}
-	if want := []int{-32001, -32002, -32003, -32004, -32005, -32006, -32007, -32008}; !slices.Equal(got, want) {
+	got := []int{CodeSessionEnding, CodeServerStopped, CodeServerStart, CodeCallTimeout, CodeSessionLimit, CodeNoMemory, CodeDraining, CodeReplyTooLarge, CodeClientLimit}
+	if want := []int{-32001, -32002, -32003, -32004, -32005, -32006, -32007, -32008, -32009}; !slices.Equal(got, want) {
 		t.Errorf("codes = %v, want %v", got, want)
 	}
 }

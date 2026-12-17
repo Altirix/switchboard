@@ -36,6 +36,12 @@ const (
 type Config struct {
 	// Listen is the address of the MCP listener, such as "127.0.0.1:8411".
 	Listen string `json:"listen"`
+	// TrustedProxies are the addresses or CIDR prefixes of the edge in front of the MCP listener. From them, the
+	// X-MCP-Client header names the client (docs/design.md, section 12.3). Other requests cannot set the name.
+	TrustedProxies []string `json:"trustedProxies,omitempty"`
+	// MaxSessionsPerClient is the number of live sessions that one client may hold across all projects. Only a
+	// client that the edge named with X-MCP-Client counts. Zero means no limit.
+	MaxSessionsPerClient int `json:"maxSessionsPerClient,omitempty"`
 	// StateDir holds projects, sessions and the store. It must survive a reboot (docs/design.md, section 5.7).
 	StateDir string `json:"stateDir"`
 	// AllowedOrigins lists the browser origins that may call the gateway. A request without an Origin header is
@@ -139,21 +145,7 @@ type PortalEndpoints struct {
 }
 
 // Prefixes parses TrustedProxies.
-func (p *PortalListener) Prefixes() ([]netip.Prefix, error) {
-	var out []netip.Prefix
-	for _, s := range p.TrustedProxies {
-		if pre, err := netip.ParsePrefix(s); err == nil {
-			out = append(out, pre.Masked())
-			continue
-		}
-		a, err := netip.ParseAddr(s)
-		if err != nil {
-			return nil, fmt.Errorf("trusted proxy %q is not an address or a CIDR prefix", s)
-		}
-		out = append(out, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
-	}
-	return out, nil
-}
+func (p *PortalListener) Prefixes() ([]netip.Prefix, error) { return ParsePrefixes(p.TrustedProxies) }
 
 // SampleLimits are the limits of the sample store, in bytes.
 type SampleLimits struct {
@@ -668,6 +660,12 @@ func (c *Config) complete() error {
 	}
 	if c.parkedRetention() < 0 {
 		return fmt.Errorf("parkedRetention %s is below zero", c.parkedRetention())
+	}
+	if _, err := ParsePrefixes(c.TrustedProxies); err != nil {
+		return err
+	}
+	if c.MaxSessionsPerClient < 0 {
+		return fmt.Errorf("maxSessionsPerClient %d is below zero", c.MaxSessionsPerClient)
 	}
 	if c.MaxBody == 0 {
 		c.MaxBody = DefaultMaxBody

@@ -74,6 +74,8 @@ func TestParseConfigErrors(t *testing.T) {
 		"relay, relative":         `{"listen":"x","stateDir":"/s","relay":{"listen":"y","secretFile":"s"},"kinds":{"k":{` + cmd + `}}}`,
 		"units, no cap":           kind(`{` + cmd + `,"units":{}}`),
 		"negative maxBody":        `{"listen":"x","stateDir":"/s","maxBody":-1,"kinds":{"k":{` + cmd + `}}}`,
+		"negative client limit":   `{"listen":"x","stateDir":"/s","maxSessionsPerClient":-1,"kinds":{"k":{` + cmd + `}}}`,
+		"bad trusted proxy":       `{"listen":"x","stateDir":"/s","trustedProxies":["edge"],"kinds":{"k":{` + cmd + `}}}`,
 		"negative maxFile":        `{"listen":"x","stateDir":"/s","samples":{"maxFile":-1},"kinds":{"k":{` + cmd + `}}}`,
 		"negative quota":          `{"listen":"x","stateDir":"/s","samples":{"quota":-1},"kinds":{"k":{` + cmd + `}}}`,
 		"negative idle":           kind(`{` + cmd + `,"idleTimeout":"-1m"}`),

@@ -31,7 +31,7 @@ func (s *Server) admit(sess *Session) (int, error) {
 			k.name, k.MemoryReserve>>20, s.cfg.MemoryBudget>>20)
 	}
 	for {
-		code, scope := s.overLimit(sess.project)
+		code, scope := s.overLimit(sess)
 		if code == 0 {
 			s.sessions[sess.id] = sess
 			s.mu.Unlock()
@@ -40,7 +40,7 @@ func (s *Server) admit(sess *Session) (int, error) {
 		victim := s.idlest(scope)
 		if victim == nil {
 			s.mu.Unlock()
-			return code, s.refusal(code, sess.project, scope)
+			return code, s.refusal(code, sess, scope)
 		}
 		if proc, stream, ok := victim.startEnd("evicted"); ok {
 			s.ending.Go(func() { victim.finishEnd("evicted", proc, stream) })
@@ -48,10 +48,11 @@ func (s *Server) admit(sess *Session) (int, error) {
 	}
 }
 
-// overLimit reports which limit a new session of p would break, and the sessions that hold it. It needs s.mu. It
+// overLimit reports which limit the new session would break, and the sessions that hold it. It needs s.mu. It
 // counts first, and lists the sessions only when a limit breaks, so that a start under the limits makes no list.
-func (s *Server) overLimit(p *project) (int, []*Session) {
-	var mine int
+func (s *Server) overLimit(start *Session) (int, []*Session) {
+	p := start.project
+	var mine, client int
 	var reserved int64
 	for _, sess := range s.sessions {
 		if sess.leaving() {
@@ -61,14 +62,25 @@ func (s *Server) overLimit(p *project) (int, []*Session) {
 		if sess.project == p {
 			mine++
 		}
+		if start.sameClient(sess) {
+			client++
+		}
 	}
 	switch {
+	case s.cfg.MaxSessionsPerClient > 0 && client >= s.cfg.MaxSessionsPerClient:
+		return CodeClientLimit, s.holding(start.sameClient)
 	case mine >= p.MaxSessions:
 		return CodeSessionLimit, s.holding(func(sess *Session) bool { return sess.project == p })
 	case s.cfg.MemoryBudget > 0 && reserved+p.kind.MemoryReserve > s.cfg.MemoryBudget:
 		return CodeNoMemory, s.holding(func(*Session) bool { return true })
 	}
 	return 0, nil
+}
+
+// sameClient reports whether other is a session of the same client as s, as named by the edge. A name from clientInfo
+// is the agent's choice, so it never counts: an agent could take another client's name and fill its limit.
+func (s *Session) sameClient(other *Session) bool {
+	return s.named && other.named && s.client == other.client
 }
 
 // holding lists the sessions that are not leaving and that keep accepts. It needs s.mu.
@@ -95,7 +107,8 @@ func (s *Server) idlest(scope []*Session) *Session {
 }
 
 // refusal says why a new session cannot start, which sessions hold the place, and when to try again.
-func (s *Server) refusal(code int, p *project, scope []*Session) error {
+func (s *Server) refusal(code int, start *Session, scope []*Session) error {
+	p := start.project
 	now := s.opt.Now()
 	slices.SortFunc(scope, func(a, b *Session) int { return cmp.Compare(a.idleFor(now), b.idleFor(now)) })
 	live := make([]string, 0, len(scope))
@@ -105,9 +118,14 @@ func (s *Server) refusal(code int, p *project, scope []*Session) error {
 		live = append(live, fmt.Sprintf("%s on %s (idle %s)", sess.client, cmp.Or(sess.info().Branch(), sess.project.Name), idle.Round(time.Second)))
 		retry = min(retry, time.Duration(sess.project.kind.EvictAfterIdle)-idle)
 	}
-	what := fmt.Sprintf("project %s has its limit of %d sessions", p.Name, p.MaxSessions)
-	if code == CodeNoMemory {
+	var what string
+	switch code {
+	case CodeClientLimit:
+		what = fmt.Sprintf("client %s has its limit of %d sessions", start.client, s.cfg.MaxSessionsPerClient)
+	case CodeNoMemory:
 		what = fmt.Sprintf("the sessions reserve the memory budget of %d MiB", s.cfg.MemoryBudget>>20)
+	default:
+		what = fmt.Sprintf("project %s has its limit of %d sessions", p.Name, p.MaxSessions)
 	}
 	if len(scope) == 0 {
 		// No session holds the place, so no eviction can free it, and there is no time to name.
