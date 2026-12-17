@@ -39,6 +39,7 @@ import (
 var display []byte
 
 func main() {
+	renderIfChild()
 	testmcp.MainIfChild()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := cli(ctx, os.Args[1:], os.Stdout, os.Stderr)
@@ -107,7 +108,7 @@ func run(ctx context.Context, listen string, ready func(addr string)) error {
 	if err != nil {
 		return err
 	}
-	if err := seed(ctx, "http://"+web, "http://"+mcp); err != nil {
+	if err := seed(ctx, state, "http://"+web, "http://"+mcp); err != nil {
 		return err
 	}
 	history(srv, clock)
@@ -124,10 +125,11 @@ func config(state, self, listen, display string) string {
 		"portal":{"listen":%q,"trustedProxies":["127.0.0.1"],"mcpBase":"https://edge.example/local"},
 		"kinds":{
 			"firmware":{"capabilities":["workspace","store"],"projects":true,%s},
-			"boards":{"capabilities":["workspace","store","units"],"workspace":"git","projects":true,
-				"units":{"samples":{"paths":["notes/{sha8}/"]}},%s},
+			"boards":{"capabilities":["workspace","store","units","view"],"workspace":"git","projects":true,
+				"units":{"samples":{"paths":["notes/{sha8}/"]}},
+				"view":{"type":"render","command":[%q,"{src}","{out}"],"env":{%q:"1"}},%s},
 			"browser":{"capabilities":["view"],"view":{"type":"vnc","url":%q},%s},
-			"notes":{%s}}}`, state, listen, server, server, display, server, server)
+			"notes":{%s}}}`, state, listen, server, self, renderEnv, server, display, server, server)
 }
 
 func serve(ctx context.Context, addr string, h http.Handler) (string, error) {
@@ -142,7 +144,7 @@ func serve(ctx context.Context, addr string, h http.Handler) (string, error) {
 }
 
 // seed adds the demo data through the portal API and the MCP endpoint, as an owner and an agent would.
-func seed(ctx context.Context, web, mcp string) error {
+func seed(ctx context.Context, state, web, mcp string) error {
 	steps := []struct{ method, url, body string }{
 		{http.MethodPost, web + "/api/v1/projects", `{"name":"controller","kind":"firmware"}`},
 		{http.MethodPost, web + "/api/v1/projects", `{"name":"mainboard","kind":"boards"}`},
@@ -155,6 +157,13 @@ func seed(ctx context.Context, web, mcp string) error {
 		}); err != nil {
 			return err
 		}
+	}
+	commits, err := seedBoard(ctx, workspace.CacheDir(gateway.ProjectDir(state, "mainboard")))
+	if err != nil {
+		return err
+	}
+	if err := renderBoard(ctx, web, "mainboard", commits); err != nil {
+		return err
 	}
 	for _, project := range []string{"controller", "mainboard", "browser"} {
 		if err := session(ctx, mcp+"/"+project+"/mcp", project == "mainboard"); err != nil {
@@ -186,23 +195,29 @@ func session(ctx context.Context, url string, claim bool) error {
 
 // send sends one request and gives the response's header. A status of 300 or more, or a JSON-RPC error, fails it.
 func send(ctx context.Context, method, url, body string, header map[string]string) (http.Header, error) {
+	h, _, err := request(ctx, method, url, body, header)
+	return h, err
+}
+
+// request is send, and gives the response's body too.
+func request(ctx context.Context, method, url, body string, header map[string]string) (http.Header, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, url, strings.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for k, v := range header {
 		req.Header.Set(k, v)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 || bytes.Contains(b, []byte(`"isError":true`)) || bytes.Contains(b, []byte(`"error":`)) {
-		return nil, fmt.Errorf("%s %s: %d %s", method, filepath.Base(url), resp.StatusCode, b)
+		return nil, nil, fmt.Errorf("%s %s: %d %s", method, filepath.Base(url), resp.StatusCode, b)
 	}
-	return resp.Header, nil
+	return resp.Header, b, nil
 }
 
 // demoClock is the real time, unless the demo has set another to fill the history.

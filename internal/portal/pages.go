@@ -116,6 +116,7 @@ var messages = map[string]banner{
 	"lead-cleared":     {"ok", "The project has no lead.", "Workers still claim free units on touch."},
 	"cache-analyse":    {"ok", "The analysis started.", "Its cache is ready for every session of the project when the build ends."},
 	"cache-purge":      {"ok", "The cache was deleted.", "Analyse makes it again."},
+	"render-started":   {"ok", "The render started.", "Reload the page to see the images when it ends."},
 }
 
 func (p *Portal) render(w http.ResponseWriter, r *http.Request, status int, name, title, nav string, data any) {

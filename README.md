@@ -106,7 +106,7 @@ A release also runs mutation testing, fuzzing, stress runs and a load run. It al
 - **Limits.** Each project has a session limit, and the host has a memory budget. At a limit, a new session can end the session that is idle longest.
 - **Crash recovery.** The gateway finds a crashed server, and `workspace_restart` starts it again. After a gateway restart, the work of each old session is committed and pushed.
 - **Live view.** The portal shows each session's client, branch, state, idle time and last tool calls. End it with a WIP push, or restart it.
-- **Views.** A kind can name a display, such as noVNC for a browser. The portal embeds it, so you can watch an agent work.
+- **Views.** A kind can name a display, such as noVNC for a browser. You can then watch an agent work. A `render` view shows images of each commit, such as board sheets, with a diff to the base branch.
 
 <p align="center">
   <img src="docs/screenshots/sessions.png" width="400" alt="The sessions list">
@@ -181,7 +181,7 @@ Switchboard runs any MCP server that speaks stdio. It starts the server from an 
 | A stdio server that already isolates each client | It works, but is not needed. The Playwright MCP server with `--isolated` is an example. |
 | A server that speaks only Streamable HTTP or SSE | Not in this version. The gateway speaks stdio to its servers. |
 | A server that needs a second process for each session, such as an engine on a socket | Good. Use `sidecars`, so each session gets its own engine. |
-| A server with a display to show in the portal | Not in this version. Views are planned. |
+| A server with a display to show in the portal | Good. Use `view` with the `vnc` type for a live display, or `render` for images of each commit. |
 
 ## Good to know
 

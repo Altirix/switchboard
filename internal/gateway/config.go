@@ -507,22 +507,63 @@ var coreCapabilities = []string{"sidecars", "view"}
 
 var capabilityOrder = []string{"workspace", "store", "cache", "units", "shared", "records", "relay", "sidecars", "view"}
 
-// ViewConfig is a kind's view in the portal.
+// The types of a view.
+const (
+	// ViewVNC is a live display, such as a browser's, that the portal embeds.
+	ViewVNC = "vnc"
+	// ViewRender is images of a project's commit, such as board renders, that a builder makes.
+	ViewRender = "render"
+)
+
+// ViewConfig is a kind's view in the portal (docs/design.md, section 12.6).
 type ViewConfig struct {
-	// Type is "vnc": a live display, such as a browser's, that the portal embeds.
+	// Type is ViewVNC or ViewRender.
 	Type string `json:"type"`
 	// URL is the display's address through the edge, such as "https://edge.example/novnc/vnc.html?path=chromium".
-	URL string `json:"url"`
+	// Only a vnc view has it.
+	URL string `json:"url,omitempty"`
+	// Command is the render builder's absolute path, then its arguments. They may hold {src} (the work tree at the
+	// commit), {out} (the folder to fill with images) and {commit}. Only a render view has it.
+	Command []string          `json:"command,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	// Version names the builder's tool versions. A new version makes new renders.
+	Version string `json:"version,omitempty"`
+	// Timeout ends a render that takes longer. The default is 5m.
+	Timeout Duration `json:"timeout,omitempty"`
+	// MaxBytes is the most that the images of one commit can use. The default is 256 MiB.
+	MaxBytes int64 `json:"maxBytes,omitempty"`
 }
 
-func (v *ViewConfig) complete() error {
-	if v.Type != "vnc" {
-		return fmt.Errorf("view type %q: use vnc", v.Type)
+func (v *ViewConfig) complete(workspace string) error {
+	switch v.Type {
+	case ViewVNC:
+		if !httpURL(v.URL) {
+			return errors.New("view.url must be an http or https address")
+		}
+		if len(v.Command) > 0 || len(v.Env) > 0 || v.Version != "" || v.Timeout != 0 || v.MaxBytes != 0 {
+			return errors.New("a vnc view has only a url")
+		}
+		return nil
+	case ViewRender:
+		switch {
+		case v.URL != "":
+			return errors.New("a render view has no url")
+		case workspace != "git":
+			return errors.New("a render view needs workspace git: it renders a project's commits")
+		case len(v.Command) == 0 || !filepath.IsAbs(v.Command[0]):
+			return errors.New("view.command must start with an absolute path")
+		case v.Timeout < 0 || v.MaxBytes < 0:
+			return errors.New("view.timeout and view.maxBytes must not be below zero")
+		}
+		if v.Timeout == 0 {
+			v.Timeout = Duration(5 * time.Minute)
+		}
+		if v.MaxBytes == 0 {
+			v.MaxBytes = 256 << 20
+		}
+		return nil
 	}
-	if !httpURL(v.URL) {
-		return errors.New("view.url must be an http or https address")
-	}
-	return nil
+	return fmt.Errorf("view type %q: use vnc or render", v.Type)
 }
 
 // httpURL reports whether s is an http or https address with a host.
@@ -722,11 +763,11 @@ func (k *Kind) checkCapabilities() error {
 func (k *Kind) completeView() error {
 	switch {
 	case k.Has("view") && k.View == nil:
-		return errors.New("the view capability needs view.type and view.url")
+		return errors.New("the view capability needs view.type")
 	case !k.Has("view") && k.View != nil:
 		return errors.New("view is set, but the view capability is not")
 	case k.View != nil:
-		return k.View.complete()
+		return k.View.complete(k.Workspace)
 	}
 	return nil
 }

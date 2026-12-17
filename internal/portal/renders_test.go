@@ -1,0 +1,90 @@
+package portal
+
+import (
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// seedRender makes the cache of a project "board" of the render kind: main with one SVG, and a branch "agent" that
+// changes it. It gives the commits of main and agent.
+func (e *env) seedRender() (base, head string) {
+	e.t.Helper()
+	e.addProject("board", "cad")
+	seed, cache := e.seedRepo("board", map[string]string{"top.svg": `<svg xmlns="http://www.w3.org/2000/svg"/>`, "notes.txt": "x"}, nil)
+	gitRun(e.t, seed, nil, "checkout", "--quiet", "-b", "agent")
+	if err := os.WriteFile(filepath.Join(seed, "top.svg"), []byte(`<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>`), 0o600); err != nil {
+		e.t.Fatal(err)
+	}
+	gitRun(e.t, seed, nil, "commit", "--quiet", "-am", "move a part")
+	gitRun(e.t, seed, nil, "push", "--quiet", cache, "agent")
+	b, _ := e.portal.git.RevParse(e.t.Context(), cache, "refs/heads/main")
+	h, _ := e.portal.git.RevParse(e.t.Context(), cache, "refs/heads/agent")
+	return b, h
+}
+
+func TestRenderView(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	base, head := e.seedRender()
+	contains(t, e.get("/local/views", http.StatusOK), `href="/local/views/cad"`, ">render<")
+	// The newest branch is picked first, and nothing is rendered yet.
+	page := e.get("/local/views/cad", http.StatusOK)
+	contains(t, page, `<option value="agent" selected>`, `<option value="`+head+`" selected>`, "move a part", "Diff to the base branch", ">Render</button>")
+	e.formTo("msg=render-started", "/local/views/cad/render", url.Values{"project": {"board"}, "branch": {"agent"}, "commit": {head}, "diff": {"1"}, "base": {base}})
+	e.portal.renders.Wait()
+	page = e.get("/local/views/cad?project=board&branch=agent&diff=1", http.StatusOK)
+	contains(t, page, "ready, 1 images", `src="/local/views/cad/images/board/`+head+`/top.svg"`, `class="base" src="/local/views/cad/images/board/`+base+`/top.svg"`, "render-stack diff")
+	if strings.Contains(page, ">Render</button>") {
+		t.Error("a ready render has no Render button")
+	}
+	img := e.do(http.MethodGet, "/local/views/cad/images/board/"+head+"/top.svg", nil, nil)
+	if img.StatusCode != http.StatusOK || img.Header.Get("Content-Type") != "image/svg+xml" || !strings.Contains(img.Header.Get("Content-Security-Policy"), "sandbox") || !strings.Contains(img.Body, "<rect/>") {
+		t.Errorf("image = %d %v %q", img.StatusCode, img.Header, img.Body)
+	}
+	for _, bad := range []string{"board/" + head + "/notes.txt", "board/" + head + "/none.svg", "none/" + head + "/top.svg", "board/" + head[:10] + "/top.svg"} {
+		e.get("/local/views/cad/images/"+bad, http.StatusNotFound)
+	}
+	e.get("/local/views/browser/images/board/"+head+"/top.svg", http.StatusNotFound)
+	// The base branch shows no overlay of itself.
+	page = e.get("/local/views/cad?project=board&branch=main&diff=1", http.StatusOK)
+	if strings.Contains(page, "Diff to the base branch") {
+		t.Error("the base branch has no diff")
+	}
+}
+
+func TestRenderAPI(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	_, head := e.seedRender()
+	status, body := e.api(http.MethodGet, "/api/v1/projects/board/renders/"+head, "")
+	if status != http.StatusOK || !strings.Contains(body, `"state":"none"`) {
+		t.Fatalf("get = %d %s", status, body)
+	}
+	if status, body := e.api(http.MethodPost, "/api/v1/projects/board/renders/"+head, ""); status != http.StatusAccepted {
+		t.Fatalf("start = %d %s", status, body)
+	}
+	e.portal.renders.Wait()
+	if _, body := e.api(http.MethodGet, "/api/v1/projects/board/renders/"+head, ""); !strings.Contains(body, `"images":["top.svg"]`) {
+		t.Fatalf("ready = %s", body)
+	}
+	if !strings.Contains(e.get("/local/audit", http.StatusOK), "render.start") {
+		t.Error("a start is in the audit")
+	}
+	e.apiTo(http.StatusNotFound, http.MethodGet, "/api/v1/projects/board/renders/"+strings.Repeat("0", 40), "")
+	e.addProject("plain", "code")
+	e.apiTo(http.StatusNotFound, http.MethodGet, "/api/v1/projects/plain/renders/"+head, "")
+	e.apiTo(http.StatusNotFound, http.MethodPost, "/api/v1/projects/none/renders/"+head, "")
+	e.formTo("msg=refused", "/local/views/cad/render", url.Values{"project": {"board"}, "commit": {"nope"}})
+}
+
+func TestRenderViewEmpty(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	contains(t, e.get("/local/views/cad", http.StatusOK), "No projects.")
+	e.addProject("board", "cad")
+	contains(t, e.get("/local/views/cad", http.StatusOK), "has no commits on")
+}

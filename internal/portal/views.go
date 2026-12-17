@@ -42,7 +42,7 @@ func (p *Portal) viewKinds() []viewRow {
 func frameSources(cfg gateway.Config) string {
 	var origins []string
 	for _, k := range cfg.Kinds {
-		if k.View == nil {
+		if k.View == nil || k.View.Type != gateway.ViewVNC {
 			continue
 		}
 		u, _ := url.Parse(k.View.URL) // The config checked it.
@@ -61,6 +61,10 @@ func (p *Portal) viewsPage(w http.ResponseWriter, r *http.Request) {
 func (p *Portal) viewPage(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("kind")
 	for _, v := range p.viewKinds() {
+		if v.Kind == name && v.Type == gateway.ViewRender {
+			p.renderPage(w, r, v.Kind)
+			return
+		}
 		if v.Kind == name {
 			p.render(w, r, http.StatusOK, "view", v.Kind, "views", v)
 			return

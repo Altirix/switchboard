@@ -35,8 +35,8 @@ Version 0.2 holds most of phase 1 and the parts marked 0.2. This table shows eac
 | Portal: change requests, record conflicts, branches and evidence | Done in 0.2. See section 10. |
 | Use of memory and CPU for each server, with 24 hours in the portal | Done in 0.2. See section 10. |
 | Drain for each project | Done in 0.3. See section 12. |
-| Portal: views of the `vnc` type | Done in 0.3. See section 10.3. |
-| Portal: hosts, endpoints, `render` views, the deploy key panel and the access check | Not in this version |
+| Portal: views of the `vnc` and `render` types | Done in 0.3. See section 10.3. |
+| Portal: hosts, endpoints, the deploy key panel and the access check | Not in this version |
 
 ## 2. Run it
 
@@ -141,7 +141,7 @@ This table shows the capabilities that this version knows. A kind that names an 
 | `cache` | `store` | Done. See section 9.1. |
 | `sidecars` | Nothing | Done. See section 4.1. |
 | `records` | `units` | Done. See section 11.5. |
-| `view` | Nothing | Done for the `vnc` type. See section 10.3. |
+| `view` | Nothing. The `render` type needs `workspace` with `git`. | Done. See section 10.3. |
 
 A `git` workspace needs `projects`, because a repository belongs to a project.
 
@@ -401,10 +401,10 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/<host>/branches` | The branches of each project's cache, when a kind has a git workspace. It shows ahead and behind the base branch, the session, and a GitHub compare link. |
 | `/<host>/evidence` | The evidence of a sample, when a kind has a git workspace with `records` or units for each sample. It shows the merged records, the files, and a link to the conflicts. |
 | `/<host>/resources` | The memory and CPU of each project now, against its caps and the memory budget. A chart shows the last 1, 6 or 24 hours, with evictions and drains. |
-| `/<host>/views` and `/<host>/views/<kind>` | The display of each kind with a view, and its live sessions. See section 10.3. |
+| `/<host>/views` and `/<host>/views/<kind>` | The display or the renders of each kind with a view. See section 10.3. |
 | `/<host>/units` | Units and their holders, when a kind has the `units` capability. You can break a claim, and mark a ready unit as reviewed. With `records`, it also shows the record conflicts, and you can pick a winner. |
 
-These screens of portal.md are not in this version: hosts, endpoints and `render` views. The deploy key panel and the access check are also not in this version.
+These screens of portal.md are not in this version: hosts and endpoints. The deploy key panel and the access check are also not in this version.
 
 The branches page reads the project's cache, not GitHub. It shows no pull request state. A branch without a session, with a last commit older than 14 days, shows "Old". The `?filter=old` query shows only these. The portal deletes no branch. The API is `GET /api/v1/projects/<p>/branches`.
 
@@ -426,12 +426,29 @@ A view shows the display of a kind's servers, such as a browser that an agent dr
 
 | Field | Default | Meaning |
 |---|---|---|
-| `view.type` | Required | `vnc`. The `render` type is not in this version. |
-| `view.url` | Required | The `http` or `https` address of the display page, such as noVNC |
+| `view.type` | Required | `vnc` or `render` |
+| `view.url` | Required for `vnc` | The `http` or `https` address of the display page, such as noVNC |
+| `view.command` | Required for `render` | An absolute path, then the arguments. They can hold `{src}`, `{out}` and `{commit}`. |
+| `view.env` | None | The whole environment of the render command |
+| `view.version` | None | The versions of the render tools. A new version or command makes new renders. |
+| `view.timeout` | 5m | A longer render fails |
+| `view.maxBytes` | 256 MiB | The most that the files of one render can use |
 
 The Views page shows a card for each kind with a view. A card shows the kind's live sessions and links to its view. The view page has the frame and a link that opens the display in a new tab. A session's page has a View link when its kind has a view.
 
 The portal adds the origin of each view address to the `frame-src` of its Content-Security-Policy. A frame from another origin does not load. Put the display behind the same sign-on as the portal. The display's own server must let the portal's origin frame it.
+
+#### Render views
+
+A `render` view shows images of a project's commit, such as the sheets of a board. Its kind needs a `git` workspace. The portal runs the kind's render command once for each commit and tool version. The images stay in `<stateDir>/projects/<p>/renders/`.
+
+1. The portal writes the tree of the commit to `{src}`. It reads the project's cache and does not change it. A symbolic link in the tree becomes a plain file that holds the link's target.
+2. The command writes images to `{out}`. The portal shows the SVG, PNG, JPEG and WebP files. It keeps the other files, but does not show them.
+3. With the runner, the command runs in a build unit, like the analysis cache. It has no network but loopback. Without the runner, it runs as the gateway's user.
+
+The render page lists each project of the kind. You pick a branch and one of its last 20 commits. The newest branch shows first. Render starts the render of the commit. With "Diff to the base branch", it also renders the head of the base branch. The page then shows the difference of the two images. What is the same is dark, and a change is bright.
+
+The portal sends each image with a `sandbox` Content-Security-Policy, so a script in an SVG does not run. The API is `GET` and `POST /api/v1/projects/<p>/renders/<commit>`. Each start is in the audit as `render.start`.
 
 ## 11. Units
 

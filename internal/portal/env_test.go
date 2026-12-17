@@ -66,6 +66,13 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	renderer, err := json.Marshal(map[string]any{
+		"type": "render", "command": []string{"/bin/sh", "-c", `cp "$1"/*.svg "$2"/`, "sh", "{src}", "{out}"},
+		"env": map[string]string{"PATH": os.Getenv("PATH")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	server := `"server":{"command":["` + os.Args[0] + `"],"env":{"` + testmcp.EnvVar + `":"serve"}},"stopGrace":"5s"`
 	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + state + `",
 		"relay":{"listen":"y","secretFile":"` + secret + `"},
@@ -80,6 +87,7 @@ func newEnv(t *testing.T) *env {
 			"iface":{"capabilities":["workspace","units","shared"],"workspace":"git","projects":true,"shared":{"units":["iface:*"]},` + server + `},
 			"rec":{"capabilities":["workspace","units","records"],"workspace":"git","projects":true,
 				"records":{"tools":[{"tool":"echo","record":"name","addr":"address","value":"name"}]},` + server + `},
+			"cad":{"capabilities":["workspace","view"],"workspace":"git","projects":true,"view":` + string(renderer) + `,` + server + `},
 			"browser":{"capabilities":["view"],"view":{"type":"vnc","url":"https://edge.example/novnc/vnc.html?path=browser"},` + server + `},
 			"notes":{` + server + `}}}`))
 	if err != nil {

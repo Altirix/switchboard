@@ -16,6 +16,8 @@ const pages: [string, string][] = [
   ['Resources', `/${host}/resources`],
   ['Views', `/${host}/views`],
   ['View', `/${host}/views/browser`],
+  ['Render', `/${host}/views/boards`],
+  ['Render diff', `/${host}/views/boards?diff=1`],
   ['Drain', `/${host}/drain`],
   ['Project drain', `/${host}/projects/controller/drain`],
   ['Audit', `/${host}/audit`],

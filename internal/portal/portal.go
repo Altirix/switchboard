@@ -26,6 +26,7 @@ import (
 
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
+	"github.com/Altirix/switchboard/internal/render"
 	"github.com/Altirix/switchboard/internal/store"
 )
 
@@ -79,6 +80,8 @@ type Portal struct {
 	csp string
 	// views is true when a kind has a view.
 	views bool
+	// renders makes the images of the render views, or is nil when no kind has one.
+	renders *render.Manager
 }
 
 // New makes the portal of a gateway. cfg.Portal must be set.
@@ -123,11 +126,17 @@ func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) 
 		if k.Has("cache") {
 			p.caches[name] = k.Cache
 		}
+		if k.View != nil {
+			p.views = true
+		}
+		if k.View != nil && k.View.Type == gateway.ViewRender && p.renders == nil {
+			p.renders = render.New(&cfg, p.git)
+			p.renders.Log, p.renders.Now = opt.Log, opt.Now
+		}
 	}
 	p.csp = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
 	if frames := frameSources(cfg); frames != "" {
 		p.csp += "; frame-src " + frames
-		p.views = true
 	}
 	p.routes()
 	return p, nil
