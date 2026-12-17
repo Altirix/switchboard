@@ -147,3 +147,14 @@ func TestMergeSumsTheParts(t *testing.T) {
 		}
 	}
 }
+
+func TestASplitOfAMissingPackageFails(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{"ci/mutation-shards.json": splitShards})
+
+	_, err := runIn(t, dir, "shard", "big-1", "./...")
+
+	if err == nil {
+		t.Error("shard big-1 of a missing package gave no error")
+	}
+}
