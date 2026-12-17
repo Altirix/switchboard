@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -192,16 +194,18 @@ func TestRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]func(r *Request){
-		"not in the runner":       func(r *Request) { r.Kind = "other" },
-		"not inside the session":  func(r *Request) { r.Dir = e.cfg.StateDir },
-		"goes through a symlink":  func(r *Request) { r.Session = "S2"; r.Dir = filepath.Join(session, "S2") },
-		"no such file":            func(r *Request) { r.Session = "S3"; r.Dir = filepath.Join(session, "S3") },
-		"absolute path":           func(r *Request) { r.Command = []string{"sh"} },
-		"is not KEY=value":        func(r *Request) { r.Env = []string{"A-B=1"} },
-		"a project and a session": func(r *Request) { r.Project = "../x" },
-		"is not a name":           func(r *Request) { r.Kind = "Code" },
-		"zero byte":               func(r *Request) { r.Command = append(r.Command, "a\x00b") },
-		"is not a folder":         func(r *Request) { r.Dir = filepath.Join(session, "S1", "work", "file") },
+		"not in the runner":             func(r *Request) { r.Kind = "other" },
+		"not inside the session":        func(r *Request) { r.Dir = e.cfg.StateDir },
+		"goes through a symlink":        func(r *Request) { r.Session = "S2"; r.Dir = filepath.Join(session, "S2") },
+		"no such file":                  func(r *Request) { r.Session = "S3"; r.Dir = filepath.Join(session, "S3") },
+		"absolute path":                 func(r *Request) { r.Command = []string{"sh"} },
+		"is not KEY=value":              func(r *Request) { r.Env = []string{"A-B=1"} },
+		"a project and a session":       func(r *Request) { r.Project = "../x" },
+		"is not a name":                 func(r *Request) { r.Kind = "Code" },
+		"zero byte":                     func(r *Request) { r.Command = append(r.Command, "a\x00b") },
+		"is not a folder":               func(r *Request) { r.Dir = filepath.Join(session, "S1", "work", "file") },
+		"sidecar \"Bad\" is not a name": func(r *Request) { r.Sidecar = "Bad" },
+		"or the request is a build":     func(r *Request) { r.Sidecar = "engine"; r.Build = true },
 	} {
 		req := e.request(testmcp.ModeServe)
 		change(&req)
@@ -233,6 +237,127 @@ func TestRefusals(t *testing.T) {
 	}
 	if line, err := readLine(c); err != nil || !strings.Contains(string(line), "error") {
 		t.Errorf("answer = %s, %v", line, err)
+	}
+}
+
+func TestSidecarRunsInAUnitOfItsOwn(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	sockets := SocketDir(e.cfg.StateDir, "S1")
+	if err := os.MkdirAll(sockets, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	req := e.request(testmcp.ModeSidecar)
+	req.Sidecar = "engine"
+	req.Env = append(req.Env, testmcp.SocketVar+"="+filepath.Join(sockets, "engine.sock"))
+	sc, err := StartSidecar(ctx(t), e.cfg.Socket, req, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDial(t, filepath.Join(sockets, "engine.sock"))
+	unit := SidecarUnit("S1", "engine")
+	b, err := os.ReadFile(filepath.Join(e.fakeDir, unit+".args")) //nolint:gosec // G304: a test folder.
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(string(b), "\n")
+	for _, want := range []string{"--property=User=switchboard-server", "--property=BindPaths=" + sockets, "--property=ReadWritePaths=" + sockets} {
+		if !slices.Contains(args, want) {
+			t.Errorf("no %s in %v", want, args)
+		}
+	}
+	// The sidecar's unit takes the binds of the session's locked paths.
+	board := filepath.Join(req.Dir, "board")
+	if err := os.WriteFile(board, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Bind(ctx(t), e.cfg.Socket, unit, board, true); err != nil {
+		t.Errorf("bind: %v", err)
+	}
+
+	sc.Signal(false)
+	select {
+	case <-sc.Done():
+	case <-ctx(t).Done():
+		t.Fatal("the sidecar did not stop")
+	}
+	if sc.Err() == nil {
+		t.Error("a stopped sidecar has no reason")
+	}
+}
+
+func TestSidecarStopsWhenTheGatewayGoes(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	sockets := SocketDir(e.cfg.StateDir, "S1")
+	if err := os.MkdirAll(sockets, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	req := e.request(testmcp.ModeSidecar)
+	req.Sidecar = "engine"
+	req.Env = append(req.Env, testmcp.SocketVar+"="+filepath.Join(sockets, "engine.sock"))
+	sc, err := StartSidecar(ctx(t), e.cfg.Socket, req, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDial(t, filepath.Join(sockets, "engine.sock"))
+	b, err := os.ReadFile(filepath.Join(e.fakeDir, SidecarUnit("S1", "engine")+".pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(string(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The gateway dies: its end of the connection closes, and it sends no signal.
+	_ = sc.(*remoteSidecar).conn.Close()
+
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for syscall.Kill(pid, 0) == nil {
+		select {
+		case <-ctx(t).Done():
+			t.Fatal("the sidecar outlived the gateway's connection")
+		case <-tick.C:
+		}
+	}
+}
+
+// waitDial waits until a unix socket takes a connection.
+func waitDial(t *testing.T, path string) {
+	t.Helper()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	var d net.Dialer
+	for {
+		if c, err := d.DialContext(ctx(t), "unix", path); err == nil {
+			_ = c.Close()
+			return
+		}
+		select {
+		case <-ctx(t).Done():
+			t.Fatalf("no socket at %s", path)
+		case <-tick.C:
+		}
+	}
+}
+
+func TestUnitsOfABuildGetNoSocketFolder(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	project := filepath.Join(e.cfg.StateDir, "projects", "app")
+	for _, d := range []string{SocketDir(e.cfg.StateDir, "B1"), BuildDir(project, "B1")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args, err := e.srv.spawnArgs(&Request{Kind: "code", Project: "app", Session: "B1", Build: true, Dir: BuildDir(project, "B1"), Command: []string{"/bin/true"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(args, "--property=BindPaths="+SocketDir(e.cfg.StateDir, "B1")) {
+		t.Errorf("a build got a socket folder: %v", args)
 	}
 }
 

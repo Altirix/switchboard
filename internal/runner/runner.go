@@ -56,6 +56,9 @@ type Request struct {
 	// Path and ReadOnly are for OpBind, with Unit.
 	Path     string `json:"path,omitempty"`
 	ReadOnly bool   `json:"readOnly,omitempty"`
+	// Sidecar names a sidecar of the session or the probe. The spawn starts it in a unit of its own, with the same
+	// user, limits and folders as the server, and the connection carries its standard input and output.
+	Sidecar string `json:"sidecar,omitempty"`
 }
 
 // Response is the runner's answer, one line of JSON. After a spawn that worked, the connection carries the
@@ -73,6 +76,7 @@ const maxLine = 1 << 20
 var (
 	nameRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 	sessionRE = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
+	sidecarRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 	envKeyRE  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	unitRE    = regexp.MustCompile(`^switchboard-[a-z0-9-]+\.service$`)
 )
@@ -219,6 +223,14 @@ func (r *Request) checkSpawn() error {
 	if r.Probe && r.Build {
 		return errors.New("a request is a probe or a build, not both")
 	}
+	if r.Sidecar != "" && (r.Build || !sidecarRE.MatchString(r.Sidecar)) {
+		return fmt.Errorf("sidecar %q is not a name, or the request is a build", r.Sidecar)
+	}
+	return r.checkCommand()
+}
+
+// checkCommand refuses a command or an environment that is not well formed.
+func (r *Request) checkCommand() error {
 	if len(r.Command) == 0 || !strings.HasPrefix(r.Command[0], "/") {
 		return errors.New("command must start with an absolute path")
 	}
@@ -255,9 +267,25 @@ func Bind(ctx context.Context, socket, unit, path string, readOnly bool) error {
 	return c.Close()
 }
 
-// unitName is the unit of a request: switchboard-<session>.service, switchboard-probe-<kind>.service or
-// switchboard-build-<id>.service.
+// SidecarUnit is the unit of a session's sidecar.
+func SidecarUnit(session, name string) string {
+	return "switchboard-sidecar-" + strings.ToLower(session) + "-" + name + ".service"
+}
+
+// SocketDir is the folder of a session's sidecar sockets in the state folder, or of the probe's with the session
+// "probe". The runner binds it into each unit of the session, so the server and the sidecars reach the sockets.
+func SocketDir(stateDir, session string) string { return filepath.Join(stateDir, "sock", session) }
+
+// unitName is the unit of a request: switchboard-<session>.service, switchboard-probe-<kind>.service,
+// switchboard-build-<id>.service, or for a sidecar switchboard-sidecar-<session>-<name>.service and
+// switchboard-sidecar-probe-<kind>-<name>.service.
 func (r *Request) unitName() string {
+	if r.Sidecar != "" && r.Probe {
+		return "switchboard-sidecar-probe-" + r.Kind + "-" + r.Sidecar + ".service"
+	}
+	if r.Sidecar != "" {
+		return SidecarUnit(r.Session, r.Sidecar)
+	}
 	if r.Probe {
 		return "switchboard-probe-" + r.Kind + ".service"
 	}

@@ -127,7 +127,7 @@ Thus a server cannot read the relay's secret, other sessions, or the audit log. 
 
 The gateway sets `UMask` to `0007` with the runner. The gateway and the servers share the session folders through the group `switchboard`.
 
-The runner does not work with sidecars in this version. The gateway refuses a config with both.
+With the runner, each sidecar also runs in a unit of its own, as the servers' user. See docs/gateway.md, section 15.
 
 ## 5. Secrets
 

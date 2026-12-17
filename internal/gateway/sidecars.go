@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/sidecar"
 )
 
@@ -55,6 +56,31 @@ func (k *kindState) sidecarSpecs(expand func(string) string, sockDir, dir string
 	return specs
 }
 
+// sidecarStarter starts each sidecar through the runner, in a unit like the server's of req, or gives nil without the
+// runner: the sidecars are then child processes.
+func (s *Server) sidecarStarter(req runner.Request, grace time.Duration) sidecar.Starter {
+	if s.cfg.Runner == nil {
+		return nil
+	}
+	return func(ctx context.Context, sc sidecar.Spec) (sidecar.Process, error) {
+		r := req
+		r.Sidecar, r.Command, r.Env, r.Dir, r.Grace = sc.Name, append([]string{sc.Path}, sc.Args...), sc.Env, sc.Dir, grace
+		return runner.StartSidecar(ctx, s.cfg.Runner.Socket, r, sc.Stderr)
+	}
+}
+
+// makeSocketDir makes a socket folder. With the runner, the units make their sockets in it through the group.
+func (s *Server) makeSocketDir(dir string) error {
+	mode := os.FileMode(0o700)
+	if s.cfg.Runner != nil {
+		mode = 0o770
+	}
+	if err := os.MkdirAll(dir, mode); err != nil {
+		return fmt.Errorf("socket directory: %w", err)
+	}
+	return nil
+}
+
 // startSidecars starts the session's sidecars before its server. Sidecars that all still run are kept: a server
 // that crashed finds its sidecars again.
 func (s *Session) startSidecars(ctx context.Context, expand func(string) string) error {
@@ -68,10 +94,12 @@ func (s *Session) startSidecars(ctx context.Context, expand func(string) string)
 	}
 	s.stopSidecars()
 	dir := SocketDir(s.srv.cfg.StateDir, s.id)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("socket directory: %w", err)
+	if err := s.srv.makeSocketDir(dir); err != nil {
+		return err
 	}
-	g, err := sidecar.Start(ctx, k.sidecarSpecs(expand, dir, s.Workdir(), s.envVars(), &logWriter{log: s.srv.opt.Log, session: s.id}), s.grace())
+	req := runner.Request{Kind: s.project.Kind, Project: s.project.Name, Session: s.id, Locked: s.locked(ctx)}
+	specs := k.sidecarSpecs(expand, dir, s.Workdir(), s.envVars(), &logWriter{log: s.srv.opt.Log, session: s.id})
+	g, err := sidecar.Start(ctx, specs, s.grace(), s.srv.sidecarStarter(req, s.grace()))
 	if err != nil {
 		return err
 	}

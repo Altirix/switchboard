@@ -5,7 +5,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/Altirix/switchboard/internal/runner"
@@ -68,7 +70,54 @@ func TestRunnerConfig(t *testing.T) {
 		t.Errorf("relative socket: %v", err)
 	}
 	_, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","runner":{"socket":"/r.sock"},"kinds":{"p":{"capabilities":["sidecars"],"server":{"command":["/bin/x"]},"sidecars":{"e":{"command":["/bin/e"]}}}}}`))
-	if err == nil || !strings.Contains(err.Error(), "do not work with the runner") {
+	if err != nil {
 		t.Errorf("sidecars with the runner: %v", err)
 	}
+}
+
+func TestRunnerStartsEachSidecarInAUnitOfItsOwn(t *testing.T) {
+	t.Parallel()
+	var fake string
+	e := newEnv(t, func(c *Config, _ *Options) {
+		*c = sidecarConfig(t, testmcp.ModeSidecar)
+		fake = withRunner(t, c)
+	})
+	if _, err := os.Stat(filepath.Join(fake, "switchboard-sidecar-probe-p-my-engine.service.args")); err != nil {
+		t.Fatalf("the probe's sidecar did not go through the runner: %v", err)
+	}
+	sid := e.open()
+	sock := decode[testmcp.Whoami](t, e.tool(sid, "whoami")).Env["SWITCHBOARD_ENGINE"]
+	unit := runner.SidecarUnit(sid, "my-engine")
+
+	args := readFile(t, filepath.Join(fake, unit+".args"))
+	server := readFile(t, filepath.Join(fake, runner.SessionUnit(sid)+".args"))
+	for name, a := range map[string]string{"sidecar": args, "server": server} {
+		if !strings.Contains(a, "--property=BindPaths="+filepath.Dir(sock)) || !strings.Contains(a, "--property=User=switchboard-server") {
+			t.Errorf("the %s unit does not get the socket folder and the kind's user: %s", name, a)
+		}
+	}
+	if dial := text(t, e.call(sid, "tools/call", `{"name":"dial","arguments":{"path":`+quote(sock)+`}}`)); !strings.HasPrefix(dial, "sidecar ") {
+		t.Fatalf("the server cannot reach the sidecar: %q", dial)
+	}
+
+	s := e.srv.session(sid)
+	writeFile(t, filepath.Join(s.Workdir(), "board"), "x")
+	must(t, s.SetWritable(t.Context(), []string{"board"}, false))
+	for _, u := range []string{runner.SessionUnit(sid), unit} {
+		if binds := readFile(t, filepath.Join(fake, u+".binds")); !strings.Contains(binds, "--read-only") {
+			t.Errorf("%s: binds = %q", u, binds)
+		}
+	}
+
+	e.do("DELETE", sid, "")
+	pid, err := strconv.Atoi(readFile(t, filepath.Join(fake, unit+".pid")))
+	must(t, err)
+	waitFor(t, "the sidecar's unit to stop", func() bool { return syscall.Kill(pid, 0) != nil })
+}
+
+func readFile(tb testing.TB, path string) string {
+	tb.Helper()
+	b, err := os.ReadFile(path) //nolint:gosec // G304: a test folder.
+	must(tb, err)
+	return string(b)
 }

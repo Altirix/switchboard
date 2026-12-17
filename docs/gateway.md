@@ -852,7 +852,7 @@ The runner then runs `systemd-run --pipe`. The server's standard input and outpu
 |---|---|
 | `User`, `Group` | The kind's user, and `group` |
 | `TemporaryFileSystem` | The state directory. The server sees an empty folder. |
-| `BindPaths` | The session folder only |
+| `BindPaths` | The session folder, and the session's socket folder when the kind has sidecars |
 | `BindReadOnlyPaths` | The project's samples and cache, when the folders are there |
 | Hardening | `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `ProtectProc=invisible`, no capabilities, and more |
 | `UMask` | `0007`. The gateway reads and changes the files through the group. |
@@ -864,4 +864,10 @@ The gateway asks the runner to make a path of a live session read only, or writa
 
 A cache build runs with `systemd-run --wait`, in the unit `switchboard-build-<id>`. It is not connected to the gateway. Its output goes to the journal. The unit binds only the build's folder, sees the samples read only, and has `PrivateNetwork=yes`. The runner sends the exit code to the gateway when the unit ends.
 
-In this version, the runner does not work with sidecars. A config with `runner` and a kind with `sidecars` is refused.
+With the runner, each sidecar runs in a unit of its own, `switchboard-sidecar-<session>-<name>`. The probe's sidecars use `switchboard-sidecar-probe-<kind>-<name>`. A sidecar's unit has the same user, limits, folders and hardening as the server's unit. Its input is empty. Its output goes to the gateway's log.
+
+The gateway makes the socket folder `sock/<session>` with mode `0770`. The runner binds it into each unit of the session. Thus the server, the sidecars and the gateway reach the sockets through the group.
+
+The gateway makes a locked path read only in the server's unit and in each sidecar's unit. Thus a sidecar cannot change a unit that the session does not hold.
+
+A sidecar reads no input, so it cannot see that the gateway stopped. The runner watches the gateway's connection in its place. When the connection closes, the runner stops the sidecar's unit.

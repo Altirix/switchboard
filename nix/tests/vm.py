@@ -74,6 +74,9 @@ with subtest("a save reaches the remote through the relay"):
     machine.wait_until_succeeds("git --git-dir=/srv/remote.git rev-parse --verify agent/vm", timeout=60)
     assert remote_file("agent/vm", "a.txt") == "one"
 
+with subtest("the server reaches its sidecar"):
+    assert call(sid, "dial", {}) == ("switchboard-server" if RUNNER else "switchboard"), call(sid, "dial", {})
+
 if RUNNER:
     with subtest("the runner: the server has its own user and sees only its own session folder"):
         seen = json.loads(call(sid, "look", {"path": "/var/lib/switchboard/projects/app"}))
@@ -83,8 +86,11 @@ if RUNNER:
         seen = json.loads(call(sid, "look", {"path": "/var/lib/switchboard/projects/app/sessions"}))
         assert seen["names"] == [sid], seen
         seen = json.loads(call(sid, "look", {"path": "/var/lib/switchboard"}))
-        assert seen["names"] == ["projects"], seen
+        assert seen["names"] == ["projects", "sock"], seen
+        seen = json.loads(call(sid, "look", {"path": "/var/lib/switchboard/sock"}))
+        assert seen["names"] == [sid], seen
         machine.succeed(f"systemctl is-active switchboard-{sid.lower()}.service")
+        machine.succeed(f"systemctl is-active switchboard-sidecar-{sid.lower()}-engine.service")
 
 with subtest("a crash: the restarted gateway pushes the orphan's work"):
     call(sid, "write", {"path": "b.txt", "content": "two"})
