@@ -69,6 +69,7 @@ Tests use descriptive and meaningful phrases (DAMP). A reader understands a test
 |---|---|
 | 7.1 A unit test runs in milliseconds. | Make the slow part small. For example, give a small chart, a short range or a small file. |
 | 7.2 Slow tests have a home. | Fuzz and stress tests run in the release jobs (developer guide, section 6). So do load and soak tests (section 12). |
+| 7.3 A test binary that runs as a child ends with `syscall.Exit`. | With the race detector, `os.Exit` sleeps one second, so that late race reports can print. A test that starts many children then takes seconds. See `internal/testmcp`. |
 
 ## 8. Sad paths
 

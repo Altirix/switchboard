@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/Altirix/switchboard/internal/cap/workspace"
@@ -24,9 +25,10 @@ func TestMain(m *testing.M) {
 	if os.Getenv(helperEnv) == "1" {
 		if err := fakeRender(os.Args[1], os.Args[2]); err != nil {
 			_, _ = os.Stderr.WriteString(err.Error() + "\n")
-			os.Exit(1)
+			syscall.Exit(1)
 		}
-		os.Exit(0)
+		// syscall.Exit skips the race detector's sleep at exit (docs/testing.md, rule 7.3).
+		syscall.Exit(0)
 	}
 	os.Exit(m.Run())
 }
