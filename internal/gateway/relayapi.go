@@ -59,7 +59,8 @@ type Events struct {
 	// Epoch names this run of the gateway. When it changes, the reader starts again from 0.
 	Epoch  string  `json:"epoch"`
 	Events []Event `json:"events"`
-	// Last is the number of the newest event. The next request asks for the events after it.
+	// Last is the number of the newest event in Events. With no events, it is the number of the newest event at
+	// or before since. The next request asks for the events after it.
 	Last int64 `json:"last"`
 }
 
@@ -121,10 +122,14 @@ func (a *RelayAPI) events(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), a.Poll)
 	defer cancel()
 	events := a.srv.EventsSince(ctx, since)
-	if events == nil {
+	// Last must not pass an event that the reply leaves out: one may arrive after EventsSince gives its list.
+	last := min(since, a.srv.LastEvent())
+	if n := len(events); n > 0 {
+		last = events[n-1].Seq
+	} else {
 		events = []Event{}
 	}
-	writeJSON(w, http.StatusOK, Events{Epoch: a.srv.Epoch(), Events: events, Last: a.srv.LastEvent()})
+	writeJSON(w, http.StatusOK, Events{Epoch: a.srv.Epoch(), Events: events, Last: last})
 }
 
 // relayed gives the project when its kind uses the relay.

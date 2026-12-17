@@ -90,6 +90,8 @@ A new session of a project asks for a fetch with a `sync_requested` event. The `
 
 The reply to `/v1/events` has an `epoch`. It changes when the gateway restarts, and the event numbers start again.
 
+The reply also has `last`, the number to send as `since` in the next request. It is the number of the newest event in the reply. Thus the relay misses no event that arrives while the gateway writes the reply.
+
 When the relay starts, or sees a new epoch, it reads the gateway's events from the first one. It then acts on what still waits:
 
 - A sync or access check request that has no answer. A session or the portal may wait for it.
