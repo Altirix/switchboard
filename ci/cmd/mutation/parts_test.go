@@ -1,0 +1,149 @@
+package main
+
+import (
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const splitShards = `{"shards": [
+	{"name": "big", "paths": ["./big"], "parts": 2},
+	{"name": "rest"}]}`
+
+// bigPackage makes a repository whose package big has files of the given sizes, and a test file.
+func bigPackage(t *testing.T, sizes map[string]int) string {
+	t.Helper()
+	files := map[string]string{"ci/mutation-shards.json": splitShards, "big/big_test.go": "package big\n"}
+	for name, size := range sizes {
+		files["big/"+name] = strings.Repeat("x", size)
+	}
+	return repo(t, files)
+}
+
+// mutated runs shard for a part, and gives the files of big that gremlins mutates: those it does not exclude.
+func mutated(t *testing.T, dir, part string, all []string) []string {
+	t.Helper()
+	out, err := runIn(t, dir, "shard", part, "./...")
+	if err != nil {
+		t.Fatalf("shard %s = %v", part, err)
+	}
+	args := strings.Fields(out)
+	if args[len(args)-1] != "./big" {
+		t.Fatalf("shard %s = %q, want the package last", part, out)
+	}
+	excluded := map[string]bool{}
+	for i := 0; i+1 < len(args); i += 2 {
+		if args[i] != "-E" {
+			t.Fatalf("shard %s = %q, want -E pairs before the package", part, out)
+		}
+		excluded[strings.TrimSuffix(strings.TrimPrefix(strings.ReplaceAll(args[i+1], `\.`, "."), "^"), "$")] = true
+	}
+	return slices.DeleteFunc(slices.Clone(all), func(f string) bool { return excluded[f] })
+}
+
+func TestNamesListsEachPartOfASplitShard(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{"ci/mutation-shards.json": splitShards})
+
+	out, err := runIn(t, dir, "names")
+
+	if err != nil || out != `["big-1","big-2","rest"]`+"\n" {
+		t.Errorf("names = %q, %v", out, err)
+	}
+}
+
+func TestEachFileIsMutatedInExactlyOnePart(t *testing.T) {
+	t.Parallel()
+	sizes := map[string]int{"a.go": 40, "b.go": 30, "c.go": 20, "d.go": 10}
+	dir := bigPackage(t, sizes)
+	all := slices.Sorted(maps.Keys(sizes))
+
+	first, second := mutated(t, dir, "big-1", all), mutated(t, dir, "big-2", all)
+
+	if len(first) == 0 || len(second) == 0 {
+		t.Errorf("parts %v and %v: each part needs files", first, second)
+	}
+	if got := slices.Sorted(slices.Values(append(first, second...))); !slices.Equal(got, all) {
+		t.Errorf("parts %v and %v together mutate %v, want each of %v once", first, second, got, all)
+	}
+}
+
+func TestThePartsHaveAboutTheSameSize(t *testing.T) {
+	t.Parallel()
+	sizes := map[string]int{"a.go": 100, "b.go": 60, "c.go": 50, "d.go": 10}
+	dir := bigPackage(t, sizes)
+	all := slices.Sorted(maps.Keys(sizes))
+
+	for _, part := range []string{"big-1", "big-2"} {
+		total := 0
+		for _, f := range mutated(t, dir, part, all) {
+			total += sizes[f]
+		}
+		if total != 110 {
+			t.Errorf("%s holds %d bytes, want half of 220", part, total)
+		}
+	}
+}
+
+func TestAShardThatIsNotSplitExcludesNothing(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{"ci/mutation-shards.json": shards})
+
+	out, err := runIn(t, dir, "shard", "big", "./...")
+
+	if err != nil || out != "./big\n" {
+		t.Errorf("shard big = %q, %v", out, err)
+	}
+}
+
+func TestASplitNeedsAFileForEachPart(t *testing.T) {
+	t.Parallel()
+	dir := bigPackage(t, map[string]int{"a.go": 10})
+
+	_, err := runIn(t, dir, "shard", "big-1", "./...")
+
+	if err == nil || !strings.Contains(err.Error(), "too few for 2 parts") {
+		t.Errorf("shard big-1 = %v, want an error", err)
+	}
+}
+
+func TestPartsConfigErrors(t *testing.T) {
+	t.Parallel()
+	for name, config := range map[string]string{
+		"one part":         `{"shards": [{"name": "a", "paths": ["./a"], "parts": 1}, {"name": "rest"}]}`,
+		"two packages":     `{"shards": [{"name": "a", "paths": ["./a", "./b"], "parts": 2}, {"name": "rest"}]}`,
+		"a pattern":        `{"shards": [{"name": "a", "paths": ["./a/..."], "parts": 2}, {"name": "rest"}]}`,
+		"no package":       `{"shards": [{"name": "a", "parts": 2}, {"name": "rest", "paths": ["./b"]}]}`,
+		"a part name used": `{"shards": [{"name": "a", "paths": ["./a"], "parts": 2}, {"name": "a-1", "paths": ["./b"]}, {"name": "rest"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := repo(t, map[string]string{"ci/mutation-shards.json": config})
+
+			_, err := runIn(t, dir, "names")
+
+			if err == nil {
+				t.Errorf("no error for %s", config)
+			}
+		})
+	}
+}
+
+func TestMergeSumsTheParts(t *testing.T) {
+	t.Parallel()
+	dir := reports(t, map[string][3]int{"big-1": {40, 10, 0}, "big-2": {50, 0, 5}, "rest": {10, 0, 0}})
+	if err := os.WriteFile(filepath.Join(dir, "ci/mutation-shards.json"), []byte(splitShards), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := runIn(t, dir, "merge", "-o", "merged.json", "reports")
+
+	for _, want := range []string{"| big-1 | 40 | 10 | 0 |", "| big-2 | 50 | 0 | 5 |", "| **All** | 100 | 10 | 5 |"} {
+		if err != nil || !strings.Contains(out, want) {
+			t.Errorf("merge = %v; the summary does not hold %q:\n%s", err, want, out)
+		}
+	}
+}
