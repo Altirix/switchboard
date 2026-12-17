@@ -60,9 +60,10 @@ type SessionInfo struct {
 	// Reason is why a parked session ended, and Error is the end step that failed.
 	Reason string `json:"reason,omitempty"`
 	Error  string `json:"error,omitempty"`
-	// Ended is when a parked session ended.
-	Ended time.Time `json:"ended,omitzero"`
-	Calls []Call    `json:"calls,omitempty"`
+	// Ended is when a parked session ended. DeleteAfter is when the gateway deletes it, or zero when it keeps it.
+	Ended       time.Time `json:"ended,omitzero"`
+	DeleteAfter time.Time `json:"deleteAfter,omitzero"`
+	Calls       []Call    `json:"calls,omitempty"`
 }
 
 // Branch gives the session's branch from the workspace capability's status, or "".

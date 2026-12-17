@@ -1461,7 +1461,7 @@ Tests: browser-free API tests, a check that every mutating route has CSRF defenc
 | 17 | Per-client caps (by token name), not only per project? | Add in phase 3. |
 | 18 | Language? | Decided: Go, in its own repo. |
 | 19 | Memory sizing: the REA VM has room for about a dozen Ghidra sessions at a 1G heap. Is a default cap of 3 per project right, with a global limit by memory? | Yes. |
-| 20 | Retention of session clones that stay `parked` (push failed): 24 h, 7 d, or never delete? | 7 d, then ask. |
+| 20 | Retention of session clones that stay `parked` (push failed): 24 h, 7 d, or never delete? | Decided: 7 d by default. The portal shows the time. `parkedRetention` changes it, and `0s` keeps them. |
 | 21 | Does the edge's agentgateway forward `?branch=` and keep GET streams? If not, drop option B. | Test in phase 1. |
 | 23 | Let the relay hold a GitHub token (repo admin) so "New project" also creates the repo and adds the deploy key? | No at first. Paste the public key by hand. |
 | 22 | The existing token-protected `samples/` and `shared/` URLs: remove at once or keep read-only for a transition? | Remove at phase 1, keep nothing writable. |

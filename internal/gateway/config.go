@@ -59,6 +59,20 @@ type Config struct {
 	MemoryBudget int64 `json:"memoryBudget,omitempty"`
 	// Samples are the limits of the sample store (docs/design.md, section 10.3). Zero means the default.
 	Samples SampleLimits `json:"samples,omitzero"`
+	// ParkedRetention is how long a parked session keeps its work before the gateway deletes it. Unset means
+	// DefaultParkedRetention. Zero keeps each parked session until the owner discards it.
+	ParkedRetention *Duration `json:"parkedRetention,omitempty"`
+}
+
+// DefaultParkedRetention is the default Config.ParkedRetention: a week (docs/design.md, section 17, question 20).
+const DefaultParkedRetention = 7 * 24 * time.Hour
+
+// parkedRetention gives ParkedRetention, or the default when it is unset.
+func (c *Config) parkedRetention() time.Duration {
+	if c.ParkedRetention == nil {
+		return DefaultParkedRetention
+	}
+	return time.Duration(*c.ParkedRetention)
 }
 
 // PortalListener is where the edge reaches the portal (docs/design.md, section 12.3).
@@ -651,6 +665,9 @@ func (c *Config) complete() error {
 	}
 	if err := c.checkSizes(); err != nil {
 		return err
+	}
+	if c.parkedRetention() < 0 {
+		return fmt.Errorf("parkedRetention %s is below zero", c.parkedRetention())
 	}
 	if c.MaxBody == 0 {
 		c.MaxBody = DefaultMaxBody

@@ -483,6 +483,34 @@ func (s *Server) all() []*Session {
 func (s *Server) Reap() {
 	now := s.opt.Now()
 	s.endAll("idle", func(sess *Session) bool { return sess.idleFor(now) > time.Duration(sess.project.kind.IdleTimeout) })
+	s.deleteOldParked(now)
+}
+
+// deleteOldParked deletes each parked session past its DeleteAfter, with its work, and audits it.
+func (s *Server) deleteOldParked(now time.Time) {
+	old := locked(&s.mu, func() []SessionInfo {
+		var out []SessionInfo
+		for _, p := range s.parked {
+			if !p.DeleteAfter.IsZero() && !now.Before(p.DeleteAfter) {
+				out = append(out, p)
+			}
+		}
+		return out
+	})
+	for _, p := range old {
+		err := s.DiscardParked(p.Session)
+		if errors.Is(err, ErrNoSession) {
+			continue // The owner discarded it meanwhile.
+		}
+		entry := AuditEntry{
+			Actor: "gateway", Project: p.Project, Session: p.Session, Action: "session.discard", Target: p.Branch(),
+			Detail: fmt.Sprintf("parked longer than %s", s.cfg.parkedRetention()),
+		}
+		if err != nil {
+			entry.Result, entry.Detail = "failed", entry.Detail+": "+err.Error()
+		}
+		s.Audit(entry)
+	}
 }
 
 // RunReaper calls Reap at each tick until ctx ends.

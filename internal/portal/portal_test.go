@@ -211,6 +211,27 @@ func waitEnd(t *testing.T, e *env, sid string) {
 	}
 }
 
+// The page of a parked session says when the gateway deletes it.
+func TestAParkedSessionPageSaysWhenItGoes(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addProject("fw", "flaky")
+	sid := e.mcp.Open("fw", "?branch=agent/x")
+	e.mcp.OK("fw", sid, "whoami", `{}`)
+	if !e.apiTo(http.StatusAccepted, http.MethodPost, "/api/v1/sessions/"+sid+"/end", "") {
+		t.FailNow()
+	}
+	waitEnd(t, e, sid)
+	s, err := e.srv.SessionByID(sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	page := e.get("/local/sessions/"+sid, http.StatusOK)
+
+	contains(t, page, `<time datetime="`+s.DeleteAfter.UTC().Format(time.RFC3339)+`"`, "Then the gateway deletes it.")
+}
+
 func TestAParkedSession(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
