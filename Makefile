@@ -10,7 +10,13 @@ BASE     ?= origin/main
 COVER    := coverage/cover.out
 MUTATE   := ./internal/... ./cmd/...
 FUZZTIME ?= 5m
+# One fuzz target, as "package target", for make fuzz. Empty means every target.
+FUZZ_TARGET ?=
 STRESS   ?= 30
+# The packages of make stress. make stress-changed sets them to the packages changed since BASE.
+STRESS_PKGS ?= ./...
+# The shard of make mutation-shard, from ci/mutation-shards.json.
+SHARD    ?=
 # The time for each package in make stress. 50 runs of a slow package take more than the 10m default of go test.
 STRESS_TIMEOUT ?= 90m
 RAPID    ?= 100000
@@ -29,7 +35,7 @@ NIX_FILES := flake.nix $(wildcard nix/*.nix nix/*/*.nix)
 
 .DEFAULT_GOAL := fast
 .PHONY: help fast fmt fmt-check tidy-check lint test floor cover deadcode vuln docs design workflows shell check \
-	diff-cover mutation-changed mutation bench bench-compare load badges screenshots e2e-deps e2e-types e2e lighthouse fuzz stress props nix \
+	diff-cover mutation-changed mutation mutation-shard mutation-merge bench bench-compare load badges screenshots e2e-deps e2e-types e2e lighthouse fuzz stress stress-changed props nix \
 	audit nix-lint audit-workflows secrets osv release-check
 
 help: ## List the targets.
@@ -108,6 +114,15 @@ mutation: ## Mutation testing of all product code. The report is coverage/mutati
 	@mkdir -p coverage
 	$(TOOL) gremlins unleash -o coverage/mutation.json $(MUTATE)
 
+mutation-shard: ## Mutation testing of one SHARD of ci/mutation-shards.json. The release runs the shards at once.
+	@mkdir -p coverage
+	@test -n "$(SHARD)" || { echo "Set SHARD to a name of ci/mutation-shards.json." >&2; exit 2; }
+	paths="$$($(GO) run ./ci/cmd/mutation shard $(SHARD) $(MUTATE))" && \
+		$(TOOL) gremlins unleash --threshold-efficacy 0 --threshold-mcover 0 -o coverage/mutation-$(SHARD).json $$paths
+
+mutation-merge: ## Sum the shard reports in coverage/ into coverage/mutation.json, against the thresholds of .gremlins.yaml.
+	@$(GO) run ./ci/cmd/mutation merge -o coverage/mutation.json coverage
+
 workflows: ## Lint the GitHub workflows with actionlint. With shellcheck on PATH, it checks their scripts too.
 	$(TOOL) actionlint
 
@@ -133,11 +148,16 @@ badges: ## The README badge files from the last test and mutation runs, in cover
 	@$(GO) run ./ci/cmd/badges coverage/badges -coverage $(COVER) -mutation coverage/mutation.json \
 		-lighthouse ci/e2e/reports/lighthouse/manifest.json
 
-fuzz: ## Every fuzz target for FUZZTIME.
-	GO="$(GO)" FUZZTIME=$(FUZZTIME) ci/fuzz.sh
+fuzz: ## Every fuzz target, or FUZZ_TARGET only, for FUZZTIME.
+	GO="$(GO)" FUZZTIME=$(FUZZTIME) FUZZ_TARGET="$(FUZZ_TARGET)" ci/fuzz.sh
 
-stress: ## All tests STRESS times, with the race detector, in random order, to find flaky tests.
-	$(GO) test -race -shuffle=on -count=$(STRESS) -timeout=$(STRESS_TIMEOUT) ./...
+stress: ## The tests of STRESS_PKGS STRESS times, with the race detector, in random order, to find flaky tests.
+	$(GO) test -race -shuffle=on -count=$(STRESS) -timeout=$(STRESS_TIMEOUT) $(STRESS_PKGS)
+
+stress-changed: ## make stress of the packages changed since BASE. Nothing to do when no Go file changed.
+	@pkgs="$$(ci/changed-packages.sh $(BASE))"; \
+	if [ -z "$$pkgs" ]; then echo "No Go file changed since $(BASE): nothing to stress."; \
+	else $(MAKE) --no-print-directory stress STRESS_PKGS="$$pkgs"; fi
 
 props: ## Property tests of the packages that use rapid, with RAPID cases each.
 	$(GO) test -count=1 $$($(GO) list -f '{{range .TestImports}}{{if eq . "pgregory.net/rapid"}}{{$$.ImportPath}}{{end}}{{end}}' ./...) \

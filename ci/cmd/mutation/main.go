@@ -1,0 +1,270 @@
+// Command mutation splits the release mutation run into shards that run at the same time, and merges their reports
+// (docs/developer-guide.md, section 6). The shards are in ci/mutation-shards.json, and the thresholds in
+// .gremlins.yaml.
+//
+//	mutation names [-config ci/mutation-shards.json]
+//	mutation shard [-config ci/mutation-shards.json] <name> <package pattern>...
+//	mutation merge [-config ci/mutation-shards.json] [-thresholds .gremlins.yaml] -o <out.json> <dir>
+//
+// names prints the shard names as a JSON list, for a workflow matrix. shard prints the packages of one shard. The
+// shard without paths takes every package of the patterns that no other shard takes. merge reads the report
+// mutation-<name>.json of each shard from dir, writes their sum, and fails when the sum is under a threshold.
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/Altirix/switchboard/ci/cliutil"
+)
+
+// errFailed is a merged score under a threshold. The report says which.
+var errFailed = errors.New("under a threshold")
+
+func main() {
+	cliutil.Exit("mutation", run(context.Background(), os.Args[1:], ".", os.Stdout), errFailed)
+}
+
+// shard is a part of the run: the packages of its paths, or with no paths, every package that no other shard takes.
+type shard struct {
+	Name  string   `json:"name"`
+	Paths []string `json:"paths"`
+}
+
+type shardsConfig struct {
+	Shards []shard `json:"shards"`
+}
+
+func run(ctx context.Context, args []string, dir string, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("usage: mutation names|shard|merge [flags]")
+	}
+	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	configPath := f.String("config", "ci/mutation-shards.json", "the shards")
+	thresholds := f.String("thresholds", ".gremlins.yaml", "the gremlins config with the thresholds")
+	outPath := f.String("o", "", "the merged report")
+	if err := f.Parse(args[1:]); err != nil {
+		return err
+	}
+	var cfg shardsConfig
+	if err := cliutil.ReadJSON(filepath.Join(dir, *configPath), &cfg); err != nil {
+		return err
+	}
+	if err := cfg.check(); err != nil {
+		return err
+	}
+	switch args[0] {
+	case "names":
+		names := make([]string, len(cfg.Shards))
+		for i, s := range cfg.Shards {
+			names[i] = s.Name
+		}
+		b, err := json.Marshal(names)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(out, string(b))
+		return err
+	case "shard":
+		if f.NArg() < 2 {
+			return errors.New("usage: mutation shard <name> <package patterns>")
+		}
+		paths, err := cfg.paths(f.Arg(0), func() ([]string, error) { return listPackages(ctx, dir, f.Args()[1:]) })
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(out, strings.Join(paths, " "))
+		return err
+	case "merge":
+		if *outPath == "" || f.NArg() != 1 {
+			return errors.New("usage: mutation merge -o <out.json> <dir>")
+		}
+		return merge(cfg, filepath.Join(dir, f.Arg(0)), filepath.Join(dir, *thresholds), filepath.Join(dir, *outPath), out)
+	}
+	return fmt.Errorf("unknown command %q: want names, shard or merge", args[0])
+}
+
+// check refuses a config with no shards, a name twice, or not exactly one shard without paths.
+func (c shardsConfig) check() error {
+	seen, rest := map[string]bool{}, 0
+	for _, s := range c.Shards {
+		if s.Name == "" || seen[s.Name] {
+			return fmt.Errorf("shard name %q is empty or used twice", s.Name)
+		}
+		seen[s.Name] = true
+		if len(s.Paths) == 0 {
+			rest++
+		}
+	}
+	if rest != 1 {
+		return fmt.Errorf("%d shards have no paths: want exactly one, which takes the other packages", rest)
+	}
+	return nil
+}
+
+// paths gives the packages of a shard. The shard without paths gets every listed package that no other shard takes.
+func (c shardsConfig) paths(name string, list func() ([]string, error)) ([]string, error) {
+	i := slices.IndexFunc(c.Shards, func(s shard) bool { return s.Name == name })
+	if i < 0 {
+		return nil, fmt.Errorf("no shard %q", name)
+	}
+	if len(c.Shards[i].Paths) > 0 {
+		return c.Shards[i].Paths, nil
+	}
+	all, err := list()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, pkg := range all {
+		if !slices.ContainsFunc(c.Shards, func(s shard) bool { return slices.ContainsFunc(s.Paths, func(p string) bool { return covers(p, pkg) }) }) {
+			out = append(out, pkg)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("shard %q has no packages", name)
+	}
+	return out, nil
+}
+
+// covers reports whether a path such as ./internal/gateway or ./internal/cap/... takes the package ./dir.
+func covers(path, pkg string) bool {
+	if base, ok := strings.CutSuffix(path, "/..."); ok {
+		return pkg == base || strings.HasPrefix(pkg, base+"/")
+	}
+	return pkg == path
+}
+
+// listPackages gives the packages of the patterns as ./dir paths from dir.
+func listPackages(ctx context.Context, dir string, patterns []string) ([]string, error) {
+	cmd := exec.CommandContext(ctx, "go", append([]string{"list", "-f", "{{.Dir}}"}, patterns...)...) //nolint:gosec // patterns from the Makefile
+	cmd.Dir = dir
+	b, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("go list: %w", err)
+	}
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for line := range strings.Lines(string(b)) {
+		rel, err := filepath.Rel(root, strings.TrimSpace(line))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, "./"+filepath.ToSlash(rel))
+	}
+	return out, nil
+}
+
+// report is the part of a gremlins JSON report that the merge sums.
+type report struct {
+	TestEfficacy      float64 `json:"test_efficacy"`
+	MutationsCoverage float64 `json:"mutations_coverage"`
+	Total             int     `json:"mutants_total"`
+	Killed            int     `json:"mutants_killed"`
+	Lived             int     `json:"mutants_lived"`
+	NotViable         int     `json:"mutants_not_viable"`
+	NotCovered        int     `json:"mutants_not_covered"`
+	TimedOut          int     `json:"mutants_timed_out"`
+	RunTimedOut       int     `json:"mutants_run_timed_out"`
+	Errored           int     `json:"mutants_errored"`
+}
+
+func (r *report) add(o report) {
+	r.Total += o.Total
+	r.Killed += o.Killed
+	r.Lived += o.Lived
+	r.NotViable += o.NotViable
+	r.NotCovered += o.NotCovered
+	r.TimedOut += o.TimedOut
+	r.RunTimedOut += o.RunTimedOut
+	r.Errored += o.Errored
+}
+
+// score sets the two percents as gremlins counts them: efficacy is killed of tested, coverage is tested of covered
+// and not covered. Timed out mutants count in neither.
+func (r *report) score() {
+	r.TestEfficacy, r.MutationsCoverage = percent(r.Killed, r.Killed+r.Lived), percent(r.Killed+r.Lived, r.Killed+r.Lived+r.NotCovered)
+}
+
+func percent(n, of int) float64 {
+	if of == 0 {
+		return 100
+	}
+	return float64(n) * 100 / float64(of)
+}
+
+func merge(cfg shardsConfig, dir, thresholdsPath, outPath string, out io.Writer) error {
+	efficacy, coverage, err := readThresholds(thresholdsPath)
+	if err != nil {
+		return err
+	}
+	var sum report
+	fmt.Fprintln(out, "| Shard | Killed | Lived | Not covered | Efficacy |\n|---|---:|---:|---:|---:|")
+	for _, s := range cfg.Shards {
+		var r report
+		if err := cliutil.ReadJSON(filepath.Join(dir, "mutation-"+s.Name+".json"), &r); err != nil {
+			return fmt.Errorf("shard %s: %w", s.Name, err)
+		}
+		fmt.Fprintf(out, "| %s | %d | %d | %d | %.2f%% |\n", s.Name, r.Killed, r.Lived, r.NotCovered, r.TestEfficacy)
+		sum.add(r)
+	}
+	sum.score()
+	fmt.Fprintf(out, "| **All** | %d | %d | %d | **%.2f%%** |\n\n", sum.Killed, sum.Lived, sum.NotCovered, sum.TestEfficacy)
+	if err := cliutil.WriteJSON(outPath, sum); err != nil {
+		return err
+	}
+	failed := false
+	for _, c := range []struct {
+		name      string
+		got, want float64
+	}{{"Test efficacy", sum.TestEfficacy, efficacy}, {"Mutant coverage", sum.MutationsCoverage, coverage}} {
+		verdict := "passes"
+		if c.got < c.want {
+			verdict, failed = "is under", true
+		}
+		fmt.Fprintf(out, "%s %.2f%% %s the threshold of %.0f%%.\n", c.name, c.got, verdict, c.want)
+	}
+	if failed {
+		return errFailed
+	}
+	return nil
+}
+
+// readThresholds reads efficacy and mutant-coverage from the threshold block of a gremlins config.
+func readThresholds(path string) (efficacy, coverage float64, err error) {
+	f, err := os.Open(path) //nolint:gosec // the path the Makefile gives
+	if err != nil {
+		return 0, 0, err
+	}
+	defer f.Close()
+	found := map[string]float64{}
+	for s := bufio.NewScanner(f); s.Scan(); {
+		key, value, ok := strings.Cut(strings.TrimSpace(s.Text()), ":")
+		if ok && (key == "efficacy" || key == "mutant-coverage") {
+			v, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			if err != nil {
+				return 0, 0, fmt.Errorf("%s: %s: %w", path, key, err)
+			}
+			found[key] = v
+		}
+	}
+	if len(found) != 2 {
+		return 0, 0, fmt.Errorf("%s: want threshold efficacy and mutant-coverage", path)
+	}
+	return found["efficacy"], found["mutant-coverage"], nil
+}
