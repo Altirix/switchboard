@@ -125,7 +125,19 @@ A flaky test is a bug in the test or in the code. Fix it. Do not add retries.
 
 A pull request runs only the checks that take a few minutes or less. Mutation testing, the benchmark gate and the Nix checks take longer, so only the release runs them (section 9). Run them on your machine before a large change merges.
 
-`.github/workflows/codeql.yml` scans the Go code and the workflows for security problems. It runs once the repository is public.
+`.github/workflows/codeql.yml` scans the Go code and the workflows with the `security-and-quality` queries. It runs once the repository is public. Any result fails the job, also a result in code that the pull request did not change. So no alert stays open on `main`. To run the same scan locally, use the CodeQL bundle:
+
+```bash
+codeql database create db --language=go --command="go build ./..."
+```
+
+```bash
+codeql database analyze db codeql/go-queries:codeql-suites/go-security-and-quality.qls --format=csv --output=codeql.csv
+```
+
+A value from a request must not reach a path or a log line. Look up a project, then use its stored name, not the request's. Pass text from a request through `logtext.Clean` before you log it.
+
+The `main` ruleset must require these checks to pass, or a pull request can merge with a failure: `static`, `test`, `e2e`, `audit`, `analyze (go)` and `analyze (actions)`.
 
 Actions are pinned by commit SHA. Dependabot opens weekly update pull requests for actions, the module and the tools. It waits seven days after a release, so that a bad release can be found and pulled first. Checkouts keep no credentials.
 
@@ -138,6 +150,8 @@ A release is a run of the Release workflow. Open Actions, then Release, then Run
 | Job | What it does |
 |---|---|
 | `version` | Checks the version format and that its tag does not exist |
+| `codeql` | Runs `codeql.yml` on the released commit. Any result stops the release. |
+| `alerts` | Stops the release while code scanning has an open alert on `main`, from any tool. Fix the alert, or dismiss it with a reason, then run the release again. |
 | `ci` | Runs every job of the CI workflow |
 | `mutation` | Mutation testing of all product code |
 | `lighthouse` | `make lighthouse`: Lighthouse on the main portal pages, see section 11 |

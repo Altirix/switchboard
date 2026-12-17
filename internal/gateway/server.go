@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/jsonrpc"
+
+	"github.com/Altirix/switchboard/internal/logtext"
 )
 
 // SupportedVersions are the MCP protocol versions that the gateway offers, newest first (docs/design.md, section
@@ -422,7 +424,7 @@ func (s *Server) initialize(w http.ResponseWriter, r *http.Request, p *project, 
 		writeError(w, http.StatusBadRequest, m.ID, jsonrpc.CodeInvalidParams, err.Error())
 		return
 	}
-	s.opt.Log.Info("session start", "session", sess.id, "project", p.Name, "client", sess.client, "version", version)
+	s.opt.Log.Info("session start", "session", sess.id, "project", p.Name, "client", logtext.Clean(sess.client), "version", logtext.Clean(version))
 	sess.Emit(Event{Type: EventSessionStart, Detail: sess.client})
 	s.Audit(AuditEntry{Actor: sess.actor(), Project: p.Name, Session: sess.id, Action: "session.start"})
 

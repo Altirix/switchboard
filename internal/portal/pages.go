@@ -387,12 +387,13 @@ func (p *Portal) samplesPage(w http.ResponseWriter, r *http.Request) {
 	projects, project := p.pickProject(r, "store")
 	data := map[string]any{"Projects": projects, "Project": project, "MaxFile": p.store.MaxFile, "Quota": p.store.Quota}
 	if project != "" {
-		list, err := p.samplesOf(project)
+		stored, err := p.storeProject(project)
+		list, _ := p.samplesOf(stored)
 		if err != nil {
 			p.render(w, r, http.StatusNotFound, "notfound", "Not found", "samples", "That project does not exist.")
 			return
 		}
-		used, _ := p.store.Used(project)
+		used, _ := p.store.Used(stored)
 		data["Samples"], data["Used"] = list, used
 	}
 	p.render(w, r, http.StatusOK, "samples", "Samples", "samples", data)
@@ -454,7 +455,10 @@ func (p *Portal) sampleLink(project string, x store.Sample) string {
 // sampleByHash finds a project's sample by its sha256, and by name when two have the same content. It also gives
 // the project's samples.
 func (p *Portal) sampleByHash(r *http.Request) (string, store.Sample, []store.Sample, error) {
-	project := r.URL.Query().Get("project")
+	project, err := p.storeProject(r.URL.Query().Get("project"))
+	if err != nil {
+		return r.URL.Query().Get("project"), store.Sample{}, nil, err
+	}
 	list, err := p.samplesOf(project)
 	if err != nil {
 		return project, store.Sample{}, nil, err

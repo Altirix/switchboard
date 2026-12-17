@@ -40,7 +40,7 @@ func (p *Portal) unitRows(ctx context.Context, name string) ([]unitRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	claims, err := p.opt.Units.Claims(name)
+	claims, err := p.opt.Units.Claims(pr.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -103,9 +103,11 @@ func (p *Portal) apiBreak(w http.ResponseWriter, r *http.Request) {
 
 // clearReady drops a unit's ready mark after the owner's review, and audits it.
 func (p *Portal) clearReady(r *http.Request, project, unit string) error {
-	if _, err := p.project(project); err != nil {
+	pr, err := p.project(project)
+	if err != nil {
 		return err
 	}
+	project = pr.Name
 	had, err := p.opt.Units.ClearReady(project, unit)
 	if err == nil && !had {
 		err = fmt.Errorf("%w: %s is not ready for review", unitscap.ErrNotHeld, unit)
@@ -121,16 +123,20 @@ func (p *Portal) unitsPage(w http.ResponseWriter, r *http.Request) {
 	projects, project := p.pickProject(r, "units")
 	data := map[string]any{"Projects": projects, "Project": project}
 	if project != "" {
-		rows, err := p.unitRows(r.Context(), project)
+		pr, err := p.project(project)
+		var rows []unitRow
+		if err == nil {
+			rows, err = p.unitRows(r.Context(), pr.Name)
+		}
 		if err != nil {
 			p.render(w, r, statusOf(err), "notfound", "Not found", "units", "That project does not exist, or its units cannot be read.")
 			return
 		}
 		data["Units"] = rows
-		if lead, err := p.opt.Units.LeadOf(project); err == nil && lead != nil {
+		if lead, err := p.opt.Units.LeadOf(pr.Name); err == nil && lead != nil {
 			data["Lead"] = lead
 		}
-		if conflicts, err := p.conflictsOf(project); err == nil {
+		if conflicts, err := p.conflictsOf(pr.Name); err == nil {
 			data["Conflicts"] = conflicts
 		}
 	}

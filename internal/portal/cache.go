@@ -6,6 +6,8 @@ import (
 
 	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
 	"github.com/Altirix/switchboard/internal/gateway"
+
+	"github.com/Altirix/switchboard/internal/logtext"
 )
 
 // cacheRoutes are the cache endpoints (docs/portal.md, section 8).
@@ -20,7 +22,8 @@ func (p *Portal) cacheRoutes(m *http.ServeMux) {
 
 // cacheProject gives a project whose kind has the store and the cache.
 func (p *Portal) cacheProject(name string) (gateway.Project, error) {
-	if err := p.storeProject(name); err != nil {
+	name, err := p.storeProject(name)
+	if err != nil {
 		return gateway.Project{}, err
 	}
 	pr, err := p.project(name)
@@ -66,7 +69,7 @@ func (p *Portal) buildOnUpload(project, name string) {
 		return
 	}
 	if _, err := p.opt.Cache.Build(pr, name); err != nil {
-		p.opt.Log.Error("cache build on upload", "project", project, "sample", name, "error", err.Error())
+		p.opt.Log.Error("cache build on upload", "project", pr.Name, "sample", logtext.Clean(name), "error", logtext.Clean(err.Error()))
 	}
 }
 
