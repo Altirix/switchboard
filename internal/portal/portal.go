@@ -50,6 +50,10 @@ type Options struct {
 	Records *recordscap.Book
 	// Heartbeat is the time between two keep-alive comments on the event stream.
 	Heartbeat time.Duration
+	// Version is the gateway's version, for GET /api/v1/version and the Hosts page.
+	Version string
+	// Client reads the peers. The default has a timeout.
+	Client *http.Client
 }
 
 // Portal is the portal's HTTP handler.
@@ -82,6 +86,9 @@ type Portal struct {
 	views bool
 	// renders makes the images of the render views, or is nil when no kind has one.
 	renders *render.Manager
+	// hub is, on a peer, the hub that may call this portal. peers are, on the hub, the gateways it shows.
+	hub   *hubAuth
+	peers map[string]*peer
 }
 
 // New makes the portal of a gateway. cfg.Portal must be set.
@@ -101,6 +108,9 @@ func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) 
 	}
 	if opt.Heartbeat <= 0 {
 		opt.Heartbeat = 20 * time.Second
+	}
+	if opt.Client == nil {
+		opt.Client = &http.Client{Timeout: peerTimeout}
 	}
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
@@ -138,6 +148,9 @@ func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) 
 	if frames := frameSources(cfg); frames != "" {
 		p.csp += "; frame-src " + frames
 	}
+	if err := p.hubOf(cfg.Portal); err != nil {
+		return nil, err
+	}
 	p.routes()
 	return p, nil
 }
@@ -151,7 +164,12 @@ func user(ctx context.Context) string {
 
 // ServeHTTP checks where the request comes from, who sent it and, for a change, that the portal's own page sent it.
 func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !p.fromEdge(r) {
+	fromHubAddr, viaHub := p.fromHub(r)
+	switch {
+	case fromHubAddr && !viaHub:
+		http.Error(w, "A request from the hub needs the hub's token.", http.StatusForbidden)
+		return
+	case !viaHub && !p.fromEdge(r):
 		http.Error(w, "The portal answers only the edge. Open it through the edge's address.", http.StatusForbidden)
 		return
 	}
@@ -159,6 +177,17 @@ func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if u == "" || len(u) > 200 || strings.ContainsFunc(u, func(c rune) bool { return c < ' ' || c == 0x7f }) {
 		http.Error(w, "No signed-in user. The edge must set "+HeaderUser+".", http.StatusUnauthorized)
 		return
+	}
+	ctx := context.WithValue(context.WithValue(r.Context(), userKey{}, u), hubKey{}, p.hubFromRequest(r, viaHub))
+	r = r.WithContext(ctx)
+	if pe := p.peerOf(r.URL.Path); pe != nil {
+		// The peer checks the change itself, with its own form token.
+		pe.proxy.ServeHTTP(w, r)
+		return
+	}
+	// Each page names the API under its host, so that the hub can pass it on to the right peer.
+	if rest, ok := strings.CutPrefix(r.URL.Path, "/"+p.cfg.Host+"/api/"); ok {
+		r.URL.Path, r.URL.RawPath = "/api/"+rest, ""
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		if err := p.checkChange(r, u); err != nil {
@@ -170,7 +199,7 @@ func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "same-origin")
 	w.Header().Set("Content-Security-Policy", p.csp)
-	p.mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey{}, u)))
+	p.mux.ServeHTTP(w, r)
 }
 
 func (p *Portal) fromEdge(r *http.Request) bool {

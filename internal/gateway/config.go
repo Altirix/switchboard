@@ -75,6 +75,39 @@ type PortalListener struct {
 	MCPBase string `json:"mcpBase,omitempty"`
 	// SignOutURL is the edge's sign-out address.
 	SignOutURL string `json:"signOutURL,omitempty"`
+	// Hub, on a peer, is the gateway whose portal shows this one (docs/design.md, section 12.7).
+	Hub *PortalHub `json:"hub,omitempty"`
+	// Peers, on the hub, are the other gateways that its portal shows, by their host name.
+	Peers map[string]PortalPeer `json:"peers,omitempty"`
+}
+
+// PortalHub is the hub that may call a peer's portal for the owner.
+type PortalHub struct {
+	// Address is the hub's IP address. A request from it must carry the token.
+	Address string `json:"address"`
+	// TokenFile holds the token that the hub sends as a bearer token. It is not in the Nix store.
+	TokenFile string `json:"tokenFile"`
+}
+
+// PortalPeer is a gateway that the hub's portal shows.
+type PortalPeer struct {
+	// URL is the address of the peer's portal listener, such as "http://192.0.2.14:8102".
+	URL string `json:"url"`
+	// TokenFile holds the token that the peer expects from the hub. It is not in the Nix store.
+	TokenFile string `json:"tokenFile"`
+}
+
+// ReadSecret reads a secret file, such as a token. It trims white space and needs at least 16 characters.
+func ReadSecret(path, what string) ([]byte, error) {
+	b, err := os.ReadFile(path) //nolint:gosec // The path is the owner's config.
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	secret := []byte(strings.TrimSpace(string(b)))
+	if len(secret) < 16 {
+		return nil, fmt.Errorf("%s: use at least 16 characters", what)
+	}
+	return secret, nil
 }
 
 // Prefixes parses TrustedProxies.
@@ -867,7 +900,7 @@ func setDefault(d *Duration, v time.Duration) {
 }
 
 // reservedHosts are the first parts of the portal's own paths, so a host cannot use them.
-var reservedHosts = []string{"api", "static"}
+var reservedHosts = []string{"api", "static", "hosts"}
 
 func (p *PortalListener) complete() error {
 	if p.Listen == "" || len(p.TrustedProxies) == 0 {
@@ -883,5 +916,27 @@ func (p *PortalListener) complete() error {
 		return fmt.Errorf("portal: host %q: use 1 to 63 of a-z, 0-9 and -, but not %s", p.Host, strings.Join(reservedHosts, " or "))
 	}
 	p.MCPBase = strings.TrimSuffix(p.MCPBase, "/")
+	return p.checkHub()
+}
+
+// checkHub checks the hub of a peer and the peers of a hub (docs/design.md, section 12.7).
+func (p *PortalListener) checkHub() error {
+	if h := p.Hub; h != nil {
+		if _, err := netip.ParseAddr(h.Address); err != nil || !filepath.IsAbs(h.TokenFile) {
+			return errors.New("portal: hub needs an IP address and an absolute tokenFile")
+		}
+	}
+	for name, peer := range p.Peers {
+		if !ValidName(name) || slices.Contains(reservedHosts, name) || name == p.Host {
+			return fmt.Errorf("portal: peer %q: use a host name of 1 to 63 of a-z, 0-9 and -, not this host's own, and not %s", name, strings.Join(reservedHosts, " or "))
+		}
+		u, err := url.Parse(peer.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.Trim(u.Path, "/") != "" {
+			return fmt.Errorf("portal: peer %s: url must be http or https with a host and no path", name)
+		}
+		if !filepath.IsAbs(peer.TokenFile) {
+			return fmt.Errorf("portal: peer %s: an absolute tokenFile is required", name)
+		}
+	}
 	return nil
 }

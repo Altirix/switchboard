@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="/static/portal.css">
 <script src="/static/portal.js" defer></script>
 </head>
-<body data-csrf="{{.CSRF}}">
+<body data-csrf="{{.CSRF}}" data-events="/{{.Host}}/api/v1/events">
 {{template "header" .}}
 <div class="shell">
 {{template "nav" .}}
@@ -26,7 +26,7 @@
   <a class="product" href="/">Switchboard</a>
   <label class="host-switch"><span class="muted">Host</span>
     <select name="host" aria-label="Host" data-host-switch>
-      <option value="/{{.Host}}/sessions" selected>{{.Host}}</option>
+      {{range .Hosts}}{{if ne . $.Host}}<option value="/{{.}}/sessions">{{.}}</option>{{else}}<option value="/{{.}}/sessions" selected>{{.}}</option>{{end}}{{else}}<option value="/{{.Host}}/sessions" selected>{{.Host}}</option>{{end}}
     </select>
   </label>
   <span class="live" id="live" data-state="off" role="status"><span class="dot" aria-hidden="true">○</span> <span data-live-word>not live</span> <a href="" data-refresh>Refresh</a></span>
@@ -43,6 +43,7 @@
   <h2 class="nav-group">Lab</h2>
   <ul>
     <li><a href="/"{{if eq .Nav "overview"}} aria-current="page"{{end}}>Overview</a></li>
+    {{if .Hub}}<li><a href="/hosts"{{if eq .Nav "hosts"}} aria-current="page"{{end}}>Hosts</a></li>{{end}}
   </ul>
   <h2 class="nav-group">Host {{.Host}}</h2>
   <ul>

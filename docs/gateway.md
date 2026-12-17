@@ -35,8 +35,9 @@ Version 0.2 holds most of phase 1 and the parts marked 0.2. This table shows eac
 | Portal: change requests, record conflicts, branches and evidence | Done in 0.2. See section 10. |
 | Use of memory and CPU for each server, with 24 hours in the portal | Done in 0.2. See section 10. |
 | Drain for each project | Done in 0.3. See section 12. |
+| Portal: several hosts, with the Hosts page | Done in 0.3. See section 10.1. |
 | Portal: views of the `vnc` and `render` types | Done in 0.3. See section 10.3. |
-| Portal: hosts, endpoints, the deploy key panel and the access check | Not in this version |
+| Portal: endpoints, the deploy key panel and the access check | Not in this version |
 
 ## 2. Run it
 
@@ -91,9 +92,13 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `runner.socket` | None | An absolute path: the runner's socket. With it, the runner starts each server. See section 15. |
 | `portal.listen` | None | The address of the portal. Only the edge may reach it. Without `portal`, there is no portal. |
 | `portal.trustedProxies` | Required | The addresses or CIDR prefixes of the edge |
-| `portal.host` | `local` | The name of this gateway in the portal's paths. It cannot be `api` or `static`, because the portal uses these paths. |
+| `portal.host` | `local` | The name of this gateway in the portal's paths. It cannot be `api`, `static` or `hosts`, because the portal uses these paths. |
 | `portal.mcpBase` | None | The address that agents use for this gateway. The portal shows `<mcpBase>/<project>/mcp`. |
 | `portal.signOutURL` | None | The edge's sign-out address |
+| `portal.hub.address` | None | On a peer: the hub's IP address. See section 10.1. |
+| `portal.hub.tokenFile` | None | On a peer: an absolute path. The file holds the hub's token, at least 16 characters. |
+| `portal.peers.<host>.url` | None | On the hub: the address of a peer's portal, such as `http://192.0.2.14:8102`. The name is the peer's `portal.host`. |
+| `portal.peers.<host>.tokenFile` | None | On the hub: an absolute path. The file holds the token that the peer expects. |
 | `samples.maxFile` | 1 GiB | The largest sample, in bytes |
 | `samples.quota` | 50 GiB | The most that the samples of one project can use, in bytes. Each blob counts once. |
 | `memoryBudget` | None | The memory that all sessions can reserve, in bytes. See section 12. |
@@ -396,7 +401,8 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/<host>/audit` | The audit log |
 | `/<host>/drain` | Drain the host before a reset. See section 12. |
 | `/<host>/projects/<name>/drain` | Drain one project. See section 12. |
-| `/api/v1/...` | The same data as JSON. `/api/v1/events` is a stream of server-sent events. |
+| `/api/v1/...` | The same data as JSON. `/api/v1/events` is a stream of server-sent events. `/<host>/api/v1/...` is the same. |
+| `/hosts` | The hub's hosts, with their sessions, memory, CPU and gateway version. Only on the hub. See section 10.1. |
 | `/<host>/changes` | Change requests to shared units, when a kind has the `shared` capability. You can resolve an open request. |
 | `/<host>/branches` | The branches of each project's cache, when a kind has a git workspace. It shows ahead and behind the base branch, the session, and a GitHub compare link. |
 | `/<host>/evidence` | The evidence of a sample, when a kind has a git workspace with `records` or units for each sample. It shows the merged records, the files, and a link to the conflicts. |
@@ -404,13 +410,38 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/<host>/views` and `/<host>/views/<kind>` | The display or the renders of each kind with a view. See section 10.3. |
 | `/<host>/units` | Units and their holders, when a kind has the `units` capability. You can break a claim, and mark a ready unit as reviewed. With `records`, it also shows the record conflicts, and you can pick a winner. |
 
-These screens of portal.md are not in this version: hosts and endpoints. The deploy key panel and the access check are also not in this version.
+These screens of portal.md are not in this version: endpoints. The deploy key panel and the access check are also not in this version.
 
 The branches page reads the project's cache, not GitHub. It shows no pull request state. A branch without a session, with a last commit older than 14 days, shows "Old". The `?filter=old` query shows only these. The portal deletes no branch. The API is `GET /api/v1/projects/<p>/branches`.
 
 The evidence page also reads the cache, at the base branch. Its folders are the records folder and the paths of the sample units. A folder with `{sample}`, `{sha8}` or `{name}` needs a sample. A sample's page links to its evidence. The API is `GET /api/v1/projects/<p>/evidence?sample=<sha256>`. Each file has a `download` address. The download sends only a file of the list. The page shows no merged.jsonl over 8 MiB, but you can still download it.
 
 The gateway samples the servers of the live sessions each minute. It keeps 24 hours of samples in memory, so a restart clears them. A server in a runner unit gives the memory and CPU of its cgroup, under `/sys/fs/cgroup/system.slice`. A server that the gateway starts itself gives its own process only, from `/proc`. The memory of its child processes is not in it. The API is `GET /api/v1/resources?range=1h`, `6h` or `24h`. The chart draws 8 projects at most. It adds the rest into "Other". The Resources page has no link to a longer history.
+
+### 10.1 Several hosts: the hub
+
+Each host runs its own gateway. One gateway's portal can also show the others. That gateway is the hub, and the others are its peers. MCP traffic does not go through the hub.
+
+| Part | Does |
+|---|---|
+| The hub | Has `portal.peers`. It reads each peer's `GET /api/v1/host` every 15 seconds. It passes each request under `/<peer>/` on to that peer. |
+| A peer | Has `portal.hub`. It makes its own pages, under `/<peer>/`, as without a hub. |
+| The token | The hub sends a token for each peer. A request from the hub's address without the token gets HTTP 403. |
+| The owner | The hub sends the owner's name from the edge. The peer checks and audits a change as if the owner made it. |
+
+The Hosts page has one row for each host. It shows the sessions, memory, CPU, gateway version and last contact. A peer that does not answer shows "Unreachable", with its last known values and no actions. The hub then waits longer before it reads that peer again, up to 5 minutes. The overview lists a peer that does not answer, and a peer with parked sessions.
+
+A peer with an older gateway shows "Older gateway". A peer whose `portal.host` is not its name in `portal.peers` shows "Calls itself" and that name. Its pages do not work through the hub until you fix the name.
+
+The host list at the top of each page names every host of the hub. `GET /api/v1/version` gives the host, the version and the capabilities of the gateway's kinds.
+
+Make a token for each peer with at least 16 characters:
+
+```bash
+openssl rand -hex 32
+```
+
+Put the same token in the hub's `peerTokenFiles.<host>` and the peer's `hubTokenFile`. See [nixos.md](nixos.md).
 
 ### 10.3 Views
 

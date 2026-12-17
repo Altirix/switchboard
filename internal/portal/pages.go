@@ -74,6 +74,9 @@ type view struct {
 	Banner   *banner
 	// Views is true when a kind has a view.
 	Views bool
+	// Hub is the hub's host, and Hosts the hosts it shows, when the portal has a hub.
+	Hub   string
+	Hosts []string
 	Now   time.Time
 	Data  any
 }
@@ -128,6 +131,8 @@ func (p *Portal) render(w http.ResponseWriter, r *http.Request, status int, name
 	if b, ok := messages[r.URL.Query().Get("msg")]; ok {
 		v.Banner = &b
 	}
+	hv := hubOfContext(r.Context())
+	v.Hub, v.Hosts = hv.Hub, hv.Hosts
 	var buf bytes.Buffer
 	if err := p.pages.byName[name].ExecuteTemplate(&buf, "layout", v); err != nil {
 		p.opt.Log.Error("portal page", "page", name, "error", err.Error())
@@ -221,6 +226,7 @@ func (p *Portal) overview(w http.ResponseWriter, r *http.Request) {
 		}
 		live++
 	}
+	needs = append(needs, p.hostNeeds()...)
 	rows := p.projectRows()
 	for _, pr := range rows {
 		capacity += pr.MaxSessions

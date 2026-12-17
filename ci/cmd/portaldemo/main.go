@@ -85,6 +85,9 @@ func run(ctx context.Context, listen string, ready func(addr string)) error {
 		return err
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	if cfg.Portal.Peers, err = demoPeers(ctx, state, self, log); err != nil {
+		return err
+	}
 	clock := &demoClock{}
 	srv, err := gateway.New(cfg, gateway.Options{Log: log, Now: clock.Now, Capabilities: map[string]gateway.Factory{
 		workspace.Name: workspace.New, storecap.Name: storecap.New, unitscap.Name: unitscap.New,
@@ -96,7 +99,7 @@ func run(ctx context.Context, listen string, ready func(addr string)) error {
 	if err := srv.Probe(ctx); err != nil {
 		return err
 	}
-	pt, err := portal.New(srv, cfg, storecap.Open(&cfg), portal.Options{Log: log, Units: unitscap.Open(&cfg)})
+	pt, err := portal.New(srv, cfg, storecap.Open(&cfg), portal.Options{Log: log, Units: unitscap.Open(&cfg), Version: demoVersion})
 	if err != nil {
 		return err
 	}
@@ -112,9 +115,49 @@ func run(ctx context.Context, listen string, ready func(addr string)) error {
 		return err
 	}
 	history(srv, clock)
+	pt.PollPeers(ctx)
 	ready(web)
 	<-ctx.Done()
 	return nil
+}
+
+// demoVersion is the version that the demo's gateways report.
+const demoVersion = "0.3.0"
+
+// demoPeers starts a peer gateway, "lab2", whose hub is the demo. It gives the demo's peers: lab2, and "lab3", which
+// never answers.
+func demoPeers(ctx context.Context, state, self string, log *slog.Logger) (map[string]gateway.PortalPeer, error) {
+	token := filepath.Join(state, "hub-token")
+	if err := os.WriteFile(token, []byte("a-demo-token-of-enough-characters"), 0o600); err != nil {
+		return nil, err
+	}
+	cfg, err := gateway.ParseConfig(fmt.Appendf(nil, `{"listen":"127.0.0.1:0","stateDir":%q,
+		"portal":{"listen":"127.0.0.1:0","trustedProxies":["127.0.0.1"],"host":"lab2","hub":{"address":"127.0.0.1","tokenFile":%q}},
+		"kinds":{"browser":{"server":{"command":[%q],"env":{%q:"serve"}}}}}`, filepath.Join(state, "lab2"), token, self, testmcp.EnvVar))
+	if err != nil {
+		return nil, err
+	}
+	srv, err := gateway.New(cfg, gateway.Options{Log: log})
+	if err != nil {
+		return nil, err
+	}
+	context.AfterFunc(ctx, srv.Shutdown)
+	if err := srv.Probe(ctx); err != nil {
+		return nil, err
+	}
+	pt, err := portal.New(srv, cfg, nil, portal.Options{Log: log, Version: demoVersion})
+	if err != nil {
+		return nil, err
+	}
+	web, err := serve(ctx, "127.0.0.1:0", pt)
+	if err != nil {
+		return nil, err
+	}
+	// Port 9 is the discard service, which no host runs: lab3 never answers.
+	return map[string]gateway.PortalPeer{
+		"lab2": {URL: "http://" + web, TokenFile: token},
+		"lab3": {URL: "http://127.0.0.1:9", TokenFile: token},
+	}, nil
 }
 
 // config is the gateway config of the demo: a scratch kind with samples, a git kind with units, and a kind with a

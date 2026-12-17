@@ -215,7 +215,7 @@ func (l listeners) close() {
 
 // portalOptions gives the portal the state of each capability that some kind has.
 func portalOptions(cfg *gateway.Config, log *slog.Logger) portal.Options {
-	opt := portal.Options{Log: log}
+	opt := portal.Options{Log: log, Version: version}
 	for _, k := range cfg.Kinds {
 		if k.Has(unitscap.Name) {
 			opt.Units = unitscap.Open(cfg)
@@ -287,6 +287,9 @@ func serve(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Logge
 	defer stopReaper()
 	go srv.RunReaper(reapCtx, reapEvery)
 	go srv.RunMeter(reapCtx, meterEvery)
+	if pt, ok := side[l.portal].(*portal.Portal); ok {
+		go pt.RunPeers(reapCtx)
+	}
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(limitListen(l.mcp, maxConns)) }()
 	log.Info("gateway listening", "address", l.mcp.Addr().String(), "version", version)

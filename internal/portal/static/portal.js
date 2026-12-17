@@ -35,7 +35,7 @@
     let es;
     let stale = null;
     const connect = () => {
-      es = new EventSource("/api/v1/events");
+      es = new EventSource(document.body.dataset.events || "/api/v1/events");
       es.onopen = () => { setLive("live"); clearTimeout(stale); document.body.classList.remove("stale"); };
       es.onerror = () => { setLive("reconnecting"); stale = setTimeout(() => document.body.classList.add("stale"), 10000); };
       ["session_start", "session_end", "branch_updated", "branch_pushed", "push_refused", "project_added"].forEach((t) => es.addEventListener(t, schedule));

@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/cgi" //nolint:gosec // G504: the httpoxy fix is in every Go version that builds this module.
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -44,13 +43,9 @@ func (s *Server) NewRelayAPI() (*RelayAPI, error) {
 	if s.cfg.Relay == nil {
 		return nil, errors.New("the config has no relay listener")
 	}
-	b, err := os.ReadFile(s.cfg.Relay.SecretFile)
+	secret, err := ReadSecret(s.cfg.Relay.SecretFile, "relay secret")
 	if err != nil {
-		return nil, fmt.Errorf("relay secret: %w", err)
-	}
-	secret := []byte(strings.TrimSpace(string(b)))
-	if len(secret) < 16 {
-		return nil, errors.New("relay secret: use at least 16 characters")
+		return nil, err
 	}
 	git, err := exec.LookPath(gitx.Git{Path: s.cfg.Git}.Executable())
 	if err != nil {
