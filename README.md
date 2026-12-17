@@ -111,6 +111,8 @@ A release also runs mutation testing, fuzzing, stress runs and a load run. It al
 <p align="center">
   <img src="docs/screenshots/sessions.png" width="400" alt="The sessions list">
   <img src="docs/screenshots/session.png" width="400" alt="One session with its tool calls">
+  <img src="docs/screenshots/view.png" width="400" alt="The display of a kind with a vnc view">
+  <img src="docs/screenshots/render.png" width="400" alt="The images of a commit from a render view">
 </p>
 
 ### Projects and kinds
@@ -160,6 +162,9 @@ A release also runs mutation testing, fuzzing, stress runs and a load run. It al
 ### Operations
 
 - **Drain.** Before a host reset, drain it. New sessions are refused, and each live session saves and pushes its work.
+- **Drain one project.** Drain a single project, and leave the rest of the host running.
+- **Several hosts.** One portal, the hub, can show the gateways of other hosts. The Hosts page lists their state.
+- **Endpoints.** The Endpoints page lists every MCP endpoint that your probe checks, from your metrics store.
 - **Audit log.** Each owner action and each session start and end is recorded, with who did it.
 - **Resources.** The portal shows the memory and CPU of each project against its caps. A chart shows the last 24 hours.
 - **Runner.** Each server can run as a systemd unit of its own, with its own user and limits.
@@ -169,6 +174,8 @@ A release also runs mutation testing, fuzzing, stress runs and a load run. It al
   <img src="docs/screenshots/drain.png" width="400" alt="The drain page">
   <img src="docs/screenshots/audit.png" width="400" alt="The audit log">
   <img src="docs/screenshots/resources.png" width="400" alt="Memory and CPU of each project, with a 24 hour chart">
+  <img src="docs/screenshots/hosts.png" width="400" alt="The Hosts page of the hub">
+  <img src="docs/screenshots/endpoints.png" width="400" alt="The Endpoints page">
 </p>
 
 ## Servers it can run
