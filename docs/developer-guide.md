@@ -88,9 +88,13 @@ The floor is just under today's coverage. When coverage goes up, raise the floor
 |---|---|---|
 | Mutation testing | `make mutation` | The scores fall under the thresholds of `.gremlins.yaml` |
 | Mutation testing of changed lines | `make mutation-changed BASE=origin/main` | The same, for the mutants on changed lines only |
-| Fuzzing | `make fuzz FUZZTIME=10m` | A fuzz target finds an input that fails |
+| Mutation testing of one shard | `make mutation-shard SHARD=gateway` | Never on its own. `make mutation-merge` adds up the shard reports and checks the thresholds. |
+| Fuzzing | `make fuzz FUZZTIME=10m` | A fuzz target finds an input that fails. Set `FUZZ_TARGET`, such as `"./internal/gate FuzzCheck"`, to run one target. |
 | Stress | `make stress STRESS=50` | A test fails in one of many runs in random order. Each package has `STRESS_TIMEOUT`, 90m by default, for all its runs. |
+| Stress of changed packages | `make stress-changed BASE=origin/main` | The same, for the packages with Go files changed since `BASE` |
 | Property tests | `make props RAPID=200000` | A property fails on any of many generated cases |
+
+`ci/mutation-shards.json` splits the packages into shards, so that the release runs them at the same time. The shard with no paths gets each package that no other shard names. Keep the shards near the same size. Move a package to its own shard when its shard takes much longer than the others.
 
 Mutation testing changes the product code one small edit at a time. Then it runs the tests. A change that no test notices is a "lived" mutant: a test is missing or too weak. Write the behaviour test that kills it, by the [testing rulebook](testing.md). Do not change the thresholds to pass.
 
@@ -122,8 +126,12 @@ A flaky test is a bug in the test or in the code. Fix it. Do not add retries.
 | `test` | `make test floor`, and on a pull request `make diff-cover` |
 | `e2e` | `make e2e-types e2e`: the type checks and the browser checks of section 11 |
 | `audit` | `make audit` in the flake's audit shell: the audits of section 13 |
+| `quick-mutation` | `make mutation-changed BASE=HEAD^1`: mutation testing of the changed lines |
+| `quick-stress` | `make stress-changed BASE=HEAD^1 STRESS=5`: the changed packages five times |
+| `quick-fuzz` | `make fuzz FUZZTIME=10s`: each fuzz target for ten seconds |
+| `quick-load` | `make load`: the load run of section 12 for its short default time |
 
-A pull request runs only the checks that take a few minutes or less. Mutation testing, the benchmark gate and the Nix checks take longer, so only the release runs them (section 9). Run them on your machine before a large change merges.
+A pull request runs only the checks that take a few minutes or less. The `quick-` jobs are short runs of the slow release checks. They find plain faults early. The full runs, the benchmark gate and the Nix checks take longer, so only the release runs them (section 9). The `quick-` jobs do not run inside a release. Run the full checks on your machine before a large change merges.
 
 `.github/workflows/codeql.yml` scans the Go code and the workflows with the `security-and-quality` queries. It runs once the repository is public. Any result fails the job, also a result in code that the pull request did not change. So no alert stays open on `main`. To run the same scan locally, use the CodeQL bundle:
 
@@ -137,7 +145,7 @@ codeql database analyze db codeql/go-queries:codeql-suites/go-security-and-quali
 
 A value from a request must not reach a path or a log line. Look up a project, then use its stored name, not the request's. Pass text from a request through `logtext.Clean` before you log it.
 
-The `main` ruleset must require these checks to pass, or a pull request can merge with a failure: `static`, `test`, `e2e`, `audit`, `analyze (go)` and `analyze (actions)`.
+The `main` ruleset must require these checks to pass, or a pull request can merge with a failure: `static`, `test`, `e2e`, `audit`, `analyze (go)` and `analyze (actions)`. The `quick-` jobs can be required too.
 
 Actions are pinned by commit SHA. Dependabot opens weekly update pull requests for actions, the module and the tools. It waits seven days after a release, so that a bad release can be found and pulled first. Checkouts keep no credentials.
 
@@ -153,10 +161,13 @@ A release is a run of the Release workflow. Open Actions, then Release, then Run
 | `codeql` | Runs `codeql.yml` on the released commit. Any result stops the release. |
 | `alerts` | Stops the release while code scanning has an open alert on `main`, from any tool. Fix the alert, or dismiss it with a reason, then run the release again. |
 | `ci` | Runs every job of the CI workflow |
-| `mutation` | Mutation testing of all product code |
+| `plan` | Lists the mutation shards and the fuzz targets for the jobs below |
+| `mutation-shard` | `make mutation-shard` for each shard of `ci/mutation-shards.json`, all at the same time |
+| `mutation` | `make mutation-merge`: adds up the shard reports and checks the thresholds of `.gremlins.yaml` |
 | `lighthouse` | `make lighthouse`: Lighthouse on the main portal pages, see section 11 |
-| `fuzz` | Each fuzz target for `fuzz_time` |
-| `stress` | `make stress STRESS=50` and `make props RAPID=200000` |
+| `fuzz` | Each fuzz target for `fuzz_time`, one job for each target |
+| `stress` | `make stress STRESS=10` in five jobs at the same time: 50 runs in all |
+| `props` | `make props RAPID=200000` |
 | `load` | `make load LOADTIME=10m`, the load run of section 12. The report is the `load` artifact. |
 | `bench` | `make bench-compare` against the last release tag, the benchmark gate of section 12. With no earlier release, `make bench` only. |
 | `nix` | The flake checks, then a second build that must give the same bytes. The flake checks build the package and run its tests and the VM test of the NixOS module. |
@@ -164,7 +175,7 @@ A release is a run of the Release workflow. Open Actions, then Release, then Run
 
 Read the draft notes, then publish the draft. Publishing creates the tag `v<version>` on the commit that was checked. Tick "Run the checks only" to run every check with no draft.
 
-The mutation job can run on your own machine. Add a self-hosted runner with a label such as `switchboard-release`. Then set the repository variable `RELEASE_RUNNER_LABELS` to `["self-hosted", "switchboard-release"]`.
+The mutation shard jobs can run on your own machine. Add a self-hosted runner with a label such as `switchboard-release`. Then set the repository variable `RELEASE_RUNNER_LABELS` to `["self-hosted", "switchboard-release"]`.
 
 ## 10. Badges
 
@@ -231,7 +242,7 @@ The contention tests are in `internal/gateway/contention_test.go`. They are norm
 - The goroutines, open files and heap are back near their counts from before the run.
 - No server process is still running, and no session folder is left.
 
-The release runs it for ten minutes. To run it for a different time, set `LOADTIME`, for example `make load LOADTIME=2m`. The report is `coverage/load.md`.
+CI runs it for its short default time. The release runs it for ten minutes. To run it for a different time, set `LOADTIME`, for example `make load LOADTIME=2m`. The report is `coverage/load.md`.
 
 Do not raise a limit to make a check pass. Find the cause first. If the change is correct and costs more, raise the limit in the same pull request and say why.
 

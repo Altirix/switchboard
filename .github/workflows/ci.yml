@@ -103,7 +103,61 @@ jobs:
           path: ci/e2e/playwright-report/
           retention-days: 14
 
+  # Short runs of the release's slow checks, to catch plain faults early. The full runs are in the release only, so
+  # these jobs do not run again inside a release.
+  # Mutation testing of the changed lines only.
+  quick-mutation:
+    if: ${{ github.event_name != 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+      - name: Mutation testing of the changed lines
+        run: make mutation-changed BASE=HEAD^1
 
+  # The tests of the changed packages five times, in random order, with the race detector.
+  quick-stress:
+    if: ${{ github.event_name != 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+      - name: Repeated tests of the changed packages
+        run: make stress-changed BASE=HEAD^1 STRESS=5
+
+  # Each fuzz target for ten seconds.
+  quick-fuzz:
+    if: ${{ github.event_name != 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Short fuzz runs
+        run: make fuzz FUZZTIME=10s
+
+  # The load run of ci/load.json, with its default short time.
+  quick-load:
+    if: ${{ github.event_name != 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Short load run
+        run: make load | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Nix lint, workflow security, secrets in the whole history, and known vulnerabilities of every dependency.
   # The tools come from the flake's audit shell, at the versions of flake.lock.
