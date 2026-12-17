@@ -1,7 +1,10 @@
 package portal
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -59,7 +62,7 @@ func TestHub(t *testing.T) {
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/rea/drain?msg=draining" {
 		t.Fatalf("drain through the hub = %d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
-	if !rea.srv.Drained().Draining || rea.srv.AuditTail(1, nil)[0].Actor != hub.user {
+	if !rea.srv.Drained("").Draining || rea.srv.AuditTail(1, nil)[0].Actor != hub.user {
 		t.Errorf("the peer did not drain for the owner: %+v", rea.srv.AuditTail(1, nil))
 	}
 	hub.portal.PollPeers(t.Context())
@@ -139,5 +142,93 @@ func TestOlder(t *testing.T) {
 		if got := older(c.a, c.b); got != c.want {
 			t.Errorf("older(%s, %s) = %v", c.a, c.b, got)
 		}
+	}
+}
+
+func TestHostAPIAgreesWithTheResourcesAPI(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	for name, kind := range map[string]string{"app": "code", "web": "re"} {
+		e.addProject(name, kind)
+		sid := e.mcp.Open(name, "")
+		e.mcp.OK(name, sid, "whoami", `{}`)
+	}
+	e.srv.Sample()
+
+	var host HostInfo
+	if err := json.Unmarshal([]byte(e.get("/local/api/v1/host", http.StatusOK)), &host); err != nil {
+		t.Fatal(err)
+	}
+	use := resourcesFromAPI(t, e, "24h")
+
+	live, maxSessions := 0, 0
+	for _, pr := range use.Projects {
+		live += pr.Sessions
+		maxSessions += pr.MaxSessions
+	}
+	if host.Live != live || host.Max != maxSessions || host.Memory != use.Memory || host.CPU != use.CPU {
+		t.Errorf("host = %d live of %d, %d bytes, %v cores; resources = %d live of %d, %d bytes, %v cores",
+			host.Live, host.Max, host.Memory, host.CPU, live, maxSessions, use.Memory, use.CPU)
+	}
+}
+
+func TestHubOverviewListsAPeerWithParkedSessions(t *testing.T) {
+	t.Parallel()
+	token := hubToken(t, "a-hub-token-of-enough-characters")
+	hub, rea := hubAndPeer(t, token, token)
+	rea.addProject("fw", "flaky")
+	sid := rea.mcp.Open("fw", "?branch=agent/x")
+	rea.mcp.OK("fw", sid, "whoami", `{}`)
+	if !hub.apiTo(http.StatusAccepted, http.MethodPost, "/rea/api/v1/sessions/"+sid+"/end", "") {
+		t.FailNow()
+	}
+	waitEnd(t, rea, sid)
+	hub.portal.peers["rea"].next = time.Time{}
+
+	hub.portal.PollPeers(t.Context())
+
+	contains(t, hub.get("/", http.StatusOK), "Host rea: 1 parked sessions", `href="/rea/sessions?state=parked"`)
+}
+
+func TestRunPeersReadsThePeersUntilItsContextEnds(t *testing.T) {
+	t.Parallel()
+	read := make(chan struct{}, 1)
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		select {
+		case read <- struct{}{}:
+		default:
+		}
+		_, _ = w.Write([]byte(`{"host":"rea"}`))
+	}))
+	t.Cleanup(peer.Close)
+	hub := newEnvWith(t, func(c *gateway.PortalListener) {
+		c.Peers = map[string]gateway.PortalPeer{"rea": {URL: peer.URL, TokenFile: hubToken(t, "a-hub-token-of-enough-characters")}}
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+
+	go func() {
+		hub.portal.RunPeers(ctx)
+		close(done)
+	}()
+
+	select {
+	case <-read:
+	case <-done:
+		t.Fatal("RunPeers returned without reading the peer")
+	}
+	cancel()
+	<-done
+}
+
+func TestHubOverviewIsQuietForAHealthyPeer(t *testing.T) {
+	t.Parallel()
+	token := hubToken(t, "a-hub-token-of-enough-characters")
+	hub, _ := hubAndPeer(t, token, token)
+
+	page := hub.get("/", http.StatusOK)
+
+	if strings.Contains(page, "Host rea") {
+		t.Error("the overview lists a peer that answers and has no parked sessions")
 	}
 }

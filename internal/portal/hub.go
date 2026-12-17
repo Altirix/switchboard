@@ -67,8 +67,9 @@ type HostInfo struct {
 
 // hubAuth is, on a peer, the hub that may call this portal.
 type hubAuth struct {
-	addr  netip.Addr
-	token []byte
+	addr netip.Addr
+	// bearer is the whole Authorization header that the hub sends: "Bearer " and the token.
+	bearer []byte
 }
 
 // peer is, on the hub, a gateway whose portal the hub shows.
@@ -98,7 +99,7 @@ func (p *Portal) hubOf(cfg *gateway.PortalListener) error {
 		if err != nil {
 			return fmt.Errorf("portal hub: %w", err)
 		}
-		p.hub = &hubAuth{addr: addr.Unmap(), token: token}
+		p.hub = &hubAuth{addr: addr.Unmap(), bearer: append([]byte("Bearer "), token...)}
 	}
 	p.peers = map[string]*peer{}
 	for name, c := range cfg.Peers {
@@ -112,9 +113,9 @@ func (p *Portal) hubOf(cfg *gateway.PortalListener) error {
 		}
 		pe := &peer{name: name, base: base, token: token}
 		pe.proxy = &httputil.ReverseProxy{
-			Rewrite:       func(r *httputil.ProxyRequest) { p.toPeer(pe, r) },
-			FlushInterval: -1, // The event stream must reach the browser at once.
-			ErrorHandler:  func(w http.ResponseWriter, r *http.Request, err error) { p.peerDown(w, r, pe, err) },
+			// The proxy sends each write of the event stream to the browser at once, as it does for any stream.
+			Rewrite:      func(r *httputil.ProxyRequest) { p.toPeer(pe, r) },
+			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) { p.peerDown(w, r, pe, err) },
 		}
 		p.peers[name] = pe
 	}
@@ -131,8 +132,7 @@ func (p *Portal) fromHub(r *http.Request) (fromAddr, ok bool) {
 	if err != nil || a.Unmap() != p.hub.addr {
 		return false, false
 	}
-	token, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	return true, found && subtle.ConstantTimeCompare([]byte(token), p.hub.token) == 1
+	return true, subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), p.hub.bearer) == 1
 }
 
 // hostsOf gives, on the hub, the hub's host and every peer, sorted, with the hub first.
@@ -282,19 +282,16 @@ func (pe *peer) failed(now time.Time, err error) {
 
 // hostInfo is this gateway's own row of the Hosts page.
 func (p *Portal) hostInfo() HostInfo {
-	info := HostInfo{VersionInfo: p.versionInfo(), Budget: p.budget, Cores: runtime.NumCPU(), Draining: p.srv.Drained().Draining}
+	d := p.srv.Drained("")
+	info := HostInfo{
+		VersionInfo: p.versionInfo(), Budget: p.budget, Cores: runtime.NumCPU(),
+		Draining: d.Draining, Live: d.Live, Parked: d.Parked,
+	}
 	for _, k := range p.srv.Kinds() {
 		info.Kinds = append(info.Kinds, k.Name)
 	}
 	for _, pr := range p.srv.Projects() {
 		info.Max += pr.MaxSessions
-	}
-	for _, s := range p.srv.Sessions("") {
-		if s.State == gateway.StateParked {
-			info.Parked++
-		} else {
-			info.Live++
-		}
 	}
 	for _, u := range p.srv.Use() {
 		info.Memory += u.Memory
@@ -339,8 +336,8 @@ type hostRow struct {
 }
 
 func (p *Portal) hostRows() []hostRow {
-	rows := make([]hostRow, 0, 1+len(p.peers))
-	rows = append(rows, hostRow{Name: p.cfg.Host, Info: p.hostInfo(), Self: true, Known: true})
+	rows := make([]hostRow, 1, 1+len(p.peers))
+	rows[0] = hostRow{Name: p.cfg.Host, Info: p.hostInfo(), Self: true, Known: true}
 	for _, name := range slices.Sorted(maps.Keys(p.peers)) {
 		pe := p.peers[name]
 		pe.mu.Lock()

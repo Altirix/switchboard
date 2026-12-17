@@ -104,6 +104,7 @@ func TestParseConfigErrors(t *testing.T) {
 		"peer, reserved name":  `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"api":{"url":"http://a","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
 		"peer, own name":       `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"local":{"url":"http://a","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
 		"peer, bad scheme":     `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"ftp://a","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
+		"peer, no host":        `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
 		"peer, a path":         `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://a/x","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
 		"peer, relative token": `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://a","tokenFile":"t"}}},"kinds":{"k":{` + cmd + `}}}`,
 		"unit samples, no store": kind(`{` + cmd + `,"capabilities":["workspace","units"],"workspace":"git","projects":true,
@@ -326,5 +327,19 @@ func TestUnitsConfig(t *testing.T) {
 	u := c.Kinds["k"].Units
 	if len(u.Discover) != 1 || u.Samples == nil || len(u.Claims) != 3 || !slices.Equal(u.ReadOnly, []string{"r"}) || u.MaxPerSession != 3 {
 		t.Errorf("units = %+v", u)
+	}
+}
+
+func TestPortalAcceptsAHubAndPeersOverHTTPAndHTTPS(t *testing.T) {
+	t.Parallel()
+
+	c, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s",
+		"portal":{"listen":"z","trustedProxies":["::1"],"hub":{"address":"192.0.2.1","tokenFile":"/t"},
+			"peers":{"a":{"url":"http://192.0.2.14:8102","tokenFile":"/t"},"b":{"url":"https://b.example/","tokenFile":"/t"}}},
+		"kinds":{"k":{"server":{"command":["/x"]}}}}`))
+
+	must(t, err)
+	if len(c.Portal.Peers) != 2 || c.Portal.Hub == nil {
+		t.Errorf("portal = %+v", c.Portal)
 	}
 }
