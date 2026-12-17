@@ -125,6 +125,10 @@ func newEnvWith(t *testing.T, edit func(*gateway.PortalListener)) *env {
 		web.Close()
 		mcpSrv.Close()
 		srv.Shutdown()
+		// A render that a test started still writes in the state folder, which the test is about to delete.
+		if p.renders != nil {
+			p.renders.Wait()
+		}
 	})
 	return &env{t: t, cfg: cfg, srv: srv, portal: p, web: web, mcp: &mcptest.Client{T: t, Base: mcpSrv.URL, HTTP: mcpSrv.Client()}, state: state, user: "owner"}
 }
