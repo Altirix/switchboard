@@ -1,7 +1,6 @@
 package render
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/gittest"
 	"github.com/Altirix/switchboard/internal/gitx"
 	"github.com/Altirix/switchboard/internal/testcmd"
 )
@@ -54,15 +54,6 @@ func fakeRender(src, out string) error {
 	return nil
 }
 
-func gitRun(t *testing.T, dir string, args ...string) string {
-	t.Helper()
-	out, err := (gitx.Git{}).Run(context.Background(), dir, append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return strings.TrimSpace(out)
-}
-
 // setup gives a manager with a project "board" of a kind with a render view, and the commit of its cache's main.
 func setup(t *testing.T, env map[string]string) (*Manager, gateway.Project, string) {
 	t.Helper()
@@ -77,18 +68,18 @@ func setup(t *testing.T, env map[string]string) (*Manager, gateway.Project, stri
 	p := gateway.Project{Name: "board", Kind: "cad"}
 	cache := workspace.CacheDir(gateway.ProjectDir(state, p.Name))
 	seed := t.TempDir()
-	gitRun(t, seed, "init", "--quiet", "--bare", cache)
-	gitRun(t, seed, "init", "--quiet", "-b", "main", seed)
+	gittest.Run(t, seed, "init", "--quiet", "--bare", cache)
+	gittest.Run(t, seed, "init", "--quiet", "-b", "main", seed)
 	if err := os.WriteFile(filepath.Join(seed, "top.svg"), []byte("<svg/>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("/etc/hostname", filepath.Join(seed, "link")); err != nil {
 		t.Fatal(err)
 	}
-	gitRun(t, seed, "add", ".")
-	gitRun(t, seed, "commit", "--quiet", "-m", "first")
-	gitRun(t, seed, "push", "--quiet", cache, "main")
-	return New(&cfg, gitx.Git{}), p, gitRun(t, seed, "rev-parse", "HEAD")
+	gittest.Run(t, seed, "add", ".")
+	gittest.Run(t, seed, "commit", "--quiet", "-m", "first")
+	gittest.Run(t, seed, "push", "--quiet", cache, "main")
+	return New(&cfg, gitx.Git{}), p, gittest.Run(t, seed, "rev-parse", "HEAD")
 }
 
 func TestRender(t *testing.T) {
