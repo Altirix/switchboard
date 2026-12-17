@@ -112,7 +112,7 @@ func TestPlanOnTheBaseBranch(t *testing.T) {
 			t.Fatal(err)
 		}
 		gittest.Run(t, c, "add", "-A")
-		gittest.Run(t, c, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "plan")
+		gittest.Run(t, c, "commit", "--quiet", "-m", "plan")
 		gittest.Run(t, c, "push", "--quiet", "origin", "HEAD:main")
 	}
 	push(`{"units":[{"id":"sheet:power","paths":["boards/main/power.kicad_sch"]},{"id":"board:io","paths":["boards/io/"],"requires":["iface:a"]}]}`)
