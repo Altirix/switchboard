@@ -15,6 +15,7 @@ const pages: [string, string][] = [
   ['Evidence', `/${host}/evidence`],
   ['Resources', `/${host}/resources`],
   ['Drain', `/${host}/drain`],
+  ['Project drain', `/${host}/projects/controller/drain`],
   ['Audit', `/${host}/audit`],
   ['Not found', `/${host}/projects/none`],
 ];

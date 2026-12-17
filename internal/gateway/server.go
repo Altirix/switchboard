@@ -83,7 +83,9 @@ type Server struct {
 	sessions map[string]*Session
 	parked   map[string]SessionInfo
 	draining bool
-	audit    *auditLog
+	// drainingProjects are the projects that drain on their own, without the host.
+	drainingProjects map[string]bool
+	audit            *auditLog
 }
 
 // kindState is a kind with what the gateway made for it: the probe result, its capabilities and its tools.
@@ -121,7 +123,7 @@ func New(cfg Config, opt Options) (*Server, error) {
 	}
 	s := &Server{
 		cfg: cfg, opt: opt, kinds: map[string]*kindState{}, events: newEventLog(10000), epoch: rand.Text(), base: context.Background(), projects: map[string]*project{}, sessions: map[string]*Session{},
-		parked: map[string]SessionInfo{}, meter: meter{history: map[string][]UsePoint{}}, audit: &auditLog{path: filepath.Join(cfg.StateDir, "audit", "audit.jsonl")},
+		parked: map[string]SessionInfo{}, drainingProjects: map[string]bool{}, meter: meter{history: map[string][]UsePoint{}}, audit: &auditLog{path: filepath.Join(cfg.StateDir, "audit", "audit.jsonl")},
 	}
 	if err := s.audit.load(); err != nil {
 		return nil, err
@@ -226,6 +228,7 @@ func (s *Server) RemoveProject(name string) error {
 		}
 	}
 	delete(s.projects, name)
+	delete(s.drainingProjects, name)
 	s.mu.Unlock()
 	if err := s.saveProjects(); err != nil {
 		s.mu.Lock()

@@ -172,12 +172,12 @@ func TestCallsWhileSessionsEnd(t *testing.T) {
 	if err := e.srv.EndSession(ids[1], "owner"); err != nil {
 		t.Error(err)
 	}
-	e.srv.Drain()
+	_ = e.srv.Drain("")
 	wg.Wait()
 	if ctx.Err() != nil {
 		t.Fatal("a call did not get a reply before the deadline")
 	}
-	waitFor(t, "a safe drain", func() bool { return e.srv.Drained().Safe() })
-	e.srv.Resume()
+	waitFor(t, "a safe drain", func() bool { return e.srv.Drained("").Safe() })
+	e.srv.Resume("")
 	e.open()
 }

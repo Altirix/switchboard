@@ -2,7 +2,7 @@
 <p class="back"><a href="/{{.Host}}/projects">← Projects</a></p>
 <div class="page-head">
   <div><h1>{{$p.Name}}</h1><p class="sub">Kind {{$p.Kind}} on host {{.Host}}</p></div>
-  <div class="actions"><a class="btn" href="/{{.Host}}/sessions?project={{$p.Name}}">Sessions</a>{{if $d.Quota}}<a class="btn" href="/{{.Host}}/samples?project={{$p.Name}}">Samples</a>{{end}}</div>
+  <div class="actions"><a class="btn" href="/{{.Host}}/sessions?project={{$p.Name}}">Sessions</a>{{if $d.Quota}}<a class="btn" href="/{{.Host}}/samples?project={{$p.Name}}">Samples</a>{{end}}<a class="btn" href="/{{.Host}}/projects/{{$p.Name}}/drain">{{if $d.Draining}}Draining{{else}}Drain{{end}}…</a></div>
 </div>
 
 <div class="two">

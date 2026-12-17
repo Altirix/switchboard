@@ -34,6 +34,7 @@ Version 0.2 holds most of phase 1 and the parts marked 0.2. This table shows eac
 | Records and the generic records reducer | Done in 0.2. See section 11.5. |
 | Portal: change requests, record conflicts, branches and evidence | Done in 0.2. See section 10. |
 | Use of memory and CPU for each server, with 24 hours in the portal | Done in 0.2. See section 10. |
+| Drain for each project | Done in 0.3. See section 12. |
 | Portal: hosts, endpoints, views, the deploy key panel and the access check | Not in this version |
 
 ## 2. Run it
@@ -286,7 +287,7 @@ To stop a server, the gateway closes its input and waits for `stopGrace`. Then i
 | -32004 | The call took longer than `callTimeout` |
 | -32005 | The project has `maxSessions` sessions |
 | -32006 | The sessions reserve all of `memoryBudget` |
-| -32007 | The gateway drains before a reset |
+| -32007 | The gateway or the project drains before a reset |
 | -32008 | The replies of the POST passed 16 MiB, so this request did not run |
 
 ## 9. Samples
@@ -391,6 +392,7 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/<host>/samples` | Samples, when a kind has the `store` capability. A sample's page shows its cache, with Analyse and Purge. |
 | `/<host>/audit` | The audit log |
 | `/<host>/drain` | Drain the host before a reset. See section 12. |
+| `/<host>/projects/<name>/drain` | Drain one project. See section 12. |
 | `/api/v1/...` | The same data as JSON. `/api/v1/events` is a stream of server-sent events. |
 | `/<host>/changes` | Change requests to shared units, when a kind has the `shared` capability. You can resolve an open request. |
 | `/<host>/branches` | The branches of each project's cache, when a kind has a git workspace. It shows ahead and behind the base branch, the session, and a GitHub compare link. |
@@ -640,7 +642,7 @@ The gateway checks two limits before a new session starts. Ending sessions do no
 
 At a limit, the gateway ends the session that is idle longest. It does this only when that session is idle for its kind's `evictAfterIdle` or more. The session ends with the reason `evicted`, and its end path pushes its WIP commit. When no session is idle for that time, the new session gets HTTP 503. The error names each live session, its client, its branch and its idle time. It also tells when to try again.
 
-A drain stops new sessions and ends each live session with the reason `drain`. Do it before a host reset.
+A drain stops new sessions and ends each live session with the reason `drain`. Drain the host before a host reset. Drain one project to stop its work and keep the other projects running.
 
 | Path | Does |
 |---|---|
@@ -648,8 +650,10 @@ A drain stops new sessions and ends each live session with the reason `drain`. D
 | `DELETE /api/v1/drain` | Lets new sessions start again |
 | `GET /api/v1/drain` | Gives the state. `safe` is true when no session is live or parked. |
 | `/<host>/drain` | The same in the portal. Type the host name to start the drain. |
+| `POST`, `DELETE` and `GET /api/v1/projects/<name>/drain` | The same for one project |
+| `/<host>/projects/<name>/drain` | The same for one project in the portal. Type the project name to start the drain. |
 
-The drain is for the host. design.md gives a drain for each project, which is not in this version.
+A project that drains refuses new sessions with code -32007, and the error names the project. A host drain covers each project. While the host drains, you cannot resume one project on its own. The state of a project drain is in memory: a gateway restart ends it, as it ends a host drain.
 
 ## 13. Crash recovery
 

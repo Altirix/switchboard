@@ -20,9 +20,9 @@ var errDraining = errors.New("the gateway is draining before a reset; no new ses
 // error names the live sessions.
 func (s *Server) admit(sess *Session) (int, error) {
 	s.mu.Lock()
-	if s.draining {
+	if err := s.drainRefusal(sess.project.Name); err != nil {
 		s.mu.Unlock()
-		return CodeDraining, errDraining
+		return CodeDraining, err
 	}
 	// A reserve above the whole budget never fits. Refuse before the loop, which would evict idle sessions for nothing.
 	if k := sess.project.kind; s.cfg.MemoryBudget > 0 && k.MemoryReserve > s.cfg.MemoryBudget {
@@ -117,40 +117,83 @@ func (s *Server) refusal(code int, p *project, scope []*Session) error {
 		what, strings.Join(live, "; "), max(retry, time.Second).Round(time.Second))
 }
 
-// DrainStatus is what the portal shows while the gateway drains.
+// drainRefusal says why a new session of the project cannot start while a drain runs, or gives nil. It needs s.mu.
+func (s *Server) drainRefusal(project string) error {
+	switch {
+	case s.draining:
+		return errDraining
+	case s.drainingProjects[project]:
+		return fmt.Errorf("project %s is draining; no new session of it starts until the owner resumes it", project)
+	}
+	return nil
+}
+
+// DrainStatus is what the portal shows while the gateway or a project drains.
 type DrainStatus struct {
 	Draining bool `json:"draining"`
+	// HostDrains is true, for a project, when the whole host drains. Resume the host to let the project start again.
+	HostDrains bool `json:"hostDrains,omitempty"`
 	// Live counts the sessions that have not ended yet, and Parked the sessions whose end step failed.
 	Live   int `json:"live"`
 	Parked int `json:"parked"`
 }
 
-// Drain stops new sessions and ends every live session with its WIP push (docs/design.md, section 5.7). It returns
-// at once. Resume undoes it.
-func (s *Server) Drain() {
+// Drain stops new sessions and ends each live session with its WIP push (docs/design.md, section 5.7). With an empty
+// project it drains the whole host, else only that project. It returns at once. Resume undoes it.
+func (s *Server) Drain(project string) error {
 	s.mu.Lock()
-	s.draining = true
+	switch {
+	case project == "":
+		s.draining = true
+	case s.projects[project] == nil:
+		s.mu.Unlock()
+		return fmt.Errorf("project %s: not found", project)
+	default:
+		s.drainingProjects[project] = true
+	}
 	s.mu.Unlock()
 	for _, sess := range s.all() {
+		if project != "" && sess.project.Name != project {
+			continue
+		}
 		if proc, stream, ok := sess.startEnd("drain"); ok {
 			s.ending.Go(func() { sess.finishEnd("drain", proc, stream) })
 		}
 	}
+	return nil
 }
 
-// Resume lets new sessions start again after a drain.
-func (s *Server) Resume() {
-	s.mu.Lock()
-	s.draining = false
-	s.mu.Unlock()
-}
-
-// Safe reports whether the host can reset: it drains, and no session is live or parked.
-func (d DrainStatus) Safe() bool { return d.Draining && d.Live == 0 && d.Parked == 0 }
-
-// Drained gives the drain's state.
-func (s *Server) Drained() DrainStatus {
+// Resume lets new sessions start again after a drain of the host (empty project) or of one project.
+func (s *Server) Resume(project string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return DrainStatus{Draining: s.draining, Live: len(s.sessions), Parked: len(s.parked)}
+	if project == "" {
+		s.draining = false
+		return
+	}
+	delete(s.drainingProjects, project)
+}
+
+// Safe reports whether the host or project can reset: it drains, and no session is live or parked.
+func (d DrainStatus) Safe() bool { return d.Draining && d.Live == 0 && d.Parked == 0 }
+
+// Drained gives the state of the drain of the host (empty project) or of one project.
+func (s *Server) Drained(project string) DrainStatus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if project == "" {
+		return DrainStatus{Draining: s.draining, Live: len(s.sessions), Parked: len(s.parked)}
+	}
+	d := DrainStatus{Draining: s.draining || s.drainingProjects[project], HostDrains: s.draining}
+	for _, sess := range s.sessions {
+		if sess.project.Name == project {
+			d.Live++
+		}
+	}
+	for _, info := range s.parked {
+		if info.Project == project {
+			d.Parked++
+		}
+	}
+	return d
 }
