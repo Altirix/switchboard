@@ -8,7 +8,7 @@
   <button class="btn" type="submit">Filter</button>
 </form>
 {{if $d.Entries}}
-<div class="card"><table class="list" data-cards>
+<section class="card" aria-label="Audit entries" tabindex="0"><table class="list" data-cards>
   <caption class="sr-only">Audit entries</caption>
   <thead><tr><th scope="col">Time</th><th scope="col">Actor</th><th scope="col">Project</th><th scope="col">Session</th><th scope="col">Action</th><th scope="col">Target</th><th scope="col">Result</th></tr></thead>
   <tbody>{{range $d.Entries}}<tr>
@@ -20,7 +20,7 @@
     <td data-label="Target" class="clip" title="{{.Target}}">{{.Target}}</td>
     <td data-label="Result">{{if eq .Result "ok"}}<span class="status tone-ok">ok</span>{{else}}<span class="status tone-danger">{{.Result}}</span>{{with .Detail}}<div class="muted small">{{.}}</div>{{end}}{{end}}</td>
   </tr>{{end}}</tbody>
-</table></div>
+</table></section>
 {{else}}
 {{template "empty" (dict "Title" "No entries." "Text" "Owner actions show here.")}}
 {{end}}

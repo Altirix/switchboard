@@ -183,3 +183,11 @@ input, select, textarea { font: inherit; color: var(--text); background: var(--s
 .s5 { --series: var(--s5); } .s6 { --series: var(--s6); } .s7 { --series: var(--s7); } .s8 { --series: var(--s8); }
 .swatch[class*=" s"] { background: var(--series); }
 .chart .line[class*=" s"] { stroke: var(--series); }
+.pad { padding: 0 20px 20px; }
+.renders { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); margin-top: 16px; }
+.render-img { margin: 0; }
+.render-stack { position: relative; background: #fff; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.render-stack img { display: block; width: 100%; height: auto; }
+.render-stack.diff { isolation: isolate; }
+.render-stack.diff .base { position: absolute; inset: 0; mix-blend-mode: difference; }
+.render-img figcaption { margin-top: 6px; font-size: 13px; }

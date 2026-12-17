@@ -8,8 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -17,9 +15,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/build"
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/gateway"
-	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/store"
 )
 
@@ -239,7 +237,7 @@ func (m *Manager) run(p gateway.Project, c *gateway.CacheConfig, s store.Sample,
 	m.slots <- struct{}{}
 	defer func() { <-m.slots }()
 	id := strings.ToUpper(rand.Text())
-	work := runnerBuildDir(m.projectDir(p.Name), id)
+	work := build.Dir(m.projectDir(p.Name), id)
 	out := filepath.Join(work, "out")
 	if err := os.MkdirAll(out, 0o770); err != nil { //nolint:gosec // G301: the build's user writes it through the group.
 		return err
@@ -256,13 +254,14 @@ func (m *Manager) run(p gateway.Project, c *gateway.CacheConfig, s store.Sample,
 	for k, v := range c.Env {
 		env = append(env, k+"="+repl.Replace(v))
 	}
-	if err := m.exec(ctx, p, id, work, cmd, env); err != nil {
+	if err := build.Exec(ctx, m.cfg, p, id, work, cmd, env); err != nil {
 		return err
 	}
-	man, err := manifest(out, c.MaxBytes)
+	files, total, err := build.Files(out, c.MaxBytes)
 	if err != nil {
 		return err
 	}
+	man := Manifest{Files: files, Bytes: total}
 	man.Sample, man.SHA256, man.Profile, man.Version, man.Built = s.Name, s.SHA256, c.Profile, c.Version, m.Now().UTC()
 	b, err := json.MarshalIndent(man, "", "  ")
 	if err != nil {
@@ -278,58 +277,4 @@ func (m *Manager) run(p gateway.Project, c *gateway.CacheConfig, s store.Sample,
 		return err
 	}
 	return os.Rename(out, dir)
-}
-
-// runnerBuildDir is the folder of a build. The runner checks that a build's folder is this one.
-func runnerBuildDir(projectDir, id string) string { return runner.BuildDir(projectDir, id) }
-
-// exec runs the builder: through the runner when the gateway has one, else as a child of the gateway.
-func (m *Manager) exec(ctx context.Context, p gateway.Project, id, work string, cmd, env []string) error {
-	if m.cfg.Runner != nil {
-		code, err := runner.Build(ctx, m.cfg.Runner.Socket, runner.Request{Kind: p.Kind, Project: p.Name, Session: id, Dir: work, Command: cmd, Env: env})
-		switch {
-		case ctx.Err() != nil:
-			return fmt.Errorf("the build took longer than its timeout: %w", errors.Join(ctx.Err(), err))
-		case err != nil:
-			return err
-		case code != 0:
-			return fmt.Errorf("the builder ended with code %d. Its output is in the journal of unit switchboard-build-%s", code, strings.ToLower(id))
-		}
-		return nil
-	}
-	return local(ctx, work, cmd, env)
-}
-
-// manifest checks a build's output and lists its files with their sha256. A link, or more than max bytes, fails it.
-func manifest(out string, maxBytes int64) (Manifest, error) {
-	man := Manifest{Files: map[string]string{}}
-	err := filepath.WalkDir(out, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(out, path)
-		switch {
-		case d.IsDir():
-			return nil
-		case !d.Type().IsRegular():
-			return fmt.Errorf("the build made %s, which is not a regular file", rel)
-		}
-		f, err := os.Open(path) //nolint:gosec // G304: the path is in the build's folder.
-		if err != nil {
-			return err
-		}
-		defer func() { _ = f.Close() }()
-		h := sha256.New()
-		n, err := io.Copy(h, f)
-		if err != nil {
-			return err
-		}
-		man.Bytes += n
-		if man.Bytes > maxBytes {
-			return fmt.Errorf("the build made more than %d bytes", maxBytes)
-		}
-		man.Files[filepath.ToSlash(rel)] = hex.EncodeToString(h.Sum(nil))
-		return nil
-	})
-	return man, err
 }

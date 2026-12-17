@@ -66,6 +66,13 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	renderer, err := json.Marshal(map[string]any{
+		"type": "render", "command": []string{"/bin/sh", "-c", `cp "$1"/*.svg "$2"/`, "sh", "{src}", "{out}"},
+		"env": map[string]string{"PATH": os.Getenv("PATH")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	server := `"server":{"command":["` + os.Args[0] + `"],"env":{"` + testmcp.EnvVar + `":"serve"}},"stopGrace":"5s"`
 	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + state + `",
 		"relay":{"listen":"y","secretFile":"` + secret + `"},
@@ -80,6 +87,7 @@ func newEnv(t *testing.T) *env {
 			"iface":{"capabilities":["workspace","units","shared"],"workspace":"git","projects":true,"shared":{"units":["iface:*"]},` + server + `},
 			"rec":{"capabilities":["workspace","units","records"],"workspace":"git","projects":true,
 				"records":{"tools":[{"tool":"echo","record":"name","addr":"address","value":"name"}]},` + server + `},
+			"cad":{"capabilities":["workspace","view"],"workspace":"git","projects":true,"view":` + string(renderer) + `,` + server + `},
 			"browser":{"capabilities":["view"],"view":{"type":"vnc","url":"https://edge.example/novnc/vnc.html?path=browser"},` + server + `},
 			"notes":{` + server + `}}}`))
 	if err != nil {
@@ -110,6 +118,32 @@ func newEnv(t *testing.T) *env {
 		srv.Shutdown()
 	})
 	return &env{t: t, cfg: cfg, srv: srv, portal: p, web: web, mcp: &mcptest.Client{T: t, Base: mcpSrv.URL, HTTP: mcpSrv.Client()}, state: state, user: "owner"}
+}
+
+// newBareEnv makes a portal with no capabilities, for the kinds of kindsJSON, such as {"notes":{...}}. Its kinds
+// need no server that runs.
+func newBareEnv(t *testing.T, kindsJSON string) *env {
+	t.Helper()
+	state := t.TempDir()
+	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + state + `",
+		"portal":{"listen":"z","trustedProxies":["127.0.0.1","::1/128"]},"kinds":` + kindsJSON + `}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := gateway.New(cfg, gateway.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := New(srv, cfg, nil, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := httptest.NewServer(p)
+	t.Cleanup(func() {
+		web.Close()
+		srv.Shutdown()
+	})
+	return &env{t: t, cfg: cfg, srv: srv, portal: p, web: web, state: state, user: "owner"}
 }
 
 // reply is a read response.

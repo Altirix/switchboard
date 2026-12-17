@@ -16,6 +16,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	renderIfChild()
 	testmcp.MainIfChild()
 	os.Exit(m.Run())
 }
@@ -150,7 +151,7 @@ func TestSendAndSeedErrors(t *testing.T) {
 	if err := session(ctx, ts.URL+"/rpc-error/mcp", false); err == nil {
 		t.Error("an initialize error must fail")
 	}
-	if err := seed(ctx, ts.URL, ts.URL); err == nil {
+	if err := seed(ctx, t.TempDir(), ts.URL, ts.URL); err == nil {
 		t.Error("a refused project must fail")
 	}
 }
