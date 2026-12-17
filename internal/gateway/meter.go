@@ -1,0 +1,121 @@
+package gateway
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/Altirix/switchboard/internal/child"
+)
+
+// historyKeep is how long the meter keeps its points (docs/portal.md, section 6k).
+const historyKeep = 24 * time.Hour
+
+// SessionUse is what a live session's server uses now.
+type SessionUse struct {
+	Session string `json:"session"`
+	Project string `json:"project"`
+	Memory  int64  `json:"memory"`
+	// CPU is in cores, over the time since the meter's last sample.
+	CPU float64 `json:"cpu"`
+}
+
+// UsePoint is what a project's servers used at one time.
+type UsePoint struct {
+	At       time.Time `json:"at"`
+	Memory   int64     `json:"memory"`
+	CPU      float64   `json:"cpu"`
+	Sessions int       `json:"sessions"`
+}
+
+// meter keeps the last sample of each session and the history of each project.
+type meter struct {
+	mu      sync.Mutex
+	cpu     map[string]cpuMark
+	now     []SessionUse
+	history map[string][]UsePoint
+}
+
+// cpuMark is a session's CPU time at a sample.
+type cpuMark struct {
+	at  time.Time
+	cpu time.Duration
+}
+
+// Sample reads the use of every live server, and adds a point for each project. A server whose backend cannot read
+// its use counts as a session with none.
+func (s *Server) Sample() {
+	at := s.opt.Now()
+	points := map[string]UsePoint{}
+	for _, pr := range s.Projects() {
+		points[pr.Name] = UsePoint{At: at}
+	}
+	var now []SessionUse
+	cpu := map[string]cpuMark{}
+	s.meter.mu.Lock()
+	defer s.meter.mu.Unlock()
+	for _, sess := range s.all() {
+		proc := locked(&sess.mu, func() *child.Process { return sess.proc })
+		if proc == nil {
+			continue
+		}
+		pt := points[sess.project.Name]
+		pt.Sessions++
+		if u, err := proc.Usage(); err == nil {
+			use := SessionUse{Session: sess.id, Project: sess.project.Name, Memory: u.Memory}
+			if last, ok := s.meter.cpu[sess.id]; ok && at.After(last.at) {
+				use.CPU = max(0, float64(u.CPU-last.cpu)/float64(at.Sub(last.at)))
+			}
+			cpu[sess.id] = cpuMark{at: at, cpu: u.CPU}
+			now = append(now, use)
+			pt.Memory += use.Memory
+			pt.CPU += use.CPU
+		}
+		points[sess.project.Name] = pt
+	}
+	s.meter.cpu, s.meter.now = cpu, now
+	for name, pt := range points {
+		s.meter.history[name] = append(s.meter.history[name], pt)
+		h := s.meter.history[name]
+		i := 0
+		for i < len(h) && at.Sub(h[i].At) > historyKeep {
+			i++
+		}
+		s.meter.history[name] = h[i:]
+	}
+}
+
+// RunMeter samples every interval until ctx ends.
+func (s *Server) RunMeter(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.Sample()
+		}
+	}
+}
+
+// Use gives what each live server used at the last sample.
+func (s *Server) Use() []SessionUse {
+	return locked(&s.meter.mu, func() []SessionUse { return append([]SessionUse{}, s.meter.now...) })
+}
+
+// UseHistory gives each project's points since a time, oldest first.
+func (s *Server) UseHistory(since time.Time) map[string][]UsePoint {
+	s.meter.mu.Lock()
+	defer s.meter.mu.Unlock()
+	out := map[string][]UsePoint{}
+	for name, h := range s.meter.history {
+		for i, pt := range h {
+			if !pt.At.Before(since) {
+				out[name] = append([]UsePoint{}, h[i:]...)
+				break
+			}
+		}
+	}
+	return out
+}

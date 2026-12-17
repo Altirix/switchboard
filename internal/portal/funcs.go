@@ -127,6 +127,7 @@ var funcs = template.FuncMap{
 	"short":   short,
 	"dict":    dict,
 	"percent": percent,
+	"cores":   cores,
 	"join":    strings.Join,
 	"clock":   func(t time.Time) string { return t.Local().Format("15:04:05") },
 	"when":    func(t time.Time) string { return t.Local().Format("2 Jan 2006 15:04") },

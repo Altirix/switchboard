@@ -20,6 +20,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -70,7 +71,8 @@ func run(ctx context.Context, listen string, ready func(addr string)) error {
 		return err
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	srv, err := gateway.New(cfg, gateway.Options{Log: log, Capabilities: map[string]gateway.Factory{
+	clock := &demoClock{}
+	srv, err := gateway.New(cfg, gateway.Options{Log: log, Now: clock.Now, Capabilities: map[string]gateway.Factory{
 		workspace.Name: workspace.New, storecap.Name: storecap.New, unitscap.Name: unitscap.New,
 	}})
 	if err != nil {
@@ -95,6 +97,7 @@ func run(ctx context.Context, listen string, ready func(addr string)) error {
 	if err := seed(ctx, "http://"+web, "http://"+mcp); err != nil {
 		return err
 	}
+	history(srv, clock)
 	ready(web)
 	<-ctx.Done()
 	return nil
@@ -185,4 +188,37 @@ func send(ctx context.Context, method, url, body string, header map[string]strin
 		return nil, fmt.Errorf("%s %s: %d %s", method, filepath.Base(url), resp.StatusCode, b)
 	}
 	return resp.Header, nil
+}
+
+// demoClock is the real time, unless the demo has set another to fill the history.
+type demoClock struct {
+	mu sync.Mutex
+	at time.Time
+}
+
+func (c *demoClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.at.IsZero() {
+		return time.Now()
+	}
+	return c.at
+}
+
+func (c *demoClock) set(t time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at = t
+}
+
+// history fills the last 24 hours of the Resources page: a sample each 10 minutes, and a drain 3 hours ago.
+func history(srv *gateway.Server, clock *demoClock) {
+	now := time.Now()
+	for t := now.Add(-24 * time.Hour); t.Before(now); t = t.Add(10 * time.Minute) {
+		clock.set(t)
+		srv.Sample()
+	}
+	srv.Audit(gateway.AuditEntry{Time: now.Add(-3 * time.Hour), Actor: "owner", Action: "drain", Target: "local"})
+	clock.set(time.Time{})
+	srv.Sample()
 }

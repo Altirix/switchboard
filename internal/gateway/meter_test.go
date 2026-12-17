@@ -1,0 +1,34 @@
+package gateway
+
+import (
+	"testing"
+	"time"
+)
+
+func TestMeter(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, nil)
+	sid := e.open()
+	e.tool(sid, "whoami")
+	e.srv.Sample()
+	e.clock.Add(time.Minute)
+	e.srv.Sample()
+	use := e.srv.Use()
+	if len(use) != 1 || use[0].Session != sid || use[0].Memory <= 0 || use[0].CPU < 0 {
+		t.Fatalf("use = %+v", use)
+	}
+	h := e.srv.UseHistory(e.clock.Now().Add(-time.Hour))
+	pts := h[use[0].Project]
+	if len(pts) != 2 || pts[1].Sessions != 1 || pts[1].Memory != use[0].Memory {
+		t.Fatalf("history = %+v", h)
+	}
+	// Points older than a day go, and a range after the last point is empty.
+	e.clock.Add(25 * time.Hour)
+	e.srv.Sample()
+	if got := e.srv.UseHistory(time.Time{})[use[0].Project]; len(got) != 1 {
+		t.Errorf("kept %d points, want 1", len(got))
+	}
+	if got := e.srv.UseHistory(e.clock.Now().Add(time.Second)); len(got) != 0 {
+		t.Errorf("future history = %+v", got)
+	}
+}

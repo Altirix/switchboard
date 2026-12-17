@@ -163,3 +163,22 @@ input, select, textarea { font: inherit; color: var(--text); background: var(--s
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 .stale main { opacity: 0.6; }
+
+/* Resources chart (docs/portal.md, section 6k). The series take --s1 to --s8 in order, never cycled. */
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; list-style: none; margin: 8px 0; padding: 0; color: var(--text); }
+.legend li { display: inline-flex; align-items: center; gap: 6px; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: middle; }
+.chart { padding: 12px; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart .grid { stroke: var(--rule); stroke-width: 1; }
+.chart .tick { fill: var(--muted); font-size: 11px; }
+.chart .end-label { fill: var(--text); font-size: 12px; }
+.chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .event line { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+.chart .event text { fill: var(--muted); font-size: 11px; }
+.chart .hover { fill: transparent; }
+.chart .hover:hover { fill: var(--rule); fill-opacity: 0.5; }
+.s1 { --series: var(--s1); } .s2 { --series: var(--s2); } .s3 { --series: var(--s3); } .s4 { --series: var(--s4); }
+.s5 { --series: var(--s5); } .s6 { --series: var(--s6); } .s7 { --series: var(--s7); } .s8 { --series: var(--s8); }
+.swatch[class*=" s"] { background: var(--series); }
+.chart .line[class*=" s"] { stroke: var(--series); }
