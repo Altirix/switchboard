@@ -250,7 +250,8 @@ func TestSidecarRunsInAUnitOfItsOwn(t *testing.T) {
 	req := e.request(testmcp.ModeSidecar)
 	req.Sidecar = "engine"
 	req.Env = append(req.Env, testmcp.SocketVar+"="+filepath.Join(sockets, "engine.sock"))
-	sc, err := StartSidecar(ctx(t), e.cfg.Socket, req, nil)
+	var out strings.Builder
+	sc, err := StartSidecar(ctx(t), e.cfg.Socket, req, &out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,6 +284,9 @@ func TestSidecarRunsInAUnitOfItsOwn(t *testing.T) {
 	}
 	if sc.Err() == nil {
 		t.Error("a stopped sidecar has no reason")
+	}
+	if !strings.Contains(out.String(), "sidecar listening") {
+		t.Errorf("the sidecar's output did not arrive: %q", out.String())
 	}
 }
 
@@ -356,8 +360,9 @@ func TestUnitsOfABuildGetNoSocketFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if slices.Contains(args, "--property=BindPaths="+SocketDir(e.cfg.StateDir, "B1")) {
-		t.Errorf("a build got a socket folder: %v", args)
+	binds := slices.DeleteFunc(slices.Clone(args), func(a string) bool { return !strings.HasPrefix(a, "--property=BindPaths=") })
+	if !slices.Equal(binds, []string{"--property=BindPaths=" + BuildDir(project, "B1")}) {
+		t.Errorf("a build binds more than its own folder: %v", binds)
 	}
 }
 

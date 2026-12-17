@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -75,7 +76,8 @@ func (s *Server) makeSocketDir(dir string) error {
 	if s.cfg.Runner != nil {
 		mode = 0o770
 	}
-	if err := os.MkdirAll(dir, mode); err != nil {
+	// The mode is set again, as the umask may have cleared the group's bits.
+	if err := errors.Join(os.MkdirAll(dir, mode), os.Chmod(dir, mode)); err != nil {
 		return fmt.Errorf("socket directory: %w", err)
 	}
 	return nil

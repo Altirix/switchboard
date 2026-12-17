@@ -96,6 +96,9 @@ func TestRunnerStartsEachSidecarInAUnitOfItsOwn(t *testing.T) {
 			t.Errorf("the %s unit does not get the socket folder and the kind's user: %s", name, a)
 		}
 	}
+	if fi, err := os.Stat(filepath.Dir(sock)); err != nil || fi.Mode().Perm() != 0o770 {
+		t.Errorf("the socket folder is not shared with the units' group: %v, %v", fi.Mode(), err)
+	}
 	if dial := text(t, e.call(sid, "tools/call", `{"name":"dial","arguments":{"path":`+quote(sock)+`}}`)); !strings.HasPrefix(dial, "sidecar ") {
 		t.Fatalf("the server cannot reach the sidecar: %q", dial)
 	}
