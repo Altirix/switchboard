@@ -3,3 +3,5 @@
 /result-*
 # Rapid saves a failing case here. Mutation testing makes many on purpose.
 **/testdata/rapid/
+# The cache key file of .github/actions/setup.
+/.go-cache-job
