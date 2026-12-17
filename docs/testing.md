@@ -53,6 +53,7 @@ Tests use descriptive and meaningful phrases (DAMP). A reader understands a test
 | 5.3 Each test makes its own state. | Use `t.TempDir()` and a new server for each test. Tests do not share files, servers or globals. |
 | 5.4 Tests run in any order and in parallel. | Call `t.Parallel()`. A test must not need another test to run first. |
 | 5.5 Do not depend on order that is not a contract. | When the code does not promise an order, sort before you compare. |
+| 5.6 Do not depend on the host's tools. | A test that needs a command to run makes the test binary that command, from `TestMain`. Do not run `cp`, `sleep` or a shell script. A build sandbox does not have the tools where a CI runner has them. `internal/render` shows how. |
 
 ## 6. Architectural boundaries
 

@@ -3,8 +3,8 @@ package render
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,12 +15,48 @@ import (
 	"github.com/Altirix/switchboard/internal/gitx"
 )
 
-// script is the render command of the tests: it copies the SVG files of the tree, and writes a log that is not an
-// image. The tree's link is a plain file, so cat gives its target.
-const script = `set -e
-cp "$1"/*.svg "$2"/
-cat "$1"/link > "$2"/link.txt
-test -z "$FAIL"`
+// helperEnv makes the test binary act as the render command of the tests (see TestMain). The command needs no tool
+// of the host, so the tests run the same in any build sandbox.
+const helperEnv = "RENDER_TEST_HELPER"
+
+// TestMain runs the tests, or, with helperEnv set, the render command of the tests.
+func TestMain(m *testing.M) {
+	if os.Getenv(helperEnv) == "1" {
+		if err := fakeRender(os.Args[1], os.Args[2]); err != nil {
+			_, _ = os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// fakeRender is the render command of the tests. It copies the SVG files of the tree src to out, and writes a log
+// that is not an image. The tree's link is a plain file, so its content is the link's target. It fails when FAIL is
+// set.
+func fakeRender(src, out string) error {
+	svgs, err := filepath.Glob(filepath.Join(src, "*.svg"))
+	if err != nil {
+		return err
+	}
+	for _, f := range append(svgs, filepath.Join(src, "link")) {
+		b, err := os.ReadFile(f) //nolint:gosec // G304: a path in the test's render folder.
+		if err != nil {
+			return err
+		}
+		name := filepath.Base(f)
+		if name == "link" {
+			name = "link.txt"
+		}
+		if err := os.WriteFile(filepath.Join(out, name), b, 0o600); err != nil { //nolint:gosec // G703: the test's own render folder.
+			return err
+		}
+	}
+	if os.Getenv("FAIL") != "" {
+		return errors.New("render failed")
+	}
+	return nil
+}
 
 func gitRun(t *testing.T, dir string, args ...string) string {
 	t.Helper()
@@ -34,14 +70,19 @@ func gitRun(t *testing.T, dir string, args ...string) string {
 // setup gives a manager with a project "board" of a kind with a render view, and the commit of its cache's main.
 func setup(t *testing.T, env map[string]string) (*Manager, gateway.Project, string) {
 	t.Helper()
-	sh, err := exec.LookPath("sh")
+	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
+	env = maps.Clone(env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	env[helperEnv] = "1"
 	state := t.TempDir()
 	cfg := gateway.Config{StateDir: state, Kinds: map[string]gateway.Kind{
 		"cad": {View: &gateway.ViewConfig{
-			Type: gateway.ViewRender, Command: []string{sh, "-c", script, "render", "{src}", "{out}"},
+			Type: gateway.ViewRender, Command: []string{self, "{src}", "{out}"},
 			Env: env, Timeout: gateway.Duration(30e9), MaxBytes: 1 << 20,
 		}},
 		"plain": {},
