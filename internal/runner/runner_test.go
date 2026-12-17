@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -342,8 +343,12 @@ func TestBuildReportsTheExitCode(t *testing.T) {
 
 func TestBuildIsKilledWhenTheContextEnds(t *testing.T) {
 	t.Parallel()
+	sleep, err := exec.LookPath("sleep") // The Nix build sandbox has no /bin/sleep.
+	if err != nil {
+		t.Fatal(err)
+	}
 	e := newEnv(t)
-	req, _ := e.build(t, "B3", "exec /bin/sleep 30")
+	req, _ := e.build(t, "B3", "exec "+sleep+" 30")
 	c, cancel := context.WithTimeout(ctx(t), 500*time.Millisecond)
 	defer cancel()
 	start := time.Now()
