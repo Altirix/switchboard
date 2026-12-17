@@ -301,3 +301,19 @@ func TestRunnerCommand(t *testing.T) {
 		t.Errorf("stderr %s", errOut.String())
 	}
 }
+
+func TestPortalOptions(t *testing.T) {
+	t.Parallel()
+	cfg := gateway.Config{StateDir: t.TempDir(), Kinds: map[string]gateway.Kind{
+		"a": {Capabilities: []string{"units", "shared", "records"}},
+		"b": {Capabilities: []string{"store", "cache"}},
+		"c": {},
+	}}
+	opt := portalOptions(&cfg, slog.New(slog.DiscardHandler))
+	if opt.Units == nil || opt.Cache == nil || opt.Changes == nil || opt.Records == nil {
+		t.Errorf("options = %+v", opt)
+	}
+	if opt := portalOptions(&gateway.Config{StateDir: t.TempDir()}, nil); opt.Units != nil || opt.Records != nil {
+		t.Errorf("options without kinds = %+v", opt)
+	}
+}

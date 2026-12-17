@@ -194,6 +194,12 @@ func checkLead(t *testing.T, e *env, files []string, a, b string) {
 		t.Errorf("conflicts = %s, %v", md, err)
 	}
 	checkOwnerPick(t, e, lead, a+"/2")
+	// The lead's submit merges before the save.
+	e.mcp.OK("app", b, "release_unit", `{"unit":"region:b"}`)
+	e.mcp.OK("app", lead, "claim_unit", `{"unit":"region:b"}`)
+	if texts, isErr := e.mcp.CallAll("app", lead, "unit_submit", `{"unit":"region:b"}`); isErr || !strings.Contains(strings.Join(texts, "\n"), "the records were merged before the save") {
+		t.Errorf("the lead's submit = %v, %v", texts, isErr)
+	}
 	refused(t, e, lead, "no record has the id")
 	out = e.mcp.OK("app", lead, "reduce_records", `{"pick":"`+b+`/3"}`)
 	if !strings.Contains(out, "0 conflicts") {
