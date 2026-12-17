@@ -1,11 +1,21 @@
 name: Set up Go
-description: The Go toolchain of go.mod, with the module and build caches of go.sum and tools/go.sum.
+description: >-
+  The Go toolchain of go.mod, with a module and build cache for each job. The cache key is a hash of go.sum,
+  tools/go.sum and the job's name, so each job keeps the tools and packages that it builds.
 runs:
   using: composite
   steps:
+    # setup-go saves a cache only when its key is new. With one key for every job, the first job to end saved the
+    # cache for all, so most jobs built their tools again. The job's name in a file gives each job its own key.
+    - name: Name the cache after the job
+      shell: bash
+      env:
+        JOB: ${{ github.job }}
+      run: echo "$JOB" > "$GITHUB_WORKSPACE/.go-cache-job"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: go.mod
         cache-dependency-path: |
           go.sum
           tools/go.sum
+          .go-cache-job
