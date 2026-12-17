@@ -140,3 +140,105 @@ func writeSyncRename(f *os.File, b []byte, path string) error {
 }
 
 func byName(a, b Project) int { return strings.Compare(a.Name, b.Name) }
+
+type project struct {
+	Project
+	kind *kindState
+}
+
+func (p *project) dir(stateDir string) string { return ProjectDir(stateDir, p.Name) }
+
+// ProjectDir is the folder of a project's state.
+func ProjectDir(stateDir, project string) string { return filepath.Join(stateDir, "projects", project) }
+
+// addProject checks a project and adds it to the table, without saving.
+func (s *Server) addProject(p Project) (Project, error) {
+	if err := p.complete(&s.cfg); err != nil {
+		return Project{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.projects[p.Name]; ok {
+		return Project{}, fmt.Errorf("project %s: %w", p.Name, ErrProjectExists)
+	}
+	s.projects[p.Name] = &project{Project: p, kind: s.kinds[p.Kind]}
+	return p, nil
+}
+
+// AddProject adds a project and saves projects.json. The project is live at once (docs/design.md, section 14b).
+func (s *Server) AddProject(p Project) (Project, error) {
+	added, err := s.addProject(p)
+	if err != nil {
+		return Project{}, err
+	}
+	if err := s.saveProjects(); err != nil {
+		s.mu.Lock()
+		delete(s.projects, p.Name)
+		s.mu.Unlock()
+		return Project{}, err
+	}
+	s.Emit(Event{Type: EventProjectAdded, Project: added.Name})
+	return added, nil
+}
+
+// ErrProjectBusy is returned when a project to remove has sessions.
+var ErrProjectBusy = errors.New("the project has sessions: end them first")
+
+// RemoveProject removes a project of a kind with projects. Its folder stays in the state folder.
+func (s *Server) RemoveProject(name string) error {
+	s.mu.Lock()
+	p := s.projects[name]
+	if p == nil || !p.kind.Projects {
+		s.mu.Unlock()
+		return fmt.Errorf("project %s: not found", name)
+	}
+	for _, sess := range s.sessions {
+		if sess.project == p {
+			s.mu.Unlock()
+			return fmt.Errorf("project %s: %w", name, ErrProjectBusy)
+		}
+	}
+	delete(s.projects, name)
+	delete(s.drainingProjects, name)
+	s.mu.Unlock()
+	if err := s.saveProjects(); err != nil {
+		s.mu.Lock()
+		s.projects[name] = p
+		s.mu.Unlock()
+		return err
+	}
+	s.forgetDeployKey(p.Name)
+	if p.kind.Has("relay") {
+		s.Emit(Event{Type: EventProjectRemoved, Project: p.Name})
+	}
+	return nil
+}
+
+// Projects gives every project, sorted by name.
+func (s *Server) Projects() []Project {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Project, 0, len(s.projects))
+	for _, p := range s.projects {
+		out = append(out, p.Project)
+	}
+	slices.SortFunc(out, byName)
+	return out
+}
+
+func (s *Server) saveProjects() error {
+	var stored []Project
+	for _, p := range s.Projects() {
+		if s.kinds[p.Kind].Projects {
+			stored = append(stored, p)
+		}
+	}
+	if err := os.MkdirAll(s.cfg.StateDir, 0o700); err != nil {
+		return fmt.Errorf("projects: %w", err)
+	}
+	return saveProjects(s.cfg.StateDir, stored)
+}
+
+func (s *Server) project(name string) *project {
+	return locked(&s.mu, func() *project { return s.projects[name] })
+}
