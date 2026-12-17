@@ -50,15 +50,21 @@ func TestTheEndCancelsACallInFlight(t *testing.T) {
 	}
 }
 
+// The timeout also bounds the bind of the first call, which starts the child. A busy machine can take more than
+// 100 ms to start a test binary with the race detector, so the timeout has room for that.
 func TestCallTimeout(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *Config, _ *Options) {
-		editKind(c, func(k *Kind) { k.CallTimeout = Duration(50 * time.Millisecond) })
+		editKind(c, func(k *Kind) { k.CallTimeout = Duration(time.Second) })
 	})
 	sid := e.open()
-	e.tool(sid, "whoami")
+	if m := e.tool(sid, "whoami"); m.Error != nil {
+		t.Fatalf("the first call, which starts the child: %+v", m)
+	}
+
 	m := e.tool(sid, "slow")
-	if m.Error == nil || m.Error.Code != CodeCallTimeout || !strings.Contains(m.Error.Message, "50ms") {
+
+	if m.Error == nil || m.Error.Code != CodeCallTimeout || !strings.Contains(m.Error.Message, "1s") {
 		t.Errorf("slow = %+v", m)
 	}
 }

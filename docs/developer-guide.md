@@ -82,6 +82,8 @@ A pure package gets its data from the caller and returns a result. It does no I/
 
 The floor is just under today's coverage. When coverage goes up, raise the floor in the same change. Lines that are not code do not count: comments, blank lines and declarations.
 
+A child process reports no coverage to the test that started it. Code that only a child runs goes in a small file of its own, listed in `childOnlyFiles`. The changed-line check leaves these files out and names them in its report. An example is `internal/testmcp/child.go`.
+
 ## 6. Deep checks
 
 | Check | Command | Fails when |
