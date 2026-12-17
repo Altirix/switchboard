@@ -390,9 +390,12 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/<host>/drain` | Drain the host before a reset. See section 12. |
 | `/api/v1/...` | The same data as JSON. `/api/v1/events` is a stream of server-sent events. |
 | `/<host>/changes` | Change requests to shared units, when a kind has the `shared` capability. You can resolve an open request. |
+| `/<host>/branches` | The branches of each project's cache, when a kind has a git workspace. It shows ahead and behind the base branch, the session, and a GitHub compare link. |
 | `/<host>/units` | Units and their holders, when a kind has the `units` capability. You can break a claim, and mark a ready unit as reviewed. With `records`, it also shows the record conflicts, and you can pick a winner. |
 
-These screens of portal.md are not in this version: hosts, endpoints, views, branches, evidence and resources. The deploy key panel and the access check are also not in this version.
+These screens of portal.md are not in this version: hosts, endpoints, views, evidence and resources. The deploy key panel and the access check are also not in this version.
+
+The branches page reads the project's cache, not GitHub. It shows no pull request state. A branch without a session, with a last commit older than 14 days, shows "Old". The `?filter=old` query shows only these. The portal deletes no branch. The API is `GET /api/v1/projects/<p>/branches`.
 
 ## 11. Units
 

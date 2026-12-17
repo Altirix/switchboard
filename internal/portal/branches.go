@@ -1,0 +1,144 @@
+package portal
+
+import (
+	"cmp"
+	"context"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Altirix/switchboard/internal/cap/workspace"
+	"github.com/Altirix/switchboard/internal/gateway"
+)
+
+const (
+	// oldBranch is the age after which a branch without a live session shows as old (docs/portal.md, PO4).
+	oldBranch = 14 * 24 * time.Hour
+	// maxBranches is the most branches that the page shows.
+	maxBranches = 500
+	// branchTimeout bounds the git calls of one branches page.
+	branchTimeout = 15 * time.Second
+)
+
+// branchRow is a branch of a project's cache as the portal shows it (docs/portal.md, section 6i).
+type branchRow struct {
+	Name   string    `json:"name"`
+	Commit string    `json:"commit"`
+	When   time.Time `json:"when"`
+	// Ahead and Behind count the commits against the base branch.
+	Ahead  int `json:"ahead"`
+	Behind int `json:"behind"`
+	// Session is the live or parked session on the branch, and State its state.
+	Session string `json:"session,omitempty"`
+	State   string `json:"state,omitempty"`
+	Client  string `json:"client,omitempty"`
+	// Old is true for a branch without a session whose last commit is older than oldBranch.
+	Old bool `json:"old"`
+	// Compare is the GitHub compare link, when the repository is on GitHub.
+	Compare string `json:"compare,omitempty"`
+}
+
+// gitProjects gives the projects whose kind has a git workspace, and the one the request names.
+func (p *Portal) gitProjects(r *http.Request) ([]gateway.Project, string) {
+	out := slices.DeleteFunc(p.srv.Projects(), func(pr gateway.Project) bool { return !p.gitKinds[pr.Kind] })
+	project := r.URL.Query().Get("project")
+	if project == "" && len(out) > 0 {
+		project = out[0].Name
+	}
+	return out, project
+}
+
+// gitProject gives a project whose kind has a git workspace, by its stored name.
+func (p *Portal) gitProject(name string) (gateway.Project, error) {
+	pr, err := p.project(name)
+	if err == nil && !p.gitKinds[pr.Kind] {
+		err = errNoProject
+	}
+	return pr, err
+}
+
+// branchesOf reads the branches of a project's cache, newest commit first. A project whose cache is not there yet
+// has none.
+func (p *Portal) branchesOf(ctx context.Context, name string) ([]branchRow, error) {
+	pr, err := p.gitProject(name)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, branchTimeout)
+	defer cancel()
+	cache := workspace.CacheDir(gateway.ProjectDir(p.stateDir, pr.Name))
+	out, err := p.git.Run(ctx, cache, "for-each-ref", "--sort=-committerdate", "--count="+strconv.Itoa(maxBranches+1),
+		"--format=%(refname:lstrip=2)%09%(objectname)%09%(committerdate:unix)", "refs/heads/")
+	if err != nil {
+		return nil, nil // A project without a cache has no branches yet.
+	}
+	sessions := map[string]gateway.SessionInfo{}
+	for _, s := range p.srv.Sessions(pr.Name) {
+		if b := s.Branch(); b != "" {
+			sessions[b] = s
+		}
+	}
+	var rows []branchRow
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+		f := strings.Split(line, "\t")
+		if len(f) != 3 || f[0] == pr.BaseBranch {
+			continue
+		}
+		unix, _ := strconv.ParseInt(f[2], 10, 64)
+		row := branchRow{Name: f[0], Commit: f[1], When: time.Unix(unix, 0).UTC(), Compare: compareLink(pr.Repo, pr.BaseBranch, f[0])}
+		if counts, err := p.git.Run(ctx, cache, "rev-list", "--left-right", "--count", "refs/heads/"+pr.BaseBranch+"...refs/heads/"+f[0]); err == nil {
+			if c := strings.Fields(counts); len(c) == 2 {
+				row.Behind, _ = strconv.Atoi(c[0])
+				row.Ahead, _ = strconv.Atoi(c[1])
+			}
+		}
+		if s, ok := sessions[f[0]]; ok {
+			row.Session, row.State, row.Client = s.Session, string(s.State), s.Client
+		}
+		row.Old = row.Session == "" && p.opt.Now().Sub(row.When) > oldBranch
+		rows = append(rows, row)
+	}
+	return rows[:min(len(rows), maxBranches)], nil
+}
+
+// compareLink gives the GitHub compare page of a branch, or "" when the repository is not on GitHub.
+func compareLink(repo, base, branch string) string {
+	for _, prefix := range []string{"https://github.com/", "ssh://git@github.com/", "git@github.com:"} {
+		if path, ok := strings.CutPrefix(repo, prefix); ok {
+			path = strings.TrimSuffix(strings.TrimSuffix(path, "/"), ".git")
+			if strings.Count(path, "/") != 1 {
+				return ""
+			}
+			return "https://github.com/" + path + "/compare/" + base + "..." + branch
+		}
+	}
+	return ""
+}
+
+func (p *Portal) apiBranches(w http.ResponseWriter, r *http.Request) {
+	rows, err := p.branchesOf(r.Context(), r.PathValue("project"))
+	answer(w, http.StatusOK, rows, err)
+}
+
+func (p *Portal) branchesPage(w http.ResponseWriter, r *http.Request) {
+	projects, project := p.gitProjects(r)
+	old := r.URL.Query().Get("filter") == "old"
+	data := map[string]any{"Projects": projects, "Project": project, "Old": old}
+	if project != "" {
+		rows, err := p.branchesOf(r.Context(), project)
+		if err != nil {
+			p.render(w, r, statusOf(err), "notfound", "Not found", "branches", "That project does not exist, or has no git workspace.")
+			return
+		}
+		if old {
+			rows = slices.DeleteFunc(rows, func(b branchRow) bool { return !b.Old })
+		}
+		data["Branches"] = rows
+		if pr, err := p.project(project); err == nil {
+			data["Base"] = cmp.Or(pr.BaseBranch, "main")
+		}
+	}
+	p.render(w, r, http.StatusOK, "branches", "Branches", "branches", data)
+}

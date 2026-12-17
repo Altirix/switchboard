@@ -25,6 +25,7 @@ import (
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/gitx"
 	"github.com/Altirix/switchboard/internal/store"
 )
 
@@ -60,6 +61,11 @@ type Portal struct {
 	key     []byte
 	mux     *http.ServeMux
 	pages   *pages
+	// stateDir and git read the projects' caches, for the branches and the evidence.
+	stateDir string
+	git      gitx.Git
+	// gitKinds holds the kinds with a git workspace.
+	gitKinds map[string]bool
 	// stores holds the kinds with the store capability.
 	stores map[string]bool
 	// caches holds the cache config of each kind with the cache capability.
@@ -92,8 +98,14 @@ func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) 
 	if err != nil {
 		return nil, err
 	}
-	p := &Portal{srv: srv, cfg: *cfg.Portal, store: st, opt: opt, trusted: trusted, key: key, pages: pg, stores: map[string]bool{}, caches: map[string]*gateway.CacheConfig{}}
+	p := &Portal{
+		srv: srv, cfg: *cfg.Portal, store: st, opt: opt, trusted: trusted, key: key, pages: pg, stores: map[string]bool{}, caches: map[string]*gateway.CacheConfig{},
+		stateDir: cfg.StateDir, git: gitx.Git{Path: cfg.Git}, gitKinds: map[string]bool{},
+	}
 	for name, k := range cfg.Kinds {
+		if k.Workspace == "git" {
+			p.gitKinds[name] = true
+		}
 		if k.Has("store") {
 			p.stores[name] = true
 		}
