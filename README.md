@@ -22,9 +22,9 @@ One MCP address for many agents. Each agent session gets its own server process,
 
 Switchboard is an MCP gateway for servers that agents cannot safely share. Examples are a reverse engineering tool with one open project, or a CAD tool with one open board. Switchboard starts one copy of the server for each agent session. Each copy works in its own directory, on its own git branch. Many agents can then work on one project at once, and each claims the parts it changes.
 
-A web portal shows the sessions, projects, samples and units, and lets the owner end, restart or drain them.
+A web portal shows the sessions, projects, samples, units, branches and resource use. The owner can end, restart or drain sessions there.
 
-Status: version 0.1. The [gateway status](docs/gateway.md#1-status) lists what is done and what is not.
+Status: version 0.2. The [gateway status](docs/gateway.md#1-status) lists what is done and what is not.
 
 ## Use it
 
@@ -116,7 +116,7 @@ A release also runs mutation testing, fuzzing, stress runs and a load run. It al
 
 - **Kinds in Nix.** A kind is one type of MCP server: its command, its environment, and the capabilities it uses.
 - **Projects as data.** Add a project from the portal, with a repository and a base branch. It is live at once, with no deploy.
-- **Capabilities.** A kind turns on only what it needs: `workspace`, `relay`, `units`, `shared`, `store`, `cache` or `sidecars`.
+- **Capabilities.** A kind turns on only what it needs: `workspace`, `relay`, `units`, `shared`, `records`, `store`, `cache` or `sidecars`.
 
 <p align="center">
   <img src="docs/screenshots/new-project.png" width="400" alt="The new project form">
@@ -128,11 +128,16 @@ A release also runs mutation testing, fuzzing, stress runs and a load run. It al
 - **A branch for each session.** A `git` workspace is a clone on a branch of its own. A `scratch` workspace is an empty directory, deleted at the end.
 - **Push through a gate.** The relay pushes each branch to the remote. The gate refuses protected branches, files outside a claim, and samples.
 - **Nothing is lost.** When a session ends, its work becomes a WIP commit and is pushed. A failed push parks the session for the owner.
+- **Branches page.** The portal lists each project's branches, ahead and behind the base branch, with a GitHub compare link. Old branches are marked.
 
 ### Units and claims
 
 - **Split the work.** A unit is a part of the project, such as one board or one sample. An agent claims a unit before it changes it.
 - **Claim on touch.** A change to a free unit claims it. A change to a unit that another session holds fails, and names the holder.
+- **Ranges of addresses.** A unit can cover spans such as `0x08004000-0x08008000`. The smallest span that holds an address owns it.
+- **A lead.** One session can plan the units with `plan_units`. Workers submit a unit with `unit_submit`, and the owner reviews it.
+- **Shared units.** A unit can have an owner. Others ask for a change to it, and the owner resolves the request in the portal.
+- **Records.** Tool results become records for each address. The lead merges them with `reduce_records`, and the owner picks a winner for each conflict.
 
 <p align="center">
   <img src="docs/screenshots/units.png" width="400" alt="The units and their claims">
@@ -142,6 +147,8 @@ A release also runs mutation testing, fuzzing, stress runs and a load run. It al
 
 - **A sample store.** Upload binaries and assets in the portal. Each project sees its samples as read-only files.
 - **Out of git.** The gate refuses a push that holds a sample, so large files never reach the repository.
+- **Analysis cache.** A kind can build one analysis of each sample, which every session then reads.
+- **Evidence.** For each sample, the portal shows the merged records and the saved files. You can download each file.
 
 <p align="center">
   <img src="docs/screenshots/samples.png" width="400" alt="The samples of a project">
@@ -152,11 +159,14 @@ A release also runs mutation testing, fuzzing, stress runs and a load run. It al
 
 - **Drain.** Before a host reset, drain it. New sessions are refused, and each live session saves and pushes its work.
 - **Audit log.** Each owner action and each session start and end is recorded, with who did it.
+- **Resources.** The portal shows the memory and CPU of each project against its caps. A chart shows the last 24 hours.
+- **Runner.** Each server can run as a systemd unit of its own, with its own user and limits.
 - **Light and dark.** The portal follows the system setting, and works on a phone.
 
 <p align="center">
   <img src="docs/screenshots/drain.png" width="400" alt="The drain page">
   <img src="docs/screenshots/audit.png" width="400" alt="The audit log">
+  <img src="docs/screenshots/resources.png" width="400" alt="Memory and CPU of each project, with a 24 hour chart">
 </p>
 
 ## Servers it can run

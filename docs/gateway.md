@@ -4,7 +4,7 @@ This document tells you how to run the gateway and what it does today. The desig
 
 ## 1. Status
 
-Version 0.1 holds most of phase 1. This table shows each part of phase 1 and its state.
+Version 0.2 holds most of phase 1 and the parts marked 0.2. This table shows each part and its state.
 
 | Part | State |
 |---|---|
@@ -32,6 +32,9 @@ Version 0.1 holds most of phase 1. This table shows each part of phase 1 and its
 | Read-only mounts of the units that a session does not hold | Done in 0.2, with the runner. See section 11.4. |
 | Units that cover ranges of addresses, and the `range` claim kind | Done in 0.2. See section 11. |
 | Records and the generic records reducer | Done in 0.2. See section 11.5. |
+| Portal: change requests, record conflicts, branches and evidence | Done in 0.2. See section 10. |
+| Use of memory and CPU for each server, with 24 hours in the portal | Done in 0.2. See section 10. |
+| Portal: hosts, endpoints, views, the deploy key panel and the access check | Not in this version |
 
 ## 2. Run it
 
