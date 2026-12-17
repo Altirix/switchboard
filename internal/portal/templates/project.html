@@ -75,7 +75,7 @@
 {{if $d.Key}}<div class="danger-zone">
   <div><strong>New deploy key</strong><p>The relay deletes the deploy key and makes a new one. The old key stops working at once. You must then replace the deploy key on the git host. Type <code>{{$p.Name}}</code> to confirm.</p></div>
   <form method="post" action="/{{.Host}}/projects/{{$p.Name}}/deploy-key/rotate">{{template "csrf" .CSRF}}
-    <label><span class="sr-only">Project name, to make a new key</span><input type="text" name="confirm" required autocomplete="off" placeholder="{{$p.Name}}"></label>
+    <label><span class="sr-only">Name of the project, for a new key</span><input type="text" name="confirm" required autocomplete="off" placeholder="{{$p.Name}}"></label>
     <button class="btn danger" type="submit">New key…</button></form>
 </div>{{end}}
 

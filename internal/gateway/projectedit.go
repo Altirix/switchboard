@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -146,8 +147,7 @@ func (s *Server) parkedIn(project string) bool {
 	return false
 }
 
-// RetiredCachePrefix starts the name of the folder, in the project's folder, that keeps a cache that a new repo
-// moved aside. The cache is cache.git in it.
+// RetiredCachePrefix starts the name of a cache that a new repo moved aside, in the project's folder.
 const RetiredCachePrefix = "cache.git.replaced-"
 
 // retireCache moves the project's cache to a new folder beside it. The cache can hold session branches that never
@@ -159,15 +159,9 @@ func (s *Server) retireCache(project string) error {
 	if _, err := os.Stat(cache); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	// A new folder for each move keeps the name unique. The cache keeps its own name in it.
-	to, err := os.MkdirTemp(dir, RetiredCachePrefix+"*")
-	if err == nil {
-		err = os.Rename(cache, filepath.Join(to, "cache.git"))
-		if err != nil {
-			_ = os.Remove(to)
-		}
-	}
-	if err != nil {
+	// A random name keeps each move apart. A rename never replaces a folder that is there.
+	to := filepath.Join(dir, RetiredCachePrefix+strings.ToLower(rand.Text()))
+	if err := os.Rename(cache, to); err != nil {
 		return fmt.Errorf("project %s: cannot move the cache of the old repo aside: %w", project, err)
 	}
 	s.opt.Log.Info("moved the cache of the old repo aside", "project", project, "to", filepath.Base(to))

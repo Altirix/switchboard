@@ -293,7 +293,7 @@ func TestANewRepoMovesTheOldCacheAside(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(ProjectDir(e.cfg.StateDir, "app"), "cache.git")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the old cache is still in place: %v", err)
 	}
-	kept, _ := filepath.Glob(filepath.Join(ProjectDir(e.cfg.StateDir, "app"), RetiredCachePrefix+"*", "cache.git", "refs", "heads", "main"))
+	kept, _ := filepath.Glob(filepath.Join(ProjectDir(e.cfg.StateDir, "app"), RetiredCachePrefix+"*", "refs", "heads", "main"))
 	if len(kept) != 1 {
 		t.Errorf("kept = %v", kept)
 	}

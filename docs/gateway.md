@@ -226,7 +226,7 @@ A session works on a clone of the cache, and its end step pushes to the remote. 
 
 A live session keeps the project as it was when it started, for its own checks of branch names. The relay's gate reads the protected branches for each push. So it refuses a push to a new protected branch.
 
-The cache can hold session branches that never reached the old remote. Thus the gateway deletes no cache. A new repo moves `cache.git` to `<stateDir>/projects/<project>/cache.git.replaced-<random>/cache.git`. Delete that folder when you no longer need its branches. No branch of the old remote reaches the new one: the cache refuses a push from a sync of the old remote. See the relay's `X-Switchboard-Remote` header in [the relay guide](relay.md).
+The cache can hold session branches that never reached the old remote. Thus the gateway deletes no cache. A new repo moves `cache.git` to `cache.git.replaced-<random>` in the project's folder. Delete it when you no longer need its branches. No branch of the old remote reaches the new one: the cache refuses a push from a sync of the old remote. See the relay's `X-Switchboard-Remote` header in [the relay guide](relay.md).
 
 Each change makes a `project_updated` event with the names of the changed fields. The relay then reads the projects again and syncs the project.
 

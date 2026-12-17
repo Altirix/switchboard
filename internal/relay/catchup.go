@@ -42,8 +42,8 @@ func (r *Relay) catchUp(ctx context.Context) (string, int64, error) {
 }
 
 // waiting gives the events of a log that the relay must still act on, in order: each sync, access check or key
-// rotation request with no answer, and each project removal with no later addition of the project. It leaves out what the relay already
-// did, and a removal that a new addition undid, so a catch-up deletes no key in use.
+// rotation request with no answer, and each project removal with no later addition of the project. It leaves out what
+// the relay already did, and a removal that a new addition undid, so a catch-up deletes no key in use.
 func waiting(events []gateway.Event) []gateway.Event {
 	answered := map[int64]bool{}
 	// removed holds the seq of each project's last removal that no later addition undid.
