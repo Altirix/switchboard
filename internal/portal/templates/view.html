@@ -1,0 +1,19 @@
+{{define "content"}}{{$v := .}}{{$d := .Data}}
+<p class="back"><a href="/{{.Host}}/views">← Views</a></p>
+<div class="page-head"><div><h1>{{$d.Kind}}</h1><p class="sub">The live display. It takes your keyboard and mouse, so the agent sees what you do.</p></div>
+  <div class="actions"><a class="btn" href="{{$d.URL}}" rel="noopener noreferrer" target="_blank">Open in new tab ↗</a></div></div>
+<iframe class="display" src="{{$d.URL}}" title="Display of {{$d.Kind}}" allow="clipboard-read; clipboard-write; fullscreen"></iframe>
+<section aria-labelledby="sessions-h">
+  <div class="section-head"><h2 id="sessions-h">Sessions on this display</h2></div>
+  {{if $d.Sessions}}<div class="card"><table class="list" data-cards>
+    <caption class="sr-only">Sessions</caption>
+    <thead><tr><th scope="col">Project</th><th scope="col">Client</th><th scope="col">State</th></tr></thead>
+    <tbody>{{range $d.Sessions}}{{$st := state . $v.Now}}<tr>
+      <td data-label="Project">{{.Project}}</td>
+      <td data-label="Client"><a href="/{{$v.Host}}/sessions/{{.Session}}">{{.Client}}</a></td>
+      <td data-label="State">{{template "badge" $st}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>
+  {{else}}{{template "empty" (dict "Title" "No sessions." "Text" "No agent uses this display now.")}}{{end}}
+</section>
+{{end}}

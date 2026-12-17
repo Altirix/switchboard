@@ -85,6 +85,10 @@ func (p *Portal) routes() {
 	m.HandleFunc("POST "+h+"/projects", p.createProject)
 	m.HandleFunc("GET "+h+"/projects/{project}", p.projectPage)
 	m.HandleFunc("POST "+h+"/projects/{project}/remove", p.removeProject)
+	if p.views {
+		m.HandleFunc("GET "+h+"/views", p.viewsPage)
+		m.HandleFunc("GET "+h+"/views/{kind}", p.viewPage)
+	}
 	m.HandleFunc("GET "+h+"/drain", p.drainPage)
 	m.HandleFunc("POST "+h+"/drain", p.drainForm)
 	m.HandleFunc("GET "+h+"/projects/{project}/drain", p.drainPage)

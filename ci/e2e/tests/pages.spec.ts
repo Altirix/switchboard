@@ -14,6 +14,8 @@ const pages: [string, string][] = [
   ['Branches', `/${host}/branches`],
   ['Evidence', `/${host}/evidence`],
   ['Resources', `/${host}/resources`],
+  ['Views', `/${host}/views`],
+  ['View', `/${host}/views/browser`],
   ['Drain', `/${host}/drain`],
   ['Project drain', `/${host}/projects/controller/drain`],
   ['Audit', `/${host}/audit`],

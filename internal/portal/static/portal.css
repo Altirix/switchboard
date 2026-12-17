@@ -50,6 +50,7 @@ main { padding: 24px 32px 48px; max-width: 1180px; display: grid; grid-template-
 .count { background: var(--warn-soft); color: var(--warn); border-radius: 999px; padding: 0 8px; font-size: 12px; }
 
 /* Cards, tables, key and value lists */
+.display { width: 100%; aspect-ratio: 16 / 10; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow-x: auto; }
 table.list { width: 100%; border-collapse: collapse; }
 table.list th { font-size: 12px; font-weight: 500; color: var(--muted); text-align: left; padding: 12px 20px; border-bottom: 1px solid var(--border); white-space: nowrap; }

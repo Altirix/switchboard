@@ -106,7 +106,7 @@ func TestProjectsThroughTheAPI(t *testing.T) {
 		e.apiTo(http.StatusBadRequest, http.MethodPost, "/api/v1/projects", bad)
 	}
 	var list []ProjectInfo
-	if err := json.Unmarshal([]byte(e.get("/api/v1/projects", http.StatusOK)), &list); err != nil || len(list) != 2 {
+	if err := json.Unmarshal([]byte(e.get("/api/v1/projects", http.StatusOK)), &list); err != nil || len(list) != 3 {
 		t.Errorf("list = %+v, %v", list, err)
 	}
 	sid := e.mcp.Open("app", "")
@@ -565,7 +565,7 @@ func TestSessionHelpers(t *testing.T) {
 }
 
 // With no kind that has the store capability, the portal has no sample routes and no Samples link, and its pages
-// do not read a store. With no units, it has no Units link.
+// do not read a store. A page that no kind gives content has no link either.
 func TestAPortalWithNoStore(t *testing.T) {
 	t.Parallel()
 	state := t.TempDir()
@@ -592,8 +592,10 @@ func TestAPortalWithNoStore(t *testing.T) {
 	e.addProject("n", "notes")
 	for _, page := range []string{"/", "/local/projects"} {
 		body := e.get(page, http.StatusOK)
-		if strings.Contains(body, "/local/samples") || strings.Contains(body, "/local/units") {
-			t.Errorf("%s links to the samples or units page", page)
+		for _, absent := range []string{"samples", "units", "changes", "branches", "evidence", "views"} {
+			if strings.Contains(body, `href="/local/`+absent+`"`) {
+				t.Errorf("%s links to the %s page", page, absent)
+			}
 		}
 	}
 	e.get("/local/samples", http.StatusNotFound)

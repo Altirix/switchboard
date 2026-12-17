@@ -35,7 +35,8 @@ Version 0.2 holds most of phase 1 and the parts marked 0.2. This table shows eac
 | Portal: change requests, record conflicts, branches and evidence | Done in 0.2. See section 10. |
 | Use of memory and CPU for each server, with 24 hours in the portal | Done in 0.2. See section 10. |
 | Drain for each project | Done in 0.3. See section 12. |
-| Portal: hosts, endpoints, views, the deploy key panel and the access check | Not in this version |
+| Portal: views of the `vnc` type | Done in 0.3. See section 10.3. |
+| Portal: hosts, endpoints, `render` views, the deploy key panel and the access check | Not in this version |
 
 ## 2. Run it
 
@@ -112,6 +113,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `sidecars.<name>` | None | A process that starts before the server. It needs the `sidecars` capability. See section 4.1. |
 | `shared` | None | The shared units and what needs them. It needs the `shared` capability. See section 11.1. |
 | `cache` | None | How to build the analysis cache of a sample. It needs the `cache` capability. See section 9.1. |
+| `view` | None | The display of the kind's servers in the portal. It needs the `view` capability. See section 10.3. |
 
 A size, a time or a limit that is below zero is an error, and the gateway does not start. Zero gives the default.
 
@@ -139,6 +141,7 @@ This table shows the capabilities that this version knows. A kind that names an 
 | `cache` | `store` | Done. See section 9.1. |
 | `sidecars` | Nothing | Done. See section 4.1. |
 | `records` | `units` | Done. See section 11.5. |
+| `view` | Nothing | Done for the `vnc` type. See section 10.3. |
 
 A `git` workspace needs `projects`, because a repository belongs to a project.
 
@@ -398,15 +401,37 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/<host>/branches` | The branches of each project's cache, when a kind has a git workspace. It shows ahead and behind the base branch, the session, and a GitHub compare link. |
 | `/<host>/evidence` | The evidence of a sample, when a kind has a git workspace with `records` or units for each sample. It shows the merged records, the files, and a link to the conflicts. |
 | `/<host>/resources` | The memory and CPU of each project now, against its caps and the memory budget. A chart shows the last 1, 6 or 24 hours, with evictions and drains. |
+| `/<host>/views` and `/<host>/views/<kind>` | The display of each kind with a view, and its live sessions. See section 10.3. |
 | `/<host>/units` | Units and their holders, when a kind has the `units` capability. You can break a claim, and mark a ready unit as reviewed. With `records`, it also shows the record conflicts, and you can pick a winner. |
 
-These screens of portal.md are not in this version: hosts, endpoints and views. The deploy key panel and the access check are also not in this version.
+These screens of portal.md are not in this version: hosts, endpoints and `render` views. The deploy key panel and the access check are also not in this version.
 
 The branches page reads the project's cache, not GitHub. It shows no pull request state. A branch without a session, with a last commit older than 14 days, shows "Old". The `?filter=old` query shows only these. The portal deletes no branch. The API is `GET /api/v1/projects/<p>/branches`.
 
 The evidence page also reads the cache, at the base branch. Its folders are the records folder and the paths of the sample units. A folder with `{sample}`, `{sha8}` or `{name}` needs a sample. A sample's page links to its evidence. The API is `GET /api/v1/projects/<p>/evidence?sample=<sha256>`. Each file has a `download` address. The download sends only a file of the list. The page shows no merged.jsonl over 8 MiB, but you can still download it.
 
 The gateway samples the servers of the live sessions each minute. It keeps 24 hours of samples in memory, so a restart clears them. A server in a runner unit gives the memory and CPU of its cgroup, under `/sys/fs/cgroup/system.slice`. A server that the gateway starts itself gives its own process only, from `/proc`. The memory of its child processes is not in it. The API is `GET /api/v1/resources?range=1h`, `6h` or `24h`. The chart draws 8 projects at most. It adds the rest into "Other". The Resources page has no link to a longer history.
+
+### 10.3 Views
+
+A view shows the display of a kind's servers, such as a browser that an agent drives. The display runs on its own host, behind the edge. The portal does not run it. The portal embeds it in a frame.
+
+```json
+"browser": {
+  "capabilities": ["view"],
+  "view": { "type": "vnc", "url": "https://edge.example/novnc/vnc.html?path=browser" },
+  "server": { "command": ["/run/current-system/sw/bin/browser-mcp"] }
+}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `view.type` | Required | `vnc`. The `render` type is not in this version. |
+| `view.url` | Required | The `http` or `https` address of the display page, such as noVNC |
+
+The Views page shows a card for each kind with a view. A card shows the kind's live sessions and links to its view. The view page has the frame and a link that opens the display in a new tab. A session's page has a View link when its kind has a view.
+
+The portal adds the origin of each view address to the `frame-src` of its Content-Security-Policy. A frame from another origin does not load. Put the display behind the same sign-on as the portal. The display's own server must let the portal's origin frame it.
 
 ## 11. Units
 

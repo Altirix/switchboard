@@ -80,6 +80,7 @@ func newEnv(t *testing.T) *env {
 			"iface":{"capabilities":["workspace","units","shared"],"workspace":"git","projects":true,"shared":{"units":["iface:*"]},` + server + `},
 			"rec":{"capabilities":["workspace","units","records"],"workspace":"git","projects":true,
 				"records":{"tools":[{"tool":"echo","record":"name","addr":"address","value":"name"}]},` + server + `},
+			"browser":{"capabilities":["view"],"view":{"type":"vnc","url":"https://edge.example/novnc/vnc.html?path=browser"},` + server + `},
 			"notes":{` + server + `}}}`))
 	if err != nil {
 		t.Fatal(err)

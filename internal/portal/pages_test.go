@@ -2,6 +2,8 @@ package portal
 
 import (
 	"net/http"
+	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -26,4 +28,22 @@ func TestEveryPageRenders(t *testing.T) {
 	}
 	contains(t, e.get("/local/nothing", http.StatusNotFound), "Not found")
 	e.get("/static/missing.css", http.StatusNotFound)
+}
+
+// The nav links each page that the host's kinds give content, and each of its links opens a page.
+func TestEveryNavLinkOpensAPage(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+
+	body := e.get("/", http.StatusOK)
+	_, nav, _ := strings.Cut(body, `<h2 class="nav-group">Host`)
+	nav, _, _ = strings.Cut(nav, "</ul>")
+	links := regexp.MustCompile(`href="(/local/[a-z]+)"`).FindAllStringSubmatch(nav, -1)
+
+	for _, page := range []string{"samples", "units", "changes", "branches", "evidence", "views"} {
+		contains(t, nav, `href="/local/`+page+`"`)
+	}
+	for _, link := range links {
+		e.get(link[1], http.StatusOK)
+	}
 }

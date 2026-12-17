@@ -1248,7 +1248,7 @@ services.switchboard.kinds.example-cad = {
     env.HOME = "{workspace}";
   };
   sidecars.engine.command = [ (lib.getExe' pkgs.example-cad "engine") "--socket" "{sidecar.engine.socket}" ];
-  view = { kind = "render"; command = [ "example-cad" "export" "--svg" "{workspace}" ]; };
+  view = { type = "render"; command = [ "example-cad" "export" "--svg" "{workspace}" ]; };
   caps = { maxSessions = 4; memoryPerSession = "1G"; idleTimeout = "30m"; };
   # One endpoint with no projects: clients connect to /<vm>/example-cad/mcp.
   # Set projects = true to have projects of this kind, added from the portal (14b).

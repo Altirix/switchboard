@@ -75,6 +75,10 @@ type Portal struct {
 	stores map[string]bool
 	// caches holds the cache config of each kind with the cache capability.
 	caches map[string]*gateway.CacheConfig
+	// csp is the Content-Security-Policy of each answer. It lets a page frame the views' origins only.
+	csp string
+	// views is true when a kind has a view.
+	views bool
 }
 
 // New makes the portal of a gateway. cfg.Portal must be set.
@@ -120,6 +124,11 @@ func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) 
 			p.caches[name] = k.Cache
 		}
 	}
+	p.csp = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
+	if frames := frameSources(cfg); frames != "" {
+		p.csp += "; frame-src " + frames
+		p.views = true
+	}
 	p.routes()
 	return p, nil
 }
@@ -151,7 +160,7 @@ func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "same-origin")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
+	w.Header().Set("Content-Security-Policy", p.csp)
 	p.mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey{}, u)))
 }
 
