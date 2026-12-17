@@ -73,14 +73,14 @@ type RelayProject struct {
 
 // Report is what the relay posts to /v1/reports.
 type Report struct {
-	// Type is EventSynced, EventBranchPushed or EventPushRefused.
+	// Type is EventSynced, EventBranchPushed, EventPushRefused, EventDeployKey or EventAccessChecked.
 	Type    string `json:"type"`
 	Project string `json:"project"`
 	Branch  string `json:"branch,omitempty"`
 	Commit  string `json:"commit,omitempty"`
 	Detail  string `json:"detail,omitempty"`
-	// Answers is the seq of the sync_requested event that a synced report answers. A sync that no session asked
-	// for has 0.
+	// Answers is the seq of the sync_requested event that a synced report answers, or of the
+	// access_check_requested event that an access_checked report answers. A sync that no session asked for has 0.
 	Answers int64 `json:"answers,omitempty"`
 }
 
@@ -182,14 +182,23 @@ func (a *RelayAPI) report(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	rep.Project = pr.Name
+	project := pr.Name // The stored name, so that no request value builds a path.
+	rep.Project = project
+	rep.Detail = rep.Detail[:min(len(rep.Detail), 4000)]
+	var err error
 	switch rep.Type {
 	case EventSynced, EventBranchPushed, EventPushRefused:
+	case EventDeployKey:
+		err = a.srv.setDeployKey(project, rep.Detail)
+	case EventAccessChecked:
+		err = a.srv.setAccessCheck(project, rep.Answers, rep.Detail)
 	default:
-		http.Error(w, "report: unknown type", http.StatusBadRequest)
+		err = errors.New("unknown type")
+	}
+	if err != nil {
+		http.Error(w, "report: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	rep.Detail = rep.Detail[:min(len(rep.Detail), 4000)]
 	e := a.srv.Emit(Event{
 		Type: rep.Type, Project: rep.Project, Branch: rep.Branch, Commit: rep.Commit, Detail: rep.Detail,
 		Answers: rep.Answers,

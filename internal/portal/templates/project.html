@@ -26,6 +26,21 @@
 </section>
 </div>
 
+{{with $d.Key}}<section aria-labelledby="key-h">
+  <div class="section-head"><h2 id="key-h">Deploy key</h2>
+    {{if .PublicKey}}<div class="actions"><button class="btn" type="button" data-copy="{{.PublicKey}}">Copy</button>
+      <form method="post" action="/{{$v.Host}}/projects/{{$p.Name}}/access-check">{{template "csrf" $v.CSRF}}<button class="btn primary" type="submit">Check access</button></form></div>{{end}}</div>
+  {{if .PublicKey}}<div class="card"><dl class="kv">
+    <div><dt>Public key</dt><dd class="mono wrap">{{.PublicKey}}</dd></div>
+    <div><dt>Fingerprint</dt><dd class="mono wrap">{{.Fingerprint}}</dd></div>
+    <div><dt>Add it</dt><dd>Add this key to the repository's deploy keys, with write access. GitHub's default is read only.{{with $d.KeysPage}} <a href="{{.}}" rel="noopener noreferrer" target="_blank">Open the deploy keys page ↗</a>{{end}}</dd></div>
+    <div><dt>Access</dt><dd>{{with .Check}}{{if eq .Result "ok"}}<span class="status tone-ok">OK</span>{{else if eq .Result "read_only"}}<span class="status tone-warn">Read only</span>{{else if eq .Result "refused"}}<span class="status tone-danger">Refused</span>{{else}}<span class="status tone-neutral">Waiting for the relay</span>{{end}}
+      <span class="muted small">{{if .Done.IsZero}}asked <time datetime="{{iso .Requested}}">{{when .Requested}}</time>{{else}}checked <time datetime="{{iso .Done}}">{{when .Done}}</time>{{end}}</span>
+      {{with .Detail}}<div class="mono wrap small">{{.}}</div>{{end}}{{else}}Not checked yet.{{end}}</dd></div>
+  </dl></div>
+  {{else}}{{template "empty" (dict "Title" "No key yet." "Text" "The relay makes a key for each project. Reload when it has run.")}}{{end}}
+</section>{{end}}
+
 <section aria-labelledby="recent-h">
   <div class="section-head"><h2 id="recent-h">Recent</h2><a href="/{{.Host}}/audit?project={{$p.Name}}">Audit</a></div>
   {{if $d.Recent}}

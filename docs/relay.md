@@ -46,6 +46,7 @@ The relay writes JSON log lines to standard error. SIGTERM or SIGINT stops it.
 | `git` | `git` | The git executable |
 | `sshCommand` | None | The ssh command for the remotes. Without it, ssh remotes do not work. |
 | `sshCommands` | None | The ssh command of one project, for one deploy key for each repository |
+| `deployKeys` | `false` | The relay makes a deploy key for each project. See section 5. |
 | `syncEvery` | 5m | The time between two syncs of every project |
 
 The project's `repo` is the remote. The relay reads the projects from the gateway.
@@ -82,7 +83,7 @@ The gateway serves this API on `relay.listen`. Every request needs the header `A
 | `GET /v1/events?since=N` | The events after `N`. It waits up to 25 seconds for one. |
 | `GET /v1/projects` | The projects whose kind uses the relay |
 | `GET /v1/policy?project=P&branch=B` | The gate policy of a branch. HTTP 403 when no session may push it. |
-| `POST /v1/reports` | A report: `synced`, `branch_pushed` or `push_refused` |
+| `POST /v1/reports` | A report: `synced`, `branch_pushed`, `push_refused`, `deploy_key` or `access_checked` |
 | `/v1/git/<project>/cache.git` | Git smart HTTP for the project's cache |
 
 A new session of a project asks for a fetch with a `sync_requested` event. The `synced` report that answers it gives the event's number in `answers`. The session waits only for that report. An older report can come from a fetch that started before the remote moved. A sync that no session asked for has no `answers`. The gateway coalesces the requests of a project: the sessions that ask while one request waits share the next one.
@@ -91,7 +92,21 @@ The reply to `/v1/events` has an `epoch`. It changes when the gateway restarts, 
 
 The cache refuses deletes and updates that are not fast-forwards, also from the relay.
 
-## 5. Not done yet
+## 5. Deploy keys
+
+With `deployKeys`, the relay makes one ed25519 key for each project. You then need no key in Nix or in sops.
+
+1. The relay writes the key to `<stateDir>/keys/<project>`, mode 0600. The private key never leaves this folder.
+2. The relay sends the public key to the gateway in a `deploy_key` report. The project's page shows it.
+3. You add the public key to the repository's deploy keys, with write access.
+4. "Check access" on the project's page makes an `access_check_requested` event. The relay reads the remote's branches. Then it makes a dry-run push of an empty commit to `switchboard-access-check`. The remote checks the write access, but takes nothing.
+5. The relay answers with `access_checked`: `ok`, `read_only` or `refused`, with the reason.
+
+A project's key goes with `sshCommand`, which must then name no key. An entry in `sshCommands` still wins for its project. When you remove a project, the relay deletes its key. Remove the key from the repository too.
+
+Back up the relay's state folder, because it holds the only copy of each key.
+
+## 6. Not done yet
 
 | Part | State |
 |---|---|

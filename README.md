@@ -130,6 +130,7 @@ A release also runs mutation testing, fuzzing, stress runs and a load run. It al
 - **Push through a gate.** The relay pushes each branch to the remote. The gate refuses protected branches, files outside a claim, and samples.
 - **Nothing is lost.** When a session ends, its work becomes a WIP commit and is pushed. A failed push parks the session for the owner.
 - **Branches page.** The portal lists each project's branches, ahead and behind the base branch, with a GitHub compare link. Old branches are marked.
+- **Deploy keys.** The relay can make a key for each project. The portal shows it, and "Check access" tests it against the remote.
 
 ### Units and claims
 

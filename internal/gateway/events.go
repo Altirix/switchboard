@@ -34,6 +34,14 @@ const (
 	EventBranchPushed = "branch_pushed"
 	EventPushRefused  = "push_refused"
 	EventProjectAdded = "project_added"
+	// EventProjectRemoved tells the relay to delete the project's deploy key.
+	EventProjectRemoved = "project_removed"
+	// EventDeployKey is the relay's report of a project's public deploy key, in Detail.
+	EventDeployKey = "deploy_key"
+	// EventAccessCheckRequested asks the relay to check the deploy key's access to the remote.
+	EventAccessCheckRequested = "access_check_requested"
+	// EventAccessChecked is the relay's answer: Detail is the result, then a colon and the reason when it failed.
+	EventAccessChecked = "access_checked"
 )
 
 // eventLog keeps the last events in memory. A reader that falls behind more than its size reads from the oldest

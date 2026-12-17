@@ -43,6 +43,9 @@ type Config struct {
 	SSHCommand string `json:"sshCommand,omitempty"`
 	// SSHCommands sets the ssh command of one project, for one deploy key for each repository.
 	SSHCommands map[string]string `json:"sshCommands,omitempty"`
+	// DeployKeys makes an ed25519 deploy key for each project in <stateDir>/keys, and reports its public key to the
+	// gateway. A project's key then goes with sshCommand, unless sshCommands names the project.
+	DeployKeys bool `json:"deployKeys,omitempty"`
 	// SyncEvery is the time between two syncs of every project. Zero means 5 minutes.
 	SyncEvery gateway.Duration `json:"syncEvery,omitempty"`
 }
@@ -72,6 +75,10 @@ func ParseConfig(b []byte) (Config, error) {
 		return Config{}, errors.New("config: secretFile must be an absolute path")
 	case !filepath.IsAbs(c.StateDir):
 		return Config{}, errors.New("config: stateDir must be an absolute path")
+	case c.DeployKeys && strings.ContainsAny(c.StateDir, "'\n"):
+		return Config{}, errors.New("config: with deployKeys, stateDir must hold no quote and no new line")
+	case c.DeployKeys && slices.Contains(strings.Fields(c.SSHCommand), "-i"):
+		return Config{}, errors.New("config: with deployKeys, sshCommand must name no key: the relay adds each project's key")
 	}
 	c.Gateway = strings.TrimSuffix(c.Gateway, "/")
 	if c.SyncEvery <= 0 {
@@ -92,6 +99,8 @@ type Relay struct {
 
 	mu       sync.Mutex
 	projects map[string]gateway.RelayProject
+	// reported holds the public key that this gateway run has from each project.
+	reported map[string]string
 }
 
 // New makes a relay. It reads the secret file.
@@ -110,6 +119,7 @@ func New(cfg Config, log *slog.Logger) (*Relay, error) {
 		http:     &http.Client{Timeout: 2 * time.Minute},
 		log:      log,
 		projects: map[string]gateway.RelayProject{},
+		reported: map[string]string{},
 		Retry:    2 * time.Second,
 	}, nil
 }
@@ -128,6 +138,10 @@ func (r *Relay) Run(ctx context.Context) error {
 			}
 			epoch, last = ev.Epoch, ev.Last
 			nextSync = time.Time{}
+			// A new gateway run may have lost no key, but a report costs little: send each key again.
+			r.mu.Lock()
+			clear(r.reported)
+			r.mu.Unlock()
 		}
 		if time.Now().After(nextSync) {
 			r.syncAll(ctx)
@@ -174,7 +188,12 @@ func (r *Relay) handle(ctx context.Context, e gateway.Event) {
 		if err := r.refresh(ctx); err != nil {
 			r.log.Warn("cannot read the projects", "error", err.Error())
 		}
+		r.reportKeys(ctx)
 		r.syncReport(ctx, e.Project, 0)
+	case gateway.EventProjectRemoved:
+		r.removeKey(e.Project)
+	case gateway.EventAccessCheckRequested:
+		r.accessReport(ctx, e.Project, e.Seq)
 	case gateway.EventSyncRequested:
 		r.syncReport(ctx, e.Project, e.Seq)
 	case gateway.EventBranchUpdated:
@@ -189,6 +208,7 @@ func (r *Relay) syncAll(ctx context.Context) {
 		r.log.Warn("cannot read the projects", "error", err.Error())
 		return
 	}
+	r.reportKeys(ctx)
 	for _, p := range r.projectList() {
 		r.syncReport(ctx, p.Name, 0)
 		branches, err := r.sessionBranches(ctx, p)
@@ -317,12 +337,14 @@ func (r *Relay) events(ctx context.Context, since int64) (gateway.Events, error)
 	return ev, err
 }
 
-func (r *Relay) report(ctx context.Context, rep gateway.Report) {
+// report sends a report to the gateway. It tells whether the gateway took it.
+func (r *Relay) report(ctx context.Context, rep gateway.Report) bool {
 	b, _ := json.Marshal(rep) // A Report holds only strings and numbers, so it always encodes.
 	resp, err := r.do(ctx, http.MethodPost, "/v1/reports", bytes.NewReader(b))
 	if err != nil {
 		r.log.Warn("cannot report to the gateway", "type", rep.Type, "project", rep.Project, "error", err.Error())
-		return
+		return false
 	}
 	_ = resp.Body.Close()
+	return true
 }

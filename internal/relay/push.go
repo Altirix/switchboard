@@ -33,10 +33,7 @@ func (r *Relay) repo(ctx context.Context, p gateway.RelayProject) (string, error
 
 // remote runs git against the project's remote, with the project's ssh command.
 func (r *Relay) remote(ctx context.Context, dir string, p gateway.RelayProject, args ...string) (string, error) {
-	ssh := r.cfg.SSHCommand
-	if s, ok := r.cfg.SSHCommands[p.Name]; ok {
-		ssh = s
-	}
+	ssh := r.sshCommand(p.Name)
 	pre := []string{"-c", "protocol.ssh.allow=always", "-c", "protocol.https.allow=always"}
 	if ssh != "" {
 		pre = append(pre, "-c", "core.sshCommand="+ssh)

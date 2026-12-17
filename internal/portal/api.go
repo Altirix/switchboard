@@ -100,6 +100,7 @@ func (p *Portal) routes() {
 		m.HandleFunc("GET "+h+"/views/{kind}", p.viewPage)
 		p.renderRoutes(m, h)
 	}
+	p.keyRoutes(m, h)
 	m.HandleFunc("GET "+h+"/drain", p.drainPage)
 	m.HandleFunc("POST "+h+"/drain", p.drainForm)
 	m.HandleFunc("GET "+h+"/projects/{project}/drain", p.drainPage)
@@ -178,6 +179,7 @@ func statusOf(err error) int {
 
 var (
 	errNoProject  = errors.New("no such project")
+	errNoKey      = fmt.Errorf("%w with a deploy key: its kind does not use the relay", errNoProject)
 	errBadRequest = errors.New("bad request")
 )
 

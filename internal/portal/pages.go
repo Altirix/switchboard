@@ -122,6 +122,7 @@ var messages = map[string]banner{
 	"cache-analyse":    {"ok", "The analysis started.", "Its cache is ready for every session of the project when the build ends."},
 	"cache-purge":      {"ok", "The cache was deleted.", "Analyse makes it again."},
 	"render-started":   {"ok", "The render started.", "Reload the page to see the images when it ends."},
+	"access-check":     {"ok", "The relay checks the deploy key.", "Reload the page in a few seconds to see the result."},
 }
 
 func (p *Portal) render(w http.ResponseWriter, r *http.Request, status int, name, title, nav string, data any) {
@@ -360,6 +361,7 @@ func (p *Portal) projectPage(w http.ResponseWriter, r *http.Request) {
 		used, _ := p.store.Used(pr.Name)
 		data["Used"], data["Quota"] = used, p.store.Quota
 	}
+	p.keyData(pr, data)
 	p.render(w, r, http.StatusOK, "project", pr.Name, "projects", data)
 }
 
