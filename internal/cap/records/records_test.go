@@ -2,6 +2,8 @@ package records
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gate"
@@ -27,6 +30,7 @@ func TestMain(m *testing.M) {
 }
 
 type env struct {
+	cfg *gateway.Config
 	cap *Capability
 	srv *gateway.Server
 	mcp *mcptest.Client
@@ -39,18 +43,19 @@ func git(t *testing.T, dir string, args ...string) {
 	}
 }
 
-// remote makes the project's "GitHub": a plan with two regions of a sample.
-func remote(t *testing.T, dir string) string {
+// remote makes the project's "GitHub" with files, by path.
+func remote(t *testing.T, dir string, files map[string]string) string {
 	t.Helper()
 	bare, seed := filepath.Join(dir, "remote.git"), filepath.Join(dir, "seed")
 	git(t, dir, "init", "--quiet", "--bare", bare)
 	git(t, dir, "init", "--quiet", seed)
-	if err := os.MkdirAll(filepath.Join(seed, ".sessions"), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	plan := `{"units":[{"id":"region:a","ranges":["0x1000-0x2000"]},{"id":"region:b","ranges":["0x2000-0x3000"]}]}`
-	if err := os.WriteFile(filepath.Join(seed, ".sessions", "units.json"), []byte(plan), 0o600); err != nil {
-		t.Fatal(err)
+	for name, content := range files {
+		if err := os.MkdirAll(filepath.Join(seed, filepath.Dir(name)), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(seed, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	git(t, seed, "add", "-A")
 	git(t, seed, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "first")
@@ -64,18 +69,25 @@ const kindConfig = `"units":{"claims":[{"tool":"echo","arg":"address","kind":"ra
 		{"tool":"whoami","record":"name","addr":"address","value":"name"},
 		{"tool":"nothing","record":"name","addr":"address","value":"name"}]}`
 
+const plan = `{"units":[{"id":"region:a","ranges":["0x1000-0x2000"]},{"id":"region:b","ranges":["0x2000-0x3000"]}]}`
+
 func newEnv(t *testing.T) *env {
+	t.Helper()
+	return newEnvWith(t, `"workspace","units","records"`, kindConfig, map[string]string{".sessions/units.json": plan})
+}
+
+func newEnvWith(t *testing.T, caps, kind string, files map[string]string) *env {
 	t.Helper()
 	dir := t.TempDir()
 	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + filepath.Join(dir, "state") + `",
-		"kinds":{"rea":{"capabilities":["workspace","units","records"],"workspace":"git","projects":true,` + kindConfig + `,
+		"kinds":{"rea":{"capabilities":[` + caps + `],"workspace":"git","projects":true,` + kind + `,
 			"server":{"command":["` + os.Args[0] + `"],"env":{"` + testmcp.EnvVar + `":"serve"}},"stopGrace":"5s"}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var capability *Capability
 	srv, err := gateway.New(cfg, gateway.Options{Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, unitscap.Name: unitscap.New,
+		workspace.Name: workspace.New, unitscap.Name: unitscap.New, storecap.Name: storecap.New,
 		Name: func(env gateway.CapabilityEnv) (gateway.Capability, error) {
 			c, err := New(env)
 			capability, _ = c.(*Capability)
@@ -85,7 +97,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "rea", Repo: remote(t, dir), BaseBranch: "main"}); err != nil {
+	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "rea", Repo: remote(t, dir, files), BaseBranch: "main"}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -96,7 +108,7 @@ func newEnv(t *testing.T) *env {
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	t.Cleanup(srv.Shutdown)
-	return &env{cap: capability, srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: ts.Client()}}
+	return &env{cap: capability, srv: srv, cfg: &cfg, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: ts.Client()}}
 }
 
 // open starts a session and gives its id and work dir.
@@ -172,7 +184,7 @@ func checkLead(t *testing.T, e *env, files []string, b string) {
 		t.Errorf("conflicts = %s, %v", md, err)
 	}
 	refused(t, e, lead, "no record has the id")
-	out = e.mcp.OK("app", lead, "reduce_records", `{"pick":"`+b+`/2"}`)
+	out = e.mcp.OK("app", lead, "reduce_records", `{"pick":"`+b+`/3"}`)
 	if !strings.Contains(out, "0 conflicts") {
 		t.Errorf("reduce_records with a pick = %s", out)
 	}
@@ -223,7 +235,71 @@ func TestSummaryClips(t *testing.T) {
 	for range maxListed + 2 {
 		cs = append(cs, records.Conflict{Addr: "0x1", Kind: "name", Records: []records.Record{{ID: "a/1"}}})
 	}
-	if got := summary("notes/", 1, nil, cs); !strings.Contains(got, "2 more conflicts") {
+	if got := summary([]folderResult{{dir: "notes/", n: 1, conflicts: cs}}); !strings.Contains(got, "2 more conflicts") {
 		t.Errorf("summary = %s", got)
+	}
+}
+
+const sampleKind = `"units":{"claims":[{"tool":"echo","arg":"address","kind":"range"}]},
+	"records":{"dir":"notes/{sha8}/","tools":[
+		{"tool":"echo","record":"name","addr":"address","value":"name"},
+		{"tool":"whoami","record":"name","addr":"address","value":"name"}],
+		"import":{"tool":"check","arguments":{"path":"{dir}"}}}`
+
+func TestAFolderForEachSample(t *testing.T) {
+	t.Parallel()
+	sum := sha256.Sum256([]byte("firmware"))
+	dir := "notes/" + hex.EncodeToString(sum[:])[:8] + "/"
+	e := newEnvWith(t, `"workspace","store","units","records"`, sampleKind, map[string]string{
+		".sessions/units.json": `{"units":[{"id":"region:a","ranges":["0x1000-0x2000"],"sample":"fw.bin"}]}`,
+		dir + MergedFile:       "",
+		dir + "FAIL":           "",
+	})
+	if _, _, err := storecap.Open(e.cfg).Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
+		t.Fatal(err)
+	}
+	// The first call loads the merged file of each folder. The fake's check fails, so the agent gets a notice.
+	a := e.mcp.Open("app", "")
+	texts, _ := e.mcp.CallAll("app", a, "whoami", `{}`)
+	if !strings.Contains(strings.Join(texts, "\n"), "loading "+dir+MergedFile+" with check failed") {
+		t.Errorf("the import notice = %v", texts)
+	}
+	if texts, _ := e.mcp.CallAll("app", a, "whoami", `{}`); len(texts) != 1 {
+		t.Errorf("a second load: %v", texts)
+	}
+	e.mcp.OK("app", a, "workspace_restart", `{}`)
+	if texts, _ := e.mcp.CallAll("app", a, "whoami", `{}`); len(texts) != 2 {
+		t.Errorf("a new process loads again: %v", texts)
+	}
+	var who testmcp.Whoami
+	if err := json.Unmarshal([]byte(texts[0]), &who); err != nil {
+		t.Fatal(err)
+	}
+	// A region names its sample. Without an owner, the sample of a held unit gives the folder.
+	e.mcp.OK("app", a, "echo", `{"address":"0x1050","name":"main"}`)
+	e.mcp.OK("app", a, "whoami", `{"address":"0x5000","name":"far"}`)
+	if got := readRecords(t, filepath.Join(who.Dir, dir, a+".jsonl")); len(got) != 2 || got[1].ID != a+"/2" {
+		t.Errorf("a's records = %+v", got)
+	}
+	// A session without a sample's unit has no folder.
+	b, bdir := e.open()
+	texts, _ = e.mcp.CallAll("app", b, "whoami", `{"address":"0x5000","name":"z"}`)
+	if !strings.Contains(strings.Join(texts, "\n"), "has no sample") {
+		t.Errorf("b's notice = %v", texts)
+	}
+	if got := readRecords(t, filepath.Join(bdir, "notes", "rejected-"+b+".jsonl")); len(got) != 1 {
+		t.Errorf("b's rejected records = %+v", got)
+	}
+	var pol gate.Policy
+	if err := e.cap.Policy(e.srv.Projects()[0], "agent/other", &pol); err != nil || len(pol.DeniedPaths) != 2 || pol.DeniedPaths[0] != dir+MergedFile {
+		t.Errorf("policy = %v, %v", pol.DeniedPaths, err)
+	}
+	lead, ldir := e.open()
+	if err := e.cap.units.SetLead("app", lead, "agent/lead"); err != nil {
+		t.Fatal(err)
+	}
+	copyFile(t, filepath.Join(who.Dir, dir, a+".jsonl"), filepath.Join(ldir, dir, a+".jsonl"))
+	if out := e.mcp.OK("app", lead, "reduce_records", `{}`); !strings.Contains(out, "Merged 2 records into 2 in "+dir+MergedFile) {
+		t.Errorf("reduce_records = %s", out)
 	}
 }

@@ -317,10 +317,37 @@ func (c *CacheConfig) complete() error {
 
 // RecordsConfig maps a server's tools to records (docs/design.md, section 14d).
 type RecordsConfig struct {
-	// Dir is the folder of the records in the work tree. The default is "notes/".
+	// Dir is the folder of the records in the work tree. The default is "notes/". Its last part may be {sample} or
+	// {sha8}, such as "notes/{sha8}/": each sample then has a folder. That needs the store capability.
 	Dir string `json:"dir,omitempty"`
 	// Tools are the tools whose successful calls become records.
 	Tools []RecordTool `json:"tools"`
+	// Import is a tool of the server that loads a merged file. Before the first call of a session reaches the
+	// server, the gateway calls it once for each merged file in the work tree.
+	Import *ImportTool `json:"import,omitempty"`
+}
+
+// ImportTool is a call of the server. The string values of Arguments may hold {path}, the merged file's absolute
+// path, and {dir}, its folder in the work tree.
+type ImportTool struct {
+	Tool      string          `json:"tool"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
+}
+
+// The templates of RecordsConfig.Dir.
+const (
+	SampleTemplate = "{sample}"
+	SHA8Template   = "{sha8}"
+)
+
+// RecordsBase is the part of a records folder before its template, or the whole folder when it has none.
+func RecordsBase(dir string) (base string, templated bool) {
+	for _, t := range []string{SampleTemplate, SHA8Template} {
+		if b, ok := strings.CutSuffix(dir, t+"/"); ok {
+			return b, true
+		}
+	}
+	return dir, false
 }
 
 // RecordTool maps the arguments of one tool to a record. A dot in an argument's name reaches into an object.
@@ -336,12 +363,23 @@ type RecordTool struct {
 	Why string `json:"why,omitempty"`
 }
 
-func (r *RecordsConfig) complete() error {
+func (r *RecordsConfig) complete(hasStore bool) error {
 	if r.Dir == "" {
 		r.Dir = "notes/"
 	}
-	if !strings.HasSuffix(r.Dir, "/") || !gate.ValidEntry(r.Dir) {
-		return fmt.Errorf("records.dir %q must be a clean relative folder that ends in /", r.Dir)
+	base, templated := RecordsBase(r.Dir)
+	clean := strings.HasSuffix(r.Dir, "/") && !strings.ContainsAny(base, "{}") && (base == "" || gate.ValidEntry(base))
+	if !clean || (!templated && base == "") {
+		return fmt.Errorf("records.dir %q must be a clean relative folder that ends in /, with {sample} or {sha8} only as its last part", r.Dir)
+	}
+	if templated && !hasStore {
+		return fmt.Errorf("records.dir %q needs the store capability", r.Dir)
+	}
+	if i := r.Import; i != nil {
+		var args map[string]any
+		if i.Tool == "" || (len(i.Arguments) > 0 && json.Unmarshal(i.Arguments, &args) != nil) {
+			return errors.New("records.import needs a tool, and arguments that are an object")
+		}
 	}
 	if len(r.Tools) == 0 {
 		return errors.New("records.tools is empty")
@@ -728,7 +766,7 @@ func (k *Kind) completeUnits() error {
 	case !k.Has("records") && k.Records != nil:
 		return errors.New("records is set, but the records capability is not")
 	case k.Records != nil:
-		return k.Records.complete()
+		return k.Records.complete(k.Has("store"))
 	}
 	return nil
 }

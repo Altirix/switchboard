@@ -75,6 +75,12 @@ type CallObserver interface {
 	Called(ctx context.Context, s *Session, tool string, args json.RawMessage)
 }
 
+// Starter is called once for each server process, after it started and before the first call of the agent reaches
+// it. It may call the server with CallServer. A restarted server is a new process.
+type Starter interface {
+	Started(ctx context.Context, s *Session)
+}
+
 // Locker gives the paths of the work directory that the server may not write, such as the units that the session
 // does not hold (docs/design.md, section 9.4, layer 2). Only the runner enforces them: without it, the gateway asks
 // no Locker. The paths are relative to the work directory.

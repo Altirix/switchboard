@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Altirix/switchboard/internal/cap/workspace"
@@ -95,19 +96,25 @@ func (c *Capability) check(ctx context.Context, s *gateway.Session, u units.Unit
 
 // expand puts the unit's id and first path into the string values of a check's arguments.
 func expand(args json.RawMessage, u units.Unit) json.RawMessage {
-	if len(args) == 0 {
-		return json.RawMessage(`{}`)
-	}
 	path := ""
 	if len(u.Paths) > 0 {
 		path = u.Paths[0]
 	}
-	// The values go in as JSON string content, so a quote in an id cannot change the arguments' shape.
-	quoted := func(v string) string {
-		b, _ := json.Marshal(v)
-		return string(b[1 : len(b)-1])
+	return Expand(args, "{unit}", u.ID, "{path}", path)
+}
+
+// Expand puts values into the string values of arguments: pairs are a template, then its value. The values go in
+// as JSON string content, so a quote in a value cannot change the arguments' shape.
+func Expand(args json.RawMessage, pairs ...string) json.RawMessage {
+	if len(args) == 0 {
+		return json.RawMessage(`{}`)
 	}
-	return json.RawMessage(strings.NewReplacer("{unit}", quoted(u.ID), "{path}", quoted(path)).Replace(string(args)))
+	quoted := slices.Clone(pairs)
+	for i := 1; i < len(quoted); i += 2 {
+		b, _ := json.Marshal(quoted[i])
+		quoted[i] = string(b[1 : len(b)-1])
+	}
+	return json.RawMessage(strings.NewReplacer(quoted...).Replace(string(args)))
 }
 
 func clip(s string) string {
