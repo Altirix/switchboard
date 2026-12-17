@@ -229,7 +229,7 @@ func TestTheEndpointsPageReadsAgainOnceTheTTLHasPassed(t *testing.T) {
 	e.get("/endpoints", http.StatusOK)
 
 	if got := queries.Load(); got != 2*first {
-		t.Errorf("queries = %d, want %d: a read as old as the TTL is read again", got, 2*first)
+		t.Errorf("queries = %d, want %d: a read older than the TTL is read again", got, 2*first)
 	}
 }
 
