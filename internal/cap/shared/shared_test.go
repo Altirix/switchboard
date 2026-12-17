@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/gittest"
+
 	recordscap "github.com/Altirix/switchboard/internal/cap/records"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
@@ -34,35 +36,7 @@ type env struct {
 	mcp   *mcptest.Client
 }
 
-func git(t *testing.T, dir string, args ...string) string {
-	t.Helper()
-	out, err := (gitx.Git{}).Run(t.Context(), dir, args...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return strings.TrimSpace(out)
-}
-
 // remote makes the project's "GitHub": two boards and two interfaces on main.
-func remote(t *testing.T, dir string) string {
-	t.Helper()
-	bare, seed := filepath.Join(dir, "remote.git"), filepath.Join(dir, "seed")
-	git(t, dir, "init", "--quiet", "--bare", bare)
-	git(t, dir, "init", "--quiet", seed)
-	for _, f := range []string{"boards/main/main.kicad_pcb", "boards/io/io.kicad_pcb", "interfaces/a.yaml", "interfaces/b.yaml"} {
-		if err := os.MkdirAll(filepath.Join(seed, filepath.Dir(f)), 0o750); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(seed, f), []byte(f+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	git(t, seed, "add", "-A")
-	git(t, seed, "commit", "--quiet", "-m", "first")
-	git(t, seed, "push", "--quiet", bare, "HEAD:refs/heads/main")
-	return bare
-}
-
 const kindConfig = `"units":{"discover":[
 		{"match":"boards/*/*.kicad_pcb","id":"board:{stem}","paths":["{dir}/"]},
 		{"match":"interfaces/*.yaml","id":"iface:{stem}","paths":["{dir}/{name}"]}],
@@ -96,7 +70,7 @@ func newEnvWith(t *testing.T, caps, kind string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "eda", Repo: remote(t, dir)}); err != nil {
+	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "eda", Repo: gittest.Remote(t, gittest.Files("boards/main/main.kicad_pcb", "boards/io/io.kicad_pcb", "interfaces/a.yaml", "interfaces/b.yaml"))}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -246,7 +220,7 @@ func checkVersions(t *testing.T, e *env, owner, worker, late string) {
 	if err := e.cap.Policy(gateway.Project{Name: "app"}, "agent/x", &pol); err != nil {
 		t.Fatal(err)
 	}
-	blob := git(t, e.workdir(owner), "hash-object", "interfaces/a.yaml")
+	blob := gittest.Run(t, e.workdir(owner), "hash-object", "interfaces/a.yaml")
 	if len(pol.Shared) != 1 || pol.Shared["interfaces/a.yaml"] != blob {
 		t.Errorf("policy = %v, the blob is %s", pol.Shared, blob)
 	}
@@ -312,9 +286,9 @@ func toStrings(v any) []string {
 func TestWriteStaysInTheWorkTree(t *testing.T) {
 	t.Parallel()
 	dir, outside := t.TempDir(), t.TempDir()
-	git(t, dir, "init", "--quiet", "--bare", "c.git")
+	gittest.Run(t, dir, "init", "--quiet", "--bare", "c.git")
 	cache := filepath.Join(dir, "c.git")
-	id := strings.TrimSpace(git(t, dir, "--git-dir", cache, "hash-object", "-w", "--stdin"))
+	id := strings.TrimSpace(gittest.Run(t, dir, "--git-dir", cache, "hash-object", "-w", "--stdin"))
 	work := filepath.Join(dir, "work")
 	if err := os.MkdirAll(work, 0o750); err != nil {
 		t.Fatal(err)

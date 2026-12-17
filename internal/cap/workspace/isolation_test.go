@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Altirix/switchboard/internal/gittest"
+
 	"github.com/Altirix/switchboard/internal/gateway"
 )
 
@@ -37,7 +39,7 @@ func TestASessionCannotSteerTheGatewaysGit(t *testing.T) {
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the session's filter ran in the gateway: %v", err)
 	}
-	files := run(t, e.cache(), "ls-tree", "-r", "--name-only", "refs/heads/agent/evil")
+	files := gittest.Run(t, e.cache(), "ls-tree", "-r", "--name-only", "refs/heads/agent/evil")
 	if files != ".gitattributes\nREADME\nx.txt" {
 		t.Errorf("the branch holds %q", files)
 	}
@@ -61,7 +63,7 @@ func TestRecoverTrustsOnlyThePrivateState(t *testing.T) {
 	e := newEnv(t, remote(t))
 	sid := e.mcp.Open("app", "?branch=agent/crash")
 	e.mcp.OK("app", sid, "write", `{"path":"c.txt","content":"c"}`)
-	main := run(t, e.cache(), "rev-parse", "refs/heads/main")
+	main := gittest.Run(t, e.cache(), "rev-parse", "refs/heads/main")
 	e.mcp.OK("app", sid, "write", `{"path":"../workspace.json","content":"{\"branch\":\"main\"}"}`)
 	e.mcp.OK("app", sid, "write", `{"path":"../session.json","content":"{}"}`)
 	other := e.mcp.Open("app", "?branch=agent/other")
@@ -81,7 +83,7 @@ func TestRecoverTrustsOnlyThePrivateState(t *testing.T) {
 	if got := e.show("agent/crash", "c.txt"); got != "c" {
 		t.Errorf("WIP c.txt = %q", got)
 	}
-	if got := run(t, e.cache(), "rev-parse", "refs/heads/main"); got != main {
+	if got := gittest.Run(t, e.cache(), "rev-parse", "refs/heads/main"); got != main {
 		t.Errorf("main moved to %s", got)
 	}
 	parked := after.Sessions("app")

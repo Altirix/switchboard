@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Altirix/switchboard/internal/gittest"
+
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/testmcp"
@@ -101,7 +103,7 @@ func TestPlanOnTheBaseBranch(t *testing.T) {
 	repo := e.srv.Projects()[0].Repo
 	push := func(content string) {
 		dir := t.TempDir()
-		git(t, dir, "clone", "--quiet", repo, "c")
+		gittest.Run(t, dir, "clone", "--quiet", repo, "c")
 		c := filepath.Join(dir, "c")
 		if err := os.MkdirAll(filepath.Join(c, ".sessions"), 0o750); err != nil {
 			t.Fatal(err)
@@ -109,9 +111,9 @@ func TestPlanOnTheBaseBranch(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(c, units.PlanFile), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		git(t, c, "add", "-A")
-		git(t, c, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "plan")
-		git(t, c, "push", "--quiet", "origin", "HEAD:main")
+		gittest.Run(t, c, "add", "-A")
+		gittest.Run(t, c, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "plan")
+		gittest.Run(t, c, "push", "--quiet", "origin", "HEAD:main")
 	}
 	push(`{"units":[{"id":"sheet:power","paths":["boards/main/power.kicad_sch"]},{"id":"board:io","paths":["boards/io/"],"requires":["iface:a"]}]}`)
 	sid := e.open()

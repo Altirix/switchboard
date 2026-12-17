@@ -10,3 +10,4 @@ unleash:
     - internal/mcptest/
     - internal/testcmd/
     - internal/runnertest/
+    - internal/gittest/

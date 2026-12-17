@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/gittest"
+
 	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
@@ -46,33 +48,7 @@ type env struct {
 	fake string
 }
 
-func git(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	if _, err := (gitx.Git{}).Run(t.Context(), dir, args...); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // remote makes the project's "GitHub" with two boards and a README on main.
-func remote(t *testing.T, dir string) string {
-	t.Helper()
-	bare, seed := filepath.Join(dir, "remote.git"), filepath.Join(dir, "seed")
-	git(t, dir, "init", "--quiet", "--bare", bare)
-	git(t, dir, "init", "--quiet", seed)
-	for _, f := range []string{"README", "boards/main/main.kicad_pcb", "boards/io/io.kicad_pcb"} {
-		if err := os.MkdirAll(filepath.Join(seed, filepath.Dir(f)), 0o750); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(seed, f), []byte(f+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	git(t, seed, "add", "-A")
-	git(t, seed, "commit", "--quiet", "-m", "first")
-	git(t, seed, "push", "--quiet", bare, "HEAD:refs/heads/main")
-	return bare
-}
-
 const unitsConfig = `{"discover":[{"match":"boards/*/*.kicad_pcb","id":"board:{stem}","paths":["{dir}/"]}],
 	"samples":{"paths":["notes/{sha8}/"]},
 	"claims":[{"tool":"write","arg":"path","kind":"path"},{"tool":"echo","arg":"target.sample","kind":"sample"},{"tool":"slow","arg":"unit","kind":"unit"},{"tool":"nothing","arg":"address","kind":"range"}],
@@ -121,7 +97,7 @@ func newEnvWith(t *testing.T, relay, withRunner bool) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo := remote(t, dir)
+	repo := gittest.Remote(t, gittest.Files("README", "boards/main/main.kicad_pcb", "boards/io/io.kicad_pcb"))
 	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "eda", Repo: repo}); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +107,7 @@ func newEnvWith(t *testing.T, relay, withRunner bool) *env {
 		if err != nil {
 			t.Fatal(err)
 		}
-		git(t, cache, "fetch", "--quiet", repo, "refs/heads/*:refs/heads/*")
+		gittest.Run(t, cache, "fetch", "--quiet", repo, "refs/heads/*:refs/heads/*")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
