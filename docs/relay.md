@@ -117,5 +117,6 @@ Back up the relay's state folder, because it holds the only copy of each key.
 
 | Part | State |
 |---|---|
-| Per-session push socket and gate hook on the remote side | Phase 2 |
-| A token for pull requests | Not planned for phase 1. Use the compare link or the Actions template. |
+| A token for pull requests | Not planned. Use the compare link on the Branches page, or the Actions template. |
+
+The design had a push socket for each session, with a gate hook behind it (design.md, section 8.3). The pull relay took its place. A session cannot push: the relay fetches its branch and applies the gate rules of section 3. The policy of each branch holds the paths of the units that the branch holds.

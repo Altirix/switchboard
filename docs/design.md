@@ -481,6 +481,8 @@ relay and gate hook as NixOS module options. The lab keeps the key paths in nix-
 
 ### 8.3 Per-session push socket
 
+The pull relay (8.4) took the place of this design, with the same gate checks. See relay.md, sections 3 and 6.
+
 Today one pair of sockets serves all agents of a project, so any agent can push to any branch. In the new design the
 runner creates a socket per session. The git service behind it gets two arguments from the gateway:
 the allowed branch (one name) and the allowed path set (from the claim). The gate hook checks both.
