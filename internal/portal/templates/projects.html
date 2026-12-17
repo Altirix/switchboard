@@ -1,7 +1,7 @@
 {{define "content"}}{{$v := .}}{{$d := .Data}}
 <div class="page-head">
   <div><h1>Projects</h1><p class="sub">Host {{.Host}}. A project is data: add one here, no deploy needed.</p></div>
-  <div class="actions"><a class="btn" href="/{{.Host}}/drain">Drain host…</a><a class="btn" href="/api/v1/projects" download="projects.json">Export</a><a class="btn primary" href="/{{.Host}}/projects/new">New project</a></div>
+  <div class="actions"><a class="btn" href="/{{.Host}}/drain">Drain host…</a><a class="btn" href="/{{.Host}}/api/v1/projects" download="projects.json">Export</a><a class="btn primary" href="/{{.Host}}/projects/new">New project</a></div>
 </div>
 {{if $d.Projects}}
 <div class="card"><table class="list" data-cards>

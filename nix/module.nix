@@ -19,12 +19,29 @@ let
   runnerSocket = "/run/${runnerUnit}/runner.sock";
   credential = unit: name: "/run/credentials/${unit}.service/${name}";
 
-  gatewaySettings = lib.recursiveUpdate cfg.gateway.settings (
-    lib.optionalAttrs (cfg.gateway.relaySecretFile != null) {
+  # The hub's token on a peer, and each peer's token on the hub (docs/gateway.md, section 10.1).
+  portalSettings = cfg.gateway.settings.portal or { };
+  hubTokens = lib.optionalAttrs (cfg.gateway.hubTokenFile != null) {
+    "hub-token" = cfg.gateway.hubTokenFile;
+  };
+  peerTokens = lib.mapAttrs' (
+    name: file: lib.nameValuePair "peer-${name}-token" file
+  ) cfg.gateway.peerTokenFiles;
+  # Each part sets values that the module owns. foldl' with recursiveUpdate keeps the parts that share a key.
+  gatewaySettings = lib.foldl' lib.recursiveUpdate cfg.gateway.settings [
+    (lib.optionalAttrs (cfg.gateway.relaySecretFile != null) {
       relay.secretFile = credential gatewayUnit "relay-secret";
-    }
-    // lib.optionalAttrs cfg.runner.enable { runner.socket = runnerSocket; }
-  );
+    })
+    (lib.optionalAttrs (portalSettings ? hub) {
+      portal.hub.tokenFile = credential gatewayUnit "hub-token";
+    })
+    (lib.optionalAttrs (portalSettings ? peers) {
+      portal.peers = lib.mapAttrs (name: _: {
+        tokenFile = credential gatewayUnit "peer-${name}-token";
+      }) portalSettings.peers;
+    })
+    (lib.optionalAttrs cfg.runner.enable { runner.socket = runnerSocket; })
+  ];
   # The runner's config (docs/nixos.md, section 4): each kind of the gateway, with its user and limits.
   runnerSettings = {
     socket = runnerSocket;
@@ -92,6 +109,28 @@ in
         example = "/run/secrets/switchboard-relay";
         description = ''
           A file outside the Nix store with the relay's shared secret. Set it when `settings.relay.listen` is set.
+        '';
+      };
+
+      hubTokenFile = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "/run/secrets/switchboard-hub";
+        description = ''
+          On a peer: a file outside the Nix store with the token that the hub sends. Set it when `settings.portal.hub`
+          is set.
+        '';
+      };
+
+      peerTokenFiles = lib.mkOption {
+        type = lib.types.attrsOf lib.types.str;
+        default = { };
+        example = {
+          rea = "/run/secrets/switchboard-peer-rea";
+        };
+        description = ''
+          On the hub: for each peer in `settings.portal.peers`, a file outside the Nix store with the token that the
+          peer expects.
         '';
       };
 
@@ -188,6 +227,20 @@ in
             cfg.gateway.relaySecretFile == null || !lib.hasPrefix builtins.storeDir cfg.gateway.relaySecretFile;
           message = "services.switchboard.gateway.relaySecretFile must not be in the Nix store.";
         }
+        {
+          assertion = (portalSettings ? hub) == (cfg.gateway.hubTokenFile != null);
+          message = "services.switchboard.gateway: set hubTokenFile when, and only when, settings.portal.hub is set.";
+        }
+        {
+          assertion = lib.attrNames (portalSettings.peers or { }) == lib.attrNames cfg.gateway.peerTokenFiles;
+          message = "services.switchboard.gateway: peerTokenFiles must name each peer of settings.portal.peers, and no other.";
+        }
+        {
+          assertion = lib.all (f: !lib.hasPrefix builtins.storeDir f) (
+            lib.attrValues (hubTokens // peerTokens)
+          );
+          message = "services.switchboard.gateway: hubTokenFile and peerTokenFiles must not be in the Nix store.";
+        }
       ];
 
       services.switchboard.gateway.settings = {
@@ -222,9 +275,9 @@ in
           ReadWritePaths = [ "-${cfg.gateway.settings.stateDir}" ];
           # With the runner, the session folders are shared with the servers' group.
           UMask = if cfg.runner.enable then "0007" else "0077";
-          LoadCredential = lib.optional (
-            cfg.gateway.relaySecretFile != null
-          ) "relay-secret:${cfg.gateway.relaySecretFile}";
+          LoadCredential =
+            lib.optional (cfg.gateway.relaySecretFile != null) "relay-secret:${cfg.gateway.relaySecretFile}"
+            ++ lib.mapAttrsToList (name: file: "${name}:${file}") (hubTokens // peerTokens);
           Restart = "on-failure";
           RestartSec = "5s";
           # SIGTERM to the gateway only: it stops each session's server itself, after the WIP push.

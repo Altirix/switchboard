@@ -1,0 +1,23 @@
+{{define "content"}}{{$v := .}}{{$d := .Data}}
+<div class="page-head"><div><h1>Hosts</h1><p class="sub">Hosts come from <code>portal.peers</code> in the Nix config.</p></div><span class="tag">Managed by Nix</span></div>
+<div class="card"><table class="list" data-cards>
+  <caption class="sr-only">Hosts</caption>
+  <thead><tr><th scope="col">Host</th><th scope="col">Kinds</th><th scope="col">Sessions</th><th scope="col">Memory</th><th scope="col">CPU cores</th><th scope="col">Gateway</th><th scope="col">Last contact</th><th scope="col">State</th><th scope="col" class="right"><span class="sr-only">Actions</span></th></tr></thead>
+  <tbody>{{range $d.Rows}}<tr{{if or .Down .Other}} class="row-warn"{{end}}>
+    <td data-label="Host">{{if .Known}}<a href="/{{.Name}}/sessions">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{with .Address}}<br><span class="muted small mono">{{.}}</span>{{end}}</td>
+    <td data-label="Kinds">{{with .Info.Kinds}}{{join . ", "}}{{else}}-{{end}}</td>
+    <td data-label="Sessions">{{if .Known}}{{.Info.Live}} of {{.Info.Max}}{{if .Info.Parked}}, {{.Info.Parked}} parked{{end}}{{else}}-{{end}}</td>
+    <td data-label="Memory">{{if .Known}}{{size .Info.Memory}}{{if .Info.Budget}} of {{size .Info.Budget}}{{end}}{{else}}-{{end}}</td>
+    <td data-label="CPU">{{if .Known}}{{printf "%.1f" .Info.CPU}} of {{.Info.Cores}}{{else}}-{{end}}</td>
+    <td data-label="Gateway" class="mono">{{or .Info.Version "-"}}</td>
+    <td data-label="Last contact">{{if .Self}}This portal{{else if .Known}}<time datetime="{{iso .Contact}}" title="{{when .Contact}}">{{ago .Contact $v.Now}}</time>{{else}}Never{{end}}</td>
+    <td data-label="State">{{if .Down}}<span class="status tone-warn" title="{{.Down}}"><span aria-hidden="true">⚠</span> Unreachable</span>
+      {{else if .Other}}<span class="status tone-warn"><span aria-hidden="true">⚠</span> Calls itself {{.Other}}</span>
+      {{else if .Older}}<span class="status tone-warn"><span aria-hidden="true">⚠</span> Older gateway</span>
+      {{else if .Info.Draining}}<span class="status tone-warn"><span aria-hidden="true">⏸</span> Draining</span>
+      {{else}}<span class="status tone-ok"><span aria-hidden="true">●</span> Up</span>{{end}}</td>
+    <td data-label="Actions" class="right">{{if and .Known (not .Down) (not .Other)}}<a class="btn" href="/{{.Name}}/drain">Drain…</a>{{end}}</td>
+  </tr>{{end}}</tbody>
+</table></div>
+<p class="muted small">This portal: {{.Host}} (hub), gateway {{$d.Version}}. It reads each peer every {{$d.Every}}, and waits longer after a peer does not answer. Each peer checks the hub's token. An unreachable host shows its last known values, and its actions are off. An older gateway shows only the pages it has.</p>
+{{end}}

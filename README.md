@@ -189,7 +189,7 @@ Switchboard runs any MCP server that speaks stdio. It starts the server from an 
 |---|---|
 | Trust | Without the runner, each server runs as the gateway's user. Turn on the runner to give each server its own user and unit. See [NixOS module](docs/nixos.md#4-the-runner). |
 | Sign in | The portal has no login of its own. Put it behind a proxy with single sign-on. |
-| Hosts | The portal shows one host in this version: `local`. |
+| Hosts | One gateway's portal can show several hosts: it is the hub. See [gateway.md](docs/gateway.md#101-several-hosts-the-hub). |
 | NixOS only | The project ships a NixOS module. There is no container image. |
 
 ## How it works

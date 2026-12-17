@@ -19,6 +19,7 @@
     { "name": "view", "path": "/local/views/browser" },
     { "name": "render", "path": "/local/views/boards" },
     { "name": "drain", "path": "/local/drain" },
+    { "name": "hosts", "path": "/hosts" },
     { "name": "audit", "path": "/local/audit" },
     { "name": "phone-overview", "path": "/", "device": "iPhone 17" },
     { "name": "phone-sessions", "path": "/local/sessions", "device": "iPhone 17" },

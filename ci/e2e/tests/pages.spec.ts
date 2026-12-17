@@ -4,6 +4,8 @@ import { expectAccessible, expectValidHTML, host, open } from './support';
 
 const pages: [string, string][] = [
   ['Overview', '/'],
+  ['Hosts', '/hosts'],
+  ['Peer sessions, through the hub', '/lab2/sessions'],
   ['Sessions', `/${host}/sessions`],
   ['Projects', `/${host}/projects`],
   ['New project', `/${host}/projects/new`],

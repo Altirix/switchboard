@@ -53,6 +53,12 @@ func (failingRelay) End(context.Context, *gateway.Session, string) error {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvWith(t, nil)
+}
+
+// newEnvWith is newEnv with a change to the portal's config, such as a hub or peers.
+func newEnvWith(t *testing.T, edit func(*gateway.PortalListener)) *env {
+	t.Helper()
 	dir := t.TempDir()
 	secret := filepath.Join(dir, "secret")
 	if err := os.WriteFile(secret, []byte("a-secret-of-thirty-two-characters"), 0o600); err != nil {
@@ -93,6 +99,9 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if edit != nil {
+		edit(cfg.Portal)
+	}
 	srv, err := gateway.New(cfg, gateway.Options{Capabilities: map[string]gateway.Factory{
 		workspace.Name: workspace.New, storecap.Name: storecap.New, unitscap.Name: unitscap.New, cachecap.Name: cachecap.New, sharedcap.Name: sharedcap.New,
 		recordscap.Name: recordscap.New,
@@ -116,6 +125,10 @@ func newEnv(t *testing.T) *env {
 		web.Close()
 		mcpSrv.Close()
 		srv.Shutdown()
+		// A render that a test started still writes in the state folder, which the test is about to delete.
+		if p.renders != nil {
+			p.renders.Wait()
+		}
 	})
 	return &env{t: t, cfg: cfg, srv: srv, portal: p, web: web, mcp: &mcptest.Client{T: t, Base: mcpSrv.URL, HTTP: mcpSrv.Client()}, state: state, user: "owner"}
 }

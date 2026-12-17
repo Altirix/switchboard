@@ -1023,16 +1023,18 @@ portal for all hosts. It is the hub. The others are its peers.
 
 1. The hub is a role, set in Nix on one host: `portal.peers = { rea = { url = "http://192.0.2.14:8102"; tokenFile = ...; }; ... }`.
    A gateway without `peers` serves only itself, as before.
-2. The hub reads each peer's JSON API (the same `/api/v1/` the pages use, PD05) and joins their event streams into one
-   stream for the browser. It writes nothing of its own about a peer: a peer's data stays on the peer.
-3. Peer trust: each peer lists the hub's address in `trustedProxies` and needs the hub's token (sops, one per peer). The
-   hub forwards the owner's name from the edge, so the peer's audit log names the owner, not the hub.
+2. The hub reads each peer's host API (`GET /api/v1/host`) for the Hosts page. It passes each request under
+   `/<peer>/` on to that peer: the pages, their API under `/<peer>/api/v1/` and the event stream. So the peer makes its
+   own pages, and the hub copies none of them. It writes nothing of its own about a peer: a peer's data stays on the peer.
+3. Peer trust: each peer names the hub's address in `portal.hub` and needs the hub's token (sops, one per peer). A request
+   from that address without the token gets HTTP 403. The hub forwards the owner's name from the edge, so the peer's
+   audit log names the owner, not the hub.
 4. Owner actions on a peer (end a session, drain) go to that peer's API. The peer checks and audits them as if the owner
    called it.
 5. A peer that does not answer: the hub keeps its last answer with a time, shows it as last known, and turns that peer's
    actions off. It retries with backoff. Sessions on the peer go on running; only the view is lost.
-6. Versions: each peer reports its version and capabilities (`GET /api/v1/version`). The hub hides pages and actions a peer
-   cannot serve. Hosts with an older gateway are flagged on the Hosts page.
+6. Versions: each peer reports its version and capabilities (`GET /api/v1/version`). A peer makes its own pages, so it
+   shows only the pages it has. Hosts with an older gateway are flagged on the Hosts page.
 7. Placement: the hub must be able to reach its peers, and it holds a token for each. In the lab it runs on `kicad`: `rea`
    has no egress, and `tools` runs untrusted web pages. The edge routes the portal site to the hub only.
 8. MCP traffic does not go through the hub. Each project keeps its own MCP address on its own host.

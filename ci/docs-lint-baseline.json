@@ -30,7 +30,6 @@
     "docs/design.md: sentence: \"One JSON object per event, append-only file plus\"...",
     "docs/design.md: sentence: \"session start, bind, claim, release, break, end (reason),\"...",
     "docs/design.md: sentence: \"The list of endpoints comes from the same\"...",
-    "docs/design.md: sentence: \"The hub reads each peer's JSON API (the\"...",
     "docs/design.md: sentence: \"A large change request also needs the owner\"...",
     "docs/design.md: sentence: \"User namespaces are off on the REA VM\"...",
     "docs/design.md: sentence: \"the kinds, ports, router rules, edge sites (code\"...",

@@ -48,6 +48,8 @@ This document tells you how to run the gateway and the relay on NixOS. The flake
 | `gateway.enable` | `false` | Runs the `switchboard-gateway` service as the user `switchboard` |
 | `gateway.settings` | None | The config of [gateway.md](gateway.md), section 3, as Nix |
 | `gateway.relaySecretFile` | None | A file outside the Nix store with the relay's secret. Set it with `settings.relay.listen`. |
+| `gateway.hubTokenFile` | None | On a peer: a file outside the Nix store with the hub's token. Set it with `settings.portal.hub`. |
+| `gateway.peerTokenFiles` | None | On the hub: for each peer of `settings.portal.peers`, a file outside the Nix store with its token |
 | `gateway.path` | None | More packages on the gateway's `PATH` |
 | `gateway.stopTimeout` | `5min` | The time for a stop. Each live session pushes its work first. |
 

@@ -38,6 +38,11 @@ func (p *Portal) routes() {
 	m.HandleFunc("GET /api/v1/kinds", p.apiKinds)
 	m.HandleFunc("GET /api/v1/audit", p.apiAudit)
 	m.HandleFunc("GET /api/v1/events", p.apiEvents)
+	m.HandleFunc("GET /api/v1/version", p.apiVersion)
+	m.HandleFunc("GET /api/v1/host", p.apiHost)
+	if len(p.peers) > 0 {
+		m.HandleFunc("GET /hosts", p.hostsPage)
+	}
 	m.HandleFunc("GET /api/v1/drain", p.apiDrainStatus)
 	m.HandleFunc("POST /api/v1/drain", p.apiDrain)
 	m.HandleFunc("DELETE /api/v1/drain", p.apiResume)
