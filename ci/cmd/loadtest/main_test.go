@@ -132,8 +132,11 @@ func TestCapOf(t *testing.T) {
 	}
 }
 
+// countChildren counts every child of the process. A parallel test could end a child of its own between the two
+// counts, so this test runs alone.
+//
+//nolint:paralleltest // See above.
 func TestCountChildren(t *testing.T) {
-	t.Parallel()
 	before := countChildren()
 	argv := testcmd.Command(t, "wait")
 	cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...) //nolint:gosec // G204: the test binary.

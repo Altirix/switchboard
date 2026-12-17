@@ -5,12 +5,14 @@
 #   ci/fuzz.sh                  every target, one after the other
 #   ci/fuzz.sh list             the targets as a JSON list of "package target", for a workflow matrix
 #   FUZZ_TARGET="pkg target" ci/fuzz.sh    one target
+#   FUZZ_PKGS="./a ./b" ci/fuzz.sh          the targets of these packages only
 set -euo pipefail
 fuzztime="${FUZZTIME:-5m}"
 go="${GO:-go}"
+read -r -a pkgs <<<"${FUZZ_PKGS:-./...}"
 
 targets() {
-  for pkg in $("$go" list ./...); do
+  for pkg in $("$go" list "${pkgs[@]}"); do
     for target in $("$go" test -list '^Fuzz' "$pkg" | grep '^Fuzz' || true); do
       echo "$pkg $target"
     done

@@ -128,9 +128,9 @@ A flaky test is a bug in the test or in the code. Fix it. Do not add retries.
 | `test` | `make test floor`, and on a pull request `make diff-cover` |
 | `e2e` | `make e2e-types e2e`: the type checks and the browser checks of section 11 |
 | `audit` | `make audit` in the flake's audit shell: the audits of section 13 |
-| `quick-mutation` | `make mutation-changed BASE=HEAD^1`: mutation testing of the changed lines |
+| `quick-mutation` | `make mutation-changed BASE=HEAD^1`: mutation testing of the changed lines, with coverage of the changed packages only |
 | `quick-stress` | `make stress-changed BASE=HEAD^1 STRESS=5`: the changed packages five times |
-| `quick-fuzz` | `make fuzz FUZZTIME=10s`: each fuzz target for ten seconds |
+| `quick-fuzz` | `make fuzz-changed BASE=HEAD^1 FUZZTIME=10s`: each fuzz target of the changed packages for ten seconds |
 | `quick-load` | `make load`: the load run of section 12 for its short default time |
 
 A pull request runs only the checks that take a few minutes or less. The `quick-` jobs are short runs of the slow release checks. They find plain faults early. The full runs, the benchmark gate and the Nix checks take longer, so only the release runs them (section 9). The `quick-` jobs do not run inside a release. Run the full checks on your machine before a large change merges.

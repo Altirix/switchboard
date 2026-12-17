@@ -35,7 +35,7 @@ NIX_FILES := flake.nix $(wildcard nix/*.nix nix/*/*.nix)
 
 .DEFAULT_GOAL := fast
 .PHONY: help fast fmt fmt-check tidy-check lint test floor cover deadcode vuln docs design workflows shell check \
-	diff-cover mutation-changed mutation mutation-shard mutation-merge bench bench-compare load badges screenshots e2e-deps e2e-types e2e lighthouse fuzz stress stress-changed props nix \
+	diff-cover mutation-changed mutation mutation-shard mutation-merge bench bench-compare load badges screenshots e2e-deps e2e-types e2e lighthouse fuzz fuzz-changed stress stress-changed props nix \
 	audit nix-lint audit-workflows secrets osv release-check
 
 help: ## List the targets.
@@ -84,11 +84,13 @@ check: fmt-check tidy-check lint cover deadcode vuln docs design workflows shell
 diff-cover: ## Coverage of the lines changed since BASE. Run after make test.
 	@$(GO) run ./ci/cmd/covercheck diff -profile $(COVER) -base $(BASE)
 
+# mutation-changed gathers coverage of the changed packages only. A mutant runs the tests of its own package, so the
+# others add time and no verdict.
 mutation-changed: ## Mutation testing of the lines changed since BASE. Nothing to do when no product Go file changed.
 	@if git diff --quiet $(BASE) -- 'internal/*.go' 'cmd/*.go' ':!*_test.go'; then \
 		echo "No product Go file changed since $(BASE): no mutants."; \
 	else \
-		$(TOOL) gremlins unleash --diff $(BASE) $(MUTATE); \
+		$(TOOL) gremlins unleash --diff $(BASE) $$(ci/changed-packages.sh $(BASE) internal cmd); \
 	fi
 
 bench: ## Benchmarks of this tree. The output is coverage/bench.txt.
@@ -150,6 +152,12 @@ badges: ## The README badge files from the last test and mutation runs, in cover
 
 fuzz: ## Every fuzz target, or FUZZ_TARGET only, for FUZZTIME.
 	GO="$(GO)" FUZZTIME=$(FUZZTIME) FUZZ_TARGET="$(FUZZ_TARGET)" ci/fuzz.sh
+
+fuzz-changed: ## make fuzz of the targets in the packages changed since BASE. Nothing to do when none has a target.
+	@pkgs="$$(ci/changed-packages.sh $(BASE))"; \
+	if [ -z "$$pkgs" ] || ! $(GO) test -list '^Fuzz' $$pkgs | grep -q '^Fuzz'; then \
+		echo "No fuzz target in a package changed since $(BASE): nothing to fuzz."; \
+	else GO="$(GO)" FUZZTIME=$(FUZZTIME) FUZZ_PKGS="$$pkgs" ci/fuzz.sh; fi
 
 stress: ## The tests of STRESS_PKGS STRESS times, with the race detector, in random order, to find flaky tests.
 	$(GO) test -race -shuffle=on -count=$(STRESS) -timeout=$(STRESS_TIMEOUT) $(STRESS_PKGS)
