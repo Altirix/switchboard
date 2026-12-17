@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"net/netip"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -49,41 +50,54 @@ func TestParseConfigErrors(t *testing.T) {
 	kind := func(body string) string { return `{"listen":"x","stateDir":"/s","kinds":{"k":` + body + `}}` }
 	cmd := `"server":{"command":["/x"]}`
 	cases := map[string]string{
-		"not json":            `{`,
-		"unknown field":       `{"listen":"x","stateDir":"/s","kinds":{"k":{` + cmd + `}},"extra":1}`,
-		"no listen":           `{"stateDir":"/s","kinds":{"k":{` + cmd + `}}}`,
-		"relative state":      `{"listen":"x","stateDir":"s","kinds":{"k":{` + cmd + `}}}`,
-		"no kinds":            `{"listen":"x","stateDir":"/s","kinds":{}}`,
-		"bad name":            `{"listen":"x","stateDir":"/s","kinds":{"K":{` + cmd + `}}}`,
-		"name with a dot":     `{"listen":"x","stateDir":"/s","kinds":{"a.b":{` + cmd + `}}}`,
-		"name too long":       `{"listen":"x","stateDir":"/s","kinds":{"` + strings.Repeat("a", 64) + `":{` + cmd + `}}}`,
-		"no command":          kind(`{"server":{"command":[]}}`),
-		"relative command":    kind(`{"server":{"command":["x"]}}`),
-		"bad duration":        kind(`{` + cmd + `,"idleTimeout":"soon"}`),
-		"duration a number":   kind(`{` + cmd + `,"idleTimeout":5}`),
-		"unknown capability":  kind(`{` + cmd + `,"capabilities":["teleport"]}`),
-		"relay alone":         kind(`{` + cmd + `,"capabilities":["relay"]}`),
-		"relay on scratch":    kind(`{` + cmd + `,"capabilities":["workspace","relay"],"projects":true}`),
-		"bad workspace":       kind(`{` + cmd + `,"capabilities":["workspace"],"workspace":"tmpfs"}`),
-		"workspace, no cap":   kind(`{` + cmd + `,"workspace":"git"}`),
-		"git without project": kind(`{` + cmd + `,"capabilities":["workspace"],"workspace":"git"}`),
-		"relay, no listener":  kind(`{` + cmd + `,"capabilities":["workspace","relay"],"workspace":"git","projects":true}`),
-		"relay, no secret":    `{"listen":"x","stateDir":"/s","relay":{"listen":"y"},"kinds":{"k":{` + cmd + `}}}`,
-		"relay, no address":   `{"listen":"x","stateDir":"/s","relay":{"secretFile":"/s"},"kinds":{"k":{` + cmd + `}}}`,
-		"relay, relative":     `{"listen":"x","stateDir":"/s","relay":{"listen":"y","secretFile":"s"},"kinds":{"k":{` + cmd + `}}}`,
-		"units, no cap":       kind(`{` + cmd + `,"units":{}}`),
-		"negative maxBody":    `{"listen":"x","stateDir":"/s","maxBody":-1,"kinds":{"k":{` + cmd + `}}}`,
-		"negative maxFile":    `{"listen":"x","stateDir":"/s","samples":{"maxFile":-1},"kinds":{"k":{` + cmd + `}}}`,
-		"negative quota":      `{"listen":"x","stateDir":"/s","samples":{"quota":-1},"kinds":{"k":{` + cmd + `}}}`,
-		"negative idle":       kind(`{` + cmd + `,"idleTimeout":"-1m"}`),
-		"negative call":       kind(`{` + cmd + `,"callTimeout":"-1m"}`),
-		"negative grace":      kind(`{` + cmd + `,"stopGrace":"-1s"}`),
-		"negative evict":      kind(`{` + cmd + `,"evictAfterIdle":"-1s"}`),
-		"negative sessions":   kind(`{` + cmd + `,"maxSessions":-1}`),
-		"reserve over budget": `{"listen":"x","stateDir":"/s","memoryBudget":1024,"kinds":{"k":{` + cmd + `,"memoryReserve":2048}}}`,
-		"portal host api":     `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"host":"api"},"kinds":{"k":{` + cmd + `}}}`,
-		"portal host static":  `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"host":"static"},"kinds":{"k":{` + cmd + `}}}`,
-		"portal host bad":     `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"host":"A/b"},"kinds":{"k":{` + cmd + `}}}`,
+		"not json":                `{`,
+		"unknown field":           `{"listen":"x","stateDir":"/s","kinds":{"k":{` + cmd + `}},"extra":1}`,
+		"no listen":               `{"stateDir":"/s","kinds":{"k":{` + cmd + `}}}`,
+		"relative state":          `{"listen":"x","stateDir":"s","kinds":{"k":{` + cmd + `}}}`,
+		"no kinds":                `{"listen":"x","stateDir":"/s","kinds":{}}`,
+		"bad name":                `{"listen":"x","stateDir":"/s","kinds":{"K":{` + cmd + `}}}`,
+		"name with a dot":         `{"listen":"x","stateDir":"/s","kinds":{"a.b":{` + cmd + `}}}`,
+		"name too long":           `{"listen":"x","stateDir":"/s","kinds":{"` + strings.Repeat("a", 64) + `":{` + cmd + `}}}`,
+		"no command":              kind(`{"server":{"command":[]}}`),
+		"relative command":        kind(`{"server":{"command":["x"]}}`),
+		"bad duration":            kind(`{` + cmd + `,"idleTimeout":"soon"}`),
+		"duration a number":       kind(`{` + cmd + `,"idleTimeout":5}`),
+		"unknown capability":      kind(`{` + cmd + `,"capabilities":["teleport"]}`),
+		"relay alone":             kind(`{` + cmd + `,"capabilities":["relay"]}`),
+		"relay on scratch":        kind(`{` + cmd + `,"capabilities":["workspace","relay"],"projects":true}`),
+		"bad workspace":           kind(`{` + cmd + `,"capabilities":["workspace"],"workspace":"tmpfs"}`),
+		"workspace, no cap":       kind(`{` + cmd + `,"workspace":"git"}`),
+		"git without project":     kind(`{` + cmd + `,"capabilities":["workspace"],"workspace":"git"}`),
+		"relay, no listener":      kind(`{` + cmd + `,"capabilities":["workspace","relay"],"workspace":"git","projects":true}`),
+		"relay, no secret":        `{"listen":"x","stateDir":"/s","relay":{"listen":"y"},"kinds":{"k":{` + cmd + `}}}`,
+		"relay, no address":       `{"listen":"x","stateDir":"/s","relay":{"secretFile":"/s"},"kinds":{"k":{` + cmd + `}}}`,
+		"relay, relative":         `{"listen":"x","stateDir":"/s","relay":{"listen":"y","secretFile":"s"},"kinds":{"k":{` + cmd + `}}}`,
+		"units, no cap":           kind(`{` + cmd + `,"units":{}}`),
+		"negative maxBody":        `{"listen":"x","stateDir":"/s","maxBody":-1,"kinds":{"k":{` + cmd + `}}}`,
+		"negative maxFile":        `{"listen":"x","stateDir":"/s","samples":{"maxFile":-1},"kinds":{"k":{` + cmd + `}}}`,
+		"negative quota":          `{"listen":"x","stateDir":"/s","samples":{"quota":-1},"kinds":{"k":{` + cmd + `}}}`,
+		"negative idle":           kind(`{` + cmd + `,"idleTimeout":"-1m"}`),
+		"negative call":           kind(`{` + cmd + `,"callTimeout":"-1m"}`),
+		"negative grace":          kind(`{` + cmd + `,"stopGrace":"-1s"}`),
+		"negative evict":          kind(`{` + cmd + `,"evictAfterIdle":"-1s"}`),
+		"negative sessions":       kind(`{` + cmd + `,"maxSessions":-1}`),
+		"reserve over budget":     `{"listen":"x","stateDir":"/s","memoryBudget":1024,"kinds":{"k":{` + cmd + `,"memoryReserve":2048}}}`,
+		"portal host api":         `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"host":"api"},"kinds":{"k":{` + cmd + `}}}`,
+		"portal host static":      `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"host":"static"},"kinds":{"k":{` + cmd + `}}}`,
+		"portal host bad":         `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"host":"A/b"},"kinds":{"k":{` + cmd + `}}}`,
+		"portal, no listen":       `{"listen":"x","stateDir":"/s","portal":{"trustedProxies":["::1"]},"kinds":{"k":{` + cmd + `}}}`,
+		"portal, no proxies":      `{"listen":"x","stateDir":"/s","portal":{"listen":"z"},"kinds":{"k":{` + cmd + `}}}`,
+		"portal, bad proxy":       `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["nowhere"]},"kinds":{"k":{` + cmd + `}}}`,
+		"cache, negative timeout": kind(`{` + cmd + `,"capabilities":["store","cache"],"cache":{"command":["/b"],"version":"1","timeout":"-1s"}}`),
+		"cache, no command":       kind(`{` + cmd + `,"capabilities":["store","cache"],"cache":{"command":[],"version":"1"}}`),
+		"records, a tool without addr": kind(`{` + cmd + `,"capabilities":["workspace","units","records"],"workspace":"git","projects":true,
+			"records":{"tools":[{"tool":"t","record":"name","value":"v"}]}}`),
+		"records, a tool without value": kind(`{` + cmd + `,"capabilities":["workspace","units","records"],"workspace":"git","projects":true,
+			"records":{"tools":[{"tool":"t","record":"name","addr":"a"}]}}`),
+		"records, a tool without a name": kind(`{` + cmd + `,"capabilities":["workspace","units","records"],"workspace":"git","projects":true,
+			"records":{"tools":[{"record":"name","addr":"a","value":"v"}]}}`),
+		"records, import arguments not an object": kind(`{` + cmd + `,"capabilities":["workspace","units","records"],"workspace":"git","projects":true,
+			"records":{"tools":[{"tool":"t","record":"name","addr":"a","value":"v"}],"import":{"tool":"i","arguments":[1]}}}`),
 		"unit samples, no store": kind(`{` + cmd + `,"capabilities":["workspace","units"],"workspace":"git","projects":true,
 			"units":{"samples":{}}}`),
 		"shared without the units cap": kind(`{` + cmd + `,"capabilities":["workspace","shared"],"workspace":"git","projects":true,"shared":{"units":["a"]}}`),
@@ -170,7 +184,7 @@ func TestParseConfigCapabilities(t *testing.T) {
 
 func TestSharedConfig(t *testing.T) {
 	t.Parallel()
-	c := SharedConfig{Units: []string{"iface:*", "libs"}, Requires: []Requirement{{Unit: "board:*", Needs: []string{"iface:*"}}}}
+	c := SharedConfig{Units: []string{"iface:*", "libs"}, Requires: []Requirement{{Unit: "board:*", Needs: []string{"iface:*"}}, {Unit: "libs", Needs: []string{"libs"}}}}
 	must(t, c.complete())
 	for _, tc := range []struct {
 		unit, shared string
@@ -181,6 +195,7 @@ func TestSharedConfig(t *testing.T) {
 		{"sheet:io", "iface:a", false},
 		{"iface:a", "iface:a", false},
 		{"board:io", "board:main", false},
+		{"libs", "libs", false},
 	} {
 		if got := c.Needs(tc.unit, tc.shared); got != tc.want {
 			t.Errorf("Needs(%s, %s) = %v", tc.unit, tc.shared, got)
@@ -189,6 +204,77 @@ func TestSharedConfig(t *testing.T) {
 	if !c.IsShared("libs") || c.IsShared("board:io") {
 		t.Error("IsShared")
 	}
+}
+
+func TestPortalTrustsAProxyByAddressOrByPrefix(t *testing.T) {
+	t.Parallel()
+	c, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s",
+		"portal":{"listen":"z","trustedProxies":["10.1.2.3/8","::ffff:192.0.2.1"]},
+		"kinds":{"k":{"server":{"command":["/x"]}}}}`))
+	must(t, err)
+
+	got, err := c.Portal.Prefixes()
+
+	must(t, err)
+	if want := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("192.0.2.1/32")}; !slices.Equal(got, want) {
+		t.Errorf("prefixes = %v, want %v", got, want)
+	}
+}
+
+func TestSubmitCheckNeedsNoArguments(t *testing.T) {
+	t.Parallel()
+
+	_, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","kinds":{"k":{"server":{"command":["/x"]},
+		"capabilities":["workspace","units"],"workspace":"git","projects":true,
+		"units":{"submit":{"checks":[{"tool":"drc"}]}}}}}`))
+
+	must(t, err)
+}
+
+func TestCacheAcceptsZeroAsNoLimit(t *testing.T) {
+	t.Parallel()
+
+	_, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","kinds":{"k":{"server":{"command":["/x"]},
+		"capabilities":["store","cache"],
+		"cache":{"command":["/b"],"version":"1","timeout":"0s","maxBytes":0}}}}`))
+
+	must(t, err)
+}
+
+func TestRecordsImportNeedsNoArguments(t *testing.T) {
+	t.Parallel()
+
+	c, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","kinds":{"k":{"server":{"command":["/x"]},
+		"capabilities":["workspace","units","records"],"workspace":"git","projects":true,
+		"records":{"import":{"tool":"i"},"tools":[{"tool":"t","record":"name","addr":"a","value":"v"}]}}}}`))
+
+	must(t, err)
+	if got := c.Kinds["k"].Records.Import.Tool; got != "i" {
+		t.Errorf("import tool = %q", got)
+	}
+}
+
+func TestRecordsDirDefaultsToNotes(t *testing.T) {
+	t.Parallel()
+
+	c, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","kinds":{"k":{"server":{"command":["/x"]},
+		"capabilities":["workspace","units","records"],"workspace":"git","projects":true,
+		"records":{"tools":[{"tool":"t","record":"name","addr":"a","value":"v"}]}}}}`))
+
+	must(t, err)
+	if got := c.Kinds["k"].Records.Dir; got != "notes/" {
+		t.Errorf("records dir = %q", got)
+	}
+}
+
+func TestRecordsAcceptANestedDirWithoutTheStore(t *testing.T) {
+	t.Parallel()
+
+	_, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","kinds":{"k":{"server":{"command":["/x"]},
+		"capabilities":["workspace","units","records"],"workspace":"git","projects":true,
+		"records":{"dir":"docs/notes/","tools":[{"tool":"t","record":"name","addr":"a","value":"v"}]}}}}`))
+
+	must(t, err)
 }
 
 func TestKindNameLimits(t *testing.T) {

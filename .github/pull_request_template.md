@@ -12,6 +12,7 @@
 
 - [ ] `make check` passes locally. CI runs it again, and adds the changed-line coverage. For a large change, `make mutation-changed bench-compare nix` also pass.
 - [ ] New behaviour has a test that fails without the change.
+- [ ] Tests follow `docs/testing.md`: behaviour through a public entry, one behaviour each, no pinned look or layout values.
 - [ ] Edge cases have tests: empty input, too large, concurrent, failure part way, and a hostile client or server.
 - [ ] A new parser or decoder of outside input has a fuzz target.
 - [ ] A new pure package is in the `pure` rule of `.golangci.yml`.

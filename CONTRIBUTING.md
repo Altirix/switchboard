@@ -24,5 +24,6 @@ The [developer guide](docs/developer-guide.md) explains each check, the release,
 | Pure packages do no I/O, and use no clock or randomness | [Developer guide](docs/developer-guide.md), section 4 |
 | Coverage does not fall, and 80% of changed code lines run in a test | [Developer guide](docs/developer-guide.md), section 5 |
 | No test is skipped, and no test sleeps | [Developer guide](docs/developer-guide.md), section 4 |
+| Tests check behaviour through a public entry, one behaviour each | [Testing rulebook](docs/testing.md) |
 | Docs: short sentences, no em dashes, links that work | [Developer guide](docs/developer-guide.md), section 7 |
 | Every screen has a design board, or is listed as a gap | [Design map](design/README.md) |
