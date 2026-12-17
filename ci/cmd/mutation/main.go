@@ -6,13 +6,16 @@
 //	mutation shard [-config ci/mutation-shards.json] <name> <package pattern>...
 //	mutation merge [-config ci/mutation-shards.json] [-thresholds .gremlins.yaml] -o <out.json> <dir>
 //
-// names prints the shard names as a JSON list, for a workflow matrix. shard prints the packages of one shard. The
-// shard without paths takes every package of the patterns that no other shard takes. merge reads the report
-// mutation-<name>.json of each shard from dir, writes their sum, and fails when the sum is under a threshold.
+// names prints the shard names as a JSON list, for a workflow matrix. shard prints the gremlins arguments of one
+// shard: an -E for each file that another part takes, then its packages. The shard without paths takes every package
+// of the patterns that no other shard takes. A shard with "parts": N splits its one package into N shards, <name>-1
+// to <name>-N, by the size of its files. merge reads the report mutation-<name>.json of each shard from dir, writes
+// their sum, and fails when the sum is under a threshold.
 package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,9 +41,12 @@ func main() {
 }
 
 // shard is a part of the run: the packages of its paths, or with no paths, every package that no other shard takes.
+// Parts above 1 splits its one package into that many shards. part is the number of one of them, from 1.
 type shard struct {
 	Name  string   `json:"name"`
 	Paths []string `json:"paths"`
+	Parts int      `json:"parts,omitempty"`
+	part  int
 }
 
 type shardsConfig struct {
@@ -67,8 +74,9 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 	}
 	switch args[0] {
 	case "names":
-		names := make([]string, len(cfg.Shards))
-		for i, s := range cfg.Shards {
+		jobs := cfg.jobs()
+		names := make([]string, len(jobs))
+		for i, s := range jobs {
 			names[i] = s.Name
 		}
 		b, err := json.Marshal(names)
@@ -85,7 +93,11 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintln(out, strings.Join(paths, " "))
+		excludes, err := cfg.excludes(f.Arg(0), dir)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(out, strings.Join(append(excludes, paths...), " "))
 		return err
 	case "merge":
 		if *outPath == "" || f.NArg() != 1 {
@@ -96,10 +108,16 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 	return fmt.Errorf("unknown command %q: want names, shard or merge", args[0])
 }
 
-// check refuses a config with no shards, a name twice, or not exactly one shard without paths.
+// check refuses a config with no shards, a name twice, not exactly one shard without paths, or parts that do not
+// split one package.
 func (c shardsConfig) check() error {
-	seen, rest := map[string]bool{}, 0
 	for _, s := range c.Shards {
+		if s.Parts != 0 && (s.Parts < 2 || len(s.Paths) != 1 || strings.HasSuffix(s.Paths[0], "/...")) {
+			return fmt.Errorf("shard %q: parts need 2 or more, and one package path without a /... pattern", s.Name)
+		}
+	}
+	seen, rest := map[string]bool{}, 0
+	for _, s := range c.jobs() {
 		if s.Name == "" || seen[s.Name] {
 			return fmt.Errorf("shard name %q is empty or used twice", s.Name)
 		}
@@ -114,14 +132,39 @@ func (c shardsConfig) check() error {
 	return nil
 }
 
+// jobs gives the shards as they run, each part of a split shard on its own.
+func (c shardsConfig) jobs() []shard {
+	var out []shard
+	for _, s := range c.Shards {
+		if s.Parts < 2 {
+			out = append(out, s)
+			continue
+		}
+		for p := 1; p <= s.Parts; p++ {
+			out = append(out, shard{Name: fmt.Sprintf("%s-%d", s.Name, p), Paths: s.Paths, Parts: s.Parts, part: p})
+		}
+	}
+	return out
+}
+
+// job finds a shard as it runs, by its name.
+func (c shardsConfig) job(name string) (shard, error) {
+	jobs := c.jobs()
+	i := slices.IndexFunc(jobs, func(s shard) bool { return s.Name == name })
+	if i < 0 {
+		return shard{}, fmt.Errorf("no shard %q", name)
+	}
+	return jobs[i], nil
+}
+
 // paths gives the packages of a shard. The shard without paths gets every listed package that no other shard takes.
 func (c shardsConfig) paths(name string, list func() ([]string, error)) ([]string, error) {
-	i := slices.IndexFunc(c.Shards, func(s shard) bool { return s.Name == name })
-	if i < 0 {
-		return nil, fmt.Errorf("no shard %q", name)
+	s, err := c.job(name)
+	if err != nil {
+		return nil, err
 	}
-	if len(c.Shards[i].Paths) > 0 {
-		return c.Shards[i].Paths, nil
+	if len(s.Paths) > 0 {
+		return s.Paths, nil
 	}
 	all, err := list()
 	if err != nil {
@@ -137,6 +180,64 @@ func (c shardsConfig) paths(name string, list func() ([]string, error)) ([]strin
 		return nil, fmt.Errorf("shard %q has no packages", name)
 	}
 	return out, nil
+}
+
+// excludes gives the gremlins -E arguments of a part: one for each file of its package that another part takes.
+// Gremlins matches them against the file's path in the package.
+func (c shardsConfig) excludes(name, dir string) ([]string, error) {
+	s, err := c.job(name)
+	if err != nil || s.part == 0 {
+		return nil, err
+	}
+	parts, err := split(filepath.Join(dir, s.Paths[0]), s.Parts)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for p, files := range parts {
+		if p+1 == s.part {
+			continue
+		}
+		for _, f := range files {
+			out = append(out, "-E", "^"+regexp.QuoteMeta(f)+"$")
+		}
+	}
+	return out, nil
+}
+
+// split shares the Go files of a package, less its tests, among n parts of about the same size. Size stands in for
+// the number of mutants. The largest file goes first, to the smallest part, so each run gives the same split.
+func split(pkg string, n int) ([][]string, error) {
+	entries, err := os.ReadDir(pkg)
+	if err != nil {
+		return nil, err
+	}
+	type file struct {
+		name string
+		size int64
+	}
+	var files []file
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, file{e.Name(), info.Size()})
+	}
+	if len(files) < n {
+		return nil, fmt.Errorf("%s has %d Go files, too few for %d parts", pkg, len(files), n)
+	}
+	slices.SortFunc(files, func(a, b file) int { return cmp.Or(cmp.Compare(b.size, a.size), cmp.Compare(a.name, b.name)) })
+	parts, sizes := make([][]string, n), make([]int64, n)
+	for _, f := range files {
+		i := slices.Index(sizes, slices.Min(sizes))
+		parts[i] = append(parts[i], f.name)
+		sizes[i] += f.size
+	}
+	return parts, nil
 }
 
 // covers reports whether a path such as ./internal/gateway or ./internal/cap/... takes the package ./dir.
@@ -215,7 +316,7 @@ func merge(cfg shardsConfig, dir, thresholdsPath, outPath string, out io.Writer)
 	}
 	var sum report
 	fmt.Fprintln(out, "| Shard | Killed | Lived | Not covered | Efficacy |\n|---|---:|---:|---:|---:|")
-	for _, s := range cfg.Shards {
+	for _, s := range cfg.jobs() {
 		var r report
 		if err := cliutil.ReadJSON(filepath.Join(dir, "mutation-"+s.Name+".json"), &r); err != nil {
 			return fmt.Errorf("shard %s: %w", s.Name, err)

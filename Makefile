@@ -117,8 +117,8 @@ mutation: ## Mutation testing of all product code. The report is coverage/mutati
 mutation-shard: ## Mutation testing of one SHARD of ci/mutation-shards.json. The release runs the shards at once.
 	@mkdir -p coverage
 	@test -n "$(SHARD)" || { echo "Set SHARD to a name of ci/mutation-shards.json." >&2; exit 2; }
-	paths="$$($(GO) run ./ci/cmd/mutation shard $(SHARD) $(MUTATE))" && \
-		$(TOOL) gremlins unleash --threshold-efficacy 0 --threshold-mcover 0 -o coverage/mutation-$(SHARD).json $$paths
+	args="$$($(GO) run ./ci/cmd/mutation shard $(SHARD) $(MUTATE))" && \
+		$(TOOL) gremlins unleash --threshold-efficacy 0 --threshold-mcover 0 -o coverage/mutation-$(SHARD).json $$args
 
 mutation-merge: ## Sum the shard reports in coverage/ into coverage/mutation.json, against the thresholds of .gremlins.yaml.
 	@$(GO) run ./ci/cmd/mutation merge -o coverage/mutation.json coverage
