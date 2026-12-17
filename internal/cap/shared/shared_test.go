@@ -243,20 +243,14 @@ func checkVersions(t *testing.T, e *env, owner, worker, late string) {
 	if st := e.mcp.Status("app", worker, Name); len(st["stale"].(map[string]any)) != 0 {
 		t.Errorf("after the sync, stale = %v", st["stale"])
 	}
+	if marks := e.staleOnDisk(); len(marks["board:io"]) != 0 {
+		t.Errorf("after the sync, the saved state still marks board:io: %v", marks)
+	}
 	submitted(t, e, worker)
 	e.refused(worker, "sync_shared", `{"unit":"iface:b"}`, "iface:b has no published version")
 	e.refused(worker, "sync_shared", `{"unit":"board:main"}`, "not a shared unit")
 
-	// A session that already has the version clears the mark when it saves.
-	e.mcp.OK("app", late, "sync_shared", `{"unit":"iface:a"}`)
-	e.mcp.OK("app", late, "write", `{"path":"boards/main/y.txt","content":"y"}`)
-	if st := e.mcp.Status("app", late, Name); len(st["stale"].(map[string]any)) != 1 {
-		t.Errorf("board:main is stale before the save: %v", st["stale"])
-	}
-	e.mcp.OK("app", late, "workspace_save", `{"message":"board main"}`)
-	if st := e.mcp.Status("app", late, Name); len(st["stale"].(map[string]any)) != 0 {
-		t.Errorf("after the save, stale = %v", st["stale"])
-	}
+	checkLateSave(t, e, late)
 
 	var list changeList
 	if err := json.Unmarshal([]byte(e.mcp.OK("app", late, "list_changes", `{}`)), &list); err != nil {
@@ -269,6 +263,37 @@ func checkVersions(t *testing.T, e *env, owner, worker, late string) {
 	if err != nil || !strings.Contains(string(b), `"format": 1`) {
 		t.Errorf("shared.json = %s, %v", b, err)
 	}
+}
+
+// checkLateSave checks that a session that already has the version clears its mark when it saves.
+func checkLateSave(t *testing.T, e *env, late string) {
+	t.Helper()
+	e.mcp.OK("app", late, "sync_shared", `{"unit":"iface:a"}`)
+	e.mcp.OK("app", late, "write", `{"path":"boards/main/y.txt","content":"y"}`)
+	if st := e.mcp.Status("app", late, Name); len(st["stale"].(map[string]any)) != 1 {
+		t.Errorf("board:main is stale before the save: %v", st["stale"])
+	}
+	e.mcp.OK("app", late, "workspace_save", `{"message":"board main"}`)
+	if st := e.mcp.Status("app", late, Name); len(st["stale"].(map[string]any)) != 0 {
+		t.Errorf("after the save, stale = %v", st["stale"])
+	}
+	if marks := e.staleOnDisk(); len(marks["board:main"]) != 0 {
+		t.Errorf("after the save, the saved state still marks board:main: %v", marks)
+	}
+}
+
+// staleOnDisk gives the stale marks in the saved state: what a restarted gateway would load.
+func (e *env) staleOnDisk() map[string][]Stale {
+	e.mcp.T.Helper()
+	b, err := os.ReadFile(filepath.Join(e.state, "projects", "app", "shared.json"))
+	if err != nil {
+		e.mcp.T.Fatal(err)
+	}
+	var st State
+	if err := json.Unmarshal(b, &st); err != nil {
+		e.mcp.T.Fatal(err)
+	}
+	return st.Stale
 }
 
 type changeList struct {
