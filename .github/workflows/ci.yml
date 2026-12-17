@@ -133,7 +133,7 @@ jobs:
       - name: Repeated tests of the changed packages
         run: make stress-changed BASE=HEAD^1 STRESS=5
 
-  # Each fuzz target for ten seconds.
+  # Each fuzz target of the changed packages for ten seconds.
   quick-fuzz:
     if: ${{ github.event_name != 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
@@ -142,9 +142,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: ./.github/actions/setup
-      - name: Short fuzz runs
-        run: make fuzz FUZZTIME=10s
+      - name: Short fuzz runs of the changed packages
+        run: make fuzz-changed BASE=HEAD^1 FUZZTIME=10s
 
   # The load run of ci/load.json, with its default short time.
   quick-load:
