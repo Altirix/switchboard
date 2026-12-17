@@ -222,7 +222,7 @@ func TestDrain(t *testing.T) {
 	contains(t, e.get("/local/projects", http.StatusOK), `href="/local/drain"`)
 	contains(t, e.get("/local/drain", http.StatusOK), "Drain host local", "Tester Bot", "Type <code>local</code> to confirm.")
 	e.formTo("/local/drain?msg=name-mismatch", "/local/drain", url.Values{"confirm": {"other"}})
-	if e.srv.Drained().Draining {
+	if e.srv.Drained("").Draining {
 		t.Fatal("a wrong name must not drain")
 	}
 	e.formTo("/local/drain?msg=draining", "/local/drain", url.Values{"confirm": {"local"}})
@@ -243,6 +243,42 @@ func TestDrain(t *testing.T) {
 	}
 	if got := strings.Count(e.get("/api/v1/audit?action=drain.resume", http.StatusOK), `"action"`); got != 2 {
 		t.Errorf("audited resumes = %d", got)
+	}
+}
+
+func TestDrainProject(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addProject("app", "code")
+	e.addProject("other", "code")
+	sid := e.mcp.Open("app", "")
+	keep := e.mcp.Open("other", "")
+	contains(t, e.get("/local/projects/app", http.StatusOK), `href="/local/projects/app/drain"`)
+	contains(t, e.get("/local/projects/app/drain", http.StatusOK), "Drain project app", "Type <code>app</code> to confirm.", `action="/local/projects/app/drain"`)
+	e.get("/local/projects/nope/drain", http.StatusNotFound)
+	e.formTo("/local/projects/app/drain?msg=name-mismatch", "/local/projects/app/drain", url.Values{"confirm": {"local"}})
+	e.formTo("/local/projects/app/drain?msg=project-draining", "/local/projects/app/drain", url.Values{"confirm": {"app"}})
+	waitEnd(t, e, sid)
+	if e.srv.Drained("").Draining || e.srv.Live("other") != 1 {
+		t.Fatalf("a project drain must leave the host and other projects alone: %+v, %s live", e.srv.Drained(""), keep)
+	}
+	contains(t, e.get("/local/projects/app/drain", http.StatusOK), "Safe to reset.", "Resume")
+	contains(t, e.get("/local/projects", http.StatusOK), "Draining")
+	if got := e.get("/api/v1/projects/app/drain", http.StatusOK); !strings.Contains(got, `"project":"app"`) || !strings.Contains(got, `"safe":true`) {
+		t.Errorf("API project drain status = %s", got)
+	}
+	e.formTo("/local/projects/app/drain?msg=project-resumed", "/local/projects/app/drain", url.Values{"action": {"resume"}})
+	if status, body := e.api(http.MethodPost, "/api/v1/projects/app/drain", ""); status != http.StatusAccepted || !strings.Contains(body, `"draining":true`) {
+		t.Errorf("API project drain = %d %s", status, body)
+	}
+	if status, body := e.api(http.MethodDelete, "/api/v1/projects/app/drain", ""); status != http.StatusOK || !strings.Contains(body, `"draining":false`) {
+		t.Errorf("API project resume = %d %s", status, body)
+	}
+	if status, _ := e.api(http.MethodPost, "/api/v1/projects/nope/drain", ""); status != http.StatusNotFound {
+		t.Errorf("API drain of an unknown project = %d", status)
+	}
+	if got := e.get("/api/v1/audit?action=drain&project=app", http.StatusOK); strings.Count(got, `"action"`) != 2 || !strings.Contains(got, `"target":"app"`) {
+		t.Errorf("audited project drains = %s", got)
 	}
 }
 

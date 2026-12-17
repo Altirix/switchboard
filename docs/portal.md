@@ -87,7 +87,7 @@ A page shows only when a project on the host has its capability (design.md secti
 | PF01 | The overview lists every item that waits for the owner: parked sessions, open change requests, conflicts, endpoints down, sessions near a cap, a browser that shows a challenge (PO3). Each item links to where it is fixed. With nothing waiting it says "Nothing needs you." |
 | PF02 | A new session shows in the table within 2 s without a reload. "End with WIP push" ends it and the table shows `ending`, then the row leaves, and the branch shows the WIP commit. |
 | PF03 | The last 50 tool calls show with name, time, duration and result size. Arguments are hidden until "Show arguments". |
-| PF04 | Drain needs the host name typed. After drain no new session starts on that host, and every live session ends with a push or shows as parked. |
+| PF04 | Drain needs the host or project name typed. After drain no new session starts on that host or project, and every live session ends with a push or shows as parked. |
 | PF05 | An endpoint whose probe fails shows "Down" with the time since. The list comes from the metrics, so a new endpoint shows without a portal change. |
 | PF06 | The browser view loads in the page and takes keyboard and mouse. On a phone it scales to the width. A KiCad session shows its board render at the last commit. |
 | PF07 | Breaking a claim first pushes the holder's work (WIP) and then frees the unit. The holder's next call gets a notice. |

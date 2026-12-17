@@ -83,35 +83,37 @@ type banner struct {
 // messages are the banners that a redirect after a change can name. A page shows only these, so a link cannot
 // put text on the page.
 var messages = map[string]banner{
-	"ended":           {"ok", "The session is ending.", "It makes a WIP commit and pushes it. The row leaves when the push is done, or shows Parked."},
-	"restarted":       {"ok", "The server process stopped.", "The next tool call starts a new one in the same folder."},
-	"discarded":       {"ok", "The parked session was discarded.", "Its folder and its work are gone."},
-	"created":         {"ok", "The project was added.", "It is live now. Give agents its MCP address."},
-	"removed":         {"ok", "The project was removed.", "Its folder stays in the state folder."},
-	"uploaded":        {"ok", "The sample was uploaded.", "Its sha256 is below."},
-	"saved":           {"ok", "The tags and notes were saved.", ""},
-	"deleted":         {"ok", "The sample was deleted.", "When no project uses its content, the blob goes to the trash."},
-	"verified":        {"ok", "The file matches its sha256.", ""},
-	"mismatch":        {"danger", "The file does not match its sha256.", "Something changed it. Delete it and upload it again."},
-	"duplicate":       {"warn", "The same content is in this project under another name.", "It uses no more space."},
-	"name-mismatch":   {"danger", "The typed name does not match.", "Nothing was changed. Type the name exactly."},
-	"not-found":       {"danger", "It is gone.", "Another change removed it first."},
-	"refused":         {"danger", "The change was refused.", "The audit log has the reason."},
-	"upload-too-big":  {"danger", "The file is too large.", "It is over the limit for one file or the project's quota."},
-	"upload-exists":   {"danger", "A sample with this name has other content.", "Delete it first, or use another name."},
-	"upload-bad-name": {"danger", "The file name cannot be a sample name.", "A name has no / or control characters and does not start with a dot."},
-	"upload-empty":    {"danger", "No file was chosen.", ""},
-	"bad-tags":        {"danger", "A tag is not valid.", "A tag is 1 to 40 of a-z, 0-9, - and _."},
-	"draining":        {"warn", "The host drains.", "No new session starts. Each live session ends with a WIP push."},
-	"resumed":         {"ok", "The host takes new sessions again.", ""},
-	"claim-broken":    {"ok", "The claim was broken.", "The unit is free. Its holder may not take it again, and the gate refuses its push of the unit's files."},
-	"lead-set":        {"ok", "The session is the lead.", "It may plan units, reserve them, hold more than one, and resolve any change request."},
-	"record-picked":   {"ok", "The record will win its conflict.", "The lead's next merge of records applies it. The lead gets a notice."},
-	"reviewed":        {"ok", "The unit is no longer marked ready.", "Its branch stays. Merge it on GitHub when the review is done."},
-	"change-resolved": {"ok", "The change request is resolved.", "The session that asked gets a notice."},
-	"lead-cleared":    {"ok", "The project has no lead.", "Workers still claim free units on touch."},
-	"cache-analyse":   {"ok", "The analysis started.", "Its cache is ready for every session of the project when the build ends."},
-	"cache-purge":     {"ok", "The cache was deleted.", "Analyse makes it again."},
+	"ended":            {"ok", "The session is ending.", "It makes a WIP commit and pushes it. The row leaves when the push is done, or shows Parked."},
+	"restarted":        {"ok", "The server process stopped.", "The next tool call starts a new one in the same folder."},
+	"discarded":        {"ok", "The parked session was discarded.", "Its folder and its work are gone."},
+	"created":          {"ok", "The project was added.", "It is live now. Give agents its MCP address."},
+	"removed":          {"ok", "The project was removed.", "Its folder stays in the state folder."},
+	"uploaded":         {"ok", "The sample was uploaded.", "Its sha256 is below."},
+	"saved":            {"ok", "The tags and notes were saved.", ""},
+	"deleted":          {"ok", "The sample was deleted.", "When no project uses its content, the blob goes to the trash."},
+	"verified":         {"ok", "The file matches its sha256.", ""},
+	"mismatch":         {"danger", "The file does not match its sha256.", "Something changed it. Delete it and upload it again."},
+	"duplicate":        {"warn", "The same content is in this project under another name.", "It uses no more space."},
+	"name-mismatch":    {"danger", "The typed name does not match.", "Nothing was changed. Type the name exactly."},
+	"not-found":        {"danger", "It is gone.", "Another change removed it first."},
+	"refused":          {"danger", "The change was refused.", "The audit log has the reason."},
+	"upload-too-big":   {"danger", "The file is too large.", "It is over the limit for one file or the project's quota."},
+	"upload-exists":    {"danger", "A sample with this name has other content.", "Delete it first, or use another name."},
+	"upload-bad-name":  {"danger", "The file name cannot be a sample name.", "A name has no / or control characters and does not start with a dot."},
+	"upload-empty":     {"danger", "No file was chosen.", ""},
+	"bad-tags":         {"danger", "A tag is not valid.", "A tag is 1 to 40 of a-z, 0-9, - and _."},
+	"draining":         {"warn", "The host drains.", "No new session starts. Each live session ends with a WIP push."},
+	"resumed":          {"ok", "The host takes new sessions again.", ""},
+	"project-draining": {"warn", "The project drains.", "No new session of it starts. Each live session ends with a WIP push."},
+	"project-resumed":  {"ok", "The project takes new sessions again.", ""},
+	"claim-broken":     {"ok", "The claim was broken.", "The unit is free. Its holder may not take it again, and the gate refuses its push of the unit's files."},
+	"lead-set":         {"ok", "The session is the lead.", "It may plan units, reserve them, hold more than one, and resolve any change request."},
+	"record-picked":    {"ok", "The record will win its conflict.", "The lead's next merge of records applies it. The lead gets a notice."},
+	"reviewed":         {"ok", "The unit is no longer marked ready.", "Its branch stays. Merge it on GitHub when the review is done."},
+	"change-resolved":  {"ok", "The change request is resolved.", "The session that asked gets a notice."},
+	"lead-cleared":     {"ok", "The project has no lead.", "Workers still claim free units on touch."},
+	"cache-analyse":    {"ok", "The analysis started.", "Its cache is ready for every session of the project when the build ends."},
+	"cache-purge":      {"ok", "The cache was deleted.", "Analyse makes it again."},
 }
 
 func (p *Portal) render(w http.ResponseWriter, r *http.Request, status int, name, title, nav string, data any) {
@@ -175,9 +177,10 @@ type need struct {
 
 type projectRow struct {
 	gateway.Project
-	Live    int
-	Parked  int
-	Samples int
+	Live     int
+	Parked   int
+	Samples  int
+	Draining bool
 }
 
 func (p *Portal) projectRows() []projectRow {
@@ -190,7 +193,7 @@ func (p *Portal) projectRows() []projectRow {
 		}
 	}
 	for _, pr := range projects {
-		row := projectRow{Project: pr, Live: p.srv.Live(pr.Name), Parked: parked[pr.Name]}
+		row := projectRow{Project: pr, Live: p.srv.Live(pr.Name), Parked: parked[pr.Name], Draining: p.srv.Drained(pr.Name).Draining}
 		if len(p.stores) > 0 {
 			if list, err := p.store.List(pr.Name); err == nil {
 				row.Samples = len(list)
@@ -335,7 +338,8 @@ func (p *Portal) projectPage(w http.ResponseWriter, r *http.Request) {
 	}
 	data := map[string]any{
 		"P": pr, "Kind": kind, "MCP": p.mcpAddress(pr.Name), "Sessions": p.srv.Sessions(pr.Name),
-		"Recent": p.srv.AuditTail(10, func(e gateway.AuditEntry) bool { return e.Project == pr.Name }),
+		"Recent":   p.srv.AuditTail(10, func(e gateway.AuditEntry) bool { return e.Project == pr.Name }),
+		"Draining": p.srv.Drained(pr.Name).Draining,
 	}
 	if p.stores[pr.Kind] {
 		used, _ := p.store.Used(pr.Name)

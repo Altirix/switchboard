@@ -171,20 +171,52 @@ func TestDrain(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, nil)
 	sid := e.open()
-	e.srv.Drain()
+	_ = e.srv.Drain("")
 	if got := e.waitEnd(sid); got != "ended: drain" {
 		t.Errorf("drained session: %q", got)
 	}
 	if !strings.Contains(e.refused(CodeDraining), "draining") {
 		t.Error("the refusal must say that the gateway drains")
 	}
-	if got := e.srv.Drained(); got != (DrainStatus{Draining: true}) {
+	if got := e.srv.Drained(""); got != (DrainStatus{Draining: true}) {
 		t.Errorf("Drained = %+v", got)
 	}
-	e.srv.Resume()
+	e.srv.Resume("")
 	e.open()
-	if got := e.srv.Drained(); got != (DrainStatus{Live: 1}) {
+	if got := e.srv.Drained(""); got != (DrainStatus{Live: 1}) {
 		t.Errorf("Drained after resume = %+v", got)
+	}
+}
+
+func TestDrainProject(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, nil)
+	sid := e.open()
+	if err := e.srv.Drain("nope"); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Errorf("drain of an unknown project: %v", err)
+	}
+	must(t, e.srv.Drain("p"))
+	if got := e.waitEnd(sid); got != "ended: drain" {
+		t.Errorf("drained session: %q", got)
+	}
+	if !strings.Contains(e.refused(CodeDraining), "project p is draining") {
+		t.Error("the refusal must name the project that drains")
+	}
+	if got := e.srv.Drained("p"); got != (DrainStatus{Draining: true}) || !got.Safe() {
+		t.Errorf("Drained(p) = %+v", got)
+	}
+	if e.srv.Drained("").Draining {
+		t.Error("a project drain must not drain the host")
+	}
+	_ = e.srv.Drain("")
+	if got := e.srv.Drained("p"); !got.HostDrains {
+		t.Errorf("Drained(p) while the host drains = %+v", got)
+	}
+	e.srv.Resume("")
+	e.srv.Resume("p")
+	e.open()
+	if got := e.srv.Drained("p"); got != (DrainStatus{Live: 1}) {
+		t.Errorf("Drained(p) after resume = %+v", got)
 	}
 }
 

@@ -171,10 +171,12 @@ func drain(ctx context.Context, cfg config, t *target) (time.Duration, error) {
 		return 0, nil
 	}
 	begin := time.Now()
-	t.srv.Drain()
-	defer t.srv.Resume()
-	if !waitUntil(context.WithoutCancel(ctx), time.Duration(cfg.Limits.Settle), func() bool { return t.srv.Drained().Safe() }) {
-		return 0, fmt.Errorf("the drain did not finish in %s: %+v", time.Duration(cfg.Limits.Settle), t.srv.Drained())
+	if err := t.srv.Drain(""); err != nil {
+		return 0, err
+	}
+	defer t.srv.Resume("")
+	if !waitUntil(context.WithoutCancel(ctx), time.Duration(cfg.Limits.Settle), func() bool { return t.srv.Drained("").Safe() }) {
+		return 0, fmt.Errorf("the drain did not finish in %s: %+v", time.Duration(cfg.Limits.Settle), t.srv.Drained(""))
 	}
 	return time.Since(begin), nil
 }

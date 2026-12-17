@@ -1,68 +1,118 @@
 package portal
 
 import (
+	"cmp"
 	"net/http"
 
 	"github.com/Altirix/switchboard/internal/gateway"
 )
 
-// This file is the drain before a host reset (docs/portal.md, flow 7d).
+// This file is the drain before a reset, of the whole host or of one project (docs/portal.md, flow 7d).
 
 // drainView is what the drain page and the drain API show.
 type drainView struct {
 	gateway.DrainStatus
-	// Sessions are the live and parked sessions of every project.
+	// Project is the project that drains, or empty when the whole host drains.
+	Project string `json:"project,omitempty"`
+	// Sessions are the live and parked sessions that the drain ends.
 	Sessions []gateway.SessionInfo `json:"sessions"`
-	// Safe is true when the gateway drains and no session is live or parked: the host can reset.
+	// Safe is true when it drains and no session is live or parked: the host or project can reset.
 	Safe bool `json:"safe"`
 }
 
-func (p *Portal) drainView() drainView {
-	st := p.srv.Drained()
-	return drainView{DrainStatus: st, Sessions: p.srv.Sessions(""), Safe: st.Safe()}
-}
-
-// drain starts or stops a drain, and audits it.
-func (p *Portal) drain(r *http.Request, on bool) {
-	if on {
-		p.srv.Drain()
-		p.audit(r, gateway.AuditEntry{Action: "drain", Target: p.cfg.Host})
-		return
+// Target is the name to type to confirm: the project, or the host.
+func (d drainView) Target(host string) string {
+	if d.Project != "" {
+		return d.Project
 	}
-	p.srv.Resume()
-	p.audit(r, gateway.AuditEntry{Action: "drain.resume", Target: p.cfg.Host})
+	return host
 }
 
-func (p *Portal) apiDrainStatus(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, p.drainView())
+func (p *Portal) drainView(project string) drainView {
+	st := p.srv.Drained(project)
+	return drainView{DrainStatus: st, Project: project, Sessions: p.srv.Sessions(project), Safe: st.Safe()}
 }
 
-func (p *Portal) apiDrain(w http.ResponseWriter, r *http.Request) {
-	p.drain(r, true)
-	writeJSON(w, http.StatusAccepted, p.drainView())
+// drainTarget gives the stored name of the project in the request path, or empty for the host. Only a known project
+// passes, so no request value reaches the server.
+func (p *Portal) drainTarget(r *http.Request) (string, error) {
+	name := r.PathValue("project")
+	if name == "" {
+		return "", nil
+	}
+	pr, err := p.project(name)
+	return pr.Name, err
 }
 
-func (p *Portal) apiResume(w http.ResponseWriter, r *http.Request) {
-	p.drain(r, false)
-	writeJSON(w, http.StatusOK, p.drainView())
+// drain starts or stops a drain of the host (empty project) or of one project, and audits it.
+func (p *Portal) drain(r *http.Request, project string, on bool) error {
+	entry := gateway.AuditEntry{Action: "drain", Project: project, Target: cmp.Or(project, p.cfg.Host)}
+	if on {
+		if err := p.srv.Drain(project); err != nil {
+			return err
+		}
+	} else {
+		p.srv.Resume(project)
+		entry.Action = "drain.resume"
+	}
+	p.audit(r, entry)
+	return nil
+}
+
+func (p *Portal) apiDrainStatus(w http.ResponseWriter, r *http.Request) {
+	project, err := p.drainTarget(r)
+	answer(w, http.StatusOK, p.drainView(project), err)
+}
+
+func (p *Portal) apiDrain(w http.ResponseWriter, r *http.Request)  { p.apiDrainDo(w, r, true) }
+func (p *Portal) apiResume(w http.ResponseWriter, r *http.Request) { p.apiDrainDo(w, r, false) }
+
+func (p *Portal) apiDrainDo(w http.ResponseWriter, r *http.Request, on bool) {
+	project, err := p.drainTarget(r)
+	if err == nil {
+		err = p.drain(r, project, on)
+	}
+	status := http.StatusOK
+	if on {
+		status = http.StatusAccepted
+	}
+	answer(w, status, p.drainView(project), err)
 }
 
 func (p *Portal) drainPage(w http.ResponseWriter, r *http.Request) {
-	p.render(w, r, http.StatusOK, "drain", "Drain", "projects", p.drainView())
-}
-
-// drainForm starts a drain when the owner typed the host name, or resumes.
-func (p *Portal) drainForm(w http.ResponseWriter, r *http.Request) {
-	back := p.link("/drain")
-	if r.PostFormValue("action") == "resume" {
-		p.drain(r, false)
-		p.redirect(w, r, back, "resumed")
+	project, err := p.drainTarget(r)
+	if err != nil {
+		p.render(w, r, http.StatusNotFound, "notfound", "Not found", "projects", "That project does not exist.")
 		return
 	}
-	if r.PostFormValue("confirm") != p.cfg.Host {
+	title := "Drain"
+	if project != "" {
+		title = "Drain " + project
+	}
+	p.render(w, r, http.StatusOK, "drain", title, "projects", p.drainView(project))
+}
+
+// drainForm starts a drain when the owner typed the name of the host or project, or resumes.
+func (p *Portal) drainForm(w http.ResponseWriter, r *http.Request) {
+	project, err := p.drainTarget(r)
+	if err != nil {
+		p.render(w, r, http.StatusNotFound, "notfound", "Not found", "projects", "That project does not exist.")
+		return
+	}
+	back := p.link("/drain")
+	if project != "" {
+		back = p.link("/projects/" + project + "/drain")
+	}
+	resume := r.PostFormValue("action") == "resume"
+	if !resume && r.PostFormValue("confirm") != cmp.Or(project, p.cfg.Host) {
 		p.redirect(w, r, back, "name-mismatch")
 		return
 	}
-	p.drain(r, true)
-	p.redirect(w, r, back, "draining")
+	// The project was found above, so the drain cannot fail unless it was removed since. The page then shows it.
+	_ = p.drain(r, project, !resume)
+	note := map[bool]string{true: "resumed", false: "draining"}[resume]
+	if project != "" {
+		note = "project-" + note
+	}
+	p.redirect(w, r, back, note)
 }
