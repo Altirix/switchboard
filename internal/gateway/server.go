@@ -238,9 +238,9 @@ func (s *Server) RemoveProject(name string) error {
 		s.mu.Unlock()
 		return err
 	}
-	s.forgetDeployKey(name)
+	s.forgetDeployKey(p.Name)
 	if p.kind.Has("relay") {
-		s.Emit(Event{Type: EventProjectRemoved, Project: name})
+		s.Emit(Event{Type: EventProjectRemoved, Project: p.Name})
 	}
 	return nil
 }

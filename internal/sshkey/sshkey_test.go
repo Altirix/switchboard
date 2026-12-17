@@ -80,3 +80,61 @@ func TestParsePublicRefuses(t *testing.T) {
 		}
 	}
 }
+
+func TestAPublicKeyLineWithNoCommentIsAKey(t *testing.T) {
+	t.Parallel()
+	// Arrange
+	_, line, err := Generate("c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bare := strings.Join(strings.Fields(line)[:2], " ")
+
+	// Act
+	got, err := Fingerprint(bare)
+
+	// Assert: the comment is no part of the key.
+	if want, _ := Fingerprint(line); err != nil || got != want {
+		t.Errorf("fingerprint = %q, %v, want %q", got, err, want)
+	}
+}
+
+// readStrings reads n length-prefixed strings of b, and gives them and what follows the last whole one.
+func readStrings(b []byte, n int) ([][]byte, []byte) {
+	var out [][]byte
+	for range n {
+		size := binary.BigEndian.Uint32(b)
+		out, b = append(out, b[4:4+size]), b[4+size:]
+	}
+	return out, b
+}
+
+func TestThePrivateSectionIsPaddedAsOpenSSHChecks(t *testing.T) {
+	t.Parallel()
+	// OpenSSH refuses a private key that is not whole 8-byte blocks, or whose padding is not 1, 2, 3 and so on. Comments of each length mod 8 give each
+	// length of padding.
+	for n := range 8 {
+		// Arrange
+		comment := strings.Repeat("c", n)
+
+		// Act
+		priv, _, err := Generate(comment)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Assert: after the check words, the key type, the public key, the private key and the comment.
+		block, _ := pem.Decode(priv)
+		inner := lastString(t, block.Bytes)
+		fields, pad := readStrings(inner[8:], 4)
+		if string(fields[3]) != comment || len(inner)%8 != 0 {
+			t.Fatalf("comment %d: read %q, %d bytes in all", n, fields[3], len(inner))
+		}
+		for i, b := range pad {
+			if int(b) != i+1 {
+				t.Errorf("comment %d: padding %v", n, pad)
+				break
+			}
+		}
+	}
+}

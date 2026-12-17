@@ -10,6 +10,9 @@ import (
 	"github.com/Altirix/switchboard/internal/sshkey"
 )
 
+// readOnlyMessage is what the fake host of readOnlySSH says to a write.
+const readOnlyMessage = "ERROR: The key you are authenticating with has been marked as read only."
+
 // readOnlySSH is an ssh command for a fake host that serves the remote for reads and refuses writes, as GitHub does
 // for a deploy key without write access.
 func readOnlySSH(t *testing.T, remote string) string {
@@ -17,7 +20,7 @@ func readOnlySSH(t *testing.T, remote string) string {
 	script := filepath.Join(t.TempDir(), "ssh")
 	body := "#!/bin/sh\nfor a; do last=$a; done\ncase \"$last\" in\n" +
 		"git-upload-pack*) exec git upload-pack '" + remote + "' ;;\n" +
-		"*) echo 'ERROR: The key you are authenticating with has been marked as read only.' >&2; exit 1 ;;\nesac\n"
+		"*) echo '" + readOnlyMessage + "' >&2; exit 1 ;;\nesac\n"
 	if err := os.WriteFile(script, []byte(body), 0o700); err != nil { //nolint:gosec // G306: the test runs the script.
 		t.Fatal(err)
 	}
@@ -62,7 +65,8 @@ func TestDeployKeys(t *testing.T) {
 	if c := w.check("app"); c.Result != gateway.AccessOK || c.Done.IsZero() {
 		t.Errorf("app = %+v", c)
 	}
-	if c := w.check("ro"); c.Result != gateway.AccessReadOnly || !strings.Contains(c.Detail, "read only") {
+	// The owner sees the remote's own message, not git's command line.
+	if c := w.check("ro"); c.Result != gateway.AccessReadOnly || !strings.HasPrefix(c.Detail, readOnlyMessage) {
 		t.Errorf("ro = %+v", c)
 	}
 	if c := w.check("gone"); c.Result != gateway.AccessRefused || c.Detail == "" {
@@ -79,10 +83,36 @@ func TestDeployKeys(t *testing.T) {
 		_, err := os.Stat(filepath.Join(w.cfg.StateDir, "keys", "gone"))
 		return os.IsNotExist(err)
 	})
+	w.waitFor("the note to remove the key from the repository", func() bool {
+		return strings.Contains(w.log.String(), "remove it from the repository too")
+	})
 	if _, err := w.srv.DeployKey("gone"); err == nil {
 		t.Error("a removed project has no key")
 	}
 	// A restart of the gateway: the relay reports each key again, and the gateway keeps it.
 	w.startGateway()
 	w.waitFor("the key after a restart", func() bool { k2, _ := w.srv.DeployKey("app"); return k2.PublicKey == k.PublicKey })
+}
+
+func TestRemovingAProjectWithNoDeployKeySaysNothingOfKeys(t *testing.T) {
+	t.Parallel()
+	// Arrange: a relay that makes no keys, and a second project.
+	w := newWorld(t)
+	if _, err := w.srv.AddProject(gateway.Project{Name: "other", Kind: "code", Repo: filepath.Join(t.TempDir(), "none.git")}); err != nil {
+		t.Fatal(err)
+	}
+	w.startRelay()
+	// The relay reads events from its start on: wait until it has started.
+	w.waitFor("the relay's first sync", func() bool { return strings.Contains(w.log.String(), "type=synced project=app") })
+
+	// Act: remove the project. The relay handles events in order, so the answer to a later check comes after it.
+	if err := w.srv.RemoveProject("other"); err != nil {
+		t.Fatal(err)
+	}
+	w.check("app")
+
+	// Assert
+	if log := w.log.String(); strings.Contains(log, "deploy key") {
+		t.Errorf("the log speaks of a deploy key:\n%s", log)
+	}
 }

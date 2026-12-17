@@ -66,13 +66,13 @@ func (s *Server) relayProject(name string) (string, error) {
 
 // DeployKey gives a project's deploy key. A project whose key the relay has not reported has an empty one.
 func (s *Server) DeployKey(name string) (DeployKey, error) {
-	name, err := s.relayProject(name)
+	project, err := s.relayProject(name)
 	if err != nil {
 		return DeployKey{}, err
 	}
 	s.keyMu.Lock()
 	defer s.keyMu.Unlock()
-	return s.readDeployKey(name), nil
+	return s.readDeployKey(project), nil
 }
 
 func (s *Server) readDeployKey(project string) DeployKey {
@@ -123,12 +123,12 @@ func (s *Server) setDeployKey(project, line string) error {
 
 // RequestAccessCheck asks the relay to check the project's deploy key. The answer comes later.
 func (s *Server) RequestAccessCheck(name string) (DeployKey, error) {
-	name, err := s.relayProject(name)
+	project, err := s.relayProject(name)
 	if err != nil {
 		return DeployKey{}, err
 	}
-	e := s.Emit(Event{Type: EventAccessCheckRequested, Project: name})
-	return s.updateDeployKey(name, func(k *DeployKey) bool {
+	e := s.Emit(Event{Type: EventAccessCheckRequested, Project: project})
+	return s.updateDeployKey(project, func(k *DeployKey) bool {
 		k.Check = &AccessCheck{Requested: e.Time, Result: AccessWaiting, Epoch: s.epoch, Seq: e.Seq}
 		return true
 	})

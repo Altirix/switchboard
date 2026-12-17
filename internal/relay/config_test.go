@@ -44,6 +44,19 @@ func TestParseConfig(t *testing.T) {
 	}
 }
 
+func TestTheDeployKeyLimitsApplyOnlyWithDeployKeys(t *testing.T) {
+	t.Parallel()
+	// Without deployKeys the relay names no key file, so a quote in the state folder and a key of its own are fine.
+	for name, body := range map[string]string{
+		"quoted state":     `{"gateway":"http://g","secretFile":"/s","stateDir":"/d'x"}`,
+		"a key of its own": `{"gateway":"http://g","secretFile":"/s","stateDir":"/d","sshCommand":"ssh -i /k"}`,
+	} {
+		if _, err := ParseConfig([]byte(body)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestLoadConfigAndNew(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

@@ -92,35 +92,40 @@ func (r *Relay) reportKeys(ctx context.Context) {
 	}
 }
 
-// removeKey deletes the key of a removed project.
+// removeKey deletes the key of a removed project. A key made while deployKeys was on goes too, when it is off now.
 func (r *Relay) removeKey(project string) {
-	if !r.cfg.DeployKeys || !validProject(project) {
+	if !validProject(project) {
 		return
-	}
-	for _, f := range []string{r.keyPath(project), r.keyPath(project) + ".pub"} {
-		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			r.log.Warn("cannot delete the deploy key", "project", project, "error", err.Error())
-		}
 	}
 	r.mu.Lock()
 	delete(r.reported, project)
 	r.mu.Unlock()
-	r.log.Info("deleted the deploy key; remove it from the repository too", "project", project)
+	removed := false
+	for _, f := range []string{r.keyPath(project), r.keyPath(project) + ".pub"} {
+		err := os.Remove(f)
+		if err == nil {
+			removed = true
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			r.log.Warn("cannot delete the deploy key", "project", project, "error", err.Error())
+		}
+	}
+	if removed {
+		r.log.Info("deleted the deploy key; remove it from the repository too", "project", project)
+	}
 }
 
 // validProject refuses a name from an event that could leave the keys folder.
 func validProject(name string) bool { return gateway.ValidName(name) }
 
-// accessReport checks the project's access to its remote and reports the result to the request answers.
+// accessReport checks the project's access to its remote and reports the result to the request answers. It reads the
+// projects first, so that the check uses the project's repo as it is now.
 func (r *Relay) accessReport(ctx context.Context, name string, answers int64) {
-	p, ok := r.project(name)
-	if !ok && r.refresh(ctx) == nil {
-		p, ok = r.project(name)
+	detail := gateway.AccessRefused + ": the gateway does not list the project for the relay"
+	if err := r.refresh(ctx); err != nil {
+		detail = gateway.AccessRefused + ": cannot read the projects: " + err.Error()
+	} else if p, ok := r.project(name); ok {
+		detail = r.checkAccess(ctx, p)
 	}
-	if !ok {
-		return
-	}
-	detail := r.checkAccess(ctx, p)
 	r.log.Info("access checked", "project", name, "result", detail)
 	r.report(ctx, gateway.Report{Type: gateway.EventAccessChecked, Project: name, Detail: detail, Answers: answers})
 }
@@ -153,10 +158,10 @@ func (r *Relay) checkAccess(ctx context.Context, p gateway.RelayProject) string 
 	return gateway.AccessOK
 }
 
-// gitReason is the standard error of a failed git command, or the error.
+// gitReason is the remote's own message of a failed git command, or the error when git wrote none.
 func gitReason(err error) string {
-	if ge, ok := errors.AsType[*gitx.Error](err); ok && strings.TrimSpace(ge.Stderr) != "" {
-		return strings.TrimSpace(ge.Stderr)
+	if ge, ok := errors.AsType[*gitx.Error](err); ok {
+		return cmp.Or(strings.TrimSpace(ge.Stderr), err.Error())
 	}
 	return err.Error()
 }

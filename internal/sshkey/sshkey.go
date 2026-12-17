@@ -60,8 +60,9 @@ func encodePrivate(pub ed25519.PublicKey, priv ed25519.PrivateKey, comment strin
 	putString(&inner, pub)
 	putString(&inner, priv)
 	putString(&inner, []byte(comment))
-	for i := byte(1); inner.Len()%8 != 0; i++ {
-		inner.WriteByte(i)
+	// The padding is 1, 2, 3 and so on, to a whole number of 8-byte blocks.
+	for i := range (8 - inner.Len()%8) % 8 {
+		inner.WriteByte(byte(i + 1))
 	}
 	var out bytes.Buffer
 	out.WriteString("openssh-key-v1\x00")

@@ -182,15 +182,16 @@ func (a *RelayAPI) report(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	rep.Project = pr.Name
+	project := pr.Name // The stored name, so that no request value builds a path.
+	rep.Project = project
 	rep.Detail = rep.Detail[:min(len(rep.Detail), 4000)]
 	var err error
 	switch rep.Type {
 	case EventSynced, EventBranchPushed, EventPushRefused:
 	case EventDeployKey:
-		err = a.srv.setDeployKey(rep.Project, rep.Detail)
+		err = a.srv.setDeployKey(project, rep.Detail)
 	case EventAccessChecked:
-		err = a.srv.setAccessCheck(rep.Project, rep.Answers, rep.Detail)
+		err = a.srv.setAccessCheck(project, rep.Answers, rep.Detail)
 	default:
 		err = errors.New("unknown type")
 	}
