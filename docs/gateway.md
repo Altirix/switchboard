@@ -107,6 +107,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `samples.maxFile` | 1 GiB | The largest sample, in bytes |
 | `samples.quota` | 50 GiB | The most that the samples of one project can use, in bytes. Each blob counts once. |
 | `memoryBudget` | None | The memory that all sessions can reserve, in bytes. See section 12. |
+| `parkedRetention` | `168h` | How long a parked session keeps its work. Then the gateway deletes it. `0s` keeps it until the owner discards it. See section 13. |
 | `units` | None | How the `units` capability finds units and checks claims. See section 11. |
 | `kinds.<name>` | Required | 1 to 63 of `a-z`, `0-9` and `-` |
 | `capabilities` | None | The capabilities of the kind. See section 4. |
@@ -252,7 +253,7 @@ A session works on one branch. It chooses the branch before its server starts:
 
 `workspace_save` commits every change and moves the branch in the cache. The move must be a fast-forward. Each commit has the trailers `Switchboard-Session` and `Switchboard-Client`. A save makes a `branch_updated` event.
 
-The end path makes a commit `WIP: session <id> (<reason>)` when files changed, then saves it. With the `relay` capability, it then waits up to 5 minutes for the relay to push the last commit. When a step fails, the session is parked. A parked session keeps its directory, so no work is lost.
+The end path makes a commit `WIP: session <id> (<reason>)` when files changed, then saves it. With the `relay` capability, it then waits up to 5 minutes for the relay to push the last commit. When a step fails, the session is parked. A parked session keeps its directory, so no work is lost until `parkedRetention` ends. See section 13.
 
 `workspace_status` shows the relay's last report on the branch: `pushed`, `refused` with the reason, or `waiting for the relay`.
 
@@ -762,6 +763,8 @@ Each session has a private directory, `<stateDir>/projects/<project>/private/<se
 | Has no `session.json`, a bad one, or its project is gone | Parked, with the reason `orphaned`. The directory stays for the owner. |
 | `workspace.json` names a branch that a session may not write | Parked, with the reason `orphaned`. The branch does not move. |
 | A private directory with no session directory | Deleted. It is left from a crash in the end path. |
+
+A parked session keeps its directory for `parkedRetention`, a week by default, from when it ended. After a restart, that time still counts from the end in `parked.json`. A session that the gateway parks at start, with no `parked.json`, counts from the start. The session page in the portal shows when the time ends. Then the gateway deletes the session's directories, with the work in them. The audit log gets `session.discard`, with the actor `gateway`. To keep the work, push it by hand, or set `parkedRetention` to `0s`.
 
 The audit log has `session.start` and `session.end` for each session, with the client as the actor.
 The actor is `client:<name>`. Thus an agent cannot pick a name that shows as an SSO user, such as `owner`.

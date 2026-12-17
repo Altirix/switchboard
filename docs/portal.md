@@ -237,7 +237,7 @@ States and their marks:
 | `active` | ● Active | A call in the last 60 s. |
 | `idle` | ◐ Idle | No call for 60 s. Shows time left before idle end. |
 | `ending` | ◌ Ending | WIP push and cleanup run. |
-| `parked` | ⚠ Parked | The push failed. Work is kept. Needs the owner. |
+| `parked` | ⚠ Parked | The push failed. Work is kept until `parkedRetention` ends, a week by default. Then the gateway deletes it. Needs the owner. |
 
 ### c. Session details (PF03)
 

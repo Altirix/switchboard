@@ -17,7 +17,7 @@
 </div>
 
 {{if eq $st.Key "parked"}}
-<div class="banner tone-warn" role="status"><strong>Parked: an end step failed. The work is kept.</strong> <span>{{$s.Error}}</span>
+<div class="banner tone-warn" role="status"><strong>Parked: an end step failed. The work is kept{{if not $s.DeleteAfter.IsZero}} until <time datetime="{{iso $s.DeleteAfter}}">{{when $s.DeleteAfter}}</time>. Then the gateway deletes it{{end}}.</strong> <span>{{$s.Error}}</span>
 <details><summary>Details</summary><p>Ended <time datetime="{{iso $s.Ended}}">{{when $s.Ended}}</time>: {{$s.Reason}}.</p></details></div>
 {{end}}
 

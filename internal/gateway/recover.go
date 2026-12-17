@@ -131,6 +131,11 @@ func readRecord(dir string) (sessionRecord, bool) {
 }
 
 func (s *Server) keepParked(id string, info SessionInfo) {
+	// The deadline comes from the config of this run, so a new retention applies to the sessions parked before it.
+	info.DeleteAfter = time.Time{}
+	if r := s.cfg.parkedRetention(); r > 0 && !info.Ended.IsZero() {
+		info.DeleteAfter = info.Ended.Add(r)
+	}
 	s.mu.Lock()
 	s.parked[id] = info
 	s.mu.Unlock()
