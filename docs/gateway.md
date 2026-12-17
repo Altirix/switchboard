@@ -38,7 +38,7 @@ Version 0.2 holds most of phase 1 and the parts marked 0.2. This table shows eac
 | Portal: several hosts, with the Hosts page | Done in 0.3. See section 10.1. |
 | Portal: views of the `vnc` and `render` types | Done in 0.3. See section 10.3. |
 | Portal: the Endpoints page, from the metrics store | Done in 0.3. See section 10.2. |
-| Portal: the deploy key panel and the access check | Not in this version |
+| Deploy keys that the relay makes, the deploy key panel and the access check | Done in 0.3. See section 10 and [relay.md](relay.md), section 5. |
 
 ## 2. Run it
 
@@ -416,7 +416,7 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/<host>/views` and `/<host>/views/<kind>` | The display or the renders of each kind with a view. See section 10.3. |
 | `/<host>/units` | Units and their holders, when a kind has the `units` capability. You can break a claim, and mark a ready unit as reviewed. With `records`, it also shows the record conflicts, and you can pick a winner. |
 
-The deploy key panel and the access check of portal.md are not in this version.
+A project whose kind uses the relay has a deploy key panel on its page. It shows the public key that the relay made, and its fingerprint. It links to the deploy keys page on GitHub. "Check access" asks the relay to check the key. The result is OK, Read only or Refused, with the reason. The API is `GET /api/v1/projects/<p>/deploy-key` and `POST /api/v1/projects/<p>/access-check`. Each check is in the audit as `project.access_check`.
 
 The branches page reads the project's cache, not GitHub. It shows no pull request state. A branch without a session, with a last commit older than 14 days, shows "Old". The `?filter=old` query shows only these. The portal deletes no branch. The API is `GET /api/v1/projects/<p>/branches`.
 

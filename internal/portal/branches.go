@@ -105,13 +105,21 @@ func (p *Portal) branchesOf(ctx context.Context, name string) ([]branchRow, erro
 
 // compareLink gives the GitHub compare page of a branch, or "" when the repository is not on GitHub.
 func compareLink(repo, base, branch string) string {
+	if path := githubPath(repo); path != "" {
+		return "https://github.com/" + path + "/compare/" + base + "..." + branch
+	}
+	return ""
+}
+
+// githubPath gives the "owner/name" of a repository on GitHub, or "" for any other repository.
+func githubPath(repo string) string {
 	for _, prefix := range []string{"https://github.com/", "ssh://git@github.com/", "git@github.com:"} {
 		if path, ok := strings.CutPrefix(repo, prefix); ok {
 			path = strings.TrimSuffix(strings.TrimSuffix(path, "/"), ".git")
 			if strings.Count(path, "/") != 1 {
 				return ""
 			}
-			return "https://github.com/" + path + "/compare/" + base + "..." + branch
+			return path
 		}
 	}
 	return ""

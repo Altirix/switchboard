@@ -9,9 +9,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/sshkey"
 )
 
 const testSecret = "a-secret-of-thirty-two-characters"
@@ -132,6 +135,42 @@ func TestRelayAPIReports(t *testing.T) {
 		if status, out := relayDo(t, ts, http.MethodPost, "/v1/reports", body, testSecret); status != want {
 			t.Errorf("%.60s: %d %s", body, status, out)
 		}
+	}
+	// The deploy key and the access check.
+	_, pub, err := sshkey.Generate("c")
+	must(t, err)
+	for body, want := range map[string]int{
+		`{"type":"deploy_key","project":"app","detail":"ssh-rsa AAAA"}`:          http.StatusBadRequest,
+		`{"type":"deploy_key","project":"app","detail":"` + pub + `"}`:           http.StatusNoContent,
+		`{"type":"deploy_key","project":"app","detail":"` + pub + `"}` + "\n":    http.StatusNoContent,
+		`{"type":"access_checked","project":"app","detail":"maybe","answers":1}`: http.StatusBadRequest,
+		`{"type":"access_checked","project":"app","detail":"ok","answers":99}`:   http.StatusNoContent,
+	} {
+		if status, out := relayDo(t, ts, http.MethodPost, "/v1/reports", body, testSecret); status != want {
+			t.Errorf("%.60s: %d %s", body, status, out)
+		}
+	}
+	k, err := e.srv.DeployKey("app")
+	if fp, _ := sshkey.Fingerprint(pub); err != nil || k.PublicKey != pub || k.Fingerprint != fp || k.Check != nil {
+		t.Fatalf("key = %+v, %v", k, err)
+	}
+	k, err = e.srv.RequestAccessCheck("app")
+	must(t, err)
+	seq := strconv.FormatInt(k.Check.Seq, 10)
+	for _, detail := range []string{"ok", "read_only: no write"} {
+		// An answer to another check changes nothing; the answer to this one does.
+		relayDo(t, ts, http.MethodPost, "/v1/reports", `{"type":"access_checked","project":"app","detail":"`+detail+`","answers":`+seq+`1}`, testSecret)
+		relayDo(t, ts, http.MethodPost, "/v1/reports", `{"type":"access_checked","project":"app","detail":"`+detail+`","answers":`+seq+`}`, testSecret)
+	}
+	if k, _ = e.srv.DeployKey("app"); k.Check.Result != AccessReadOnly || k.Check.Detail != "no write" || k.Check.Done.IsZero() {
+		t.Errorf("check = %+v", k.Check)
+	}
+	// A new key clears the check.
+	_, pub2, err := sshkey.Generate("c")
+	must(t, err)
+	must(t, e.srv.setDeployKey("app", pub2))
+	if k, _ = e.srv.DeployKey("app"); k.Check != nil || k.PublicKey != pub2 {
+		t.Errorf("new key = %+v", k)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()

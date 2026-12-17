@@ -77,6 +77,8 @@ type Server struct {
 	ending sync.WaitGroup
 	// meter keeps what the servers use (docs/gateway.md, section 12).
 	meter meter
+	// keyMu guards the deploy-key.json files of the projects.
+	keyMu sync.Mutex
 
 	mu       sync.Mutex
 	projects map[string]*project
@@ -235,6 +237,10 @@ func (s *Server) RemoveProject(name string) error {
 		s.projects[name] = p
 		s.mu.Unlock()
 		return err
+	}
+	s.forgetDeployKey(name)
+	if p.kind.Has("relay") {
+		s.Emit(Event{Type: EventProjectRemoved, Project: name})
 	}
 	return nil
 }

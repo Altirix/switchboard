@@ -35,6 +35,8 @@ func TestParseConfig(t *testing.T) {
 		"bad address":     `{"gateway":"http://g:x:y/%zz","secretFile":"/s","stateDir":"/d"}`,
 		"relative secret": `{"gateway":"http://g","secretFile":"s","stateDir":"/d"}`,
 		"relative state":  `{"gateway":"http://g","secretFile":"/s","stateDir":"d"}`,
+		"key and keys":    `{"gateway":"http://g","secretFile":"/s","stateDir":"/d","deployKeys":true,"sshCommand":"ssh -i /k"}`,
+		"quoted state":    `{"gateway":"http://g","secretFile":"/s","stateDir":"/d'x","deployKeys":true}`,
 	} {
 		if _, err := ParseConfig([]byte(body)); err == nil {
 			t.Errorf("%s: no error", name)

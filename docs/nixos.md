@@ -83,6 +83,8 @@ Run the relay where the deploy keys are.
 }
 ```
 
+To let the relay make a key for each project, set `settings.deployKeys = true` and leave `-i` out of `sshCommand`. See [relay.md](relay.md), section 5.
+
 | Option | Default | Meaning |
 |---|---|---|
 | `relay.enable` | `false` | Runs the `switchboard-relay` service as the user `switchboard-relay` |

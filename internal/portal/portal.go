@@ -71,6 +71,8 @@ type Portal struct {
 	git      gitx.Git
 	// gitKinds holds the kinds with a git workspace.
 	gitKinds map[string]bool
+	// relayKinds holds the kinds that use the relay, whose projects have a deploy key.
+	relayKinds map[string]bool
 	// evidence holds where each kind with evidence keeps it.
 	evidence map[string]evidenceKind
 	// budget is the memory budget, and reserve the memory that each session of a kind reserves against it.
@@ -129,7 +131,7 @@ func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) 
 	}
 	p := &Portal{
 		srv: srv, cfg: *cfg.Portal, store: st, opt: opt, trusted: trusted, key: key, pages: pg, stores: map[string]bool{}, caches: map[string]*gateway.CacheConfig{},
-		stateDir: cfg.StateDir, git: gitx.Git{Path: cfg.Git}, gitKinds: map[string]bool{},
+		stateDir: cfg.StateDir, git: gitx.Git{Path: cfg.Git}, gitKinds: map[string]bool{}, relayKinds: map[string]bool{},
 		evidence: evidenceKinds(cfg), budget: cfg.MemoryBudget, reserve: map[string]int64{},
 	}
 	for name, k := range cfg.Kinds {
@@ -139,6 +141,9 @@ func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) 
 		}
 		if k.Has("store") {
 			p.stores[name] = true
+		}
+		if k.Has("relay") {
+			p.relayKinds[name] = true
 		}
 		if k.Has("cache") {
 			p.caches[name] = k.Cache
