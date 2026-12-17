@@ -24,9 +24,10 @@ import (
 )
 
 type config struct {
-	FloorPercent           float64 `json:"floorPercent"`
-	ChangedLinesMinPercent float64 `json:"changedLinesMinPercent"`
-	MaxListedRanges        int     `json:"maxListedRanges"`
+	FloorPercent           float64  `json:"floorPercent"`
+	ChangedLinesMinPercent float64  `json:"changedLinesMinPercent"`
+	MaxListedRanges        int      `json:"maxListedRanges"`
+	ChildOnlyFiles         []string `json:"childOnlyFiles"`
 }
 
 // errFailed means a rule failed. The report already says which.
@@ -96,7 +97,14 @@ func floor(w io.Writer, p *coverage.Profile, cfg config) error {
 }
 
 func changed(w io.Writer, p *coverage.Profile, diff io.Reader, base string, cfg config) error {
+	var childOnly []string
 	lines, err := coverage.ParseDiff(diff, func(f string) bool {
+		if slices.Contains(cfg.ChildOnlyFiles, f) {
+			if !slices.Contains(childOnly, f) {
+				childOnly = append(childOnly, f)
+			}
+			return false
+		}
 		return strings.HasSuffix(f, ".go") && !strings.HasSuffix(f, "_test.go")
 	})
 	if err != nil {
@@ -105,6 +113,9 @@ func changed(w io.Writer, p *coverage.Profile, diff io.Reader, base string, cfg 
 	d := p.Diff(lines)
 	fmt.Fprintf(w, "### Changed-line coverage against `%s`\n\n%d of %d changed code lines run in a test: %.1f%%.\n",
 		base, d.Covered, d.Total, d.Percent())
+	for _, f := range childOnly {
+		fmt.Fprintf(w, "\nNot counted: `%s` runs only in a child process (childOnlyFiles).\n", f)
+	}
 	listed := 0
 files:
 	for _, file := range slices.Sorted(maps.Keys(d.Uncovered)) {

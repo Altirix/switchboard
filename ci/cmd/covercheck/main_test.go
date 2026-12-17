@@ -71,6 +71,29 @@ func TestDiff(t *testing.T) {
 	}
 }
 
+// A child process reports no coverage, so the changed lines of a file in childOnlyFiles do not count.
+func TestTheChangedLinesOfAChildOnlyFileDoNotCount(t *testing.T) {
+	t.Parallel()
+	args := setup(t, 0)
+	config := `{"changedLinesMinPercent": 80, "maxListedRanges": 1, "childOnlyFiles": ["pkg/child.go"]}`
+	if err := os.WriteFile(args[5], []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withChild := profile + "example.com/m/pkg/child.go:3.10,5.2 2 0\n"
+	if err := os.WriteFile(args[1], []byte(withChild), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	diff := "+++ b/pkg/a.go\n@@ -0,0 +4 @@\n+++ b/pkg/child.go\n@@ -0,0 +1,9 @@\n"
+	var out bytes.Buffer
+
+	err := run(append([]string{"diff"}, args...), &out, diffOf(diff))
+
+	if err != nil || !strings.Contains(out.String(), "1 of 1 changed code lines") ||
+		!strings.Contains(out.String(), "Not counted: `pkg/child.go`") {
+		t.Fatalf("err = %v, report:\n%s", err, out.String())
+	}
+}
+
 func TestBadUse(t *testing.T) {
 	t.Parallel()
 	args := setup(t, 0)
