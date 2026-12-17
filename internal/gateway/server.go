@@ -97,7 +97,10 @@ type project struct {
 	kind *kindState
 }
 
-func (p *project) dir(stateDir string) string { return filepath.Join(stateDir, "projects", p.Name) }
+func (p *project) dir(stateDir string) string { return ProjectDir(stateDir, p.Name) }
+
+// ProjectDir is the folder of a project's state.
+func ProjectDir(stateDir, project string) string { return filepath.Join(stateDir, "projects", project) }
 
 // New makes a server: it builds each kind's capabilities and reads projects.json. Call Probe before it serves.
 func New(cfg Config, opt Options) (*Server, error) {

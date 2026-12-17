@@ -50,6 +50,8 @@ func (p *Portal) routes() {
 	}
 	p.cacheRoutes(m)
 	p.changeRoutes(m, h)
+	m.HandleFunc("GET /api/v1/projects/{project}/branches", p.apiBranches)
+	m.HandleFunc("GET "+h+"/branches", p.branchesPage)
 
 	if p.opt.Units != nil {
 		m.HandleFunc("GET /api/v1/projects/{project}/units", p.apiUnits)
