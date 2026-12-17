@@ -288,3 +288,9 @@ func (p *Portal) evidencePage(w http.ResponseWriter, r *http.Request) {
 	}
 	p.render(w, r, http.StatusOK, "evidence", "Evidence", "evidence", data)
 }
+
+func (p *Portal) evidenceRoutes(m *http.ServeMux, h string) {
+	m.HandleFunc("GET /api/v1/projects/{project}/evidence", p.apiEvidence)
+	m.HandleFunc("GET /api/v1/projects/{project}/evidence/file", p.evidenceDownload)
+	m.HandleFunc("GET "+h+"/evidence", p.evidencePage)
+}

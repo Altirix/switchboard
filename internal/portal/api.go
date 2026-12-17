@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
-	"slices"
 	"strconv"
 
 	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
@@ -22,10 +20,38 @@ import (
 	"github.com/Altirix/switchboard/internal/store"
 )
 
+// routes registers the portal's paths. Each feature registers its own, in its own file.
 func (p *Portal) routes() {
 	m := http.NewServeMux()
 	h := "/" + p.cfg.Host
+	p.coreRoutes(m, h)
+	p.hubRoutes(m)
+	p.drainRoutes(m, h)
+	p.branchRoutes(m, h)
+	p.evidenceRoutes(m, h)
+	p.resourceRoutes(m, h)
+	p.keyRoutes(m, h)
+	p.cacheRoutes(m)
+	p.changeRoutes(m, h)
+	if p.cfg.Endpoints != nil {
+		p.endpointRoutes(m)
+	}
+	if len(p.stores) > 0 {
+		p.sampleRoutes(m, h)
+	}
+	if p.opt.Units != nil {
+		p.unitRoutes(m, h)
+		p.recordRoutes(m)
+	}
+	if p.views {
+		p.viewRoutes(m, h)
+	}
+	m.HandleFunc("/", p.notFound)
+	p.mux = m
+}
 
+// coreRoutes are the projects, the sessions, the kinds, the audit and the overview.
+func (p *Portal) coreRoutes(m *http.ServeMux, h string) {
 	m.HandleFunc("GET /api/v1/projects", p.apiProjects)
 	m.HandleFunc("POST /api/v1/projects", p.apiAddProject)
 	m.HandleFunc("DELETE /api/v1/projects/{project}", p.apiRemoveProject)
@@ -38,49 +64,6 @@ func (p *Portal) routes() {
 	m.HandleFunc("GET /api/v1/kinds", p.apiKinds)
 	m.HandleFunc("GET /api/v1/audit", p.apiAudit)
 	m.HandleFunc("GET /api/v1/events", p.apiEvents)
-	m.HandleFunc("GET /api/v1/version", p.apiVersion)
-	m.HandleFunc("GET /api/v1/host", p.apiHost)
-	if len(p.peers) > 0 {
-		m.HandleFunc("GET /hosts", p.hostsPage)
-	}
-	if p.cfg.Endpoints != nil {
-		m.HandleFunc("GET /api/v1/endpoints", p.apiEndpoints)
-		m.HandleFunc("GET /endpoints", p.endpointsPage)
-	}
-	m.HandleFunc("GET /api/v1/drain", p.apiDrainStatus)
-	m.HandleFunc("POST /api/v1/drain", p.apiDrain)
-	m.HandleFunc("DELETE /api/v1/drain", p.apiResume)
-	m.HandleFunc("GET /api/v1/projects/{project}/drain", p.apiDrainStatus)
-	m.HandleFunc("POST /api/v1/projects/{project}/drain", p.apiDrain)
-	m.HandleFunc("DELETE /api/v1/projects/{project}/drain", p.apiResume)
-	if len(p.stores) > 0 {
-		m.HandleFunc("GET /api/v1/projects/{project}/samples", p.apiSamples)
-		m.HandleFunc("PUT /api/v1/projects/{project}/samples/{name}", p.apiUpload)
-		m.HandleFunc("PATCH /api/v1/projects/{project}/samples/{name}", p.apiUpdateSample)
-		m.HandleFunc("DELETE /api/v1/projects/{project}/samples/{name}", p.apiDeleteSample)
-		m.HandleFunc("POST /api/v1/projects/{project}/samples/{name}/verify", p.apiVerify)
-		m.HandleFunc("GET /api/v1/projects/{project}/samples/{name}/content", p.download)
-	}
-	p.cacheRoutes(m)
-	p.changeRoutes(m, h)
-	m.HandleFunc("GET /api/v1/projects/{project}/branches", p.apiBranches)
-	m.HandleFunc("GET "+h+"/branches", p.branchesPage)
-	m.HandleFunc("GET /api/v1/projects/{project}/evidence", p.apiEvidence)
-	m.HandleFunc("GET /api/v1/projects/{project}/evidence/file", p.evidenceDownload)
-	m.HandleFunc("GET "+h+"/evidence", p.evidencePage)
-	m.HandleFunc("GET /api/v1/resources", p.apiResources)
-	m.HandleFunc("GET "+h+"/resources", p.resourcesPage)
-
-	if p.opt.Units != nil {
-		m.HandleFunc("GET /api/v1/projects/{project}/units", p.apiUnits)
-		m.HandleFunc("DELETE /api/v1/projects/{project}/claims/{unit...}", p.apiBreak)
-		m.HandleFunc("POST /api/v1/sessions/{id}/lead", p.apiLead)
-		m.HandleFunc("DELETE /api/v1/sessions/{id}/lead", p.apiUnlead)
-		m.HandleFunc("GET "+h+"/units", p.unitsPage)
-		m.HandleFunc("DELETE /api/v1/projects/{project}/ready/{unit...}", p.apiClearReady)
-		m.HandleFunc("POST "+h+"/units/{action}", p.breakForm)
-		p.recordRoutes(m)
-	}
 	m.HandleFunc("GET /static/{file}", p.static)
 	m.HandleFunc("GET /{$}", p.overview)
 	m.HandleFunc("GET /sessions", func(w http.ResponseWriter, r *http.Request) {
@@ -95,26 +78,8 @@ func (p *Portal) routes() {
 	m.HandleFunc("POST "+h+"/projects", p.createProject)
 	m.HandleFunc("GET "+h+"/projects/{project}", p.projectPage)
 	m.HandleFunc("POST "+h+"/projects/{project}/remove", p.removeProject)
-	if p.views {
-		m.HandleFunc("GET "+h+"/views", p.viewsPage)
-		m.HandleFunc("GET "+h+"/views/{kind}", p.viewPage)
-		p.renderRoutes(m, h)
-	}
-	p.keyRoutes(m, h)
-	m.HandleFunc("GET "+h+"/drain", p.drainPage)
-	m.HandleFunc("POST "+h+"/drain", p.drainForm)
-	m.HandleFunc("GET "+h+"/projects/{project}/drain", p.drainPage)
-	m.HandleFunc("POST "+h+"/projects/{project}/drain", p.drainForm)
 	m.HandleFunc("GET "+h+"/kinds", p.kindsPage)
 	m.HandleFunc("GET "+h+"/audit", p.auditPage)
-	if len(p.stores) > 0 {
-		m.HandleFunc("GET "+h+"/samples", p.samplesPage)
-		m.HandleFunc("POST "+h+"/samples", p.uploadForm)
-		m.HandleFunc("GET "+h+"/samples/{sha}", p.samplePage)
-		m.HandleFunc("POST "+h+"/samples/{sha}/{action}", p.sampleAction)
-	}
-	m.HandleFunc("/", p.notFound)
-	p.mux = m
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -349,137 +314,6 @@ func (p *Portal) apiEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		flusher.Flush()
 	}
-}
-
-func (p *Portal) apiSamples(w http.ResponseWriter, r *http.Request) {
-	list, err := p.samplesOf(r.PathValue("project"))
-	answer(w, http.StatusOK, orEmpty(list), err)
-}
-
-// storeProject checks that a project exists and that its kind has the store capability. It gives the project's
-// stored name: a caller uses it in place of the request's, so that no request value builds a path.
-func (p *Portal) storeProject(name string) (string, error) {
-	pr, err := p.project(name)
-	if err == nil && !p.stores[pr.Kind] {
-		err = fmt.Errorf("%w with samples: the kind %s has no store", errNoProject, pr.Kind)
-	}
-	return pr.Name, err
-}
-
-func (p *Portal) samplesOf(project string) ([]store.Sample, error) {
-	project, err := p.storeProject(project)
-	if err != nil {
-		return nil, err
-	}
-	return p.store.List(project)
-}
-
-// sampleChange runs fn on a sample of a known project, and audits it.
-// fn gets the project's stored name.
-func (p *Portal) sampleChange(r *http.Request, project, action, name string, fn func(project string) error) error {
-	project, err := p.storeProject(project)
-	if err != nil {
-		return err
-	}
-	return p.record(r, gateway.AuditEntry{Project: project, Action: action, Target: name}, "refused", fn(project))
-}
-
-// upload streams a body into the store and audits it.
-func (p *Portal) upload(r *http.Request, project, name string, body io.Reader) (store.Sample, []string, error) {
-	project, err := p.storeProject(project)
-	if err != nil {
-		return store.Sample{}, nil, err
-	}
-	x, same, err := p.store.Put(project, name, user(r.Context()), body)
-	e := gateway.AuditEntry{Project: project, Action: "sample.upload", Target: name}
-	if err == nil {
-		e.Detail = fmt.Sprintf("sha256 %s, %d bytes", x.SHA256, x.Size)
-		defer p.buildOnUpload(project, name)
-	}
-	return x, same, p.record(r, e, "refused", err)
-}
-
-func (p *Portal) apiUpload(w http.ResponseWriter, r *http.Request) {
-	x, same, err := p.upload(r, r.PathValue("project"), r.PathValue("name"), r.Body)
-	answer(w, http.StatusCreated, map[string]any{"sample": x, "sameContent": same}, err)
-}
-
-// sampleUpdate is the body of a PATCH: a field that is missing is kept.
-type sampleUpdate struct {
-	Tags  []string `json:"tags"`
-	Notes *string  `json:"notes"`
-}
-
-func (p *Portal) updateSample(r *http.Request, project, name string, u sampleUpdate) (x store.Sample, err error) {
-	err = p.sampleChange(r, project, "sample.tag", name, func(project string) (err error) {
-		x, err = p.store.Update(project, name, u.Tags, u.Notes)
-		return err
-	})
-	return x, err
-}
-
-func (p *Portal) apiUpdateSample(w http.ResponseWriter, r *http.Request) {
-	var u sampleUpdate
-	if err := decodeJSON(w, r, "sample", &u); err != nil {
-		apiError(w, err)
-		return
-	}
-	x, err := p.updateSample(r, r.PathValue("project"), r.PathValue("name"), u)
-	answer(w, http.StatusOK, x, err)
-}
-
-func (p *Portal) deleteSample(r *http.Request, project, name string) error {
-	return p.sampleChange(r, project, "sample.delete", name, func(project string) error { return p.store.Delete(project, name) })
-}
-
-func (p *Portal) apiDeleteSample(w http.ResponseWriter, r *http.Request) {
-	answer(w, http.StatusNoContent, nil, p.deleteSample(r, r.PathValue("project"), r.PathValue("name")))
-}
-
-func (p *Portal) verify(r *http.Request, project, name string) (bool, error) {
-	project, err := p.storeProject(project)
-	if err != nil {
-		return false, err
-	}
-	ok, err := p.store.Verify(project, name)
-	e := gateway.AuditEntry{Project: project, Action: "sample.verify", Target: name}
-	if err == nil && !ok {
-		e.Result, e.Detail = "mismatch", "the file no longer matches its sha256"
-	}
-	return ok, p.record(r, e, "failed", err)
-}
-
-func (p *Portal) apiVerify(w http.ResponseWriter, r *http.Request) {
-	ok, err := p.verify(r, r.PathValue("project"), r.PathValue("name"))
-	answer(w, http.StatusOK, map[string]bool{"matches": ok}, err)
-}
-
-// download sends a sample's content. A sample tagged no-download is refused (docs/design.md, section 17,
-// question 14). Each download is in the audit.
-func (p *Portal) download(w http.ResponseWriter, r *http.Request) {
-	project, name := r.PathValue("project"), r.PathValue("name")
-	project, err := p.storeProject(project)
-	if err != nil {
-		apiError(w, err)
-		return
-	}
-	f, x, err := p.store.Open(project, name)
-	if err != nil {
-		apiError(w, err)
-		return
-	}
-	defer func() { _ = f.Close() }()
-	e := gateway.AuditEntry{Project: project, Action: "sample.download", Target: name}
-	if slices.Contains(x.Tags, "no-download") {
-		e.Result, e.Detail = "refused", "the sample is tagged no-download"
-		p.audit(r, e)
-		apiError(w, fmt.Errorf("%w: the sample is tagged no-download", errNoDownload))
-		return
-	}
-	p.audit(r, e)
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(name))
-	http.ServeContent(w, r, "", x.Uploaded, f)
 }
 
 var errNoDownload = errors.New("download refused")

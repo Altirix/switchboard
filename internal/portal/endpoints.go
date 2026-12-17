@@ -252,3 +252,8 @@ func (p *Portal) endpointNeeds(ctx context.Context) []need {
 	}
 	return needs
 }
+
+func (p *Portal) endpointRoutes(m *http.ServeMux) {
+	m.HandleFunc("GET /api/v1/endpoints", p.apiEndpoints)
+	m.HandleFunc("GET /endpoints", p.endpointsPage)
+}
