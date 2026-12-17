@@ -55,6 +55,8 @@ func (p *Portal) routes() {
 	m.HandleFunc("GET /api/v1/projects/{project}/evidence", p.apiEvidence)
 	m.HandleFunc("GET /api/v1/projects/{project}/evidence/file", p.evidenceDownload)
 	m.HandleFunc("GET "+h+"/evidence", p.evidencePage)
+	m.HandleFunc("GET /api/v1/resources", p.apiResources)
+	m.HandleFunc("GET "+h+"/resources", p.resourcesPage)
 
 	if p.opt.Units != nil {
 		m.HandleFunc("GET /api/v1/projects/{project}/units", p.apiUnits)

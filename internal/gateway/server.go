@@ -73,6 +73,8 @@ type Server struct {
 	base context.Context //nolint:containedctx // Work that outlives a request, such as the end steps of a session, needs a context of its own.
 	// ending counts the end paths that run in the background, so that Shutdown waits for them too.
 	ending sync.WaitGroup
+	// meter keeps what the servers use (docs/gateway.md, section 12).
+	meter meter
 
 	mu       sync.Mutex
 	projects map[string]*project
@@ -117,7 +119,7 @@ func New(cfg Config, opt Options) (*Server, error) {
 	}
 	s := &Server{
 		cfg: cfg, opt: opt, kinds: map[string]*kindState{}, events: newEventLog(10000), epoch: rand.Text(), base: context.Background(), projects: map[string]*project{}, sessions: map[string]*Session{},
-		parked: map[string]SessionInfo{}, audit: &auditLog{path: filepath.Join(cfg.StateDir, "audit", "audit.jsonl")},
+		parked: map[string]SessionInfo{}, meter: meter{history: map[string][]UsePoint{}}, audit: &auditLog{path: filepath.Join(cfg.StateDir, "audit", "audit.jsonl")},
 	}
 	if err := s.audit.load(); err != nil {
 		return nil, err

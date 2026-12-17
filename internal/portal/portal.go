@@ -68,6 +68,9 @@ type Portal struct {
 	gitKinds map[string]bool
 	// evidence holds where each kind with evidence keeps it.
 	evidence map[string]evidenceKind
+	// budget is the memory budget, and reserve the memory that each session of a kind reserves against it.
+	budget  int64
+	reserve map[string]int64
 	// stores holds the kinds with the store capability.
 	stores map[string]bool
 	// caches holds the cache config of each kind with the cache capability.
@@ -103,9 +106,10 @@ func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) 
 	p := &Portal{
 		srv: srv, cfg: *cfg.Portal, store: st, opt: opt, trusted: trusted, key: key, pages: pg, stores: map[string]bool{}, caches: map[string]*gateway.CacheConfig{},
 		stateDir: cfg.StateDir, git: gitx.Git{Path: cfg.Git}, gitKinds: map[string]bool{},
-		evidence: evidenceKinds(cfg),
+		evidence: evidenceKinds(cfg), budget: cfg.MemoryBudget, reserve: map[string]int64{},
 	}
 	for name, k := range cfg.Kinds {
+		p.reserve[name] = k.MemoryReserve
 		if k.Workspace == "git" {
 			p.gitKinds[name] = true
 		}

@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"net"
+	"path/filepath"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/child"
@@ -49,4 +50,12 @@ func (u *remote) signal(sig string) {
 	ctx, cancel := context.WithTimeout(context.Background(), signalTimeout)
 	defer cancel()
 	_ = Signal(ctx, u.socket, u.unit, sig)
+}
+
+// CgroupRoot is the cgroup folder of the units that the runner starts: systemd-run puts them in system.slice.
+var CgroupRoot = "/sys/fs/cgroup/system.slice"
+
+// Usage reads the memory and CPU of the unit's cgroup.
+func (u *remote) Usage() (child.Usage, error) {
+	return child.CgroupUsage(filepath.Join(CgroupRoot, u.unit))
 }

@@ -441,3 +441,20 @@ func TestLockedPathsAndBind(t *testing.T) {
 		t.Errorf("a relative locked path: %v", err)
 	}
 }
+
+func TestRemoteUsage(t *testing.T) {
+	t.Parallel()
+	CgroupRoot = t.TempDir()
+	dir := filepath.Join(CgroupRoot, "switchboard-x.service")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{"memory.current": "2048\n", "cpu.stat": "usage_usec 10\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if u, err := (&remote{unit: "switchboard-x.service"}).Usage(); err != nil || u.Memory != 2048 {
+		t.Errorf("usage = %+v, %v", u, err)
+	}
+}

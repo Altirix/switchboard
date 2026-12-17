@@ -392,13 +392,16 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/<host>/changes` | Change requests to shared units, when a kind has the `shared` capability. You can resolve an open request. |
 | `/<host>/branches` | The branches of each project's cache, when a kind has a git workspace. It shows ahead and behind the base branch, the session, and a GitHub compare link. |
 | `/<host>/evidence` | The evidence of a sample, when a kind has a git workspace with `records` or units for each sample. It shows the merged records, the files, and a link to the conflicts. |
+| `/<host>/resources` | The memory and CPU of each project now, against its caps and the memory budget. A chart shows the last 1, 6 or 24 hours, with evictions and drains. |
 | `/<host>/units` | Units and their holders, when a kind has the `units` capability. You can break a claim, and mark a ready unit as reviewed. With `records`, it also shows the record conflicts, and you can pick a winner. |
 
-These screens of portal.md are not in this version: hosts, endpoints, views and resources. The deploy key panel and the access check are also not in this version.
+These screens of portal.md are not in this version: hosts, endpoints and views. The deploy key panel and the access check are also not in this version.
 
 The branches page reads the project's cache, not GitHub. It shows no pull request state. A branch without a session, with a last commit older than 14 days, shows "Old". The `?filter=old` query shows only these. The portal deletes no branch. The API is `GET /api/v1/projects/<p>/branches`.
 
 The evidence page also reads the cache, at the base branch. Its folders are the records folder and the paths of the sample units. A folder with `{sample}`, `{sha8}` or `{name}` needs a sample. A sample's page links to its evidence. The API is `GET /api/v1/projects/<p>/evidence?sample=<sha256>`. Each file has a `download` address. The download sends only a file of the list. The page shows no merged.jsonl over 8 MiB, but you can still download it.
+
+The gateway samples the servers of the live sessions each minute. It keeps 24 hours of samples in memory, so a restart clears them. A server in a runner unit gives the memory and CPU of its cgroup, under `/sys/fs/cgroup/system.slice`. A server that the gateway starts itself gives its own process only, from `/proc`. The memory of its child processes is not in it. The API is `GET /api/v1/resources?range=1h`, `6h` or `24h`. The chart draws 8 projects at most. It adds the rest into "Other". The Resources page has no link to a longer history.
 
 ## 11. Units
 

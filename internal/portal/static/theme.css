@@ -1,4 +1,4 @@
-/* The portal's colour tokens (docs/portal.md, section 9). Light on :root, dark on .t-dark and the system setting.
+/* The portal's colour tokens (docs/portal.md, section 9). --s1 to --s8 are the chart series, in a fixed order. Light on :root, dark on .t-dark and the system setting.
    portal.css uses only these. */
 :root {
   --bg: #F6F7F9; --surface: #FFFFFF; --border: #E3E6EB; --rule: #EEF0F3; --text: #14171C; --muted: #5B6472;
@@ -6,6 +6,7 @@
   --ok: #1F7A4D; --warn: #B54708; --danger: #B42318; --conflict: #A11A8E;
   --ok-soft: #E3F3EA; --warn-soft: #FDEBD8; --danger-soft: #FDE7E5; --conflict-soft: #FBE8F7; --neutral-soft: #EEF0F3;
   --control: #CBD1D9; --diff-add: #14532D; --diff-del: #8A1C12;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
   color-scheme: light;
 }
 .t-dark {
@@ -14,6 +15,7 @@
   --ok: #5CC491; --warn: #F2A45C; --danger: #FF8A80; --conflict: #F29AE0;
   --ok-soft: #16301F; --warn-soft: #3A2A17; --danger-soft: #3A1E1D; --conflict-soft: #3A1C35; --neutral-soft: #20252D;
   --control: #3B4350; --diff-add: #8FDDB4; --diff-del: #FF8A80;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
   color-scheme: dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -23,6 +25,7 @@
     --ok: #5CC491; --warn: #F2A45C; --danger: #FF8A80; --conflict: #F29AE0;
     --ok-soft: #16301F; --warn-soft: #3A2A17; --danger-soft: #3A1E1D; --conflict-soft: #3A1C35; --neutral-soft: #20252D;
     --control: #3B4350; --diff-add: #8FDDB4; --diff-del: #FF8A80;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
     color-scheme: dark;
   }
 }

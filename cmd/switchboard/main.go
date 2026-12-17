@@ -55,8 +55,10 @@ const usage = `usage:
 
 // Times of the gateway process.
 const (
-	probeTimeout    = 2 * time.Minute
-	reapEvery       = 30 * time.Second
+	probeTimeout = 2 * time.Minute
+	reapEvery    = 30 * time.Second
+	// meterEvery is the time between two samples of what the servers use.
+	meterEvery      = time.Minute
 	shutdownTimeout = 30 * time.Second
 )
 
@@ -284,6 +286,7 @@ func serve(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Logge
 	reapCtx, stopReaper := context.WithCancel(ctx)
 	defer stopReaper()
 	go srv.RunReaper(reapCtx, reapEvery)
+	go srv.RunMeter(reapCtx, meterEvery)
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(limitListen(l.mcp, maxConns)) }()
 	log.Info("gateway listening", "address", l.mcp.Addr().String(), "version", version)

@@ -1,0 +1,55 @@
+{{define "content"}}{{$v := .}}{{$d := .Data}}{{$r := $d.V}}{{$c := $d.Chart}}
+<div class="page-head">
+  <div><h1>Resources</h1>
+  <p class="sub">What the servers of the live sessions use, sampled each minute. The gateway keeps 24 hours in memory.</p></div>
+</div>
+<div class="tiles">
+  <div class="tile"><p class="tile-label">Memory used</p><p class="tile-value">{{size $r.Memory}}</p>
+    {{if $r.Budget}}<meter min="0" max="100" value="{{percent $r.Memory $r.Budget}}" aria-label="{{size $r.Memory}} used of a {{size $r.Budget}} budget"></meter><p class="muted small">Of a {{size $r.Budget}} budget</p>{{else}}<p class="muted small">No memory budget is set</p>{{end}}</div>
+  <div class="tile"><p class="tile-label">Memory reserved</p><p class="tile-value">{{size $r.Reserved}}</p>
+    {{if $r.Budget}}<meter min="0" max="100" value="{{percent $r.Reserved $r.Budget}}" aria-label="{{size $r.Reserved}} reserved of {{size $r.Budget}}"></meter><p class="muted small">A new session waits or evicts past {{size $r.Budget}}</p>{{else}}<p class="muted small">By memoryReserve of each kind</p>{{end}}</div>
+  <div class="tile"><p class="tile-label">CPU now</p><p class="tile-value">{{cores $r.CPU}}</p><p class="muted small">Cores, over the last minute</p></div>
+</div>
+
+<section aria-labelledby="projects-h">
+  <div class="section-head"><h2 id="projects-h">Projects</h2></div>
+  <div class="card"><table class="list" data-cards>
+    <caption class="sr-only">Use of each project now</caption>
+    <thead><tr><th scope="col">Project</th><th scope="col" class="right">Sessions</th><th scope="col" class="right">Memory</th><th scope="col" class="right">Reserved</th><th scope="col" class="right">CPU</th></tr></thead>
+    <tbody>{{range $r.Projects}}<tr>
+      <td data-label="Project">{{with .Class}}<span class="swatch {{.}}" aria-hidden="true"></span> {{end}}<a href="/{{$v.Host}}/projects/{{.Name}}">{{.Name}}</a> <span class="muted small">{{.Kind}}</span></td>
+      <td data-label="Sessions" class="right">{{.Sessions}} of {{.MaxSessions}}</td>
+      <td data-label="Memory" class="right">{{size .Memory}}</td>
+      <td data-label="Reserved" class="right">{{if .Cap}}{{size .Reserved}} of {{size .Cap}}{{else}}-{{end}}</td>
+      <td data-label="CPU" class="right">{{cores .CPU}}</td>
+    </tr>{{else}}<tr><td colspan="5" class="muted">No projects.</td></tr>{{end}}</tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="chart-h">
+  <div class="section-head"><h2 id="chart-h">{{if $d.CPU}}CPU{{else}}Memory{{end}}, last {{$d.Range}}</h2></div>
+  <div class="chips" role="group" aria-label="Measure">
+    <a class="chip" href="/{{$v.Host}}/resources?range={{$d.Range}}"{{if not $d.CPU}} aria-current="true"{{end}}>Memory</a>
+    <a class="chip" href="/{{$v.Host}}/resources?range={{$d.Range}}&amp;metric=cpu"{{if $d.CPU}} aria-current="true"{{end}}>CPU</a>
+  </div>
+  <div class="chips" role="group" aria-label="Range">
+    {{range $d.Ranges}}<a class="chip" href="/{{$v.Host}}/resources?range={{.}}{{if $d.CPU}}&amp;metric=cpu{{end}}"{{if eq . $d.Range}} aria-current="true"{{end}}>{{.}}</a>{{end}}
+  </div>
+  {{if $c.Lines}}
+  {{if gt (len $c.Lines) 1}}<ul class="legend" aria-label="Legend">{{range $c.Lines}}<li><span class="swatch {{.Class}}" aria-hidden="true"></span>{{.Name}}</li>{{end}}</ul>{{end}}
+  <div class="card chart">
+    <svg viewBox="0 0 {{$c.W}} {{$c.H}}" role="img" aria-label="{{if $d.CPU}}CPU{{else}}Memory{{end}} of each project over the last {{$d.Range}}. The table above has the values now.">
+      {{range $c.YTicks}}<line class="grid" x1="{{$c.Left}}" x2="{{$c.Right}}" y1="{{.At}}" y2="{{.At}}"></line><text class="tick" x="{{$c.TickX}}" y="{{.At}}" text-anchor="end" dominant-baseline="middle">{{.Label}}</text>{{end}}
+      {{range $c.XTicks}}<text class="tick" x="{{.At}}" y="{{$c.TickY}}" text-anchor="middle">{{.Label}}</text>{{end}}
+      {{range $c.Marks}}<g class="event"><title>{{.Label}}</title><line x1="{{.At}}" x2="{{.At}}" y1="{{$c.Top}}" y2="{{$c.Bottom}}"></line><text x="{{.At}}" y="{{$c.Top}}" text-anchor="middle" dominant-baseline="hanging">▾</text></g>{{end}}
+      {{range $c.Lines}}<polyline class="line {{.Class}}" points="{{.Points}}"></polyline>
+        {{if $c.EndLabels}}<text class="end-label" x="{{.LabelX}}" y="{{.LabelY}}" dominant-baseline="middle">{{.Name}}</text>{{end}}{{end}}
+      {{range $c.Columns}}<rect class="hover" x="{{.X}}" y="{{$c.Top}}" width="{{.W}}" height="{{$c.PlotH}}"><title>{{.Title}}</title></rect>{{end}}
+    </svg>
+  </div>
+  <p class="muted small">▾ marks an eviction or a drain. Hover the chart for the values at a time.</p>
+  {{else}}
+  {{template "empty" (dict "Title" "No samples yet." "Text" "The gateway samples each minute. Reload in a minute.")}}
+  {{end}}
+</section>
+{{end}}
