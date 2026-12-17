@@ -331,3 +331,32 @@ func TestChanges(t *testing.T) {
 		t.Errorf("audited resolves = %d", got)
 	}
 }
+
+func TestRecordConflicts(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addProject("rea", "rec")
+	e.addProject("hw", "iface")
+	state := `{"conflicts":[{"dir":"notes/","conflicts":[{"addr":"0x10","kind":"name","records":[
+		{"id":"a/1","addr":"0x10","kind":"name","value":"init_clock","session":"a","ts":"2026-01-01T00:00:00Z"},
+		{"id":"b/1","addr":"0x10","kind":"name","value":"clock_init","session":"b","ts":"2026-01-01T00:00:00Z"}]}]}]}`
+	if err := os.MkdirAll(filepath.Join(e.state, "projects", "rea"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.state, "projects", "rea", "records.json"), []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	contains(t, e.get("/local/units?project=rea", http.StatusOK), "Record conflicts", "init_clock", "clock_init", "Pick")
+	if got := e.get("/api/v1/projects/rea/conflicts", http.StatusOK); !strings.HasPrefix(got, `[{"dir":"notes/"`) {
+		t.Errorf("API conflicts = %s", got)
+	}
+	e.get("/api/v1/projects/hw/conflicts", http.StatusNotFound)
+	e.apiTo(http.StatusNotFound, http.MethodPost, "/api/v1/projects/rea/picks", `{"id":"c/9"}`)
+	e.apiTo(http.StatusBadRequest, http.MethodPost, "/api/v1/projects/rea/picks", `{"x":1}`)
+	e.apiTo(http.StatusNoContent, http.MethodPost, "/api/v1/projects/rea/picks", `{"id":"a/1"}`)
+	e.formTo("/local/units?project=rea&msg=record-picked", "/local/units/pick", url.Values{"project": {"rea"}, "unit": {"b/1"}})
+	e.formTo("/local/units?project=rea&msg=not-found", "/local/units/pick", url.Values{"project": {"rea"}, "unit": {"c/9"}})
+	if got := e.get("/api/v1/audit?action=record.pick", http.StatusOK); strings.Count(got, `"action":"record.pick"`) != 4 {
+		t.Errorf("audit = %s", got)
+	}
+}

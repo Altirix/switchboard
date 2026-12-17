@@ -130,6 +130,9 @@ func (p *Portal) unitsPage(w http.ResponseWriter, r *http.Request) {
 		if lead, err := p.opt.Units.LeadOf(project); err == nil && lead != nil {
 			data["Lead"] = lead
 		}
+		if conflicts, err := p.conflictsOf(project); err == nil {
+			data["Conflicts"] = conflicts
+		}
 	}
 	p.render(w, r, http.StatusOK, "units", "Units", "units", data)
 }
@@ -144,6 +147,8 @@ func (p *Portal) breakForm(w http.ResponseWriter, r *http.Request) {
 		do, done = p.breakClaim, "claim-broken"
 	case "reviewed":
 		do, done = p.clearReady, "reviewed"
+	case "pick":
+		do, done = p.pickRecord, "record-picked"
 	default:
 		p.notFound(w, r)
 		return

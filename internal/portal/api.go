@@ -13,6 +13,7 @@ import (
 	"strconv"
 
 	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
+	recordscap "github.com/Altirix/switchboard/internal/cap/records"
 	sharedcap "github.com/Altirix/switchboard/internal/cap/shared"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 
@@ -58,6 +59,7 @@ func (p *Portal) routes() {
 		m.HandleFunc("GET "+h+"/units", p.unitsPage)
 		m.HandleFunc("DELETE /api/v1/projects/{project}/ready/{unit...}", p.apiClearReady)
 		m.HandleFunc("POST "+h+"/units/{action}", p.breakForm)
+		p.recordRoutes(m)
 	}
 	m.HandleFunc("GET /static/{file}", p.static)
 	m.HandleFunc("GET /{$}", p.overview)
@@ -132,7 +134,7 @@ func statusOf(err error) int {
 	var mbe *http.MaxBytesError
 	switch {
 	case errors.Is(err, gateway.ErrNoSession), errors.Is(err, store.ErrNotFound), errors.Is(err, errNoProject),
-		errors.Is(err, unitscap.ErrNotHeld), errors.Is(err, sharedcap.ErrNoChange):
+		errors.Is(err, unitscap.ErrNotHeld), errors.Is(err, sharedcap.ErrNoChange), errors.Is(err, recordscap.ErrNoConflict):
 		return http.StatusNotFound
 	case errors.Is(err, gateway.ErrProjectExists), errors.Is(err, gateway.ErrProjectBusy), errors.Is(err, store.ErrExists),
 		errors.Is(err, cachecap.ErrBuilding):

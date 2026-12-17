@@ -390,7 +390,7 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/<host>/drain` | Drain the host before a reset. See section 12. |
 | `/api/v1/...` | The same data as JSON. `/api/v1/events` is a stream of server-sent events. |
 | `/<host>/changes` | Change requests to shared units, when a kind has the `shared` capability. You can resolve an open request. |
-| `/<host>/units` | Units and their holders, when a kind has the `units` capability. You can break a claim, and mark a ready unit as reviewed. |
+| `/<host>/units` | Units and their holders, when a kind has the `units` capability. You can break a claim, and mark a ready unit as reviewed. With `records`, it also shows the record conflicts, and you can pick a winner. |
 
 These screens of portal.md are not in this version: hosts, endpoints, views, branches, evidence and resources. The deploy key panel and the access check are also not in this version.
 
@@ -595,7 +595,7 @@ With a template in `dir`, the record's sample gives its folder. The unit that ow
 
 The record goes to `<dir><session>.jsonl` when the session may write there. That is so when the session holds the unit whose `ranges` own the address. When no unit owns the address, the session must hold a unit. The lead may write anywhere. Any other record goes to `<dir>rejected-<session>.jsonl`, and the agent gets a notice. This is the commit filter of design.md section 9.2. A save commits the files with the rest of the work.
 
-The lead merges the workers' branches into its own branch, then calls `reduce_records`. It reads each `<dir>*.jsonl` but the rejected files and `merged.jsonl`. It writes `<dir>merged.jsonl` and `<dir>conflicts.md`. With a template, it merges each sample's folder on its own. These rules apply in order:
+The lead merges the workers' branches into its own branch, then calls `reduce_records`. It reads each `<dir>*.jsonl` but the rejected files. It reads `merged.jsonl` too, so records of a file that a branch no longer holds stay. A record in two files counts once. It writes `<dir>merged.jsonl` and `<dir>conflicts.md`. With a template, it merges each sample's folder on its own. These rules apply in order:
 
 1. A session's later record for an address and kind replaces its earlier one.
 2. A record of the lead with `supersedes` replaces that record, and wins its address and kind. The unit that owns the address can do the same.
@@ -604,12 +604,18 @@ The lead merges the workers' branches into its own branch, then calls `reduce_re
 
 `reduce_records` lists the conflicts with their record ids. The lead picks a winner with `pick`, a record id. The gateway then adds a lead record that supersedes it, and merges again. Only the lead's branch may push `merged.jsonl` and `conflicts.md`: the gate refuses them from other branches.
 
+The gateway keeps the conflicts of the lead's last merge in `<stateDir>/projects/<p>/records.json`. `list_changes` gives them in `recordConflicts`, when the kind also has `shared`. The portal's units page shows them. The owner can pick a winner there, or with `POST /api/v1/projects/<p>/picks` and `{"id": "<record id>"}`. The audit log records it, and the lead gets a notice. The lead's next merge adds a lead record for each pick that its work tree holds. `GET /api/v1/projects/<p>/conflicts` gives the conflicts.
+
+The reducer also runs when a unit is submitted, before the save:
+
+| Who submits | Effect |
+|---|---|
+| The lead | The gateway merges, and the save commits `merged.jsonl` and `conflicts.md` |
+| A worker | The gateway merges in memory and writes nothing. The agent gets a notice of conflicts with its own records. |
+
+A conflict does not fail the submit. The lead or the owner picks the winner after the review.
+
 With `import`, the gateway loads the merged files into each new server process. This happens before the agent's first call reaches the server. A restarted server is a new process. The gateway calls the tool once for each `merged.jsonl` in the work tree. The string values of `arguments` can hold `{path}`, the file's absolute path, and `{dir}`, its folder in the work tree. A load that fails gives the agent a notice, and the call goes on.
-
-These parts of design.md section 9.2 are not in this version:
-
-- The reducer does not run on its own when a branch is submitted. The lead runs it.
-- The portal and `list_changes` do not show the conflicts. `conflicts.md` and `reduce_records` do.
 
 ## 12. Admission and drain
 

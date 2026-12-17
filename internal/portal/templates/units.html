@@ -24,6 +24,22 @@
 {{else}}
 {{template "empty" (dict "Title" "No units yet." "Text" "The kind's rules find no unit on the base branch. Agents claim units on first touch.")}}
 {{end}}
+{{with $d.Conflicts}}
+<h2>Record conflicts</h2>
+<p class="sub">From the lead's last merge of records. Pick the record that wins. The lead's next merge applies it.</p>
+<div class="card"><table class="list" data-cards>
+  <caption class="sr-only">Record conflicts of {{$d.Project}}</caption>
+  <thead><tr><th scope="col">Folder</th><th scope="col">Address</th><th scope="col">Kind</th><th scope="col">Record</th><th scope="col">Value</th><th scope="col" class="right">Action</th></tr></thead>
+  <tbody>{{range $f := .}}{{range .Conflicts}}{{$c := .}}{{range .Records}}<tr>
+    <td data-label="Folder" class="mono">{{$f.Dir}}</td>
+    <td data-label="Address" class="mono">{{$c.Addr}}</td>
+    <td data-label="Kind">{{$c.Kind}}</td>
+    <td data-label="Record" class="mono">{{.ID}}</td>
+    <td data-label="Value" class="mono clip" title="{{.Why}}">{{.Value}}</td>
+    <td data-label="Action" class="right"><form method="post" action="/{{$v.Host}}/units/pick">{{template "csrf" $v.CSRF}}<input type="hidden" name="project" value="{{$d.Project}}"><input type="hidden" name="unit" value="{{.ID}}"><button class="btn" type="submit">Pick</button></form></td>
+  </tr>{{end}}{{end}}{{end}}</tbody>
+</table></div>
+{{end}}
 {{else}}
 {{template "empty" (dict "Title" "No project has units." "Text" "A project's kind needs the units capability.")}}
 {{end}}

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	recordscap "github.com/Altirix/switchboard/internal/cap/records"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gate"
@@ -70,17 +71,22 @@ const kindConfig = `"units":{"discover":[
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvWith(t, `"workspace","units","shared"`, kindConfig)
+}
+
+func newEnvWith(t *testing.T, caps, kind string) *env {
+	t.Helper()
 	dir := t.TempDir()
 	state := filepath.Join(dir, "state")
 	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + state + `",
-		"kinds":{"eda":{"capabilities":["workspace","units","shared"],"workspace":"git","projects":true,` + kindConfig + `,
+		"kinds":{"eda":{"capabilities":[` + caps + `],"workspace":"git","projects":true,` + kind + `,
 			"server":{"command":["` + os.Args[0] + `"],"env":{"` + testmcp.EnvVar + `":"serve"}},"stopGrace":"5s"}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var capability *Capability
 	srv, err := gateway.New(cfg, gateway.Options{Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, unitscap.Name: unitscap.New,
+		workspace.Name: workspace.New, unitscap.Name: unitscap.New, recordscap.Name: recordscap.New,
 		Name: func(env gateway.CapabilityEnv) (gateway.Capability, error) {
 			c, err := New(env)
 			capability, _ = c.(*Capability)
@@ -384,5 +390,23 @@ func TestLeadResolvesAndPlanRequires(t *testing.T) {
 	e.mcp.OK("app", lead, "resolve_change", `{"id":"c1","status":"rejected","note":"no"}`)
 	if notes := e.notices(worker); !hasNotice(notes, "your change c1 to iface:a is rejected") {
 		t.Errorf("the worker's notices = %q", notes)
+	}
+}
+
+func TestListChangesShowsRecordConflicts(t *testing.T) {
+	t.Parallel()
+	e := newEnvWith(t, `"workspace","units","shared","records"`,
+		kindConfig+`,"records":{"tools":[{"tool":"echo","record":"name","addr":"address","value":"name"}]}`)
+	file := filepath.Join(e.state, "projects", "app", "records.json")
+	if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	state := `{"conflicts":[{"dir":"notes/","conflicts":[{"addr":"0x10","kind":"name","records":[{"id":"a/1","addr":"0x10","kind":"name","value":"x","session":"a","ts":"2026-01-01T00:00:00Z"}]}]}]}`
+	if err := os.WriteFile(file, []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sid := e.open()
+	if out := e.mcp.OK("app", sid, "list_changes", `{}`); !strings.Contains(out, `"recordConflicts":[{"dir":"notes/"`) {
+		t.Errorf("list_changes = %s", out)
 	}
 }

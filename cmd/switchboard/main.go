@@ -211,6 +211,26 @@ func (l listeners) close() {
 	}
 }
 
+// portalOptions gives the portal the state of each capability that some kind has.
+func portalOptions(cfg *gateway.Config, log *slog.Logger) portal.Options {
+	opt := portal.Options{Log: log}
+	for _, k := range cfg.Kinds {
+		if k.Has(unitscap.Name) {
+			opt.Units = unitscap.Open(cfg)
+		}
+		if k.Has(cachecap.Name) {
+			opt.Cache = cachecap.Open(cfg)
+		}
+		if k.Has(sharedcap.Name) {
+			opt.Changes = sharedcap.OpenBook(cfg)
+		}
+		if k.Has(recordscap.Name) {
+			opt.Records = recordscap.OpenBook(cfg)
+		}
+	}
+	return opt
+}
+
 // prepare makes the gateway and the handlers of the side listeners, then probes the gateway.
 func prepare(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Logger) (*gateway.Server, map[net.Listener]http.Handler, error) {
 	srv, err := gateway.New(cfg, gateway.Options{Log: log, Capabilities: capabilities()})
@@ -226,19 +246,7 @@ func prepare(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Log
 		side[l.relay] = api
 	}
 	if l.portal != nil {
-		opt := portal.Options{Log: log}
-		for _, k := range cfg.Kinds {
-			if k.Has(unitscap.Name) {
-				opt.Units = unitscap.Open(&cfg)
-			}
-			if k.Has(cachecap.Name) {
-				opt.Cache = cachecap.Open(&cfg)
-			}
-			if k.Has(sharedcap.Name) {
-				opt.Changes = sharedcap.OpenBook(&cfg)
-			}
-		}
-		pt, err := portal.New(srv, cfg, storecap.Open(&cfg), opt)
+		pt, err := portal.New(srv, cfg, storecap.Open(&cfg), portalOptions(&cfg, log))
 		if err != nil {
 			return nil, nil, err
 		}

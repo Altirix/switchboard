@@ -20,6 +20,7 @@ import (
 	"time"
 
 	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
+	recordscap "github.com/Altirix/switchboard/internal/cap/records"
 	sharedcap "github.com/Altirix/switchboard/internal/cap/shared"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 
@@ -43,6 +44,8 @@ type Options struct {
 	Cache *cachecap.Manager
 	// Changes is the change requests, or nil when no kind has the shared capability.
 	Changes *sharedcap.Book
+	// Records is the state of the records reducer, or nil when no kind has the records capability. It needs Units.
+	Records *recordscap.Book
 	// Heartbeat is the time between two keep-alive comments on the event stream.
 	Heartbeat time.Duration
 }

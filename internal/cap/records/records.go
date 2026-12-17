@@ -43,6 +43,7 @@ type Capability struct {
 	units *unitscap.Manager
 	// store finds a sample's sha256, for a folder of {sha8}. It is nil when the folder has no template.
 	store *store.Store
+	book  *Book
 	// mu orders the appends to the files, so two records never get one number.
 	mu sync.Mutex
 	// Now is the clock. Tests change it.
@@ -54,10 +55,11 @@ func New(env gateway.CapabilityEnv) (gateway.Capability, error) {
 	if env.Kind.Records == nil {
 		return nil, errors.New("the records capability needs records.tools")
 	}
-	c := &Capability{cfg: *env.Kind.Records, units: unitscap.Open(env.Config), Now: time.Now}
+	c := &Capability{cfg: *env.Kind.Records, units: unitscap.Open(env.Config), book: OpenBook(env.Config), Now: time.Now}
 	if _, templated := gateway.RecordsBase(c.cfg.Dir); templated {
 		c.store = storecap.Open(env.Config)
 	}
+	c.units.AddSubmitCheck(env.KindName, Name, c.submitted)
 	return c, nil
 }
 
