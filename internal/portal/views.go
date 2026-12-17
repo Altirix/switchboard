@@ -72,3 +72,9 @@ func (p *Portal) viewPage(w http.ResponseWriter, r *http.Request) {
 	}
 	p.render(w, r, http.StatusNotFound, "notfound", "Not found", "views", "That view does not exist.")
 }
+
+func (p *Portal) viewRoutes(m *http.ServeMux, h string) {
+	m.HandleFunc("GET "+h+"/views", p.viewsPage)
+	m.HandleFunc("GET "+h+"/views/{kind}", p.viewPage)
+	p.renderRoutes(m, h)
+}

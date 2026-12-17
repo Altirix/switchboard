@@ -323,3 +323,8 @@ func niceTop(top float64, cpu bool) float64 {
 
 // cores writes a CPU use in cores.
 func cores(f float64) string { return strconv.FormatFloat(f, 'f', 2, 64) + " cores" }
+
+func (p *Portal) resourceRoutes(m *http.ServeMux, h string) {
+	m.HandleFunc("GET /api/v1/resources", p.apiResources)
+	m.HandleFunc("GET "+h+"/resources", p.resourcesPage)
+}

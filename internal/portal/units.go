@@ -198,3 +198,13 @@ func (p *Portal) setLead(s gateway.SessionInfo, on bool) error {
 
 func (p *Portal) apiLead(w http.ResponseWriter, r *http.Request)   { p.apiSessionDo(w, r, "lead") }
 func (p *Portal) apiUnlead(w http.ResponseWriter, r *http.Request) { p.apiSessionDo(w, r, "unlead") }
+
+func (p *Portal) unitRoutes(m *http.ServeMux, h string) {
+	m.HandleFunc("GET /api/v1/projects/{project}/units", p.apiUnits)
+	m.HandleFunc("DELETE /api/v1/projects/{project}/claims/{unit...}", p.apiBreak)
+	m.HandleFunc("POST /api/v1/sessions/{id}/lead", p.apiLead)
+	m.HandleFunc("DELETE /api/v1/sessions/{id}/lead", p.apiUnlead)
+	m.HandleFunc("DELETE /api/v1/projects/{project}/ready/{unit...}", p.apiClearReady)
+	m.HandleFunc("GET "+h+"/units", p.unitsPage)
+	m.HandleFunc("POST "+h+"/units/{action}", p.breakForm)
+}

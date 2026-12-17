@@ -13,12 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/gittest"
+
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
-	"github.com/Altirix/switchboard/internal/gitx"
 	"github.com/Altirix/switchboard/internal/mcptest"
 	"github.com/Altirix/switchboard/internal/reduce/records"
 	"github.com/Altirix/switchboard/internal/testmcp"
@@ -37,33 +38,7 @@ type env struct {
 	mcp *mcptest.Client
 }
 
-func git(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	if _, err := (gitx.Git{}).Run(t.Context(), dir, args...); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // remote makes the project's "GitHub" with files, by path.
-func remote(t *testing.T, dir string, files map[string]string) string {
-	t.Helper()
-	bare, seed := filepath.Join(dir, "remote.git"), filepath.Join(dir, "seed")
-	git(t, dir, "init", "--quiet", "--bare", bare)
-	git(t, dir, "init", "--quiet", seed)
-	for name, content := range files {
-		if err := os.MkdirAll(filepath.Join(seed, filepath.Dir(name)), 0o750); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(seed, name), []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	git(t, seed, "add", "-A")
-	git(t, seed, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "first")
-	git(t, seed, "push", "--quiet", bare, "HEAD:refs/heads/main")
-	return bare
-}
-
 const kindConfig = `"units":{"claims":[{"tool":"echo","arg":"address","kind":"range"}]},
 	"records":{"tools":[
 		{"tool":"echo","record":"name","addr":"address","value":"name","why":"why"},
@@ -98,7 +73,7 @@ func newEnvWith(t *testing.T, caps, kind string, files map[string]string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "rea", Repo: remote(t, dir, files), BaseBranch: "main"}); err != nil {
+	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "rea", Repo: gittest.Remote(t, files), BaseBranch: "main"}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

@@ -116,3 +116,13 @@ func (p *Portal) drainForm(w http.ResponseWriter, r *http.Request) {
 	}
 	p.redirect(w, r, back, note)
 }
+
+func (p *Portal) drainRoutes(m *http.ServeMux, h string) {
+	for _, scope := range []string{"", "/projects/{project}"} {
+		m.HandleFunc("GET /api/v1"+scope+"/drain", p.apiDrainStatus)
+		m.HandleFunc("POST /api/v1"+scope+"/drain", p.apiDrain)
+		m.HandleFunc("DELETE /api/v1"+scope+"/drain", p.apiResume)
+		m.HandleFunc("GET "+h+scope+"/drain", p.drainPage)
+		m.HandleFunc("POST "+h+scope+"/drain", p.drainForm)
+	}
+}

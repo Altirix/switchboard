@@ -150,3 +150,8 @@ func (p *Portal) branchesPage(w http.ResponseWriter, r *http.Request) {
 	}
 	p.render(w, r, http.StatusOK, "branches", "Branches", "branches", data)
 }
+
+func (p *Portal) branchRoutes(m *http.ServeMux, h string) {
+	m.HandleFunc("GET /api/v1/projects/{project}/branches", p.apiBranches)
+	m.HandleFunc("GET "+h+"/branches", p.branchesPage)
+}

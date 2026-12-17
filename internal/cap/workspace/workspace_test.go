@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/gittest"
+
 	"github.com/Altirix/switchboard/internal/cap/relay"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -44,32 +46,7 @@ const wait = 30 * time.Second
 
 var git = gitx.Git{}
 
-func run(t *testing.T, dir string, args ...string) string {
-	t.Helper()
-	out, err := git.Run(context.Background(), dir, args...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return strings.TrimSpace(out)
-}
-
 // remote makes a bare repository with one commit on main, as the project's "GitHub".
-func remote(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	bare := filepath.Join(dir, "remote.git")
-	seed := filepath.Join(dir, "seed")
-	run(t, dir, "init", "--quiet", "--bare", bare)
-	run(t, dir, "init", "--quiet", seed)
-	if err := os.WriteFile(filepath.Join(seed, "README"), []byte("hello\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	run(t, seed, "add", "README")
-	run(t, seed, "commit", "--quiet", "-m", "first")
-	run(t, seed, "push", "--quiet", bare, "HEAD:refs/heads/main")
-	return bare
-}
-
 type env struct {
 	log   *mcptest.LogBuffer
 	t     *testing.T
@@ -80,6 +57,12 @@ type env struct {
 
 // newEnv runs a gateway with the kind "code" (a git workspace) and the kind "notes" (a scratch workspace). The
 // project "app" of kind code has repo as its remote.
+// remote is a bare repository with a README on main.
+func remote(t *testing.T) string {
+	t.Helper()
+	return gittest.Remote(t, map[string]string{"README": "hello\n"})
+}
+
 func newEnv(t *testing.T, repo string) *env {
 	t.Helper()
 	state := t.TempDir()
@@ -173,7 +156,7 @@ func (e *env) repo(sid string, args ...string) string {
 // show reads a file of a branch in the cache.
 func (e *env) show(branch, file string) string {
 	e.t.Helper()
-	return run(e.t, e.cache(), "show", "refs/heads/"+branch+":"+file)
+	return gittest.Run(e.t, e.cache(), "show", "refs/heads/"+branch+":"+file)
 }
 
 func TestDefaultBranchSaveAndWIP(t *testing.T) {
@@ -196,7 +179,7 @@ func TestDefaultBranchSaveAndWIP(t *testing.T) {
 	if got := e.show(branch, "a.txt"); got != "one" {
 		t.Errorf("a.txt = %q", got)
 	}
-	msg := run(t, e.cache(), "log", "-1", "--format=%an%n%B", "refs/heads/"+branch)
+	msg := gittest.Run(t, e.cache(), "log", "-1", "--format=%an%n%B", "refs/heads/"+branch)
 	if !strings.Contains(msg, "switchboard\nadd a\n\nSwitchboard-Session: "+sid+"\nSwitchboard-Client: Tester Bot") {
 		t.Errorf("commit = %q", msg)
 	}
@@ -215,7 +198,7 @@ func TestDefaultBranchSaveAndWIP(t *testing.T) {
 	if got := e.show(branch, "b.txt"); got != "two" {
 		t.Errorf("WIP b.txt = %q", got)
 	}
-	if msg := run(t, e.cache(), "log", "-1", "--format=%s", "refs/heads/"+branch); msg != "WIP: session "+sid+" (client delete)" {
+	if msg := gittest.Run(t, e.cache(), "log", "-1", "--format=%s", "refs/heads/"+branch); msg != "WIP: session "+sid+" (client delete)" {
 		t.Errorf("WIP subject = %q", msg)
 	}
 	for _, d := range []string{e.sessionDir(sid), e.privateDir(sid)} {
@@ -381,9 +364,9 @@ func TestReadOnly(t *testing.T) {
 	if ws := e.mcp.Status("app", sid, "workspace"); ws["readOnly"] != true || ws["branch"] != "main" {
 		t.Errorf("status = %v", ws)
 	}
-	before := run(t, e.cache(), "for-each-ref", "--format=%(refname) %(objectname)")
+	before := gittest.Run(t, e.cache(), "for-each-ref", "--format=%(refname) %(objectname)")
 	e.mcp.End("app", sid)
-	if after := run(t, e.cache(), "for-each-ref", "--format=%(refname) %(objectname)"); after != before {
+	if after := gittest.Run(t, e.cache(), "for-each-ref", "--format=%(refname) %(objectname)"); after != before {
 		t.Errorf("a read-only session changed the cache:\n%s\n%s", before, after)
 	}
 	if _, err := os.Stat(e.sessionDir(sid)); !os.IsNotExist(err) {
@@ -394,7 +377,7 @@ func TestReadOnly(t *testing.T) {
 func TestEmptyRepository(t *testing.T) {
 	t.Parallel()
 	bare := filepath.Join(t.TempDir(), "empty.git")
-	run(t, filepath.Dir(bare), "init", "--quiet", "--bare", bare)
+	gittest.Run(t, filepath.Dir(bare), "init", "--quiet", "--bare", bare)
 	e := newEnv(t, bare)
 	sid := e.mcp.Open("app", "")
 	e.mcp.OK("app", sid, "whoami", `{}`)
@@ -411,7 +394,7 @@ func TestEmptyRepository(t *testing.T) {
 	sid2 := e.mcp.Open("app", "")
 	e.mcp.OK("app", sid2, "whoami", `{}`)
 	e.mcp.End("app", sid2)
-	if out := run(t, e.cache(), "for-each-ref", "--format=%(refname)"); strings.Count(out, "refs/heads/") != 1 {
+	if out := gittest.Run(t, e.cache(), "for-each-ref", "--format=%(refname)"); strings.Count(out, "refs/heads/") != 1 {
 		t.Errorf("refs = %q", out)
 	}
 }
@@ -423,9 +406,9 @@ func TestEndParksWhenThePublishFails(t *testing.T) {
 	e.mcp.OK("app", sid, "write", `{"path":"p.txt","content":"p"}`)
 	e.mcp.OK("app", sid, "workspace_save", `{"message":"p"}`)
 	// Someone else moves the branch in the cache: the session's next publish is not a fast-forward.
-	main := run(t, e.cache(), "rev-parse", "refs/heads/main")
-	other := run(t, e.cache(), "commit-tree", "-p", main, "-m", "other", main+"^{tree}")
-	run(t, e.cache(), "update-ref", "refs/heads/agent/park", other)
+	main := gittest.Run(t, e.cache(), "rev-parse", "refs/heads/main")
+	other := gittest.Run(t, e.cache(), "commit-tree", "-p", main, "-m", "other", main+"^{tree}")
+	gittest.Run(t, e.cache(), "update-ref", "refs/heads/agent/park", other)
 	e.mcp.OK("app", sid, "write", `{"path":"q.txt","content":"q"}`)
 	if out, isErr := e.mcp.Call("app", sid, "workspace_save", `{"message":"q"}`); !isErr || !strings.Contains(out, "does not have") {
 		t.Errorf("save = %q", out)

@@ -404,3 +404,11 @@ func (p *Portal) hostNeeds() []need {
 	}
 	return needs
 }
+
+func (p *Portal) hubRoutes(m *http.ServeMux) {
+	m.HandleFunc("GET /api/v1/version", p.apiVersion)
+	m.HandleFunc("GET /api/v1/host", p.apiHost)
+	if len(p.peers) > 0 {
+		m.HandleFunc("GET /hosts", p.hostsPage)
+	}
+}

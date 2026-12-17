@@ -54,6 +54,7 @@ Tests use descriptive and meaningful phrases (DAMP). A reader understands a test
 | 5.4 Tests run in any order and in parallel. | Call `t.Parallel()`. A test must not need another test to run first. |
 | 5.5 Do not depend on order that is not a contract. | When the code does not promise an order, sort before you compare. |
 | 5.6 Do not depend on the host's tools. | A test that needs a command to run makes the test binary that command, with `internal/testcmd`. Do not run `cp`, `sleep` or a shell script. A build sandbox does not have the tools where a CI runner has them. `testcmd.Tools` has `exit`, `write` and `wait`. A package adds its own commands, as `internal/render` does. |
+| 5.7 Use the shared helpers for git. | A test that needs a repository makes it with `internal/gittest`. `gittest.Remote` makes a bare remote with one commit on main. `gittest.Run` runs git and ends the test when git fails. Do not copy these helpers into a package. |
 
 ## 6. Architectural boundaries
 
