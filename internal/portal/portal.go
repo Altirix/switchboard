@@ -91,15 +91,8 @@ type Portal struct {
 	peers map[string]*peer
 }
 
-// New makes the portal of a gateway. cfg.Portal must be set.
-func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) (*Portal, error) {
-	if cfg.Portal == nil {
-		return nil, errors.New("portal: no portal in the config")
-	}
-	trusted, err := cfg.Portal.Prefixes()
-	if err != nil {
-		return nil, err
-	}
+// fill sets each option that the caller left empty to its default.
+func (opt *Options) fill() {
 	if opt.Log == nil {
 		opt.Log = slog.New(slog.DiscardHandler)
 	}
@@ -112,6 +105,18 @@ func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) 
 	if opt.Client == nil {
 		opt.Client = &http.Client{Timeout: peerTimeout}
 	}
+}
+
+// New makes the portal of a gateway. cfg.Portal must be set.
+func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) (*Portal, error) {
+	if cfg.Portal == nil {
+		return nil, errors.New("portal: no portal in the config")
+	}
+	trusted, err := cfg.Portal.Prefixes()
+	if err != nil {
+		return nil, err
+	}
+	opt.fill()
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
