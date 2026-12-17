@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -140,8 +141,8 @@ func (w *world) newGateway() http.Handler {
 
 func quote(s string) string { return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"` }
 
-// startRelay runs a relay until the test ends.
-func (w *world) startRelay() {
+// startRelay runs a relay until the test ends, or until the test calls the stop function that it gives.
+func (w *world) startRelay() (stop func()) {
 	w.t.Helper()
 	r, err := relay.New(w.cfg, slog.New(slog.NewTextHandler(w.log, nil)))
 	if err != nil {
@@ -151,14 +152,18 @@ func (w *world) startRelay() {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- r.Run(ctx) }()
-	w.t.Cleanup(func() {
-		// The gateway ends its sessions first, so their end paths get the relay's reports and do not wait.
-		w.srv.Shutdown()
+	stop = sync.OnceFunc(func() {
 		cancel()
 		if err := <-done; err != nil {
 			w.t.Error(err)
 		}
 	})
+	w.t.Cleanup(func() {
+		// The gateway ends its sessions first, so their end paths get the relay's reports and do not wait.
+		w.srv.Shutdown()
+		stop()
+	})
+	return stop
 }
 
 // commitToRemote commits one file in the seed and pushes it to a branch of the remote. It gives the commit.
