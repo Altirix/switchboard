@@ -114,6 +114,41 @@ func (r *Relay) removeKey(project string) {
 	}
 }
 
+// rotateKey deletes the project's key, makes a new one and reports it as the answer to the request answers. The old
+// key stops working at once. The owner must put the new key on the git host. A relay that makes no keys refuses.
+func (r *Relay) rotateKey(ctx context.Context, name string, answers int64) {
+	reason := r.rotate(ctx, name, answers)
+	if reason == "" {
+		return
+	}
+	r.log.Warn("no new deploy key", "project", name, "reason", reason)
+	r.report(ctx, gateway.Report{Type: gateway.EventKeyRotationFailed, Project: name, Detail: reason, Answers: answers})
+}
+
+// rotate makes the new key and reports it. It gives the reason when it made no key.
+func (r *Relay) rotate(ctx context.Context, name string, answers int64) string {
+	if !r.cfg.DeployKeys {
+		return "the relay makes no deploy keys: deployKeys is off in its config"
+	}
+	if err := r.refresh(ctx); err != nil {
+		return "cannot read the projects: " + err.Error()
+	}
+	if _, ok := r.project(name); !ok {
+		return "the gateway does not list the project for the relay"
+	}
+	r.removeKey(name)
+	pub, err := r.ensureKey(name)
+	if err != nil {
+		return "cannot make the deploy key: " + err.Error()
+	}
+	if r.report(ctx, gateway.Report{Type: gateway.EventDeployKey, Project: name, Detail: pub, Answers: answers}) {
+		r.mu.Lock()
+		r.reported[name] = pub
+		r.mu.Unlock()
+	}
+	return ""
+}
+
 // validProject refuses a name from an event that could leave the keys folder.
 func validProject(name string) bool { return gateway.ValidName(name) }
 

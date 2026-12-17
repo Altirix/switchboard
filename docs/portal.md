@@ -290,6 +290,11 @@ Project details (`/<host>/projects/<p>`): kind and its capabilities, repo URL, b
 kind's limits), the deploy key's fingerprint and "Check access", the MCP address with a copy button,
 samples quota, and the last 10 audit events of the project.
 
+The details page has a form to change the repo URL, the base branch, the protected branches and the caps. The
+name and the kind cannot change. A new repo or base branch needs a project with no live or parked session. A refused
+change shows the page again with the typed values and the reason. "New key" (name typed) asks the relay for a new
+deploy key. The relay deletes the old key. The panel then shows the new key and says to replace it on the git host.
+
 ### e. Endpoints (PF05)
 
 ```

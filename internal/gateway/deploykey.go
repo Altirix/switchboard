@@ -31,6 +31,29 @@ type DeployKey struct {
 	Fingerprint string       `json:"fingerprint,omitempty"`
 	Made        time.Time    `json:"made,omitzero"`
 	Check       *AccessCheck `json:"check,omitempty"`
+	// Rotation is the owner's last request for a new key, while it waits and after the new key came.
+	Rotation *KeyRotation `json:"rotation,omitempty"`
+}
+
+// The states of a key rotation.
+const (
+	RotationWaiting = "waiting"
+	// RotationDone means that the relay deleted the old key and reported a new one. The owner must replace the deploy
+	// key on the git host.
+	RotationDone   = "done"
+	RotationFailed = "failed"
+)
+
+// KeyRotation is one request for a new deploy key.
+type KeyRotation struct {
+	Requested time.Time `json:"requested"`
+	Done      time.Time `json:"done,omitzero"`
+	// Result is RotationWaiting until the relay answers.
+	Result string `json:"result"`
+	Detail string `json:"detail,omitempty"`
+	// Epoch and Seq name the request event, so that only its answer counts.
+	Epoch string `json:"epoch"`
+	Seq   int64  `json:"seq"`
 }
 
 // AccessCheck is one check of the deploy key's access to the remote.
@@ -115,7 +138,43 @@ func (s *Server) setDeployKey(project, line string) error {
 		if k.PublicKey == line {
 			return false
 		}
-		*k = DeployKey{PublicKey: line, Fingerprint: fp, Made: s.opt.Now().UTC()}
+		now := s.opt.Now().UTC()
+		// The first new key after a request is its answer, also when a relay restart lost the request's number.
+		rot := k.Rotation
+		if rot != nil && rot.Result == RotationWaiting {
+			rot.Result, rot.Done = RotationDone, now
+		} else {
+			rot = nil
+		}
+		*k = DeployKey{PublicKey: line, Fingerprint: fp, Made: now, Rotation: rot}
+		return true
+	})
+	return err
+}
+
+// RequestKeyRotation asks the relay to delete the project's deploy key and make a new one. The new key comes later.
+// Until the owner puts it on the git host, the relay cannot reach the remote.
+func (s *Server) RequestKeyRotation(name string) (DeployKey, error) {
+	project, err := s.relayProject(name)
+	if err != nil {
+		return DeployKey{}, err
+	}
+	e := s.Emit(Event{Type: EventKeyRotationRequested, Project: project})
+	return s.updateDeployKey(project, func(k *DeployKey) bool {
+		k.Rotation = &KeyRotation{Requested: e.Time, Result: RotationWaiting, Epoch: s.epoch, Seq: e.Seq}
+		return true
+	})
+}
+
+// setRotationFailed stores the relay's refusal of the rotation with the seq answers. A refusal of an older request,
+// or of a request of an earlier gateway run, changes nothing.
+func (s *Server) setRotationFailed(project string, answers int64, detail string) error {
+	_, err := s.updateDeployKey(project, func(k *DeployKey) bool {
+		r := k.Rotation
+		if r == nil || r.Seq != answers || r.Epoch != s.epoch || r.Result != RotationWaiting {
+			return false
+		}
+		r.Result, r.Detail, r.Done = RotationFailed, strings.TrimSpace(detail), s.opt.Now().UTC()
 		return true
 	})
 	return err

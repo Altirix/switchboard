@@ -24,6 +24,10 @@ func (s *Server) admit(sess *Session) (int, error) {
 		s.mu.Unlock()
 		return CodeDraining, err
 	}
+	if cur := s.projects[sess.project.Name]; cur != nil && cur != sess.project && cur.kind == sess.project.kind {
+		// The owner changed the project after the request looked it up. The session starts with the change.
+		sess.project = cur
+	}
 	// A reserve above the whole budget never fits. Refuse before the loop, which would evict idle sessions for nothing.
 	if k := sess.project.kind; s.cfg.MemoryBudget > 0 && k.MemoryReserve > s.cfg.MemoryBudget {
 		s.mu.Unlock()
@@ -59,7 +63,7 @@ func (s *Server) overLimit(start *Session) (int, []*Session) {
 			continue
 		}
 		reserved += sess.project.kind.MemoryReserve
-		if sess.project == p {
+		if sess.project.Name == p.Name {
 			mine++
 		}
 		if start.sameClient(sess) {
@@ -70,7 +74,7 @@ func (s *Server) overLimit(start *Session) (int, []*Session) {
 	case s.cfg.MaxSessionsPerClient > 0 && client >= s.cfg.MaxSessionsPerClient:
 		return CodeClientLimit, s.holding(start.sameClient)
 	case mine >= p.MaxSessions:
-		return CodeSessionLimit, s.holding(func(sess *Session) bool { return sess.project == p })
+		return CodeSessionLimit, s.holding(func(sess *Session) bool { return sess.project.Name == p.Name })
 	case s.cfg.MemoryBudget > 0 && reserved+p.kind.MemoryReserve > s.cfg.MemoryBudget:
 		return CodeNoMemory, s.holding(func(*Session) bool { return true })
 	}

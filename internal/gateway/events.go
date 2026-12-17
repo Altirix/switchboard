@@ -36,12 +36,20 @@ const (
 	EventProjectAdded = "project_added"
 	// EventProjectRemoved tells the relay to delete the project's deploy key.
 	EventProjectRemoved = "project_removed"
+	// EventProjectUpdated says that the owner changed a project. Detail lists the changed fields, such as "repo". The
+	// relay reads the projects again and syncs the project from its remote.
+	EventProjectUpdated = "project_updated"
 	// EventDeployKey is the relay's report of a project's public deploy key, in Detail.
 	EventDeployKey = "deploy_key"
 	// EventAccessCheckRequested asks the relay to check the deploy key's access to the remote.
 	EventAccessCheckRequested = "access_check_requested"
 	// EventAccessChecked is the relay's answer: Detail is the result, then a colon and the reason when it failed.
 	EventAccessChecked = "access_checked"
+	// EventKeyRotationRequested asks the relay to delete the project's deploy key and make a new one. The relay
+	// answers with a deploy_key report of the new key, or with key_rotation_failed.
+	EventKeyRotationRequested = "key_rotation_requested"
+	// EventKeyRotationFailed is the relay's answer when it made no new key. Detail is the reason.
+	EventKeyRotationFailed = "key_rotation_failed"
 )
 
 // eventLog keeps the last events in memory. A reader that falls behind more than its size reads from the oldest
