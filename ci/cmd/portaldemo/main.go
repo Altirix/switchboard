@@ -88,6 +88,14 @@ func run(ctx context.Context, listen string, ready func(addr string)) error {
 	if cfg.Portal.Peers, err = demoPeers(ctx, state, self, log); err != nil {
 		return err
 	}
+	metrics, err := serve(ctx, "127.0.0.1:0", demoMetrics())
+	if err != nil {
+		return err
+	}
+	cfg.Portal.Endpoints = &gateway.PortalEndpoints{
+		MetricsURL: "http://" + metrics, DashboardURL: "https://dashboards.example/d/mcp?var-target={target}",
+		CallsQuery: "demo_calls", ErrorsQuery: "demo_errors",
+	}
 	clock := &demoClock{}
 	srv, err := gateway.New(cfg, gateway.Options{Log: log, Now: clock.Now, Capabilities: map[string]gateway.Factory{
 		workspace.Name: workspace.New, storecap.Name: storecap.New, unitscap.Name: unitscap.New,
@@ -158,6 +166,40 @@ func demoPeers(ctx context.Context, state, self string, log *slog.Logger) (map[s
 		"lab2": {URL: "http://" + web, TokenFile: token},
 		"lab3": {URL: "http://127.0.0.1:9", TokenFile: token},
 	}, nil
+}
+
+// demoMetrics is a metrics store with the probe results of a few endpoints, one of them down.
+func demoMetrics() http.Handler {
+	type row struct {
+		target, profile, up, tools, seconds, calls, errors string
+	}
+	rows := []row{
+		{"fetch", "web", "1", "1", "0.21", "42", "0"},
+		{"controller", "hw", "1", "12", "0.44", "130", "3"},
+		{"searxng", "web", "1", "2", "0.35", "17", "0"},
+		{"parts-search", "hw", "0", "", "", "0", ""},
+	}
+	pick := map[string]func(row) (string, string){
+		"mcp_probe_up":      func(r row) (string, string) { return `,"profile":"` + r.profile + `"`, r.up },
+		"mcp_probe_tools":   func(r row) (string, string) { return "", r.tools },
+		"mcp_probe_seconds": func(r row) (string, string) { return "", r.seconds },
+		"demo_calls":        func(r row) (string, string) { return "", r.calls },
+		"demo_errors":       func(r row) (string, string) { return "", r.errors },
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f, ok := pick[r.URL.Query().Get("query")]
+		if !ok {
+			_, _ = w.Write([]byte(`{"status":"error","error":"unknown query"}`))
+			return
+		}
+		var out []string
+		for _, row := range rows {
+			if labels, v := f(row); v != "" {
+				out = append(out, fmt.Sprintf(`{"metric":{"target":%q%s},"value":[0,%q]}`, row.target, labels, v))
+			}
+		}
+		_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"vector","result":[%s]}}`, strings.Join(out, ","))
+	})
 }
 
 // config is the gateway config of the demo: a scratch kind with samples, a git kind with units, and a kind with a

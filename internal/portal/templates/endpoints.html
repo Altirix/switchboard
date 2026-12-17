@@ -1,0 +1,44 @@
+{{define "content"}}{{$v := .}}{{$d := .Data}}{{$r := $d.Read}}
+<div class="page-head"><div>
+  <h1>Endpoints</h1>
+  <p class="sub">Every MCP endpoint that the probe checks, down first. Read-only.</p>
+</div><span class="tag">From the metrics store</span></div>
+
+<form class="filter-bar" method="get" action="/endpoints">
+  {{if $d.Profiles}}<label class="select-label"><span class="sr-only">Profile</span>
+    <select name="profile" data-autosubmit>
+      <option value="">Profile: all</option>
+      {{range $d.Profiles}}<option value="{{.}}"{{if eq . $d.Profile}} selected{{end}}>Profile: {{.}}</option>{{end}}
+    </select>
+  </label>{{end}}
+  <label class="select-label"><span class="sr-only">State</span>
+    <select name="state" data-autosubmit>
+      <option value="">State: all</option>
+      <option value="down"{{if eq $d.State "down"}} selected{{end}}>State: down</option>
+      <option value="up"{{if eq $d.State "up"}} selected{{end}}>State: up</option>
+    </select>
+  </label>
+  <noscript><button class="btn" type="submit">Filter</button></noscript>
+</form>
+
+{{if $r.Err}}<div class="banner tone-warn" role="status"><strong>No data.</strong> <span>{{$r.Err}}.</span></div>
+{{else if $d.Shown}}
+<div class="card"><table class="list" data-cards>
+  <caption class="sr-only">Endpoints</caption>
+  <thead><tr><th scope="col">Target</th><th scope="col">State</th><th scope="col">Tools</th><th scope="col">Probe</th>{{if $d.Calls}}<th scope="col">Calls/h</th>{{end}}{{if $d.Errors}}<th scope="col">Errors/h</th>{{end}}<th scope="col">Profile</th><th scope="col" class="right"><span class="sr-only">Links</span></th></tr></thead>
+  <tbody>{{range $d.Shown}}<tr{{if not .Up}} class="row-warn"{{end}}>
+    <td data-label="Target" class="mono">{{.Target}}</td>
+    <td data-label="State">{{if .Up}}<span class="status tone-ok"><span aria-hidden="true">✔</span> Up</span>{{else}}<span class="status tone-danger"><span aria-hidden="true">✖</span> Down</span>{{end}}</td>
+    <td data-label="Tools">{{if ge .Tools 0}}{{.Tools}}{{else}}-{{end}}</td>
+    <td data-label="Probe">{{if ge .Seconds 0.0}}{{printf "%.1f" .Seconds}} s{{else}}-{{end}}</td>
+    {{if $d.Calls}}<td data-label="Calls/h">{{if ge .Calls 0.0}}{{printf "%.0f" .Calls}}{{else}}-{{end}}</td>{{end}}
+    {{if $d.Errors}}<td data-label="Errors/h">{{if ge .Errors 0.0}}{{printf "%.0f" .Errors}}{{else}}-{{end}}</td>{{end}}
+    <td data-label="Profile">{{or .Profile "-"}}</td>
+    <td data-label="Links" class="right">{{with .Sessions}}<a class="btn" href="{{.}}">Sessions</a>{{end}}{{with .Dashboard}} <a class="btn" href="{{.}}" rel="noopener noreferrer" target="_blank">Dashboard ↗</a>{{end}}</td>
+  </tr>{{end}}</tbody>
+</table></div>
+{{else}}
+{{template "empty" (dict "Title" "No endpoints." "Text" "The metrics store has no probe result that matches.")}}
+{{end}}
+<p class="muted small">Data from the metrics store, read at <time datetime="{{iso $r.At}}">{{when $r.At}}</time>. The values are as fresh as the probe's last run. History and alerts stay in the dashboards.</p>
+{{end}}

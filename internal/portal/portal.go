@@ -52,7 +52,7 @@ type Options struct {
 	Heartbeat time.Duration
 	// Version is the gateway's version, for GET /api/v1/version and the Hosts page.
 	Version string
-	// Client reads the peers. The default has a timeout.
+	// Client reads the peers and the metrics store. The default has a timeout.
 	Client *http.Client
 }
 
@@ -89,6 +89,8 @@ type Portal struct {
 	// hub is, on a peer, the hub that may call this portal. peers are, on the hub, the gateways it shows.
 	hub   *hubAuth
 	peers map[string]*peer
+	// endpointsCache keeps the last read of the metrics store.
+	endpointsCache endpointsCache
 }
 
 // fill sets each option that the caller left empty to its default.

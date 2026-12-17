@@ -98,15 +98,19 @@ func TestParseConfigErrors(t *testing.T) {
 			"records":{"tools":[{"record":"name","addr":"a","value":"v"}]}}`),
 		"records, import arguments not an object": kind(`{` + cmd + `,"capabilities":["workspace","units","records"],"workspace":"git","projects":true,
 			"records":{"tools":[{"tool":"t","record":"name","addr":"a","value":"v"}],"import":{"tool":"i","arguments":[1]}}}`),
-		"hub, bad address":     `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"hub":{"address":"h","tokenFile":"/t"}},"kinds":{"k":{` + cmd + `}}}`,
-		"hub, relative token":  `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"hub":{"address":"192.0.2.1","tokenFile":"t"}},"kinds":{"k":{` + cmd + `}}}`,
-		"peer, bad name":       `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"A":{"url":"http://a","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
-		"peer, reserved name":  `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"api":{"url":"http://a","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
-		"peer, own name":       `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"local":{"url":"http://a","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
-		"peer, bad scheme":     `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"ftp://a","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
-		"peer, no host":        `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
-		"peer, a path":         `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://a/x","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
-		"peer, relative token": `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://a","tokenFile":"t"}}},"kinds":{"k":{` + cmd + `}}}`,
+		"hub, bad address":         `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"hub":{"address":"h","tokenFile":"/t"}},"kinds":{"k":{` + cmd + `}}}`,
+		"hub, relative token":      `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"hub":{"address":"192.0.2.1","tokenFile":"t"}},"kinds":{"k":{` + cmd + `}}}`,
+		"peer, bad name":           `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"A":{"url":"http://a","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
+		"peer, reserved name":      `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"api":{"url":"http://a","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
+		"peer, own name":           `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"local":{"url":"http://a","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
+		"peer, bad scheme":         `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"ftp://a","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
+		"peer, no host":            `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
+		"peer, a path":             `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://a/x","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
+		"peer, relative token":     `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://a","tokenFile":"t"}}},"kinds":{"k":{` + cmd + `}}}`,
+		"endpoints, no url":        `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"endpoints":{}},"kinds":{"k":{` + cmd + `}}}`,
+		"endpoints, bad url":       `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"endpoints":{"metricsUrl":"ftp://m"}},"kinds":{"k":{` + cmd + `}}}`,
+		"endpoints, bad dashboard": `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"endpoints":{"metricsUrl":"http://m","dashboardUrl":"dash/{target}"}},"kinds":{"k":{` + cmd + `}}}`,
+		"portal host endpoints":    `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"host":"endpoints"},"kinds":{"k":{` + cmd + `}}}`,
 		"unit samples, no store": kind(`{` + cmd + `,"capabilities":["workspace","units"],"workspace":"git","projects":true,
 			"units":{"samples":{}}}`),
 		"shared without the units cap": kind(`{` + cmd + `,"capabilities":["workspace","shared"],"workspace":"git","projects":true,"shared":{"units":["a"]}}`),
@@ -341,5 +345,18 @@ func TestPortalAcceptsAHubAndPeersOverHTTPAndHTTPS(t *testing.T) {
 	must(t, err)
 	if len(c.Portal.Peers) != 2 || c.Portal.Hub == nil {
 		t.Errorf("portal = %+v", c.Portal)
+	}
+}
+
+func TestPortalEndpointsNeedNoDashboard(t *testing.T) {
+	t.Parallel()
+
+	c, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s",
+		"portal":{"listen":"z","trustedProxies":["::1"],"endpoints":{"metricsUrl":"http://192.0.2.20:9090/"}},
+		"kinds":{"k":{"server":{"command":["/x"]}}}}`))
+
+	must(t, err)
+	if c.Portal.Endpoints.MetricsURL != "http://192.0.2.20:9090" {
+		t.Errorf("metricsUrl = %q, want it without the trailing slash", c.Portal.Endpoints.MetricsURL)
 	}
 }

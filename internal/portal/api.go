@@ -43,6 +43,10 @@ func (p *Portal) routes() {
 	if len(p.peers) > 0 {
 		m.HandleFunc("GET /hosts", p.hostsPage)
 	}
+	if p.cfg.Endpoints != nil {
+		m.HandleFunc("GET /api/v1/endpoints", p.apiEndpoints)
+		m.HandleFunc("GET /endpoints", p.endpointsPage)
+	}
 	m.HandleFunc("GET /api/v1/drain", p.apiDrainStatus)
 	m.HandleFunc("POST /api/v1/drain", p.apiDrain)
 	m.HandleFunc("DELETE /api/v1/drain", p.apiResume)
