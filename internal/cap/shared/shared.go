@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	recordscap "github.com/Altirix/switchboard/internal/cap/records"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gate"
@@ -49,7 +50,9 @@ type Capability struct {
 	cfg   gateway.SharedConfig
 	units *unitscap.Manager
 	store *store
-	git   gitx.Git
+	// records gives the conflicts of the records reducer, or is nil when the kind has no records.
+	records *recordscap.Book
+	git     gitx.Git
 	// Now is the clock. Tests change it.
 	Now func() time.Time
 }
@@ -62,6 +65,9 @@ func New(env gateway.CapabilityEnv) (gateway.Capability, error) {
 	c := &Capability{
 		cfg: *env.Kind.Shared, units: unitscap.Open(env.Config), store: open(env.Config.StateDir),
 		git: gitx.Git{Path: env.Config.Git}, Now: time.Now,
+	}
+	if env.Kind.Records != nil {
+		c.records = recordscap.OpenBook(env.Config)
 	}
 	if c.cfg.Staleness != gateway.StaleNotice {
 		c.units.AddSubmitCheck(env.KindName, Name, c.fresh)
@@ -94,7 +100,7 @@ func (c *Capability) Tools() []gateway.Tool {
 			Call:       c.request,
 		},
 		{
-			Definition: json.RawMessage(`{"name":"list_changes","description":"List change requests, newest first.","inputSchema":{"type":"object","properties":{"status":{"type":"string","enum":["open","accepted","rejected","superseded"]},"target":{"type":"string"}}}}`),
+			Definition: json.RawMessage(`{"name":"list_changes","description":"List change requests, newest first. With records, it also lists the conflicts of the lead's last merge of records.","inputSchema":{"type":"object","properties":{"status":{"type":"string","enum":["open","accepted","rejected","superseded"]},"target":{"type":"string"}}}}`),
 			Call:       c.list,
 		},
 		{
@@ -248,7 +254,15 @@ func (c *Capability) list(_ context.Context, s *gateway.Session, raw json.RawMes
 	if err != nil {
 		return "", err
 	}
-	b, err := json.Marshal(map[string]any{"changes": out})
+	view := map[string]any{"changes": out}
+	if c.records != nil {
+		st, err := c.records.State(s.Project().Name)
+		if err != nil {
+			return "", err
+		}
+		view["recordConflicts"] = st.Conflicts
+	}
+	b, err := json.Marshal(view)
 	return string(b), err
 }
 

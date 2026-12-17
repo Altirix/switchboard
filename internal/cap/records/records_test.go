@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -162,11 +163,20 @@ func TestRecords(t *testing.T) {
 		t.Errorf("b's records = %+v", got)
 	}
 	refused(t, e, a, "only the lead")
-	checkLead(t, e, []string{filepath.Join(adir, "notes", a+".jsonl"), filepath.Join(bdir, "notes", b+".jsonl")}, b)
+	// A worker's submit tells it of conflicts with its records, and writes nothing.
+	copyFile(t, filepath.Join(bdir, "notes", b+".jsonl"), filepath.Join(adir, "notes", b+".jsonl"))
+	texts, isErr := e.mcp.CallAll("app", a, "unit_submit", `{"unit":"region:a"}`)
+	if isErr || !strings.Contains(strings.Join(texts, "\n"), "your records conflict with others at notes/ 0x3000 name") {
+		t.Errorf("a's submit = %v, %v", texts, isErr)
+	}
+	if _, err := os.Stat(filepath.Join(adir, "notes", MergedFile)); err == nil {
+		t.Error("a worker's submit wrote the merged file")
+	}
+	checkLead(t, e, []string{filepath.Join(adir, "notes", a+".jsonl"), filepath.Join(bdir, "notes", b+".jsonl")}, a, b)
 }
 
-// checkLead has the lead merge the branches, then the records. b is the session whose record the lead picks.
-func checkLead(t *testing.T, e *env, files []string, b string) {
+// checkLead has the lead merge the branches, then the records. The owner picks a's record, then the lead picks b's.
+func checkLead(t *testing.T, e *env, files []string, a, b string) {
 	t.Helper()
 	lead, ldir := e.open()
 	if err := e.cap.units.SetLead("app", lead, "agent/lead"); err != nil {
@@ -182,6 +192,13 @@ func checkLead(t *testing.T, e *env, files []string, b string) {
 	md, err := os.ReadFile(filepath.Join(ldir, "notes", ConflictsFile)) //nolint:gosec // G304: the test's own folder.
 	if err != nil || !strings.Contains(string(md), "`0x3000`") {
 		t.Errorf("conflicts = %s, %v", md, err)
+	}
+	checkOwnerPick(t, e, lead, a+"/2")
+	// The lead's submit merges before the save.
+	e.mcp.OK("app", b, "release_unit", `{"unit":"region:b"}`)
+	e.mcp.OK("app", lead, "claim_unit", `{"unit":"region:b"}`)
+	if texts, isErr := e.mcp.CallAll("app", lead, "unit_submit", `{"unit":"region:b"}`); isErr || !strings.Contains(strings.Join(texts, "\n"), "the records were merged before the save") {
+		t.Errorf("the lead's submit = %v, %v", texts, isErr)
 	}
 	refused(t, e, lead, "no record has the id")
 	out = e.mcp.OK("app", lead, "reduce_records", `{"pick":"`+b+`/3"}`)
@@ -301,5 +318,25 @@ func TestAFolderForEachSample(t *testing.T) {
 	copyFile(t, filepath.Join(who.Dir, dir, a+".jsonl"), filepath.Join(ldir, dir, a+".jsonl"))
 	if out := e.mcp.OK("app", lead, "reduce_records", `{}`); !strings.Contains(out, "Merged 2 records into 2 in "+dir+MergedFile) {
 		t.Errorf("reduce_records = %s", out)
+	}
+}
+
+// checkOwnerPick has the owner pick a record of the lead's last merge, and the lead apply it.
+func checkOwnerPick(t *testing.T, e *env, lead, id string) {
+	t.Helper()
+	if st, err := e.cap.book.State("app"); err != nil || len(st.Conflicts) != 1 || st.By != lead {
+		t.Errorf("state = %+v, %v", st, err)
+	}
+	if err := e.cap.book.Pick("app", "nope", "owner:o", time.Now()); !errors.Is(err, ErrNoConflict) {
+		t.Errorf("a pick of no conflict = %v", err)
+	}
+	if err := e.cap.book.Pick("app", id, "owner:o", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if out := e.mcp.OK("app", lead, "reduce_records", `{}`); !strings.Contains(out, "0 conflicts") {
+		t.Errorf("reduce_records with the owner's pick = %s", out)
+	}
+	if st, _ := e.cap.book.State("app"); len(st.Picks) != 0 || len(st.Conflicts) != 0 {
+		t.Errorf("state after the pick = %+v", st)
 	}
 }
