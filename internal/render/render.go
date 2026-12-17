@@ -28,6 +28,7 @@ import (
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
+	"github.com/Altirix/switchboard/internal/logtext"
 )
 
 // The states of a render.
@@ -212,10 +213,11 @@ func (m *Manager) Start(ctx context.Context, p gateway.Project, commit string) (
 	m.mu.Unlock()
 	m.wg.Go(func() {
 		err := m.run(p, v, commit, dir)
+		// The commit comes from a request: a log line gets it, and the error that can hold it, cleaned.
 		if err != nil {
-			m.Log.Error("render failed", "project", p.Name, "commit", commit, "error", err.Error())
+			m.Log.Error("render failed", "project", p.Name, "commit", logtext.Clean(commit), "error", logtext.Clean(err.Error()))
 		} else {
-			m.Log.Info("render done", "project", p.Name, "commit", commit)
+			m.Log.Info("render done", "project", p.Name, "commit", logtext.Clean(commit))
 		}
 		m.mu.Lock()
 		j.done, j.err = true, err

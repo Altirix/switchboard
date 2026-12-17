@@ -120,6 +120,32 @@ func newEnv(t *testing.T) *env {
 	return &env{t: t, cfg: cfg, srv: srv, portal: p, web: web, mcp: &mcptest.Client{T: t, Base: mcpSrv.URL, HTTP: mcpSrv.Client()}, state: state, user: "owner"}
 }
 
+// newBareEnv makes a portal with no capabilities, for the kinds of kindsJSON, such as {"notes":{...}}. Its kinds
+// need no server that runs.
+func newBareEnv(t *testing.T, kindsJSON string) *env {
+	t.Helper()
+	state := t.TempDir()
+	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + state + `",
+		"portal":{"listen":"z","trustedProxies":["127.0.0.1","::1/128"]},"kinds":` + kindsJSON + `}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := gateway.New(cfg, gateway.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := New(srv, cfg, nil, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := httptest.NewServer(p)
+	t.Cleanup(func() {
+		web.Close()
+		srv.Shutdown()
+	})
+	return &env{t: t, cfg: cfg, srv: srv, portal: p, web: web, state: state, user: "owner"}
+}
+
 // reply is a read response.
 type reply struct {
 	StatusCode int

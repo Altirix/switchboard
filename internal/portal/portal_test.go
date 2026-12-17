@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"mime/multipart"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -568,27 +567,7 @@ func TestSessionHelpers(t *testing.T) {
 // do not read a store. A page that no kind gives content has no link either.
 func TestAPortalWithNoStore(t *testing.T) {
 	t.Parallel()
-	state := t.TempDir()
-	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + state + `",
-		"portal":{"listen":"z","trustedProxies":["127.0.0.1","::1/128"]},
-		"kinds":{"notes":{"server":{"command":["/x"]},"projects":true}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv, err := gateway.New(cfg, gateway.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := New(srv, cfg, nil, Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	web := httptest.NewServer(p)
-	t.Cleanup(func() {
-		web.Close()
-		srv.Shutdown()
-	})
-	e := &env{t: t, cfg: cfg, srv: srv, portal: p, web: web, state: state, user: "owner"}
+	e := newBareEnv(t, `{"notes":{"server":{"command":["/x"]},"projects":true}}`)
 	e.addProject("n", "notes")
 	for _, page := range []string{"/", "/local/projects"} {
 		body := e.get(page, http.StatusOK)

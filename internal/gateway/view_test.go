@@ -27,14 +27,18 @@ func TestViewConfig(t *testing.T) {
 	}
 	for cfg, want := range map[string]string{
 		base(`["view"]`, ``): "needs view.type",
-		base(`[]`, `,"view":{"type":"vnc","url":"https://e/"}`):                     "the view capability is not",
-		base(`["view"]`, `,"view":{"type":"film","url":"https://e/"}`):              `view type "film"`,
-		base(`["view"]`, `,"view":{"type":"vnc","url":"ftp://e/"}`):                 "http or https",
-		base(`["view"]`, `,"view":{"type":"vnc","url":"https://e/","version":"1"}`): "only a url",
-		base(`["view"]`, `,"view":{"type":"render","command":["/bin/r"]}`):          "needs workspace git",
-		git(`{"type":"render","url":"https://e/","command":["/bin/r"]}`):            "has no url",
-		git(`{"type":"render","command":["r"]}`):                                    "absolute path",
-		git(`{"type":"render","command":["/bin/r"],"timeout":"-1s"}`):               "below zero",
+		base(`[]`, `,"view":{"type":"vnc","url":"https://e/"}`):                            "the view capability is not",
+		base(`["view"]`, `,"view":{"type":"film","url":"https://e/"}`):                     `view type "film"`,
+		base(`["view"]`, `,"view":{"type":"vnc","url":"ftp://e/"}`):                        "http or https",
+		base(`["view"]`, `,"view":{"type":"vnc","url":"https://e/","version":"1"}`):        "only a url",
+		base(`["view"]`, `,"view":{"type":"vnc","url":"https://e/","command":["/bin/r"]}`): "only a url",
+		base(`["view"]`, `,"view":{"type":"vnc","url":"https://e/","env":{"A":"1"}}`):      "only a url",
+		base(`["view"]`, `,"view":{"type":"vnc","url":"https://e/","timeout":"1m"}`):       "only a url",
+		base(`["view"]`, `,"view":{"type":"vnc","url":"https://e/","maxBytes":1}`):         "only a url",
+		base(`["view"]`, `,"view":{"type":"render","command":["/bin/r"]}`):                 "needs workspace git",
+		git(`{"type":"render","url":"https://e/","command":["/bin/r"]}`):                   "has no url",
+		git(`{"type":"render","command":["r"]}`):                                           "absolute path",
+		git(`{"type":"render","command":["/bin/r"],"timeout":"-1s"}`):                      "below zero",
 	} {
 		if _, err := ParseConfig([]byte(cfg)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: err = %v, want %q", cfg, err, want)

@@ -88,3 +88,58 @@ func TestRenderViewEmpty(t *testing.T) {
 	e.addProject("board", "cad")
 	contains(t, e.get("/local/views/cad", http.StatusOK), "has no commits on")
 }
+
+func TestTheRenderFormReturnsToThePickedCommit(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	base, head := e.seedRender()
+
+	_, loc := e.form("/local/views/cad/render", url.Values{"project": {"board"}, "branch": {"agent"}, "commit": {head}, "diff": {"1"}, "base": {base}})
+
+	back, err := url.Parse(loc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := back.Query()
+	if back.Path != "/local/views/cad" || q.Get("project") != "board" || q.Get("branch") != "agent" || q.Get("commit") != head || q.Get("diff") != "1" {
+		t.Errorf("Location = %s", loc)
+	}
+}
+
+func TestTheRenderPageShowsThePickedProject(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.seedRender()
+	e.addProject("deck", "cad")
+
+	page := e.get("/local/views/cad?project=deck", http.StatusOK)
+
+	contains(t, page, `<input type="hidden" name="project" value="deck">`, "has no commits on")
+}
+
+func TestTheRenderOfAnUnknownProjectSaysSo(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+
+	_, body := e.api(http.MethodGet, "/api/v1/projects/none/renders/"+strings.Repeat("0", 40), "")
+
+	contains(t, body, "no such project")
+}
+
+func TestAHostWithOnlyVNCViewsHasNoRenders(t *testing.T) {
+	t.Parallel()
+	e := newBareEnv(t, `{"browser":{"server":{"command":["/x"]},"projects":true,"capabilities":["view"],
+		"view":{"type":"vnc","url":"https://edge.example/vnc.html"}}}`)
+	e.addProject("b", "browser")
+
+	status, _ := e.form("/local/views/browser/render", url.Values{"project": {"b"}, "commit": {strings.Repeat("0", 40)}})
+	body := e.get("/local/views", http.StatusOK)
+
+	if status != http.StatusNotFound {
+		t.Errorf("the render form = %d, want no such route", status)
+	}
+	contains(t, body, `href="/local/views/browser"`)
+	if strings.Contains(body, ">render<") {
+		t.Error("a vnc view is listed as a render")
+	}
+}
