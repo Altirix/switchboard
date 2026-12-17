@@ -145,7 +145,7 @@ flowchart TD
 | Part | Desktop (at least 720 px) | Phone |
 |---|---|---|
 | Header | Product name, host switcher (All hosts, then each host), live indicator, owner menu | Menu button, product name, host switcher, live indicator |
-| Navigation | Left rail in two groups. Lab: Overview, Hosts, Endpoints. Host: Sessions, Projects, Kinds, Units, Changes, Branches, Samples, Views, Resources, Audit | Drawer from the menu button |
+| Navigation | Left rail in two groups. Lab: Overview, Hosts, Endpoints. Host: Sessions, Projects, Kinds, Units, Changes, Branches, Evidence, Samples, Views, Resources, Audit | Drawer from the menu button |
 | Content | Tables with a filter bar | The same tables, scrolled sideways inside their card |
 | Dialogs | Centred, 480 px | Full screen sheet |
 

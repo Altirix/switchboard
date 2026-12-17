@@ -69,6 +69,8 @@ type view struct {
 	Changes bool
 	// Branches is true when a kind has a git workspace.
 	Branches bool
+	// Evidence is true when a kind keeps evidence of samples in git.
+	Evidence bool
 	Banner   *banner
 	Now      time.Time
 	Data     any
@@ -116,7 +118,7 @@ func (p *Portal) render(w http.ResponseWriter, r *http.Request, status int, name
 	u := user(r.Context())
 	v := view{
 		Title: title, Nav: nav, Host: p.cfg.Host, User: u, SignOut: p.cfg.SignOutURL, CSRF: p.token(u),
-		Samples: len(p.stores) > 0, Units: p.opt.Units != nil, Changes: p.opt.Changes != nil, Branches: len(p.gitKinds) > 0, Now: p.opt.Now(), Data: data,
+		Samples: len(p.stores) > 0, Units: p.opt.Units != nil, Changes: p.opt.Changes != nil, Branches: len(p.gitKinds) > 0, Evidence: len(p.evidence) > 0, Now: p.opt.Now(), Data: data,
 	}
 	if b, ok := messages[r.URL.Query().Get("msg")]; ok {
 		v.Banner = &b
@@ -482,6 +484,7 @@ func (p *Portal) samplePage(w http.ResponseWriter, r *http.Request) {
 	p.render(w, r, http.StatusOK, "sample", x.Name, "samples", map[string]any{
 		"Project": project, "X": x, "Same": same, "NoDownload": slices.Contains(x.Tags, "no-download"),
 		"Cache":    p.cacheEntry(project, x.Name),
+		"Evidence": p.evidenceLink(project, x),
 		"Download": "/api/v1/projects/" + url.PathEscape(project) + "/samples/" + url.PathEscape(x.Name) + "/content",
 	})
 }

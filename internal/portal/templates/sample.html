@@ -2,7 +2,7 @@
 <p class="back"><a href="/{{.Host}}/samples?project={{$d.Project}}">← Samples</a></p>
 <div class="page-head">
   <div><h1 class="clip" title="{{$x.Name}}">{{$x.Name}}</h1><p class="sub">Sample in {{$d.Project}}</p></div>
-  <div class="actions">{{if not $d.NoDownload}}<a class="btn" href="{{$d.Download}}">Download</a>{{end}}</div>
+  <div class="actions">{{with $d.Evidence}}<a class="btn" href="{{.}}">Evidence</a>{{end}}{{if not $d.NoDownload}}<a class="btn" href="{{$d.Download}}">Download</a>{{end}}</div>
 </div>
 {{with $d.Same}}<div class="banner tone-warn" role="status"><strong>The same content is here as:</strong> <span>{{join . ", "}}</span></div>{{end}}
 
