@@ -88,7 +88,14 @@ The gateway serves this API on `relay.listen`. Every request needs the header `A
 
 A new session of a project asks for a fetch with a `sync_requested` event. The `synced` report that answers it gives the event's number in `answers`. The session waits only for that report. An older report can come from a fetch that started before the remote moved. A sync that no session asked for has no `answers`. The gateway coalesces the requests of a project: the sessions that ask while one request waits share the next one.
 
-The reply to `/v1/events` has an `epoch`. It changes when the gateway restarts, and the event numbers start again. The relay then reads the events of the new run from the first one, and looks at every branch again. So the relay answers a sync that a session asked for before the relay saw the restart. The gateway keeps the last 10000 events. When the relay falls behind, it sees a gap in the numbers. It then also looks at every branch again.
+The reply to `/v1/events` has an `epoch`. It changes when the gateway restarts, and the event numbers start again.
+
+When the relay starts, or sees a new epoch, it reads the gateway's events from the first one. It then acts on what still waits:
+
+- A sync or access check request that has no answer. A session or the portal may wait for it.
+- A project removal that no later addition of the project undid. The relay deletes the project's deploy key.
+
+It does not act on the other events again. It then goes on from the newest event, and looks at every branch again. The gateway keeps the last 10000 events. When the relay falls behind, it sees a gap in the numbers. It then also looks at every branch again.
 
 The cache refuses deletes and updates that are not fast-forwards, also from the relay.
 

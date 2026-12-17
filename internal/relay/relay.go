@@ -130,13 +130,13 @@ func (r *Relay) Run(ctx context.Context) error {
 	var nextSync time.Time
 	for ctx.Err() == nil {
 		if epoch == "" {
-			// A new gateway run: start from its newest event, then look at every branch, so nothing is missed.
-			ev, err := r.events(ctx, 1<<62)
-			if err != nil {
+			// A gateway run that this relay did not read: answer what waits in its log, then go on from its newest
+			// event and look at every branch, so nothing is missed.
+			var err error
+			if epoch, last, err = r.catchUp(ctx); err != nil {
 				r.wait(ctx, "cannot reach the gateway", err)
 				continue
 			}
-			epoch, last = ev.Epoch, ev.Last
 			nextSync = time.Time{}
 			r.forgetKeyReports()
 		}
@@ -150,12 +150,8 @@ func (r *Relay) Run(ctx context.Context) error {
 			continue
 		}
 		if ev.Epoch != epoch {
-			// Read the new run from its first event, as the gateway's Events says. A session of the new run may wait
-			// for the answer to a request made before this relay saw the restart.
 			r.log.Info("the gateway restarted; looking at every branch again")
-			epoch, last = ev.Epoch, 0
-			nextSync = time.Time{}
-			r.forgetKeyReports()
+			epoch = ""
 			continue
 		}
 		if len(ev.Events) > 0 && ev.Events[0].Seq > last+1 {
