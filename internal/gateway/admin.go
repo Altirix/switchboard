@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/Altirix/switchboard/internal/logtext"
 )
 
 // This file is what the portal reads and does (docs/portal.md). It holds no HTTP.
@@ -241,8 +243,8 @@ func (s *Server) Audit(e AuditEntry) {
 	if e.Result == "" {
 		e.Result = "ok"
 	}
-	s.opt.Log.Info("audit", "actor", e.Actor, "project", e.Project, "session", e.Session, "action", e.Action,
-		"target", e.Target, "result", e.Result, "detail", e.Detail)
+	s.opt.Log.Info("audit", "actor", logtext.Clean(e.Actor), "project", logtext.Clean(e.Project), "session", e.Session,
+		"action", e.Action, "target", logtext.Clean(e.Target), "result", logtext.Clean(e.Result), "detail", logtext.Clean(e.Detail))
 	a := s.audit
 	a.mu.Lock()
 	defer a.mu.Unlock()

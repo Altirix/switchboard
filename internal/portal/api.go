@@ -334,33 +334,38 @@ func (p *Portal) apiSamples(w http.ResponseWriter, r *http.Request) {
 	answer(w, http.StatusOK, orEmpty(list), err)
 }
 
-// storeProject checks that a project exists and that its kind has the store capability.
-func (p *Portal) storeProject(name string) error {
+// storeProject checks that a project exists and that its kind has the store capability. It gives the project's
+// stored name: a caller uses it in place of the request's, so that no request value builds a path.
+func (p *Portal) storeProject(name string) (string, error) {
 	pr, err := p.project(name)
 	if err == nil && !p.stores[pr.Kind] {
 		err = fmt.Errorf("%w with samples: the kind %s has no store", errNoProject, pr.Kind)
 	}
-	return err
+	return pr.Name, err
 }
 
 func (p *Portal) samplesOf(project string) ([]store.Sample, error) {
-	if err := p.storeProject(project); err != nil {
+	project, err := p.storeProject(project)
+	if err != nil {
 		return nil, err
 	}
 	return p.store.List(project)
 }
 
 // sampleChange runs fn on a sample of a known project, and audits it.
-func (p *Portal) sampleChange(r *http.Request, project, action, name string, fn func() error) error {
-	if err := p.storeProject(project); err != nil {
+// fn gets the project's stored name.
+func (p *Portal) sampleChange(r *http.Request, project, action, name string, fn func(project string) error) error {
+	project, err := p.storeProject(project)
+	if err != nil {
 		return err
 	}
-	return p.record(r, gateway.AuditEntry{Project: project, Action: action, Target: name}, "refused", fn())
+	return p.record(r, gateway.AuditEntry{Project: project, Action: action, Target: name}, "refused", fn(project))
 }
 
 // upload streams a body into the store and audits it.
 func (p *Portal) upload(r *http.Request, project, name string, body io.Reader) (store.Sample, []string, error) {
-	if err := p.storeProject(project); err != nil {
+	project, err := p.storeProject(project)
+	if err != nil {
 		return store.Sample{}, nil, err
 	}
 	x, same, err := p.store.Put(project, name, user(r.Context()), body)
@@ -384,7 +389,7 @@ type sampleUpdate struct {
 }
 
 func (p *Portal) updateSample(r *http.Request, project, name string, u sampleUpdate) (x store.Sample, err error) {
-	err = p.sampleChange(r, project, "sample.tag", name, func() (err error) {
+	err = p.sampleChange(r, project, "sample.tag", name, func(project string) (err error) {
 		x, err = p.store.Update(project, name, u.Tags, u.Notes)
 		return err
 	})
@@ -402,7 +407,7 @@ func (p *Portal) apiUpdateSample(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Portal) deleteSample(r *http.Request, project, name string) error {
-	return p.sampleChange(r, project, "sample.delete", name, func() error { return p.store.Delete(project, name) })
+	return p.sampleChange(r, project, "sample.delete", name, func(project string) error { return p.store.Delete(project, name) })
 }
 
 func (p *Portal) apiDeleteSample(w http.ResponseWriter, r *http.Request) {
@@ -410,7 +415,8 @@ func (p *Portal) apiDeleteSample(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Portal) verify(r *http.Request, project, name string) (bool, error) {
-	if err := p.storeProject(project); err != nil {
+	project, err := p.storeProject(project)
+	if err != nil {
 		return false, err
 	}
 	ok, err := p.store.Verify(project, name)
@@ -430,7 +436,8 @@ func (p *Portal) apiVerify(w http.ResponseWriter, r *http.Request) {
 // question 14). Each download is in the audit.
 func (p *Portal) download(w http.ResponseWriter, r *http.Request) {
 	project, name := r.PathValue("project"), r.PathValue("name")
-	if err := p.storeProject(project); err != nil {
+	project, err := p.storeProject(project)
+	if err != nil {
 		apiError(w, err)
 		return
 	}

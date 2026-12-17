@@ -1,13 +1,16 @@
 name: CodeQL
 
-# Security scanning of the Go code and the workflows (docs/developer-guide.md, section 8). Code scanning needs a public
-# repository or GitHub Advanced Security, so the job runs only once the repository is public.
+# Security and quality scanning of the Go code and the workflows (docs/developer-guide.md, section 8). Code scanning
+# needs a public repository or GitHub Advanced Security, so the job runs only once the repository is public.
+# Any result fails the job, so a pull request cannot merge with one, and the release does not start (section 9).
 
 on:
   pull_request:
   push:
     branches:
       - main
+  # The release workflow runs this file too (.github/workflows/release.yml).
+  workflow_call:
   schedule:
     # Weekly, for new queries on code that has not changed: Monday 05:41 UTC.
     - cron: '41 5 * * 1'
@@ -41,7 +44,18 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.language == 'go' && 'autobuild' || 'none' }}
-          queries: security-extended
+          queries: security-and-quality
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
+          output: sarif
+      # The upload above shows each result in the Security tab. This step fails the job on any result, also one in
+      # code that the pull request did not change, so no alert stays open on main.
+      - name: Fail on any result
+        run: |
+          n=$(jq '[.runs[].results[]] | length' sarif/*.sarif | awk '{s += $1} END {print s + 0}')
+          if [ "$n" -gt 0 ]; then
+            jq -r '.runs[].results[] | "::error file=\(.locations[0].physicalLocation.artifactLocation.uri),line=\(.locations[0].physicalLocation.region.startLine)::\(.ruleId): \(.message.text)"' sarif/*.sarif
+            echo "CodeQL found $n results. Fix them, or see docs/developer-guide.md, section 8." >&2
+            exit 1
+          fi

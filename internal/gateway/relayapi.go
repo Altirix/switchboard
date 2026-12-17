@@ -18,6 +18,8 @@ import (
 
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gitx"
+
+	"github.com/Altirix/switchboard/internal/logtext"
 )
 
 // RelayAPI is the HTTP API that the relay pulls from (docs/design.md, section 8.4). It is served on its own listener,
@@ -180,10 +182,12 @@ func (a *RelayAPI) report(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "report: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	if _, ok := a.relayed(rep.Project); !ok {
+	pr, ok := a.relayed(rep.Project)
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
+	rep.Project = pr.Name
 	switch rep.Type {
 	case EventSynced, EventBranchPushed, EventPushRefused:
 	default:
@@ -195,7 +199,8 @@ func (a *RelayAPI) report(w http.ResponseWriter, r *http.Request) {
 		Type: rep.Type, Project: rep.Project, Branch: rep.Branch, Commit: rep.Commit, Detail: rep.Detail,
 		Answers: rep.Answers,
 	})
-	a.srv.opt.Log.Info("relay report", "type", e.Type, "project", e.Project, "branch", e.Branch, "commit", e.Commit, "detail", e.Detail)
+	a.srv.opt.Log.Info("relay report", "type", logtext.Clean(e.Type), "project", logtext.Clean(e.Project),
+		"branch", logtext.Clean(e.Branch), "commit", logtext.Clean(e.Commit), "detail", logtext.Clean(e.Detail))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -203,11 +208,13 @@ func (a *RelayAPI) report(w http.ResponseWriter, r *http.Request) {
 // pushes the remote's branches. The cache refuses deletes and updates that are not fast-forwards.
 func (a *RelayAPI) git(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/v1/git/")
-	name, tail, _ := strings.Cut(rest, "/")
-	if _, ok := a.relayed(name); !ok || !strings.HasPrefix(tail, "cache.git/") || strings.Contains(tail, "..") {
+	asked, tail, _ := strings.Cut(rest, "/")
+	pr, ok := a.relayed(asked)
+	if !ok || !strings.HasPrefix(tail, "cache.git/") || strings.Contains(tail, "..") {
 		http.NotFound(w, r)
 		return
 	}
+	name := pr.Name // The stored name, so that no request value builds the path.
 	g := gitx.Git{Path: a.srv.cfg.Git}
 	if err := gitx.EnsureBare(r.Context(), g, filepath.Join(a.srv.cfg.StateDir, "projects", name, "cache.git")); err != nil {
 		a.srv.opt.Log.Error("cannot make the cache", "project", name, "error", err.Error())

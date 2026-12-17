@@ -22,6 +22,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/Altirix/switchboard/internal/logtext"
 )
 
 // The default limits (docs/design.md, section 17, question 13).
@@ -143,7 +145,7 @@ func (s *Store) load(project string) (map[string]Sample, error) {
 		// Today a session's server runs as the gateway's user, so it can write this file (docs/design.md, section
 		// 10.2). An entry with a bad name or sum could reach a path outside the project's folder.
 		if !ValidName(x.Name) || !validSum(x.SHA256) {
-			s.Log.Warn("dropped a bad entry of samples.json", "project", project, "name", x.Name, "sha256", x.SHA256)
+			s.Log.Warn("dropped a bad entry of samples.json", "project", logtext.Clean(project), "name", logtext.Clean(x.Name), "sha256", logtext.Clean(x.SHA256))
 			continue
 		}
 		out[x.Name] = x

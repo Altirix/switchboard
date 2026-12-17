@@ -53,6 +53,34 @@ jobs:
     needs: version
     uses: ./.github/workflows/ci.yml
 
+  # CodeQL on the released commit, with the gate of codeql.yml: any result stops the release.
+  codeql:
+    needs: version
+    uses: ./.github/workflows/codeql.yml
+    permissions:
+      contents: read
+      security-events: write
+
+  # No release while code scanning has an open alert on main, from any tool. Fix it, or dismiss it with a reason in
+  # the Security tab, then run the release again.
+  alerts:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      security-events: read
+    steps:
+      - name: Refuse while an alert is open
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          list=$(gh api "repos/$GITHUB_REPOSITORY/code-scanning/alerts?state=open&ref=refs/heads/main&per_page=100" \
+            --jq '.[] | "\(.tool.name) \(.rule.id) \(.most_recent_instance.location.path):\(.most_recent_instance.location.start_line)"')
+          if [ -n "$list" ]; then
+            printf '%s\n' "$list" | sed 's/^/::error::open alert: /'
+            exit 1
+          fi
+
   # Mutation testing of all product code, against the thresholds of .gremlins.yaml.
   # Runs on GitHub's runners unless the repository variable RELEASE_RUNNER_LABELS names a self-hosted runner, as a
   # JSON list such as ["self-hosted", "switchboard-release"]. Only people with write access can start this workflow,
@@ -215,7 +243,7 @@ jobs:
         run: make nix
 
   draft:
-    needs: [version, ci, mutation, lighthouse, fuzz, stress, load, bench, nix]
+    needs: [version, ci, codeql, alerts, mutation, lighthouse, fuzz, stress, load, bench, nix]
     # A release comes only from reviewed code: a run from another branch does the checks only.
     if: ${{ !inputs.checks_only && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
