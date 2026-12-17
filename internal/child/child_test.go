@@ -382,7 +382,11 @@ func TestSendStopsWhenTheContextEnds(t *testing.T) {
 		t.Fatalf("Send = %v, want the context's error and a kill", err)
 	}
 	// A write that waited for the child may leave part of a line in its input: Send killed it.
-	<-p.Done()
+	select {
+	case <-p.Done():
+	case <-time.After(wait):
+		t.Fatal("the child still runs: Send did not kill it")
+	}
 	if p.Err() == nil {
 		t.Error("a killed child must give an exit error")
 	}
