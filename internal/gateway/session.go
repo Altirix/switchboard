@@ -294,14 +294,8 @@ func (s *Session) forward(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 	defer stop()
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	proc, err := s.bind(ctx)
-	if err != nil {
-		if re, ok := errors.AsType[*jsonrpc.Error](err); ok {
-			return replyError(m.ID, re)
-		}
-		return jsonrpc.NewError(m.ID, CodeServerStart, "the server did not start: "+err.Error())
-	}
-	// The id is the key of notifications/cancelled. Two calls with one id would share it.
+	// The id is the key of notifications/cancelled. Two calls with one id would share it. The call is in inflight
+	// before it binds, so an end that starts at any later moment cancels it: it never reaches a stopping server.
 	key := jsonrpc.IDKey(m.ID)
 	s.mu.Lock()
 	if _, dup := s.inflight[key]; dup {
@@ -315,6 +309,13 @@ func (s *Session) forward(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 		delete(s.inflight, key)
 		s.mu.Unlock()
 	}()
+	proc, err := s.bind(ctx)
+	if err != nil {
+		if re, ok := errors.AsType[*jsonrpc.Error](err); ok {
+			return replyError(m.ID, re)
+		}
+		return jsonrpc.NewError(m.ID, CodeServerStart, "the server did not start: "+err.Error())
+	}
 	childID, ch, err := proc.Begin(ctx, m.Method, m.Params)
 	if err != nil {
 		if ctx.Err() != nil {
