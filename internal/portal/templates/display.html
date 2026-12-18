@@ -1,0 +1,6 @@
+{{define "content"}}{{$v := .}}{{$d := .Data}}{{$s := $d.S}}
+<p class="back"><a href="/{{.Host}}/views/{{$d.View.Kind}}">← {{$d.View.Kind}}</a></p>
+<div class="page-head"><div><h1>{{$d.View.Kind}} · {{$s.Client}}</h1><p class="sub">The display of session <a class="mono" href="/{{.Host}}/sessions/{{$s.Session}}">{{$s.Session}}</a> in {{$s.Project}}. It takes your keyboard and mouse, so the agent sees what you do.</p></div>
+  <div class="actions"><a class="btn" href="{{$d.URL}}" rel="noopener noreferrer" target="_blank">Open in new tab ↗</a></div></div>
+<iframe class="display" src="{{$d.URL}}" title="Display of {{$d.View.Kind}} for {{$s.Client}}" allow="clipboard-read; clipboard-write; fullscreen"></iframe>
+{{end}}

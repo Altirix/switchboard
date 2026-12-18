@@ -209,8 +209,8 @@ func demoMetrics() http.Handler {
 	})
 }
 
-// config is the gateway config of the demo: a scratch kind with samples, a git kind with units, and a kind with a
-// view at the display address.
+// config is the gateway config of the demo: a scratch kind with samples, a git kind with units, a kind with a view at
+// the display address, and a kind with a display for each session.
 func config(state, self, listen, display string) string {
 	server := fmt.Sprintf(`"server":{"command":[%q],"env":{%q:"serve"}}`, self, testmcp.EnvVar)
 	return fmt.Sprintf(`{"listen":"127.0.0.1:0","stateDir":%q,
@@ -221,7 +221,8 @@ func config(state, self, listen, display string) string {
 				"units":{"samples":{"paths":["notes/{sha8}/"]}},
 				"view":{"type":"render","command":[%q,"{src}","{out}"],"env":{%q:"1"}},%s},
 			"browser":{"capabilities":["view"],"view":{"type":"vnc","url":%q},%s},
-			"notes":{%s}}}`, state, listen, server, self, renderEnv, server, display, server, server)
+			"screen":{"capabilities":["view"],"view":{"type":"vnc","url":%q},%s},
+			"notes":{%s}}}`, state, listen, server, self, renderEnv, server, display, server, display+"?session={session}", server, server)
 }
 
 func serve(ctx context.Context, addr string, h http.Handler) (string, error) {
@@ -257,7 +258,7 @@ func seed(ctx context.Context, state, web, mcp string) error {
 	if err := renderBoard(ctx, web, "mainboard", commits); err != nil {
 		return err
 	}
-	for _, project := range []string{"controller", "mainboard", "browser"} {
+	for _, project := range []string{"controller", "mainboard", "browser", "screen"} {
 		if err := session(ctx, mcp+"/"+project+"/mcp", project == "mainboard"); err != nil {
 			return err
 		}
