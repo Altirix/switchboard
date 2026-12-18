@@ -48,6 +48,8 @@ pkgs.testers.runNixOSTest {
                 ];
                 env.HOME = "{home}";
               };
+              # With the runner, the server and the sidecar share one private /tmp.
+              sharedTmp = runner;
               sidecars.engine = {
                 command = [
                   (lib.getExe pkgs.python3)

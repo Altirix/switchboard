@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -70,8 +71,9 @@ func (s *Server) sidecarStarter(req runner.Request, grace time.Duration) sidecar
 	}
 }
 
-// makeSocketDir makes a socket folder. With the runner, the units make their sockets in it through the group.
-func (s *Server) makeSocketDir(dir string) error {
+// makeSocketDir makes a socket folder. With the runner, the units make their sockets in it through the group. For a
+// kind with sharedTmp, it also makes the folder that the runner binds at /tmp in each unit of the session.
+func (s *Server) makeSocketDir(dir string, k *kindState) error {
 	mode := os.FileMode(0o700)
 	if s.cfg.Runner != nil {
 		mode = 0o770
@@ -79,6 +81,14 @@ func (s *Server) makeSocketDir(dir string) error {
 	// The mode is set again, as the umask may have cleared the group's bits.
 	if err := errors.Join(os.MkdirAll(dir, mode), os.Chmod(dir, mode)); err != nil {
 		return fmt.Errorf("socket directory: %w", err)
+	}
+	if !k.SharedTmp {
+		return nil
+	}
+	// The sticky bit keeps one unit's files from the others, as on the machine's /tmp.
+	tmp := filepath.Join(dir, "tmp")
+	if err := errors.Join(os.MkdirAll(tmp, 0o700), os.Chmod(tmp, mode|os.ModeSticky)); err != nil {
+		return fmt.Errorf("tmp directory: %w", err)
 	}
 	return nil
 }
@@ -96,7 +106,7 @@ func (s *Session) startSidecars(ctx context.Context, expand func(string) string)
 	}
 	s.stopSidecars()
 	dir := SocketDir(s.srv.cfg.StateDir, s.id)
-	if err := s.srv.makeSocketDir(dir); err != nil {
+	if err := s.srv.makeSocketDir(dir, k); err != nil {
 		return err
 	}
 	req := runner.Request{Kind: s.project.Kind, Project: s.project.Name, Session: s.id, Locked: s.locked(ctx), Limits: s.srv.spawnLimits(s.project.Kind)}

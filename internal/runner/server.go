@@ -324,8 +324,12 @@ func (s *Server) spawnArgs(r *Request) ([]string, error) {
 		return nil, err
 	}
 	// The gateway makes the socket folder only for a kind with sidecars.
+	var tmp string
 	if sockets != "" && realDir(sockets) == nil {
 		rw = append(rw, sockets)
+		if t := filepath.Join(sockets, "tmp"); realDir(t) == nil {
+			tmp = t
+		}
 	}
 	work := filepath.Clean(r.Dir)
 	if work != dir && !strings.HasPrefix(work, dir+"/") {
@@ -341,7 +345,7 @@ func (s *Server) spawnArgs(r *Request) ([]string, error) {
 	}
 	return UnitArgs(UnitSpec{
 		Unit: r.unitName(), User: k.User, Group: s.cfg.Group, Limits: limits,
-		StateDir: s.cfg.StateDir, SessionDir: dir, ReadOnly: ro, Writable: rw, Workdir: work, Grace: r.Grace, Env: r.Env, Command: r.Command,
+		StateDir: s.cfg.StateDir, SessionDir: dir, ReadOnly: ro, Writable: rw, Tmp: tmp, Workdir: work, Grace: r.Grace, Env: r.Env, Command: r.Command,
 		Build: r.Build,
 	}), nil
 }
@@ -404,16 +408,21 @@ type UnitSpec struct {
 	StateDir, SessionDir, Workdir string
 	ReadOnly                      []string
 	// Writable are more folders bound in writable, such as the session's socket folder.
-	Writable     []string
+	Writable []string
+	// Tmp, when set, is bound at /tmp and /var/tmp in place of a private /tmp, so the units of a session share it.
+	Tmp          string
 	Grace        time.Duration
 	Env, Command []string
 	// Build runs the unit with --wait in place of --pipe, and gives it no network but loopback.
 	Build bool
 }
 
+// privateTmp gives a unit a /tmp of its own. A unit with a shared /tmp gets the session's folder in its place.
+const privateTmp = "PrivateTmp=yes"
+
 // hardening is the sandbox of every unit.
 var hardening = []string{
-	"NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=yes", "PrivateTmp=yes", "PrivateDevices=yes",
+	"NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=yes", privateTmp, "PrivateDevices=yes",
 	"ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectKernelLogs=yes", "ProtectControlGroups=yes",
 	"ProtectClock=yes", "ProtectHostname=yes", "ProtectProc=invisible", "ProcSubset=pid", "RestrictSUIDSGID=yes",
 	"RestrictRealtime=yes", "RestrictNamespaces=yes", "LockPersonality=yes", "SystemCallArchitectures=native",
@@ -436,6 +445,10 @@ func UnitArgs(u UnitSpec) []string {
 		args = append(args, "--property=BindReadOnlyPaths=-"+p)
 	}
 	for _, h := range hardening {
+		if h == privateTmp && u.Tmp != "" {
+			args = append(args, "--property=BindPaths="+u.Tmp+":/tmp", "--property=BindPaths="+u.Tmp+":/var/tmp")
+			continue
+		}
 		args = append(args, "--property="+h)
 	}
 	if u.Build {

@@ -439,6 +439,7 @@ The runner:
    `StandardOutputFileDescriptor`, and sends the other end to the gateway with `SCM_RIGHTS`. This is the stdio bridge.
 6. Starts each sidecar of a session in a unit of its own, with the same settings as the server's unit. The units of a
    session share the session's socket folder. The runner stops a sidecar's unit when the gateway's connection closes.
+   With `sharedTmp`, they also share one private `/tmp` in that folder, such as for an X display and a browser.
 7. Refuses memory and task limits above the kind's cap in its own config. Lower limits in a request apply to the
    unit. The owner sets them in the portal (gateway.md 15.1).
 
