@@ -24,6 +24,26 @@ test('add a project, then remove it with its name typed', async ({ page }) => {
   await expect(banner(page)).toContainText('The project was removed.');
 });
 
+test('add a host, change its address, then remove it with its name typed', async ({ page }) => {
+  await open(page, '/hosts');
+  await page.getByLabel('Name', { exact: true }).fill('lab4');
+  await page.getByLabel('Address', { exact: true }).fill('http://127.0.0.1:9');
+  await page.getByLabel('Token', { exact: true }).fill('a-demo-token-of-enough-characters');
+  await page.getByRole('button', { name: 'Add host' }).click();
+  await expect(banner(page)).toContainText('The host was added.');
+  await expect(page.getByLabel('New token for lab4')).toHaveValue('');
+
+  await page.getByLabel('Address of lab4').fill('http://127.0.0.1:7');
+  await page.getByRole('button', { name: 'Save lab4' }).click();
+  await expect(banner(page)).toContainText('The host was changed.');
+  await expect(page.getByLabel('Address of lab4')).toHaveValue('http://127.0.0.1:7');
+
+  await page.getByLabel('Host name of lab4').fill('lab4');
+  await page.getByRole('button', { name: 'Remove lab4…' }).click();
+  await expect(banner(page)).toContainText('The host was removed.');
+  await expect(page.getByLabel('Address of lab4')).toHaveCount(0);
+});
+
 test('change a project, and see why a change waits for its sessions', async ({ page }) => {
   await open(page, `/${host}/projects/controller`);
   await page.getByLabel('Protected branches').fill('release');

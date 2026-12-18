@@ -1028,8 +1028,8 @@ There is not one MCP server for all endpoints. Each host (VM) runs its own gatew
 `tools` (the browsers). The owner still wants one portal and one "what needs me" list. So one gateway also serves the
 portal for all hosts. It is the hub. The others are its peers.
 
-1. The hub is a role, set in Nix on one host: `portal.peers = { rea = { url = "http://192.0.2.14:8102"; tokenFile = ...; }; ... }`.
-   A gateway without `peers` serves only itself, as before.
+1. The hub is a role. Its peers come from Nix, `portal.peers = { rea = { url = "http://192.0.2.14:8102"; tokenFile = ...; }; ... }`,
+   or from the Hosts page. A gateway that is not a peer is a hub of its own host, until the owner adds a peer.
 2. The hub reads each peer's host API (`GET /api/v1/host`) for the Hosts page. It passes each request under
    `/<peer>/` on to that peer: the pages, their API under `/<peer>/api/v1/` and the event stream. So the peer makes its
    own pages, and the hub copies none of them. It writes nothing of its own about a peer: a peer's data stays on the peer.
@@ -1045,6 +1045,11 @@ portal for all hosts. It is the hub. The others are its peers.
 7. Placement: the hub must be able to reach its peers, and it holds a token for each. In the lab it runs on `kicad`: `rea`
    has no egress, and `tools` runs untrusted web pages. The edge routes the portal site to the hub only.
 8. MCP traffic does not go through the hub. Each project keeps its own MCP address on its own host.
+9. Hosts added on the Hosts page are user data, as projects are (section 14a). The hub keeps them in
+   `<stateDir>/hosts.json`, with their tokens. The file has mode 0600, and the gateway's user owns it. No token goes in
+   the Nix store, a page, an API answer, a log line, an event or the audit. A change is live at once: the hub reads
+   the new host, and a removed host leaves every page. The peers of `portal.peers` stay read-only in the portal. A
+   host on the page may not take the name of a Nix peer. When Nix later gives a peer the same name, Nix wins.
 
 ### 12.8 Size limits
 
@@ -1184,7 +1189,7 @@ between them:
 | Caps limits per kind, slice size, eviction rules, timeouts | Samples, tags, notes, analysis caches |
 | Edge sites, token clients and profiles, router rules | Session clones, WIP branches, evidence, claims, leases, the lead role |
 | The relay's mode and remote, backup paths | Change requests, conflicts and their outcomes, the audit log |
-| Metrics and dashboard URLs for the portal | The owner's portal choices (filters, reservations) |
+| Metrics and dashboard URLs for the portal | The owner's portal choices (filters, reservations), and hosts added on the hub's Hosts page with their tokens |
 
 Tests for the line:
 

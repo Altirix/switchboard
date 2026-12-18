@@ -108,6 +108,8 @@ func TestParseConfigErrors(t *testing.T) {
 		"peer, bad scheme":         `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"ftp://a","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
 		"peer, no host":            `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
 		"peer, a path":             `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://a/x","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
+		"peer, a user":             `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://u:p@a","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
+		"peer, a query":            `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://a?t=1","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
 		"peer, relative token":     `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://a","tokenFile":"t"}}},"kinds":{"k":{` + cmd + `}}}`,
 		"endpoints, no url":        `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"endpoints":{}},"kinds":{"k":{` + cmd + `}}}`,
 		"endpoints, bad url":       `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"endpoints":{"metricsUrl":"ftp://m"}},"kinds":{"k":{` + cmd + `}}}`,
