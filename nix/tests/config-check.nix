@@ -46,13 +46,53 @@ let
     };
   };
 
+  # A gateway with a remote runner, and the remote runner's host.
+  goodRemote =
+    checksOf {
+      gateway = {
+        enable = true;
+        runnerTokenFiles.web = "/run/secrets/runner-web";
+        runnersCertFile = "/run/secrets/runners.crt";
+        runnersKeyFile = "/run/secrets/runners.key";
+        settings = {
+          listen = "127.0.0.1:8411";
+          kinds.web = { };
+          runners = {
+            listen = "0.0.0.0:8403";
+            remote.web.kinds = [ "web" ];
+          };
+        };
+      };
+    }
+    ++ checksOf {
+      runner.remote = {
+        enable = true;
+        gateway = "https://gateway.example:8403";
+        name = "web";
+        tokenFile = "/run/secrets/runner-web";
+        caFile = "/run/secrets/ca.pem";
+        kinds.web.server.command = server;
+      };
+    };
+
   # Problems in several parts of a config: the check must give each, not only the first.
   bad = checksOf {
     gateway = {
       enable = true;
+      runnerTokenFiles.web = "/run/secrets/runner-web";
       settings = {
         listen = "";
         kinds.code.server.command = [ "relative/server" ];
+        kinds.web = {
+          capabilities = [ "workspace" ];
+          workspace = "git";
+          projects = true;
+        };
+        runners = {
+          listen = "0.0.0.0:8403";
+          insecure = true;
+          remote.web.kinds = [ "web" ];
+        };
       };
     };
     runner = {
@@ -69,19 +109,34 @@ let
       };
     };
   };
+
+  badRemote = checksOf {
+    runner.remote = {
+      enable = true;
+      gateway = "https://gateway.example";
+      name = "web";
+      tokenFile = "/run/secrets/runner-web";
+      caFile = "/run/secrets/ca.pem";
+      kinds.web.server.command = [ "relative/server" ];
+    };
+  };
 in
 pkgs.runCommandLocal "switchboard-config-check"
   {
-    inherit good;
-    failed = map pkgs.testers.testBuildFailure bad;
+    inherit good goodRemote;
+    failed = map pkgs.testers.testBuildFailure (bad ++ badRemote);
   }
   ''
     set -euo pipefail
     test ${toString (builtins.length good)} -eq 3
+    test ${toString (builtins.length goodRemote)} -eq 2
     test ${toString (builtins.length bad)} -eq 3
+    test ${toString (builtins.length badRemote)} -eq 1
     log=$(for f in $failed; do cat "$f/testBuildFailure.log"; done)
     for problem in "listen is empty" "kind code: server.command" "kind code: memoryMax" \
-      "gateway \"ftp://127.0.0.1\"" "sshCommand must name no key"; do
+      "gateway \"ftp://127.0.0.1\"" "sshCommand must name no key" \
+      "workspace git cannot run on a remote runner" "gateway \"https://gateway.example\"" \
+      "kind web: server.command"; do
       if ! grep -qF "$problem" <<<"$log"; then
         echo "the build log does not name: $problem"
         echo "$log"
