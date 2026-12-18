@@ -39,7 +39,7 @@ func TestResourcesPageDrawsTheSampledHistory(t *testing.T) {
 
 	body := e.get("/local/resources", http.StatusOK)
 
-	contains(t, body, "Memory, last 24h", `class="line s1"`, `class="legend"`, "1 of 2")
+	contains(t, body, "Memory used</h2>", `aria-current="true">24h<`, `class="line s1"`, `class="legend"`, "1 of 2")
 }
 
 func TestResourcesPageNamesDrainsAndEvictions(t *testing.T) {
@@ -62,7 +62,7 @@ func TestResourcesPageShowsCPUOverTheChosenRange(t *testing.T) {
 
 	body := e.get("/local/resources?range=1h&metric=cpu", http.StatusOK)
 
-	contains(t, body, "CPU, last 1h", "cores")
+	contains(t, body, "CPU used</h2>", `aria-current="true">1h<`, "cores")
 }
 
 func TestResourcesPageFallsBackTo24hForAnUnknownRange(t *testing.T) {
@@ -72,7 +72,7 @@ func TestResourcesPageFallsBackTo24hForAnUnknownRange(t *testing.T) {
 
 	body := e.get("/local/resources?range=7d", http.StatusOK)
 
-	contains(t, body, "Memory, last 24h")
+	contains(t, body, "Memory used</h2>", `aria-current="true">24h<`)
 }
 
 func TestResourcesAPIGivesTheSessionsAndHistory(t *testing.T) {
@@ -653,3 +653,34 @@ func labelsOf(c chart) map[string]float64 {
 
 // near allows for the one decimal place of the SVG points.
 func near(got, want float64) bool { return math.Abs(got-want) <= 0.1 }
+
+func TestTheEvictionsTileCountsTheEvictionsOfTheLastDay(t *testing.T) {
+	t.Parallel()
+	// Arrange
+	e := newEnv(t)
+	e.addProject("app", "code")
+	last := time.Now().Add(-time.Hour)
+	e.srv.Audit(gateway.AuditEntry{Actor: "gateway", Project: "app", Session: "s0", Action: "session.end", Detail: "evicted", Time: time.Now().Add(-25 * time.Hour)})
+	e.srv.Audit(gateway.AuditEntry{Actor: "gateway", Project: "app", Session: "s1", Action: "session.end", Detail: "evicted", Time: time.Now().Add(-3 * time.Hour)})
+	e.srv.Audit(gateway.AuditEntry{Actor: "gateway", Project: "app", Session: "s2", Action: "session.end", Detail: "evicted", Time: last})
+	e.srv.Audit(gateway.AuditEntry{Actor: "gateway", Project: "app", Session: "s3", Action: "session.end", Detail: "idle"})
+
+	// Act
+	body := e.get("/local/resources", http.StatusOK)
+
+	// Assert
+	contains(t, body, `<p class="tile-label">Evictions</p><p class="tile-value">2</p>`, "the last at <time", ">"+last.Local().Format("15:04:05")+"<")
+}
+
+func TestTheEvictionsTileSaysWhenThereWereNone(t *testing.T) {
+	t.Parallel()
+	// Arrange
+	e := newEnv(t)
+	e.addProject("app", "code")
+
+	// Act
+	body := e.get("/local/resources", http.StatusOK)
+
+	// Assert
+	contains(t, body, `<p class="tile-label">Evictions</p><p class="tile-value">0</p>`, "None in the last 24 h")
+}

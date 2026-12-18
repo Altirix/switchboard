@@ -82,7 +82,7 @@ func (p *Portal) resourcesOf(since time.Time) resourceView {
 		v.CPU += v.Projects[i].CPU
 	}
 	v.Marks = orEmpty(p.srv.AuditTail(maxMarks, func(e gateway.AuditEntry) bool {
-		return !e.Time.Before(since) && (e.Action == "drain" || (e.Action == "session.end" && e.Detail == "evicted"))
+		return !e.Time.Before(since) && (e.Action == "drain" || isEviction(e))
 	}))
 	return v
 }
@@ -113,10 +113,19 @@ func (p *Portal) resourcesPage(w http.ResponseWriter, r *http.Request) {
 	for i := range v.Projects {
 		v.Projects[i].Class = c.class[v.Projects[i].Name]
 	}
+	evictions := p.srv.AuditTail(maxMarks, func(e gateway.AuditEntry) bool {
+		return isEviction(e) && !e.Time.Before(now.Add(-evictionWindow))
+	})
 	p.render(w, r, http.StatusOK, "resources", "Resources", "resources", map[string]any{
-		"V": v, "Chart": c, "Range": name, "Ranges": []string{"1h", "6h", "24h"}, "CPU": cpu,
+		"V": v, "Chart": c, "Range": name, "Ranges": []string{"1h", "6h", "24h"}, "CPU": cpu, "Evictions": evictions,
 	})
 }
+
+// evictionWindow is how far back the Evictions tile counts.
+const evictionWindow = 24 * time.Hour
+
+// isEviction reports whether an audit entry is the end of a session that the gateway evicted.
+func isEviction(e gateway.AuditEntry) bool { return e.Action == "session.end" && e.Detail == "evicted" }
 
 // chartLine is one series of the chart.
 type chartLine struct {
