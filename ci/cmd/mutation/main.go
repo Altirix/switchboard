@@ -9,8 +9,8 @@
 // names prints the shard names as a JSON list, for a workflow matrix. shard prints the gremlins arguments of one
 // shard: an -E for each file that another part takes, then its packages. The shard without paths takes every package
 // of the patterns that no other shard takes. A shard with "parts": N splits its one package into N shards, <name>-1
-// to <name>-N, by the size of its files. merge reads the report mutation-<name>.json of each shard from dir, writes
-// their sum, and fails when the sum is under a threshold.
+// to <name>-N, by the number of mutants in its files. merge reads the report mutation-<name>.json of each shard from
+// dir, writes their sum, and fails when the sum is under a threshold.
 package main
 
 import (
@@ -21,7 +21,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"go/scanner"
+	"go/token"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -205,39 +208,64 @@ func (c shardsConfig) excludes(name, dir string) ([]string, error) {
 	return out, nil
 }
 
-// split shares the Go files of a package, less its tests, among n parts of about the same size. Size stands in for
-// the number of mutants. The largest file goes first, to the smallest part, so each run gives the same split.
+// split shares the Go files of a package, less its tests, among n parts of about the same number of mutants. The
+// heaviest file goes first, to the lightest part, so each run gives the same split.
 func split(pkg string, n int) ([][]string, error) {
-	entries, err := os.ReadDir(pkg)
+	dir := os.DirFS(pkg)
+	entries, err := fs.ReadDir(dir, ".")
 	if err != nil {
 		return nil, err
 	}
 	type file struct {
-		name string
-		size int64
+		name   string
+		weight int
 	}
 	var files []file
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
 			continue
 		}
-		info, err := e.Info()
+		src, err := fs.ReadFile(dir, e.Name())
 		if err != nil {
 			return nil, err
 		}
-		files = append(files, file{e.Name(), info.Size()})
+		files = append(files, file{e.Name(), sites(src)})
 	}
 	if len(files) < n {
 		return nil, fmt.Errorf("%s has %d Go files, too few for %d parts", pkg, len(files), n)
 	}
-	slices.SortFunc(files, func(a, b file) int { return cmp.Or(cmp.Compare(b.size, a.size), cmp.Compare(a.name, b.name)) })
-	parts, sizes := make([][]string, n), make([]int64, n)
+	slices.SortFunc(files, func(a, b file) int { return cmp.Or(cmp.Compare(b.weight, a.weight), cmp.Compare(a.name, b.name)) })
+	parts, weights := make([][]string, n), make([]int, n)
 	for _, f := range files {
-		i := slices.Index(sizes, slices.Min(sizes))
+		i := slices.Index(weights, slices.Min(weights))
 		parts[i] = append(parts[i], f.name)
-		sizes[i] += f.size
+		weights[i] += f.weight
 	}
 	return parts, nil
+}
+
+// mutable holds the tokens that gremlins mutates by default: arithmetic, comparisons, increments and negations.
+var mutable = map[token.Token]bool{
+	token.ADD: true, token.SUB: true, token.MUL: true, token.QUO: true, token.REM: true,
+	token.LSS: true, token.LEQ: true, token.GTR: true, token.GEQ: true, token.EQL: true, token.NEQ: true,
+	token.INC: true, token.DEC: true,
+}
+
+// sites counts the tokens of a Go file that gremlins can mutate. The count stands in for the number of mutants.
+// Comments and strings hold none.
+func sites(src []byte) int {
+	var s scanner.Scanner
+	s.Init(token.NewFileSet().AddFile("", -1, len(src)), src, nil, 0)
+	n := 0
+	for {
+		_, tok, _ := s.Scan()
+		if tok == token.EOF {
+			return n
+		}
+		if mutable[tok] {
+			n++
+		}
+	}
 }
 
 // covers reports whether a path such as ./internal/gateway or ./internal/cap/... takes the package ./dir.

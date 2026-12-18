@@ -13,14 +13,20 @@ const splitShards = `{"shards": [
 	{"name": "big", "paths": ["./big"], "parts": 2},
 	{"name": "rest"}]}`
 
-// bigPackage makes a repository whose package big has files of the given sizes, and a test file.
-func bigPackage(t *testing.T, sizes map[string]int) string {
+// bigPackage makes a repository whose package big has files with the given number of additions, and a test file.
+func bigPackage(t *testing.T, sites map[string]int) string {
 	t.Helper()
 	files := map[string]string{"ci/mutation-shards.json": splitShards, "big/big_test.go": "package big\n"}
-	for name, size := range sizes {
-		files["big/"+name] = strings.Repeat("x", size)
+	for name, n := range sites {
+		files["big/"+name] = additions(name, n)
 	}
 	return repo(t, files)
+}
+
+// additions gives a Go file whose one function adds n times.
+func additions(name string, n int) string {
+	return "package big\n\nfunc " + strings.TrimSuffix(name, ".go") + "(a int) int { return a" +
+		strings.Repeat(" + a", n) + " }\n"
 }
 
 // mutated runs shard for a part, and gives the files of big that gremlins mutates: those it does not exclude.
@@ -71,20 +77,36 @@ func TestEachFileIsMutatedInExactlyOnePart(t *testing.T) {
 	}
 }
 
-func TestThePartsHaveAboutTheSameSize(t *testing.T) {
+func TestThePartsHaveAboutTheSameNumberOfMutants(t *testing.T) {
 	t.Parallel()
-	sizes := map[string]int{"a.go": 100, "b.go": 60, "c.go": 50, "d.go": 10}
-	dir := bigPackage(t, sizes)
-	all := slices.Sorted(maps.Keys(sizes))
+	sites := map[string]int{"a.go": 100, "b.go": 60, "c.go": 50, "d.go": 10}
+	dir := bigPackage(t, sites)
+	all := slices.Sorted(maps.Keys(sites))
 
 	for _, part := range []string{"big-1", "big-2"} {
 		total := 0
 		for _, f := range mutated(t, dir, part, all) {
-			total += sizes[f]
+			total += sites[f]
 		}
 		if total != 110 {
-			t.Errorf("%s holds %d bytes, want half of 220", part, total)
+			t.Errorf("%s holds %d additions, want half of 220", part, total)
 		}
+	}
+}
+
+func TestCommentsAndStringsHoldNoMutants(t *testing.T) {
+	t.Parallel()
+	wordy := "package big\n\n// " + strings.Repeat("a + b < c ", 500) + "\nvar s = \"" + strings.Repeat("a - b ", 500) + "\"\n"
+	dir := repo(t, map[string]string{
+		"ci/mutation-shards.json": splitShards, "big/big_test.go": "package big\n",
+		"big/wordy.go": wordy, "big/a.go": additions("a.go", 4), "big/b.go": additions("b.go", 2), "big/c.go": additions("c.go", 1),
+	})
+	all := []string{"a.go", "b.go", "c.go", "wordy.go"}
+
+	first := mutated(t, dir, "big-1", all)
+
+	if !slices.Equal(first, []string{"a.go"}) {
+		t.Errorf("big-1 mutates %v, want a.go alone: wordy.go is long but has no mutants", first)
 	}
 }
 
