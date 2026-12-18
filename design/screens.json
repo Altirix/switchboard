@@ -17,7 +17,8 @@
       "route": "/hosts",
       "boards": {
         "desktop": "Hosts",
-        "host down": "Hosts, one host down"
+        "host down": "Hosts, one host down",
+        "not ready": "Hosts, not ready"
       }
     },
     {
@@ -42,7 +43,8 @@
       "id": "session-details",
       "route": "/<host>/sessions/<id>",
       "boards": {
-        "desktop": "Session details"
+        "desktop": "Session details",
+        "endpoint": "Session details, endpoint"
       }
     },
     {
