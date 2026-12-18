@@ -25,6 +25,8 @@ const (
 	DefaultMaxSessions = 3
 	// DefaultEvictAfterIdle is how long a session must be idle before a new session may end it (section 11.2).
 	DefaultEvictAfterIdle = 5 * time.Minute
+	// DefaultMinFreeSpace is the free space that the readiness probe asks of the state folder: 1 GiB.
+	DefaultMinFreeSpace = 1 << 30
 )
 
 // Config is the gateway's config file, written by the NixOS module (docs/gateway.md). It holds setup only.
@@ -59,6 +61,9 @@ type Config struct {
 	// MemoryBudget is the memory, in bytes, that the sessions of all kinds may reserve together. Zero means no
 	// memory admission (docs/design.md, section 11.1).
 	MemoryBudget int64 `json:"memoryBudget,omitempty"`
+	// MinFreeSpace is the free space, in bytes, that the state folder must have for the readiness probe to pass
+	// (docs/gateway.md, section 12.3). Zero means DefaultMinFreeSpace.
+	MinFreeSpace int64 `json:"minFreeSpace,omitempty"`
 	// Samples are the limits of the sample store (docs/design.md, section 10.3). Zero means the default.
 	Samples SampleLimits `json:"samples,omitzero"`
 	// ParkedRetention is how long a parked session keeps its work before the gateway deletes it. Unset means
@@ -221,6 +226,9 @@ func (c *Config) completeTop() error {
 	if c.MaxBody == 0 {
 		c.MaxBody = DefaultMaxBody
 	}
+	if c.MinFreeSpace == 0 {
+		c.MinFreeSpace = DefaultMinFreeSpace
+	}
 	if c.Git == "" {
 		c.Git = "git"
 	}
@@ -236,7 +244,7 @@ func (c *Config) checkSizes() error {
 	for _, f := range []struct {
 		name string
 		v    int64
-	}{{"maxBody", c.MaxBody}, {"memoryBudget", c.MemoryBudget}, {"samples.maxFile", c.Samples.MaxFile}, {"samples.quota", c.Samples.Quota}} {
+	}{{"maxBody", c.MaxBody}, {"memoryBudget", c.MemoryBudget}, {"minFreeSpace", c.MinFreeSpace}, {"samples.maxFile", c.Samples.MaxFile}, {"samples.quota", c.Samples.Quota}} {
 		if f.v < 0 {
 			return fmt.Errorf("%s %d is below zero", f.name, f.v)
 		}

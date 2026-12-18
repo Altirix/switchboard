@@ -26,6 +26,8 @@ const (
 	OpSignal = "signal"
 	// OpBind makes a path in a live session's unit read only, or writable again (docs/design.md, section 9.4).
 	OpBind = "bind"
+	// OpPing asks the runner to answer and do nothing else. The gateway's readiness probe sends it.
+	OpPing = "ping"
 )
 
 // Request is the first line that the gateway sends on a connection, as JSON.
@@ -119,6 +121,15 @@ func Spawn(ctx context.Context, socket string, req Request) (conn *net.UnixConn,
 	return c, resp.Unit, nil
 }
 
+// Ping asks the runner at socket to answer. It gives nil when the runner answers without an error.
+func Ping(ctx context.Context, socket string) error {
+	c, _, err := roundTrip(ctx, socket, Request{Op: OpPing})
+	if err != nil {
+		return err
+	}
+	return c.Close()
+}
+
 // Signal asks the runner to send a signal to a unit that it started.
 func Signal(ctx context.Context, socket, unit, signal string) error {
 	c, _, err := roundTrip(ctx, socket, Request{Op: OpSignal, Unit: unit, Signal: signal})
@@ -204,6 +215,8 @@ func (r *Request) check() error {
 		return nil
 	case OpSpawn:
 		return r.checkSpawn()
+	case OpPing:
+		return nil
 	default:
 		return fmt.Errorf("op %q is not known", r.Op)
 	}

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -259,5 +260,51 @@ func TestHubOverviewIsQuietForAHealthyPeer(t *testing.T) {
 
 	if strings.Contains(page, "Host rea") {
 		t.Error("the overview lists a peer that answers and has no parked sessions")
+	}
+}
+
+func TestHubHostsPageWarnsOfAPeerWhoseRelayDoesNotCall(t *testing.T) {
+	t.Parallel()
+	token := hubToken(t, "a-hub-token-of-enough-characters")
+	// The peer has a kind with the relay, and no relay calls it.
+	hub, _ := hubAndPeer(t, token, token)
+
+	page := hub.get("/hosts", http.StatusOK)
+
+	contains(t, page, "Warning", gateway.CheckRelay)
+}
+
+func TestHubHostsPageNamesTheFailedChecksOfAPeerThatIsNotReady(t *testing.T) {
+	t.Parallel()
+	token := hubToken(t, "a-hub-token-of-enough-characters")
+	rea := newEnvWith(t, func(c *gateway.PortalListener) {
+		c.Host = "rea"
+		c.Hub = &gateway.PortalHub{Address: "127.0.0.1", TokenFile: token}
+	})
+	// The peer's state folder is gone before the hub reads it.
+	if err := os.RemoveAll(rea.state); err != nil {
+		t.Fatal(err)
+	}
+	hub := newEnvWith(t, func(c *gateway.PortalListener) {
+		c.Peers = map[string]gateway.PortalPeer{"rea": {URL: rea.web.URL, TokenFile: token}}
+	})
+	hub.portal.PollPeers(t.Context())
+
+	page := hub.get("/hosts", http.StatusOK)
+
+	contains(t, page, "Not ready", gateway.CheckState)
+}
+
+func TestHostAPIGivesTheFailedReadinessChecks(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+
+	var info HostInfo
+	if err := json.Unmarshal([]byte(e.get("/api/v1/host", http.StatusOK)), &info); err != nil {
+		t.Fatal(err)
+	}
+
+	if info.Ready == nil || !slices.Equal(info.Ready.Warned(), []string{gateway.CheckRelay}) || slices.Contains(info.Ready.Failed(), gateway.CheckRelay) {
+		t.Fatalf("ready = %+v", info.Ready)
 	}
 }

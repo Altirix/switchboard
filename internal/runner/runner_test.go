@@ -592,3 +592,27 @@ func TestRemoteUsage(t *testing.T) {
 		t.Errorf("usage = %+v, %v", u, err)
 	}
 }
+
+func TestPingAnswersAndStartsNoUnit(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+
+	err := Ping(ctx(t), e.cfg.Socket)
+	if err != nil {
+		t.Fatalf("ping of a live runner: %v", err)
+	}
+	if units, _ := filepath.Glob(filepath.Join(e.fakeDir, "*.args")); len(units) != 0 {
+		t.Errorf("a ping started units: %v", units)
+	}
+}
+
+func TestPingFailsWhenNoRunnerListens(t *testing.T) {
+	t.Parallel()
+	socket := filepath.Join(t.TempDir(), "none.sock")
+
+	err := Ping(ctx(t), socket)
+
+	if err == nil {
+		t.Fatal("a ping without a runner gave no error")
+	}
+}

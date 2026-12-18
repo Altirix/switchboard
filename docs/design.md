@@ -332,7 +332,8 @@ Today the REA VM root is rolled back to a clean snapshot when no session runs. T
 
 Procedure to reset safely:
 
-1. Owner presses "drain" in the portal (or calls the API). The gateway refuses new sessions.
+1. Owner presses "drain" in the portal (or calls the API). The gateway refuses new sessions, and `GET /readyz` gives
+   503.
 2. It runs the end path for each live session and waits for every ack.
 3. The portal shows "safe to reset". The owner rolls the snapshot back.
 4. After boot the gateway starts, scans state and finds nothing live.
@@ -953,6 +954,7 @@ JSON over HTTP under `/api/v1/`. The UI uses the same API. No other client is re
 | `POST /projects/{p}/drain` | Stop new sessions and end live ones with push. |
 | `GET /events` | Server-sent events for the UI. |
 | `GET /v1/events?since=N` (relay listener only) | Event stream for the pull relay. |
+| `GET /readyz` (MCP listener only, no token) | Readiness for the edge: 200 or 503, with the name and state of each check. See gateway.md, section 12.3. |
 
 ### 12.3 Authentication
 
