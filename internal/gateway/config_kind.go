@@ -25,6 +25,11 @@ type Kind struct {
 	// /<kind>/mcp.
 	Projects bool          `json:"projects,omitempty"`
 	Server   ServerCommand `json:"server"`
+	// Tools, when set, filter the tools of the server that a client of the project's own endpoint sees and calls.
+	Tools *ToolFilter `json:"tools,omitempty"`
+	// Endpoints are more MCP addresses of each project, by name, each with its own server or tools
+	// (docs/design.md, section 14e).
+	Endpoints map[string]EndpointConfig `json:"endpoints,omitempty"`
 	// Limits are the defaults and the upper limits for each project of the kind.
 	IdleTimeout Duration `json:"idleTimeout,omitempty"`
 	CallTimeout Duration `json:"callTimeout,omitempty"`
@@ -288,6 +293,9 @@ func (k *Kind) complete(name string) error {
 		return errors.New("server.command must start with an absolute path")
 	}
 	if err := k.checkCapabilities(); err != nil {
+		return err
+	}
+	if err := k.completeEndpoints(); err != nil {
 		return err
 	}
 	if err := k.checkNotNegative(); err != nil {

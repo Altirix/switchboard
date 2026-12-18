@@ -66,7 +66,7 @@ func TestToolsListBeforeBindUsesTheProbe(t *testing.T) {
 	e := newEnv(t, nil)
 	sid := e.open()
 	got := toolNames(t, e.call(sid, "tools/list", `{}`))
-	want := []string{"whoami", "echo", "notify", "slow", "ask", "exit", "write", "dial", "check", "workspace_status", "workspace_restart"}
+	want := []string{"whoami", "echo", "notify", "slow", "ask", "exit", "write", "dial", "check", "grow", "workspace_status", "workspace_restart"}
 	if !slices.Equal(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
 	}
@@ -81,8 +81,8 @@ func TestToolsListBeforeBindUsesTheProbe(t *testing.T) {
 func TestProbeReadsEveryPage(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *Config, _ *Options) { c.Kinds["p"].Server.Env[testmcp.EnvVar] = testmcp.ModePaged })
-	if n := len(e.srv.kinds["p"].probe.Tools); n != 9 {
-		t.Fatalf("probe found %d tools, want 9", n)
+	if n := len(e.srv.kinds["p"].main().probe.Tools); n != 10 {
+		t.Fatalf("probe found %d tools, want 10", n)
 	}
 	sid := e.open()
 	e.tool(sid, "whoami")
@@ -150,7 +150,7 @@ func TestFirstCallBindsWithTheSessionsDirectoryAndEnvironment(t *testing.T) {
 	if got := text(t, e.call(sid, "tools/call", `{"name":"echo","arguments":{"a":"<&>"}}`)); got != `{"a":"<&>"}` {
 		t.Errorf("echo = %q", got)
 	}
-	if got := toolNames(t, e.call(sid, "tools/list", `{}`)); len(got) != 11 {
+	if got := toolNames(t, e.call(sid, "tools/list", `{}`)); len(got) != 12 {
 		t.Errorf("bound tools/list = %v", got)
 	}
 	if m := e.call(sid, "nothing/here", `{}`); m.Error == nil || m.Error.Code != jsonrpc.CodeMethodNotFound {

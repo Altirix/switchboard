@@ -58,6 +58,9 @@ func (s *Session) call(ctx context.Context, m jsonrpc.Message) jsonrpc.Message {
 		text, err := t.Call(ctx, s, args)
 		return toolResult(m.ID, text, err)
 	}
+	if !s.endpoint.tools.Allows(name) {
+		return s.endpoint.refuse(m.ID)
+	}
 	for _, cc := range hooks[CallChecker](s.project.kind.caps) {
 		if err := cc.CheckCall(ctx, s, name, args); err != nil {
 			return toolResult(m.ID, "", err)
@@ -254,9 +257,11 @@ func valueEnd(b []byte, i int) int {
 
 // Status is what workspace_status returns, as JSON text.
 type Status struct {
-	Session         string           `json:"session"`
-	Project         string           `json:"project"`
-	Kind            string           `json:"kind"`
+	Session string `json:"session"`
+	Project string `json:"project"`
+	Kind    string `json:"kind"`
+	// Endpoint is the session's endpoint, or "" for the project's own.
+	Endpoint        string           `json:"endpoint,omitempty"`
 	Client          string           `json:"client"`
 	State           State            `json:"state"`
 	ProtocolVersion string           `json:"protocolVersion"`
@@ -270,7 +275,7 @@ type Status struct {
 func (s *Session) status() Status {
 	s.mu.Lock()
 	st := Status{
-		Session: s.id, Project: s.project.Name, Kind: s.project.Kind, Client: s.client, State: s.state,
+		Session: s.id, Project: s.project.Name, Kind: s.project.Kind, Endpoint: s.endpoint.name, Client: s.client, State: s.state,
 		ProtocolVersion: s.version, Created: s.created.UTC(), LastActive: s.lastActive.UTC(),
 		IdleTimeout: time.Duration(s.project.kind.IdleTimeout).String(),
 	}
@@ -285,27 +290,38 @@ func (s *Session) status() Status {
 	return st
 }
 
-// toolsList gives the server's tools and the injected tools. Before the session binds, the server's tools come from
-// the probe, so tools/list does not start a server process (docs/design.md, section 5.1, step 2).
+// toolsList gives the server's tools that the endpoint allows, and the injected tools. Before the session binds,
+// the server's tools come from the probe, so tools/list does not start a server process (docs/design.md, section
+// 5.1, step 2). Each page of the server is filtered; the first page also gets the injected tools.
 func (s *Session) toolsList(ctx context.Context, m jsonrpc.Message) jsonrpc.Message {
 	injected := s.project.kind.toolDefs
 	if s.State() != StateBound {
-		return result(m.ID, map[string]any{"tools": slices.Concat(s.project.kind.probe.Tools, injected)})
+		return result(m.ID, map[string]any{"tools": slices.Concat(s.endpoint.listed, injected)})
 	}
 	reply := s.forward(ctx, m)
+	if reply.Error != nil {
+		return reply
+	}
 	var params struct {
 		Cursor string `json:"cursor"`
 	}
 	_ = json.Unmarshal(m.Params, &params)
-	if reply.Error != nil || params.Cursor != "" {
-		return reply
+	if params.Cursor != "" {
+		injected = nil
 	}
 	var r map[string]json.RawMessage
 	var tools []json.RawMessage
 	if json.Unmarshal(reply.Result, &r) != nil || json.Unmarshal(r["tools"], &tools) != nil {
+		if s.endpoint.tools != nil {
+			// A list that cannot be filtered must not reach the client.
+			return jsonrpc.NewError(m.ID, jsonrpc.CodeInternalError, "the server's tools/list result has no list of tools")
+		}
 		return reply
 	}
-	b, err := json.Marshal(append(tools, injected...))
+	if s.endpoint.tools == nil && len(injected) == 0 {
+		return reply
+	}
+	b, err := json.Marshal(append(s.endpoint.visible(tools), injected...))
 	if err != nil {
 		return reply
 	}

@@ -15,12 +15,12 @@ const streamMaxBytes = 8 << 20
 
 // get serves the GET stream: notifications and requests from the server to the client (docs/design.md, section
 // 6.2). A session has at most one. The stream is not activity: it does not keep a session from going idle.
-func (s *Server) get(w http.ResponseWriter, r *http.Request, p *project) {
+func (s *Server) get(w http.ResponseWriter, r *http.Request, p *project, ep *endpoint) {
 	if !strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
 		http.Error(w, "Accept must include text/event-stream", http.StatusNotAcceptable)
 		return
 	}
-	sess, status := s.lookup(r.Header.Get(HeaderSession), p)
+	sess, status := s.lookup(r.Header.Get(HeaderSession), p, ep)
 	if sess == nil {
 		badStatus(w, status)
 		return

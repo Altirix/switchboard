@@ -186,6 +186,32 @@ func TestProbe(t *testing.T) {
 	}
 }
 
+func TestProbeOfAnEndpointHasAUnitOfItsOwn(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	dir := filepath.Join(e.cfg.StateDir, "probe", "code", "endpoints", "cli")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := Start(ctx(t), e.cfg.Socket, Request{
+		Kind: "code", Probe: true, Endpoint: "cli", Dir: dir, Command: []string{os.Args[0]},
+		Env: []string{testmcp.EnvVar + "=" + testmcp.ModeServe},
+	}, child.Spec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := whoami(t, p)
+	p.Stop(time.Second)
+
+	if w.Dir != dir {
+		t.Errorf("dir = %s", w.Dir)
+	}
+	if _, err := os.Stat(filepath.Join(e.fakeDir, "switchboard-probe-code_cli.service.args")); err != nil {
+		t.Errorf("unit: %v", err)
+	}
+}
+
 func TestRefusals(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -194,18 +220,20 @@ func TestRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]func(r *Request){
-		"not in the runner":             func(r *Request) { r.Kind = "other" },
-		"not inside the session":        func(r *Request) { r.Dir = e.cfg.StateDir },
-		"goes through a symlink":        func(r *Request) { r.Session = "S2"; r.Dir = filepath.Join(session, "S2") },
-		"no such file":                  func(r *Request) { r.Session = "S3"; r.Dir = filepath.Join(session, "S3") },
-		"absolute path":                 func(r *Request) { r.Command = []string{"sh"} },
-		"is not KEY=value":              func(r *Request) { r.Env = []string{"A-B=1"} },
-		"a project and a session":       func(r *Request) { r.Project = "../x" },
-		"is not a name":                 func(r *Request) { r.Kind = "Code" },
-		"zero byte":                     func(r *Request) { r.Command = append(r.Command, "a\x00b") },
-		"is not a folder":               func(r *Request) { r.Dir = filepath.Join(session, "S1", "work", "file") },
-		"sidecar \"Bad\" is not a name": func(r *Request) { r.Sidecar = "Bad" },
-		"or the request is a build":     func(r *Request) { r.Sidecar = "engine"; r.Build = true },
+		"not in the runner":              func(r *Request) { r.Kind = "other" },
+		"not inside the session":         func(r *Request) { r.Dir = e.cfg.StateDir },
+		"goes through a symlink":         func(r *Request) { r.Session = "S2"; r.Dir = filepath.Join(session, "S2") },
+		"no such file":                   func(r *Request) { r.Session = "S3"; r.Dir = filepath.Join(session, "S3") },
+		"absolute path":                  func(r *Request) { r.Command = []string{"sh"} },
+		"is not KEY=value":               func(r *Request) { r.Env = []string{"A-B=1"} },
+		"a project and a session":        func(r *Request) { r.Project = "../x" },
+		"is not a name":                  func(r *Request) { r.Kind = "Code" },
+		"zero byte":                      func(r *Request) { r.Command = append(r.Command, "a\x00b") },
+		"is not a folder":                func(r *Request) { r.Dir = filepath.Join(session, "S1", "work", "file") },
+		"sidecar \"Bad\" is not a name":  func(r *Request) { r.Sidecar = "Bad" },
+		"or the request is a build":      func(r *Request) { r.Sidecar = "engine"; r.Build = true },
+		"or the request is not a probe":  func(r *Request) { r.Endpoint = "cli" },
+		"endpoint \"a_b\" is not a name": func(r *Request) { r.Endpoint = "a_b"; r.Probe = true },
 	} {
 		req := e.request(testmcp.ModeServe)
 		change(&req)

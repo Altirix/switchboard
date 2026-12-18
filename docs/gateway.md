@@ -40,6 +40,7 @@ Version 0.2 holds most of phase 1 and the parts marked 0.2. This table shows eac
 | Portal: views of the `vnc` and `render` types | Done in 0.3. See section 10.3. |
 | Portal: the Endpoints page, from the metrics store | Done in 0.3. See section 10.2. |
 | Deploy keys that the relay makes, the deploy key panel and the access check | Done in 0.3. See section 10 and [relay.md](relay.md), section 5. |
+| Tool lists of a kind, and more endpoints for each project | Done in 0.5. See sections 3.1 and 3.2. |
 
 ## 2. Run it
 
@@ -49,7 +50,7 @@ switchboard gateway -config /etc/switchboard/gateway.json
 
 The gateway writes JSON log lines to standard error. SIGTERM or SIGINT ends every session, then the process.
 
-At start, the gateway runs the server of each kind once. It reads the server's capabilities and tools, then stops it. This is the probe. When a probe fails, the gateway does not start.
+At start, the gateway runs the server of each kind once. It also runs each endpoint's own server, see section 3.2. It reads the server's capabilities and tools, then stops it. This is the probe. When a probe fails, the gateway does not start.
 
 ## 3. Config file
 
@@ -119,6 +120,8 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `projects` | `false` | When true, projects of this kind are data. See section 5. When false, the kind is one project, at `/<kind>/mcp`. |
 | `server.command` | Required | An absolute path, then the arguments |
 | `server.env` | None | The whole environment of the server. Nothing comes from the gateway's environment. |
+| `tools.allow`, `tools.deny` | None | The server's tools that a client sees and can call. See section 3.1. |
+| `endpoints.<name>` | None | More MCP addresses for each project, each with its own server or tools. See section 3.2. |
 | `idleTimeout` | 30m | A session with no message and no running call ends after this time |
 | `callTimeout` | 1h | A longer call is cancelled |
 | `stopGrace` | 10s | The time for each stop step, see section 7 |
@@ -142,6 +145,73 @@ The command, its arguments and the `env` values can hold these templates:
 | `{workspace}` | The work directory |
 | `{home}` | The session's home directory |
 | `{sidecar.<name>.socket}` | The socket path of the sidecar `<name>`. See section 4.1. |
+
+### 3.1 Tool lists
+
+A kind can show a client only some of its server's tools. Give one of the two lists, not both:
+
+```json
+"tools": {"allow": ["read_file", "search"]}
+```
+
+| Field | Meaning |
+|---|---|
+| `tools.allow` | Only these tools of the server. A tool that the server adds later is not shown. |
+| `tools.deny` | All tools of the server but these |
+
+A name is the exact name of a tool. There are no patterns. The gateway refuses an empty name, a name in the list twice, both lists, or an empty list.
+
+| Event | What the gateway does |
+|---|---|
+| `tools/list` | It removes each tool that the list does not allow, from each page. The page's `nextCursor` stays. |
+| The server sends `notifications/tools/list_changed` | It passes the notification on. The client's next `tools/list` gets the filtered list. |
+| `tools/call` of a tool that the list does not allow | Error -32602, `unknown tool`. The call does not reach the server, and starts no server. |
+| A `tools/list` result with no list of tools | Error -32603. A list that the gateway cannot filter does not reach the client. |
+| The probe finds no tool of a name in the list | A warning in the log. The server may add the tool later. |
+
+The lists apply only to the server's tools. The gateway's own tools, such as `workspace_status`, stay: the session needs them to work. A list that names one of them is an error. The list does not stop a capability that calls a server tool itself, such as a check before a submit. The config names that tool, not the client.
+
+### 3.2 Endpoints
+
+A kind can give each project more MCP addresses. An endpoint has a name, and its own server, its own tool list, or both. Its address is `/<project>/<name>/mcp`, next to the project's own `/<project>/mcp`.
+
+```json
+"firmware": {
+  "capabilities": ["workspace", "store"],
+  "server": {"command": ["/bin/fw-mcp", "--root", "{workspace}"]},
+  "endpoints": {
+    "cli": {
+      "server": {"command": ["/bin/fw-mcp", "--root", "{workspace}", "--plain"]},
+      "tools": {"allow": ["build", "flash"]}
+    }
+  }
+}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `endpoints.<name>` | None | 1 to 32 of `a-z`, `0-9` and `-`. The names `mcp`, `sse`, `message`, `messages`, `ws`, `health`, `healthz` and `status` are kept for the gateway. |
+| `server` | The kind's server | The endpoint's server. It takes the templates of section 3. |
+| `tools` | All tools | The endpoint's tool list, as in section 3.1. The kind's `tools` do not apply to the endpoint. |
+
+An endpoint needs `server`, `tools`, or both. An endpoint without them would be the same as the project's own. These endpoints are not the rows of the portal's Endpoints page, which come from the metrics store.
+
+A session of an endpoint is a session of the project. These parts are the same as for a session at `/<project>/mcp`:
+
+| Part | Same for the endpoint's sessions |
+|---|---|
+| Capabilities | The kind's capabilities and their tools |
+| Shared with the other sessions of the project | Samples, the analysis cache, the git cache, units, claims, shared state, the lead role |
+| Limits | `maxSessions` of the project and `maxSessionsPerClient` count them. The memory budget and eviction apply. |
+| Life | Idle end, drain, crash recovery, parked sessions, the WIP commit |
+| Sidecars and the runner | The kind's sidecars start for each session. The runner starts each unit with the kind's user and limits. |
+| Audit and portal | `session.start` has the endpoint as its target. The portal shows the endpoint of each session. |
+
+Each session still has its own workspace, home, branch, sidecars and sockets. To give the work of one session to another, save it on a branch. The other session can then check out the branch.
+
+A session is known only at the address where it started. A request with its id at another address gets 404.
+
+The gateway probes each endpoint that has its own server. An endpoint without one uses the probe of the kind's server. The server of an endpoint gets `SWITCHBOARD_ENDPOINT` with the endpoint's name. `workspace_status` shows the endpoint.
 
 ## 4. Capabilities
 
@@ -259,6 +329,7 @@ The gateway adds these variables to the kind's `env`:
 | `SWITCHBOARD_WORKDIR` | The work directory |
 | `SWITCHBOARD_HOME` | The home directory |
 | `SWITCHBOARD_SAMPLES` | The project's samples folder. Its files are read-only. |
+| `SWITCHBOARD_ENDPOINT` | The session's endpoint. A session at `/<project>/mcp` does not get it. See section 3.2. |
 
 ### 6.1 Scratch
 
@@ -300,7 +371,7 @@ The end path makes a commit `WIP: session <id> (<reason>)` when files changed, t
 |---|---|
 | `initialize` | A new session. No server process yet. |
 | `tools/list` before the first call | The tools from the probe, and the injected tools |
-| `tools/list` after the first call | The server's first page, and the injected tools. Later pages pass through. |
+| `tools/list` after the first call | The server's first page, and the injected tools. Later pages pass through. A tool list of the kind or endpoint filters each page, see section 3.1. |
 | `ping` | The gateway answers |
 | Client `notifications/cancelled` | The gateway cancels the call in the server and answers the waiting request with an error |
 | The client closes a POST | The gateway cancels the call in the server |
@@ -909,7 +980,7 @@ Each session has a private directory, `<stateDir>/projects/<project>/private/<se
 
 A parked session keeps its directory for `parkedRetention`, a week by default, from when it ended. After a restart, that time still counts from the end in `parked.json`. A session that the gateway parks at start, with no `parked.json`, counts from the start. The session page in the portal shows when the time ends. Then the gateway deletes the session's directories, with the work in them. The audit log gets `session.discard`, with the actor `gateway`. To keep the work, push it by hand, or set `parkedRetention` to `0s`.
 
-The audit log has `session.start` and `session.end` for each session, with the client as the actor.
+The audit log has `session.start` and `session.end` for each session, with the client as the actor. The record and `parked.json` name the session's endpoint. A recovered session keeps it. When the config no longer has the endpoint, the end path runs as for the project's own endpoint.
 The actor is `client:<name>`. Thus an agent cannot pick a name that shows as an SSO user, such as `owner`.
 
 The agent chooses its client name and its tool names, and its server chooses its error texts.
@@ -992,7 +1063,7 @@ The gateway asks the runner to make a path of a live session read only, or writa
 
 A cache build runs with `systemd-run --wait`, in the unit `switchboard-build-<id>`. It is not connected to the gateway. Its output goes to the journal. The unit binds only the build's folder, sees the samples read only, and has `PrivateNetwork=yes`. The runner sends the exit code to the gateway when the unit ends.
 
-With the runner, each sidecar runs in a unit of its own, `switchboard-sidecar-<session>-<name>`. The probe's sidecars use `switchboard-sidecar-probe-<kind>-<name>`. A sidecar's unit has the same user, limits, folders and hardening as the server's unit. Its input is empty. Its output goes to the gateway's log.
+With the runner, each sidecar runs in a unit of its own, `switchboard-sidecar-<session>-<name>`. The probe's sidecars use `switchboard-sidecar-probe-<kind>-<name>`. The probe of an endpoint with its own server adds `_<endpoint>` to the kind in these names, such as `switchboard-probe-<kind>_<endpoint>`. No kind has a `_` in its name, so two probes never share a unit. A sidecar's unit has the same user, limits, folders and hardening as the server's unit. Its input is empty. Its output goes to the gateway's log.
 
 ### 15.1 Limits below the cap
 

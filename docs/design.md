@@ -1377,6 +1377,65 @@ and a render command.
 If no preset fits, use the capabilities directly (14c). If two kinds start to share more than a preset gives, that is
 the sign to make a new preset, not to copy the kind.
 
+## 14e. Tool lists and more endpoints of a kind (0.5)
+
+Before the gateway, a lab ran its servers with a stdio-to-HTTP bridge. Its config gave each server two optional
+fields: a list of tools, and a path. So one project could serve all tools of one process at `/<p>/mcp`. A second
+process of the same program served some of its tools at `/<p>/cli/mcp`. Both processes worked in the same project
+folder.
+The gateway gives the same use with two small parts of a kind.
+
+### Tool lists
+
+A kind, and each of its endpoints, can give `tools.allow` or `tools.deny`. The gateway filters each page of
+`tools/list`, the probe's list too. It refuses `tools/call` of a tool outside the list with error -32602, as MCP does
+for an unknown tool. The call does not reach the server, and does not start one.
+
+| Decision | Reason |
+|---|---|
+| Exact names, no patterns | A pattern can allow a tool that a server update adds. With exact names an allow list fails closed. |
+| The lists do not filter the gateway's own tools | `workspace_status`, `workspace_restart`, claims and saves keep a session safe and able to recover. A list that names one is an error, so a config cannot seem to hide it. |
+| A capability's own call of a server tool passes | The config names that tool, such as the check before a submit. The list limits the client, not the gateway. |
+| A `tools/list` that cannot be filtered is an error | A list that the gateway cannot read must not reach the client unfiltered. |
+| `notifications/tools/list_changed` passes as it is | The client asks again, and the new list is filtered. |
+
+### Endpoints
+
+`endpoints.<name>` gives each project of the kind the address `/<project>/<name>/mcp`. An endpoint has only two
+fields: `server` and `tools`. All else comes from the project. Thus a session of an endpoint is a session of the
+project. It counts against the project's limits, and has the kind's capabilities and sidecars. It drains with the
+project and is recovered after a crash. The audit and the portal show its endpoint.
+
+What the two sessions share, and what not:
+
+| Part | Shared by the sessions of the project | Own to each session |
+|---|---|---|
+| Samples and the analysis cache | Yes, read only | |
+| The git cache, units, claims, shared state, change requests, the lead | Yes | |
+| Workspace, home, branch | | Yes |
+| Sidecars, sockets, the shared `/tmp` | | Yes |
+
+The old bridge ran both processes in one folder. The gateway does not, for these reasons:
+
+1. A workspace has one writer. Its WIP commit, branch, claims and crash record belong to one session. Two servers that
+   write one tree would make each of these unclear.
+2. The files that a lab shares between the two processes are project files: samples, the cache and shared state.
+   Those are shared already.
+3. Work moves between sessions through branches, as between any two sessions: save, then check out.
+
+A second kind is not the answer either. A kind with other projects has its own samples, cache, units and limits. The
+two processes would no longer see the same project.
+
+| Decision | Reason |
+|---|---|
+| An endpoint has no capabilities, sidecars or limits of its own | They are what makes the session part of the project. A use that needs other ones is a second kind. |
+| An endpoint without `server` runs the kind's server | The common case is one program with a smaller tool list. It needs no second probe. |
+| Names are 1 to 32 of `a-z`, `0-9` and `-` | They are a path part and a part of a probe's unit name. |
+| `mcp`, `sse`, `message`, `messages`, `ws`, `health`, `healthz` and `status` are kept | Another transport or a check may need these paths under a project. |
+| A session is known only at the address where it started | A client of one endpoint cannot use a session of the other, with its other tool list. |
+| The probe of an endpoint has the unit `switchboard-probe-<kind>_<endpoint>` | A kind name has no `_`, so the name cannot be another kind's probe unit. |
+| The server gets `SWITCHBOARD_ENDPOINT` | A server can change what it does without a second command. |
+
 ## 15. REA and KiCad changes, mapped to files
 
 ### 15.1 REA

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/child"
@@ -26,7 +27,8 @@ type probeResult struct {
 }
 
 // Probe starts each kind's server once, reads its capabilities and tools, and stops it (docs/design.md, section
-// 5.1, step 1). The gateway answers initialize and the first tools/list from this.
+// 5.1, step 1). An endpoint with a server of its own gets a probe too. The gateway answers initialize and the first
+// tools/list from this.
 func (s *Server) Probe(ctx context.Context) error {
 	// Sockets of an earlier run are left from sessions that no longer run.
 	if err := os.RemoveAll(filepath.Join(s.cfg.StateDir, "sock")); err != nil {
@@ -34,20 +36,39 @@ func (s *Server) Probe(ctx context.Context) error {
 	}
 	for _, name := range s.cfg.KindNames() {
 		k := s.kinds[name]
-		r, err := s.probeKind(ctx, k)
-		if err != nil {
-			return fmt.Errorf("probe %s: %w", name, err)
+		for _, epName := range append([]string{""}, k.endpointNames()...) {
+			ep := k.endpoints[epName]
+			if !ep.own {
+				ep.setProbe(k.main().probe)
+				s.warnMissing(k, ep)
+				continue
+			}
+			r, err := s.probeEndpoint(ctx, k, ep)
+			if err != nil {
+				return fmt.Errorf("probe %s: %w", strings.TrimSpace(name+" "+epName), err)
+			}
+			ep.setProbe(r)
+			s.opt.Log.Info("probe", "kind", name, "endpoint", epName, "tools", len(r.Tools))
+			s.warnMissing(k, ep)
 		}
-		k.probe = r
-		s.opt.Log.Info("probe", "kind", name, "tools", len(r.Tools))
 	}
 	return nil
 }
 
-// probeKind runs the server in a folder of its own. The templates point into it, so the server finds the folders
-// that it expects.
-func (s *Server) probeKind(ctx context.Context, k *kindState) (probeResult, error) {
+// warnMissing logs the names of an endpoint's tool filter that its server did not list.
+func (s *Server) warnMissing(k *kindState, ep *endpoint) {
+	if m := ep.missing(); len(m) > 0 {
+		s.opt.Log.Warn("the server does not list tools that the tools filter names", "kind", k.name, "endpoint", ep.name, "tools", strings.Join(m, ","))
+	}
+}
+
+// probeEndpoint runs an endpoint's server in a folder of its own. The templates point into it, so the server finds
+// the folders that it expects. A named endpoint's folder is in the kind's probe folder, where the runner allows it.
+func (s *Server) probeEndpoint(ctx context.Context, k *kindState, ep *endpoint) (probeResult, error) {
 	dir := filepath.Join(s.cfg.StateDir, "probe", k.name)
+	if ep.name != "" {
+		dir = filepath.Join(dir, "endpoints", ep.name)
+	}
 	work, home := filepath.Join(dir, "work"), filepath.Join(dir, "home")
 	for _, d := range []string{work, home} {
 		if err := os.MkdirAll(d, 0o770); err != nil { //nolint:gosec // G301: as for a session's folders.
@@ -58,19 +79,23 @@ func (s *Server) probeKind(ctx context.Context, k *kindState) (probeResult, erro
 	expand := templates("probe", k.name, work, home, k.sockets(sockDir))
 	vars := sidecarVars(k.sockets(sockDir))
 	maps.Copy(vars, map[string]string{"SWITCHBOARD_PROJECT": k.name, "SWITCHBOARD_PROBE": "1", "SWITCHBOARD_WORKDIR": work, "SWITCHBOARD_HOME": home})
+	if ep.name != "" {
+		vars["SWITCHBOARD_ENDPOINT"] = ep.name
+	}
+	req := runner.Request{Kind: k.name, Probe: true, Endpoint: ep.name}
 	if len(k.Sidecars) > 0 {
-		stop, err := s.probeSidecars(ctx, k, expand, sockDir, work, vars)
+		stop, err := s.probeSidecars(ctx, k, req, expand, sockDir, work, vars)
 		if err != nil {
 			return probeResult{}, err
 		}
 		defer stop()
 	}
 	env := environ(vars)
-	for key, v := range k.Server.Env {
+	for key, v := range ep.server.Env {
 		env = append(env, key+"="+expand(v))
 	}
-	proc, err := s.startServer(ctx, runner.Request{Kind: k.name, Probe: true}, child.Spec{
-		Path: k.Server.Command[0], Args: k.args(expand), Dir: work, Env: env,
+	proc, err := s.startServer(ctx, req, child.Spec{
+		Path: ep.server.Command[0], Args: ep.args(expand), Dir: work, Env: env,
 		Stderr: &logWriter{log: s.opt.Log, session: "probe-" + k.name},
 	}, time.Duration(k.StopGrace))
 	if err != nil {
@@ -81,13 +106,13 @@ func (s *Server) probeKind(ctx context.Context, k *kindState) (probeResult, erro
 }
 
 // probeSidecars starts the kind's sidecars for the probe. stop stops them and removes their sockets.
-func (s *Server) probeSidecars(ctx context.Context, k *kindState, expand func(string) string, sockDir, work string, vars map[string]string) (stop func(), err error) {
+func (s *Server) probeSidecars(ctx context.Context, k *kindState, req runner.Request, expand func(string) string, sockDir, work string, vars map[string]string) (stop func(), err error) {
 	if err := s.makeSocketDir(sockDir, k); err != nil {
 		return nil, err
 	}
 	grace := time.Duration(k.StopGrace)
 	specs := k.sidecarSpecs(expand, sockDir, work, vars, &logWriter{log: s.opt.Log, session: "probe-" + k.name})
-	g, err := sidecar.Start(ctx, specs, grace, s.sidecarStarter(runner.Request{Kind: k.name, Probe: true}, grace))
+	g, err := sidecar.Start(ctx, specs, grace, s.sidecarStarter(req, grace))
 	if err != nil {
 		return nil, err
 	}

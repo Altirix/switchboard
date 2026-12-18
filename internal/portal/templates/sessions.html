@@ -25,7 +25,7 @@
   <thead><tr><th scope="col">Project</th><th scope="col">Client</th><th scope="col">Branch</th><th scope="col">State</th><th scope="col">Idle</th><th scope="col">Last call</th><th scope="col" class="right">Actions</th></tr></thead>
   <tbody>
   {{range $d.Sessions}}{{$st := state . $v.Now}}<tr{{if eq $st.Key "parked"}} class="row-warn"{{end}}>
-    <td data-label="Project">{{.Project}}</td>
+    <td data-label="Project">{{.Project}}{{with .Endpoint}} <span class="muted small" title="Endpoint">/ {{.}}</span>{{end}}</td>
     <td data-label="Client">{{.Client}}</td>
     <td data-label="Branch" class="mono clip"><a href="/{{$v.Host}}/sessions/{{.Session}}" title="{{or .Branch .Session}}">{{or .Branch .Session}}</a></td>
     <td data-label="State">{{template "badge" $st}}</td>

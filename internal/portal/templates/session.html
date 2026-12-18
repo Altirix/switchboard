@@ -3,7 +3,7 @@
 <div class="page-head">
   <div>
     <h1><span class="mono">{{or $s.Branch $s.Session}}</span> {{template "badge" $st}}{{if .Data.Lead}} {{template "badge" (dict "Tone" "ok" "Mark" "★" "Word" "Lead")}}{{end}}</h1>
-    <p class="sub">{{$s.Project}} · host {{.Host}} · client {{$s.Client}} · kind {{$s.Kind}} · started <time datetime="{{iso $s.Created}}" title="{{when $s.Created}}">{{clock $s.Created}}</time></p>
+    <p class="sub">{{$s.Project}}{{with $s.Endpoint}} · endpoint {{.}}{{end}} · host {{.Host}} · client {{$s.Client}} · kind {{$s.Kind}} · started <time datetime="{{iso $s.Created}}" title="{{when $s.Created}}">{{clock $s.Created}}</time></p>
   </div>
   <div class="actions">
   {{with $v.Data.View}}<a class="btn" href="{{.}}">View</a>{{end}}

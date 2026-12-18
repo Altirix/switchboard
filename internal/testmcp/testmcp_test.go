@@ -91,7 +91,7 @@ func TestFake(t *testing.T) {
 		t.Errorf("ping = %s", m.Result)
 	}
 	send(`{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
-	if m := read(); strings.Count(string(m.Result), `"name"`) != 9 {
+	if m := read(); strings.Count(string(m.Result), `"name"`) != 10 {
 		t.Errorf("tools = %s", m.Result)
 	}
 	send(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"whoami"}}`)
@@ -185,8 +185,8 @@ func TestFakeModes(t *testing.T) {
 			break
 		}
 	}
-	if names != 9 {
-		t.Errorf("pages gave %d tools, want 9", names)
+	if names != 10 {
+		t.Errorf("pages gave %d tools, want 10", names)
 	}
 }
 
@@ -245,5 +245,38 @@ func TestDial(t *testing.T) {
 	send(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"dial","arguments":{"path":"/nowhere.sock"}}}`)
 	if m := read(); m.Error == nil {
 		t.Errorf("dial to nowhere = %+v", m)
+	}
+}
+
+func TestFakeGrowAddsAToolAndSaysThatTheListChanged(t *testing.T) {
+	t.Parallel()
+	send, read, _ := run(t, newServer(nil))
+
+	send(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"grow","arguments":{"name":"extra"}}}`)
+	changed, grown := read(), read()
+	send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	list := read()
+	send(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"extra","arguments":{"a":1}}}`)
+	called := read()
+
+	if changed.Method != "notifications/tools/list_changed" || resultText(t, grown) != "grown" {
+		t.Errorf("grow = %+v then %+v", changed, grown)
+	}
+	if !strings.Contains(string(list.Result), `"name":"extra"`) {
+		t.Errorf("tools = %s", list.Result)
+	}
+	if got := resultText(t, called); got != `{"a":1}` {
+		t.Errorf("extra = %q", got)
+	}
+}
+
+func TestFakeGrowNeedsAName(t *testing.T) {
+	t.Parallel()
+	send, read, _ := run(t, newServer(nil))
+
+	send(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"grow","arguments":{}}}`)
+
+	if m := read(); m.Error == nil || m.Error.Code != jsonrpc.CodeInvalidParams {
+		t.Errorf("grow without a name = %+v", m)
 	}
 }

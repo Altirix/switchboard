@@ -88,18 +88,18 @@ func TestBindFailures(t *testing.T) {
 	sid := e.open()
 	s := e.srv.session(sid)
 	// The server cannot start: the project's command is gone.
-	e.srv.kinds["p"].Server.Command = []string{"/nonexistent/switchboard-no-such-binary"}
+	e.srv.kinds["p"].main().server.Command = []string{"/nonexistent/switchboard-no-such-binary"}
 	if m := e.tool(sid, "whoami"); m.Error == nil || m.Error.Code != CodeServerStart {
 		t.Errorf("missing binary: %+v", m)
 	}
 	// The server answers initialize with an error.
-	e.srv.kinds["p"].Server.Command = []string{e.cfg.Kinds["p"].Server.Command[0]}
-	e.srv.kinds["p"].Server.Env = map[string]string{testmcp.EnvVar: testmcp.ModeBadInit}
+	e.srv.kinds["p"].main().server.Command = []string{e.cfg.Kinds["p"].Server.Command[0]}
+	e.srv.kinds["p"].main().server.Env = map[string]string{testmcp.EnvVar: testmcp.ModeBadInit}
 	if m := e.tool(sid, "whoami"); m.Error == nil || !strings.Contains(m.Error.Message, "cannot start") {
 		t.Errorf("bad initialize: %+v", m)
 	}
 	// The client's initialize params cannot be replayed.
-	e.srv.kinds["p"].Server.Env = map[string]string{testmcp.EnvVar: testmcp.ModeServe}
+	e.srv.kinds["p"].main().server.Env = map[string]string{testmcp.EnvVar: testmcp.ModeServe}
 	s.init = json.RawMessage(`[]`)
 	if m := e.tool(sid, "whoami"); m.Error == nil || m.Error.Code != CodeServerStart {
 		t.Errorf("bad params: %+v", m)
@@ -326,7 +326,7 @@ func TestInstructionsPassThrough(t *testing.T) {
 	if strings.Contains(string(r.msgs[0].Result), "instructions") {
 		t.Errorf("no instructions from the server must give none: %s", r.msgs[0].Result)
 	}
-	e.srv.kinds["p"].probe.Instructions = "Use the tools."
+	e.srv.kinds["p"].main().probe.Instructions = "Use the tools."
 	r = e.do(http.MethodPost, "", initBody)
 	if !strings.Contains(string(r.msgs[0].Result), `"instructions":"Use the tools."`) {
 		t.Errorf("result = %s", r.msgs[0].Result)

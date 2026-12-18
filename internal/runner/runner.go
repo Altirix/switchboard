@@ -37,6 +37,9 @@ type Request struct {
 	Project string `json:"project,omitempty"`
 	Session string `json:"session,omitempty"`
 	Probe   bool   `json:"probe,omitempty"`
+	// Endpoint names the kind's endpoint that a probe runs, for the unit's name. The probe of the project's own
+	// endpoint has none.
+	Endpoint string `json:"endpoint,omitempty"`
 	// Build runs a cache build: Session is the build's id, and its folder is the project's cache/.build/<id>. The
 	// unit has no network.
 	Build bool `json:"build,omitempty"`
@@ -80,7 +83,7 @@ var (
 	sessionRE = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
 	sidecarRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 	envKeyRE  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	unitRE    = regexp.MustCompile(`^switchboard-[a-z0-9-]+\.service$`)
+	unitRE    = regexp.MustCompile(`^switchboard-[a-z0-9_-]+\.service$`)
 )
 
 // Build asks the runner at socket to run a build, and waits until it ends. It gives the build's exit code. When ctx
@@ -225,6 +228,9 @@ func (r *Request) checkSpawn() error {
 	if r.Probe && r.Build {
 		return errors.New("a request is a probe or a build, not both")
 	}
+	if r.Endpoint != "" && (!r.Probe || !sidecarRE.MatchString(r.Endpoint)) {
+		return fmt.Errorf("endpoint %q is not a name, or the request is not a probe", r.Endpoint)
+	}
 	if r.Sidecar != "" && (r.Build || !sidecarRE.MatchString(r.Sidecar)) {
 		return fmt.Errorf("sidecar %q is not a name, or the request is a build", r.Sidecar)
 	}
@@ -286,16 +292,21 @@ func TmpDir(stateDir, session string) string {
 
 // unitName is the unit of a request: switchboard-<session>.service, switchboard-probe-<kind>.service,
 // switchboard-build-<id>.service, or for a sidecar switchboard-sidecar-<session>-<name>.service and
-// switchboard-sidecar-probe-<kind>-<name>.service.
+// switchboard-sidecar-probe-<kind>-<name>.service. The probe of an endpoint adds _<endpoint> to the kind: no kind
+// name has a "_", so it cannot be the name of another kind's probe.
 func (r *Request) unitName() string {
+	probe := r.Kind
+	if r.Endpoint != "" {
+		probe += "_" + r.Endpoint
+	}
 	if r.Sidecar != "" && r.Probe {
-		return "switchboard-sidecar-probe-" + r.Kind + "-" + r.Sidecar + ".service"
+		return "switchboard-sidecar-probe-" + probe + "-" + r.Sidecar + ".service"
 	}
 	if r.Sidecar != "" {
 		return SidecarUnit(r.Session, r.Sidecar)
 	}
 	if r.Probe {
-		return "switchboard-probe-" + r.Kind + ".service"
+		return "switchboard-probe-" + probe + ".service"
 	}
 	if r.Build {
 		return "switchboard-build-" + strings.ToLower(r.Session) + ".service"
