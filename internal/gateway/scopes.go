@@ -169,13 +169,13 @@ func (s *Server) callerOf(r *http.Request) (caller, error) {
 	return c, nil
 }
 
-// admits reports whether the caller's scope lets it reach the project: a scope must hold the project, and a request
-// without one passes only when scopes are optional.
+// admits reports whether the caller's scope lets it reach the project, or nil for no project: a scope must hold the
+// project, and a request without one passes only when scopes are optional.
 func (s *Server) admits(c caller, p *project) bool {
 	if c.scope == "" {
 		return s.cfg.Scopes != ScopesRequired
 	}
-	return s.holds(p.Name, c.scope)
+	return p != nil && s.holds(p.Name, c.scope)
 }
 
 // refuseScope answers a request whose scope does not hold the project. It says the same for each cause.

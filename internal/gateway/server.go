@@ -234,18 +234,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveReady(w, r)
 		return
 	}
-	p, ep := s.route(r.URL.Path)
-	if p == nil {
-		http.NotFound(w, r)
-		return
-	}
 	c, err := s.callerOf(r)
 	if err != nil {
 		badRequest(w, err.Error())
 		return
 	}
+	// The scope comes first, so that a caller whose scope does not admit it cannot tell which projects exist.
+	p, ep := s.route(r.URL.Path)
 	if !s.admits(c, p) {
 		refuseScope(w)
+		return
+	}
+	if p == nil {
+		http.NotFound(w, r)
 		return
 	}
 	if o := r.Header.Get("Origin"); o != "" && !slices.Contains(s.cfg.AllowedOrigins, o) {
