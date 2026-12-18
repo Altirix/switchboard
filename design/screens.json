@@ -17,7 +17,33 @@
       "route": "/hosts",
       "boards": {
         "desktop": "Hosts",
-        "host down": "Hosts, one host down"
+        "host down": "Hosts, one host down",
+        "not ready": "Hosts, not ready",
+        "remote runners": "Hosts, remote runners"
+      }
+    },
+    {
+      "id": "scopes",
+      "route": "/scopes",
+      "boards": {
+        "desktop": "Scopes",
+        "refused": "Scopes, refused",
+        "empty": "Scopes, empty"
+      }
+    },
+    {
+      "id": "scope-details",
+      "route": "/scopes/<name>",
+      "boards": {
+        "desktop": "Scope details",
+        "profiles closed": "Scope details, profiles closed"
+      }
+    },
+    {
+      "id": "scope-key",
+      "route": "POST /scopes and POST /scopes/<name>/rotate",
+      "boards": {
+        "desktop": "Scope key"
       }
     },
     {
@@ -42,7 +68,8 @@
       "id": "session-details",
       "route": "/<host>/sessions/<id>",
       "boards": {
-        "desktop": "Session details"
+        "desktop": "Session details",
+        "endpoint": "Session details, endpoint"
       }
     },
     {
@@ -178,7 +205,8 @@
       "Diff view",
       "Buttons",
       "Section head",
-      "Form field"
+      "Form field",
+      "Scope choices"
     ]
   }
 }
