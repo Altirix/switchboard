@@ -2,7 +2,6 @@ package remote
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -75,33 +74,9 @@ func (f flusher) Write(p []byte) (int, error) {
 // View opens a connection to the socket of a sidecar of a session on the runner. The connection lives until Close,
 // or until the runner's connection ends: ctx bounds only the open.
 func (c *Client) View(ctx context.Context, session, sidecar string) (net.Conn, error) {
-	if err := context.Cause(ctx); err != nil {
-		return nil, fmt.Errorf("runner: view: %w", err)
-	}
-	hdr, err := json.Marshal(ViewRequest{Session: session, Sidecar: sidecar})
-	if err != nil {
-		return nil, err
-	}
 	bodyR, bodyW := io.Pipe()
-	stream, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	req, err := http.NewRequestWithContext(stream, http.MethodPost, "http://runner"+PathView, bodyR)
+	resp, cancel, err := c.stream(ctx, PathView, HeaderView, ViewRequest{Session: session, Sidecar: sidecar}, bodyR) //nolint:bodyclose // The connection's Close closes it.
 	if err != nil {
-		cancel()
-		return nil, err
-	}
-	req.Header.Set(HeaderView, string(hdr))
-	// A cancel of ctx in the open ends the stream. After the open, the stream is the connection's.
-	stop := context.AfterFunc(ctx, cancel)
-	resp, err := c.cc.RoundTrip(req)
-	stop()
-	if err == nil && resp.StatusCode != http.StatusOK {
-		err = refusal(resp)
-	}
-	if err != nil {
-		if resp != nil {
-			_ = resp.Body.Close()
-		}
-		cancel()
 		_ = bodyW.Close()
 		return nil, fmt.Errorf("runner: view: %w", err)
 	}

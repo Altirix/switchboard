@@ -20,8 +20,9 @@ type Spec struct {
 	Name string
 	Path string
 	Args []string
-	Env  []string
-	Dir  string
+	// Env is the whole environment of the sidecar. Nothing comes from the gateway's own environment.
+	Env []string
+	Dir string
 	// Socket is the path of the socket that the sidecar listens on. When WaitSocket is set, Start waits until it
 	// takes a connection.
 	Socket     string
@@ -122,8 +123,12 @@ func startOne(ctx context.Context, s Spec, start Starter) (*proc, error) {
 func Local(_ context.Context, s Spec) (Process, error) {
 	//nolint:gosec,noctx // G204: the command comes from the gateway's config, never from a client. The sidecar outlives any request: Stop ends it.
 	cmd := exec.Command(s.Path, s.Args...)
-	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = s.Dir, s.Env, s.Stderr, s.Stderr
+	// Env is never nil: a nil Env gives the sidecar the gateway's environment, with its secrets.
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = s.Dir, append([]string{}, s.Env...), s.Stderr, s.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// A process that the sidecar leaves behind, in a session of its own, may hold the output open: the sidecar is
+	// done all the same, this long after it exits.
+	cmd.WaitDelay = time.Second
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start: %w", err)
 	}

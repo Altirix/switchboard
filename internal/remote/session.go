@@ -40,9 +40,6 @@ type session struct {
 	ended chan struct{}
 }
 
-// socketDir is the folder of a session's sidecar sockets. It is short, as a socket's path must fit in maxSocketPath.
-func socketDir(stateDir, id string) string { return filepath.Join(stateDir, "sock", id) }
-
 // socketPath is the path of a sidecar's socket in dir.
 func socketPath(dir, name string) string { return filepath.Join(dir, name+".sock") }
 
@@ -89,7 +86,7 @@ func (a *Agent) newSession(r StartRequest) (*session, error) {
 		return s, nil
 	}
 	s := &session{
-		id: id, project: project, kind: kind, k: k, endpoint: endpoint, server: server, dir: dir, sockets: socketDir(a.cfg.StateDir, id),
+		id: id, project: project, kind: kind, k: k, endpoint: endpoint, server: server, dir: dir, sockets: runner.SocketDir(a.cfg.StateDir, id),
 		subs: map[chan SidecarLine]struct{}{}, ended: make(chan struct{}),
 	}
 	if err := a.makeFolders(s); err != nil {
@@ -229,16 +226,13 @@ func (a *Agent) startSidecars(ctx context.Context, s *session, r StartRequest, l
 	return nil
 }
 
-// sidecarUnit is the unit of a session's sidecar.
-func sidecarUnit(s *session, name string) string { return runner.SidecarUnit(s.id, name) }
-
 // sidecarStarter starts each sidecar in a unit like the server's. What it writes goes to the session's log streams.
 func (a *Agent) sidecarStarter(s *session, limits runner.Limits, grace time.Duration) sidecar.Starter {
 	return func(_ context.Context, sc sidecar.Spec) (sidecar.Process, error) {
-		unit := sidecarUnit(s, sc.Name)
+		unit := runner.SidecarUnit(s.id, sc.Name)
 		spec := a.unitSpec(s, unit, limits, grace, append([]string{sc.Path}, sc.Args...), sc.Env)
 		out := &lineWriter{emit: func(line string) { s.publish(SidecarLine{Sidecar: sc.Name, Line: line}) }}
-		u, _, err := a.startUnit(s.id, spec, false, out, out)
+		u, _, err := a.startUnit(spec, false, out, out)
 		if err != nil {
 			return nil, err
 		}
@@ -322,6 +316,10 @@ type lineWriter struct {
 
 // maxSidecarLine is the longest line of a sidecar that is passed on whole. A longer one is cut.
 const maxSidecarLine = 4096
+
+// maxLogLine is the longest line of a log stream: a SidecarLine in JSON, which may write each byte of the line as a
+// six-byte escape.
+const maxLogLine = 8 * maxSidecarLine
 
 func (w *lineWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()

@@ -644,3 +644,33 @@ func TestPingFailsWhenNoRunnerListens(t *testing.T) {
 		t.Fatal("a ping without a runner gave no error")
 	}
 }
+
+func TestLockedPathThatSystemdWouldReadAsAListIsLeftOut(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	req := e.request(testmcp.ModeServe)
+	// "x:/etc" reads as "bind x at /etc", and "a b" as two paths.
+	for _, d := range []string{"x", "x:/etc", "a b"} {
+		if err := os.MkdirAll(filepath.Join(req.Dir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req.Locked = []string{filepath.Join(req.Dir, "x:/etc"), filepath.Join(req.Dir, "a b")}
+
+	p, err := Start(ctx(t), e.cfg.Socket, req, child.Spec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Stop(time.Second)
+	whoami(t, p)
+
+	b, err := os.ReadFile(filepath.Join(e.fakeDir, "switchboard-s1.service.args"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, arg := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(arg, "--property=BindReadOnlyPaths=-"+req.Dir) {
+			t.Errorf("a path that systemd reads as a list is locked: %s", arg)
+		}
+	}
+}

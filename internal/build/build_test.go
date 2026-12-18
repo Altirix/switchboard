@@ -111,6 +111,20 @@ func TestALocalBuildGivesTheEndOfItsOutputWhenItFails(t *testing.T) {
 	}
 }
 
+func TestALocalBuildWithoutEnvironmentGetsNone(t *testing.T) {
+	t.Parallel()
+	work := t.TempDir()
+	// The write tool expands $PATH in the file's name. The gateway's PATH has a slash, so a builder that got it would
+	// fail to write.
+	cmd := testcmd.Command(t, "write", filepath.Join(work, "path-$PATH"), "x")
+
+	err := Exec(t.Context(), &gateway.Config{}, app, "B1", work, cmd, nil)
+
+	if _, statErr := os.Stat(filepath.Join(work, "path-")); err != nil || statErr != nil {
+		t.Fatalf("err = %v, %v: want a builder without the gateway's PATH", err, statErr)
+	}
+}
+
 // write makes the files of a build's output: slash path to content.
 func write(t *testing.T, files map[string]string) string {
 	t.Helper()

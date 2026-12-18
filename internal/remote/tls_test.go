@@ -10,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"log/slog"
 	"math/big"
 	"net"
@@ -63,7 +64,7 @@ func tlsRig(t *testing.T, cert tls.Certificate, edit func(*Config)) (in <-chan s
 	cfg := baseConfig(t, inner.Addr().String())
 	cfg.Gateway, cfg.Insecure = "https://"+inner.Addr().String(), false
 	edit(&cfg)
-	must(t, cfg.complete())
+	must(t, errors.Join(cfg.completeAll()...))
 	logs = &syncBuffer{}
 	a, err := New(cfg, "test", slog.New(slog.NewTextHandler(logs, nil)))
 	must(t, err)
@@ -141,7 +142,7 @@ func TestCAFileWithoutACertificateIsAnError(t *testing.T) {
 	cfg.Gateway, cfg.Insecure = "https://127.0.0.1:1", false
 	cfg.CAFile = filepath.Join(t.TempDir(), "ca.pem")
 	must(t, os.WriteFile(cfg.CAFile, []byte("not a certificate"), 0o600))
-	must(t, cfg.complete())
+	must(t, errors.Join(cfg.completeAll()...))
 
 	_, err := New(cfg, "test", nil)
 

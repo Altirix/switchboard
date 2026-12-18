@@ -38,3 +38,17 @@ func BenchmarkIDKey(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkKind classifies a response whose id needs more than the plain check: a string with an escape, and an
+// object, which is not an id.
+func BenchmarkKind(b *testing.B) {
+	for _, id := range []string{`"call\u002d17"`, `{"a":[1,2,3],"b":"c"}`} {
+		b.Run(id, func(b *testing.B) {
+			m := Message{JSONRPC: Version, ID: []byte(id), Result: []byte(`{}`)}
+			b.ReportAllocs()
+			for b.Loop() {
+				m.Kind()
+			}
+		})
+	}
+}
