@@ -234,17 +234,21 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveReady(w, r)
 		return
 	}
+	c, err := s.callerOf(r)
+	if err != nil {
+		badRequest(w, err.Error())
+		return
+	}
+	// The scope comes first, so that a caller whose scope does not admit it cannot tell which projects exist.
 	p, ep := s.route(r.URL.Path)
+	if !s.admits(c, p) {
+		refuseScope(w)
+		return
+	}
 	if p == nil {
 		http.NotFound(w, r)
 		return
 	}
-	scope, err := s.scopeOf(r, p)
-	if err != nil {
-		refuseScope(w)
-		return
-	}
-	r = r.WithContext(context.WithValue(r.Context(), scopeContext{}, scope))
 	if o := r.Header.Get("Origin"); o != "" && !slices.Contains(s.cfg.AllowedOrigins, o) {
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
@@ -255,18 +259,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodPost:
-		s.post(w, r, p, ep)
+		s.post(w, r, p, ep, c)
 	case http.MethodGet:
-		s.get(w, r, p, ep)
+		s.get(w, r, p, ep, c)
 	case http.MethodDelete:
-		s.deleteSession(w, r, p, ep)
+		s.deleteSession(w, r, p, ep, c)
 	default:
 		w.Header().Set("Allow", "GET, POST, DELETE")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
 }
 
-func (s *Server) post(w http.ResponseWriter, r *http.Request, p *project, ep *endpoint) {
+func (s *Server) post(w http.ResponseWriter, r *http.Request, p *project, ep *endpoint, c caller) {
 	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
 		http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
 		return
@@ -296,10 +300,10 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request, p *project, ep *en
 			badRequest(w, "initialize must be a single message without "+HeaderSession)
 			return
 		}
-		s.initialize(w, r, p, ep, msgs[0])
+		s.initialize(w, r, p, ep, c, msgs[0])
 		return
 	}
-	sess, status := s.lookup(sid, p, ep)
+	sess, status := s.lookup(sid, p, ep, c)
 	if sess == nil {
 		badStatus(w, status)
 		return
@@ -312,9 +316,10 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request, p *project, ep *en
 	writeMessages(w, http.StatusOK, replies, batch)
 }
 
-// lookup finds the session of a request, or gives the HTTP status for a missing (400) or unknown (404) id. A
-// session is known only at the address of its project and endpoint.
-func (s *Server) lookup(sid string, p *project, ep *endpoint) (*Session, int) {
+// lookup finds the session of a request, or gives the HTTP status for a missing (400) or unknown (404) id, or for
+// another scope (403). A session is known only at the address of its project and endpoint, and only to the caller
+// that the edge named when it opened: the id alone, such as from a commit's trailer, does not reach it.
+func (s *Server) lookup(sid string, p *project, ep *endpoint, c caller) (*Session, int) {
 	if sid == "" {
 		return nil, http.StatusBadRequest
 	}
@@ -322,18 +327,24 @@ func (s *Server) lookup(sid string, p *project, ep *endpoint) (*Session, int) {
 	s.mu.Lock()
 	sess := s.sessions[sid]
 	s.mu.Unlock()
-	if sess == nil || sess.project != p || sess.endpoint != ep {
+	switch {
+	case sess == nil || sess.project != p || sess.endpoint != ep || sess.edge.client != c.client:
 		return nil, http.StatusNotFound
+	case sess.edge.scope != c.scope:
+		return nil, http.StatusForbidden
 	}
 	return sess, http.StatusOK
 }
 
 func badStatus(w http.ResponseWriter, status int) {
-	if status == http.StatusBadRequest {
+	switch status {
+	case http.StatusBadRequest:
 		badRequest(w, "missing "+HeaderSession)
-		return
+	case http.StatusForbidden:
+		refuseScope(w)
+	default:
+		writeError(w, status, nil, jsonrpc.CodeInvalidRequest, "session not found: initialize again")
 	}
-	writeError(w, status, nil, jsonrpc.CodeInvalidRequest, "session not found: initialize again")
 }
 
 func badRequest(w http.ResponseWriter, message string) {
@@ -377,7 +388,7 @@ func negotiate(v string) string {
 }
 
 // initialize answers initialize without the server process (docs/design.md, section 5.1, step 1).
-func (s *Server) initialize(w http.ResponseWriter, r *http.Request, p *project, ep *endpoint, m jsonrpc.Message) {
+func (s *Server) initialize(w http.ResponseWriter, r *http.Request, p *project, ep *endpoint, c caller, m jsonrpc.Message) {
 	var params initializeParams
 	if m.Kind() != jsonrpc.Request || json.Unmarshal(m.Params, &params) != nil {
 		badRequest(w, "initialize must be a request with params")
@@ -389,12 +400,13 @@ func (s *Server) initialize(w http.ResponseWriter, r *http.Request, p *project, 
 	}
 	version := negotiate(params.ProtocolVersion)
 	sess := newSession(s, p, s.opt.NewID(), params.ClientInfo.Name, version, m.Params)
-	sess.endpoint = ep
-	if scope, _ := r.Context().Value(scopeContext{}).(string); scope != "" {
+	sess.endpoint, sess.edge = ep, c
+	switch {
+	case c.scope != "":
 		// The owner named the scope, so its name counts as a name from the edge does.
-		sess.client, sess.named, sess.scope = ScopePrefix+scope, true, scope
-	} else if name := r.Header.Get(HeaderClient); name != "" && FromPrefixes(r, s.edge) {
-		sess.client, sess.named = bounded(name, maxClient), true
+		sess.client = ScopePrefix + c.scope
+	case c.client != "":
+		sess.client = c.client
 	}
 	if code, err := s.admit(sess); err != nil {
 		writeError(w, http.StatusServiceUnavailable, m.ID, code, err.Error())
@@ -429,8 +441,8 @@ func (s *Server) open(sess *Session, query url.Values) error {
 	return nil
 }
 
-func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request, p *project, ep *endpoint) {
-	sess, status := s.lookup(r.Header.Get(HeaderSession), p, ep)
+func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request, p *project, ep *endpoint, c caller) {
+	sess, status := s.lookup(r.Header.Get(HeaderSession), p, ep, c)
 	if sess == nil {
 		badStatus(w, status)
 		return

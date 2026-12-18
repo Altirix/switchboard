@@ -1,11 +1,8 @@
 package gateway
 
 import (
-	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"sync"
 
@@ -68,25 +65,15 @@ type limitsFile struct {
 // loadLimits reads limits.json. A missing file means no limits. A kind that the config no longer has is kept, so
 // its limits come back with it.
 func loadLimits(stateDir string) (*limitBook, error) {
-	b := &limitBook{path: filepath.Join(stateDir, "limits.json"), set: map[string]runner.Limits{}}
-	data, err := os.ReadFile(b.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return b, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("limits: %w", err)
-	}
+	path := filepath.Join(stateDir, "limits.json")
 	var f limitsFile
-	if err := json.Unmarshal(data, &f); err != nil {
-		return nil, fmt.Errorf("limits: %w", err)
+	if err := readStateFile(path, "limits", &f); err != nil {
+		return nil, err
 	}
-	if f.Version != 1 {
-		return nil, fmt.Errorf("limits: version %d is not known", f.Version)
+	if f.Kinds == nil {
+		f.Kinds = map[string]runner.Limits{}
 	}
-	for kind, l := range f.Kinds {
-		b.set[kind] = l
-	}
-	return b, nil
+	return &limitBook{path: path, set: f.Kinds}, nil
 }
 
 // capOf gives the cap of a kind's units: from the runner's part of the config, or from what the kind's remote runner

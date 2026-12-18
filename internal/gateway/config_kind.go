@@ -390,23 +390,7 @@ func (k *Kind) checkCapabilities() error {
 	if err := k.completeSidecars(); err != nil {
 		return err
 	}
-	if err := k.completeView(); err != nil {
-		return err
-	}
-	return k.completeUnits()
-}
-
-// completeView checks the view against the capability.
-func (k *Kind) completeView() error {
-	switch {
-	case k.Has("view") && k.View == nil:
-		return errors.New("the view capability needs view.type")
-	case !k.Has("view") && k.View != nil:
-		return errors.New("view is set, but the view capability is not")
-	case k.View != nil:
-		return k.View.complete(k)
-	}
-	return nil
+	return k.completeSections()
 }
 
 // completeSidecars checks the sidecars against the capability, and sets their defaults.
@@ -450,46 +434,36 @@ func (k *Kind) checkSocketPaths(stateDir string) error {
 	return nil
 }
 
-// completeUnits checks the units config against the capability, and sets its defaults.
-func (k *Kind) completeUnits() error {
-	switch {
-	case k.Has("units") && k.Units == nil:
+// completeSections checks the section of each capability that has one: it is set only with the capability, and the
+// capability has it when it needs it. Each section that is set is checked and completed.
+func (k *Kind) completeSections() error {
+	if k.Has("units") && k.Units == nil {
 		k.Units = &UnitsConfig{}
-	case !k.Has("units") && k.Units != nil:
-		return errors.New("units is set, but the units capability is not")
 	}
-	if k.Units != nil {
-		if err := k.Units.complete(k.Has("store")); err != nil {
-			return err
+	store := k.Has("store")
+	for _, sec := range []struct {
+		capability string
+		set        bool
+		// needs is what the capability needs in its section, or "" when an empty section will do.
+		needs    string
+		complete func() error
+	}{
+		{"view", k.View != nil, "view.type", func() error { return k.View.complete(k) }},
+		{"units", k.Units != nil, "", func() error { return k.Units.complete(store) }},
+		{"shared", k.Shared != nil, "shared.units", func() error { return k.Shared.complete() }},
+		{"cache", k.Cache != nil, "cache.command and cache.version", func() error { return k.Cache.complete() }},
+		{"records", k.Records != nil, "records.tools", func() error { return k.Records.complete(store) }},
+	} {
+		switch has := k.Has(sec.capability); {
+		case !has && sec.set:
+			return fmt.Errorf("%s is set, but the %s capability is not", sec.capability, sec.capability)
+		case has && !sec.set:
+			return fmt.Errorf("the %s capability needs %s", sec.capability, sec.needs)
+		case sec.set:
+			if err := sec.complete(); err != nil {
+				return err
+			}
 		}
-	}
-	switch {
-	case k.Has("shared") && k.Shared == nil:
-		return errors.New("the shared capability needs shared.units")
-	case !k.Has("shared") && k.Shared != nil:
-		return errors.New("shared is set, but the shared capability is not")
-	case k.Shared != nil:
-		if err := k.Shared.complete(); err != nil {
-			return err
-		}
-	}
-	switch {
-	case k.Has("cache") && k.Cache == nil:
-		return errors.New("the cache capability needs cache.command and cache.version")
-	case !k.Has("cache") && k.Cache != nil:
-		return errors.New("cache is set, but the cache capability is not")
-	case k.Cache != nil:
-		if err := k.Cache.complete(); err != nil {
-			return err
-		}
-	}
-	switch {
-	case k.Has("records") && k.Records == nil:
-		return errors.New("the records capability needs records.tools")
-	case !k.Has("records") && k.Records != nil:
-		return errors.New("records is set, but the records capability is not")
-	case k.Records != nil:
-		return k.Records.complete(k.Has("store"))
 	}
 	return nil
 }

@@ -45,12 +45,8 @@ func (k *kindState) sidecarSpecs(expand func(string) string, sockDir, dir string
 		for key, v := range sc.Env {
 			vars[key] = expand(v)
 		}
-		args := make([]string, 0, len(sc.Command)-1)
-		for _, a := range sc.Command[1:] {
-			args = append(args, expand(a))
-		}
 		specs = append(specs, sidecar.Spec{
-			Name: name, Path: sc.Command[0], Args: args, Env: environ(vars), Dir: dir,
+			Name: name, Path: sc.Command[0], Args: expandAll(expand, sc.Command[1:]), Env: environ(vars), Dir: dir,
 			Socket: socketPath(sockDir, name), WaitSocket: sc.Ready == "socket", Timeout: time.Duration(sc.StartTimeout),
 			Stderr: stderr,
 		})

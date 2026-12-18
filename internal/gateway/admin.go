@@ -153,7 +153,7 @@ func (s *Server) EndSession(id, reason string) error {
 	if sess == nil {
 		return ErrNoSession
 	}
-	s.ending.Go(func() { sess.end(reason) })
+	sess.endLater(reason)
 	return nil
 }
 

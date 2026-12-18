@@ -61,6 +61,22 @@ func TestABadKeyOrAccessReportIsRefused(t *testing.T) {
 	}
 }
 
+// A relay with a bug could send the private key after the public one. Nothing but the public line may be kept, as
+// the portal, the events and the log show what is kept.
+func TestAKeyReportWithMoreThanOneLineIsRefused(t *testing.T) {
+	t.Parallel()
+	e, ts := relayEnv(t)
+	// The second line stands for the lines of a private key: "openssh-key-v1" in base64.
+	detail := newKey(t) + `\nb3BlbnNzaC1rZXktdjE=`
+
+	status, out := relayDo(t, ts, http.MethodPost, "/v1/reports", `{"type":"deploy_key","project":"app","detail":"`+detail+`"}`, testSecret)
+
+	k, err := e.srv.DeployKey("app")
+	if status != http.StatusBadRequest || err != nil || k.PublicKey != "" {
+		t.Errorf("status %d %s, key = %+v, %v; want 400 and no key", status, out, k, err)
+	}
+}
+
 func TestAnAccessCheckWaitsForTheRelay(t *testing.T) {
 	t.Parallel()
 	// Arrange

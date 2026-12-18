@@ -58,7 +58,10 @@ func (s *Server) deleteOldParked(now time.Time) {
 }
 
 // RunReaper calls Reap at each tick until ctx ends.
-func (s *Server) RunReaper(ctx context.Context, every time.Duration) {
+func (s *Server) RunReaper(ctx context.Context, every time.Duration) { tick(ctx, every, s.Reap) }
+
+// tick runs f at each interval of every, until ctx ends.
+func tick(ctx context.Context, every time.Duration, f func()) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -66,7 +69,7 @@ func (s *Server) RunReaper(ctx context.Context, every time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			s.Reap()
+			f()
 		}
 	}
 }

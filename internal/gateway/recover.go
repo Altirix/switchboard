@@ -125,7 +125,7 @@ func (s *Server) recoverOne(dir string) (bool, error) {
 	s.sessions[sess.id] = sess
 	s.mu.Unlock()
 	s.opt.Log.Info("orphaned session: running its end path", "session", sess.id, "project", p.Name)
-	s.ending.Go(func() { sess.end("orphaned") })
+	sess.endLater("orphaned")
 	return true, nil
 }
 

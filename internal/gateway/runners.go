@@ -131,12 +131,11 @@ func (r *remoteRunners) serve(ctx context.Context, c net.Conn) {
 // check lets in a runner of the config with its own token, the protocol of this gateway, and each kind that the
 // gateway gives it.
 func (r *remoteRunners) check(h remote.Hello) error {
+	// One answer, and one compare of a token, for both causes: a stranger learns no runner's name from the gateway.
 	want, ok := r.tokens[h.Name]
 	switch {
-	case !ok:
-		return errors.New("the runner's name is not in the gateway's config")
-	case !remote.SameToken(h.Token, want):
-		return errors.New("wrong token")
+	case !remote.SameToken(h.Token, want) || !ok:
+		return errUnknownRunner
 	case h.Protocol != remote.Protocol:
 		return fmt.Errorf("protocol %d: this gateway speaks %d", h.Protocol, remote.Protocol)
 	}
@@ -147,6 +146,9 @@ func (r *remoteRunners) check(h remote.Hello) error {
 	}
 	return errors.Join(errs...)
 }
+
+// errUnknownRunner refuses a runner whose name is not in the config, or whose token is wrong.
+var errUnknownRunner = errors.New("the runner's name is not in the gateway's config, or it has a wrong token")
 
 // refused records a runner that the gateway did not let in, in the audit.
 func (r *remoteRunners) refused(addr, name string, err error) {
@@ -180,7 +182,7 @@ func (r *remoteRunners) connected(ctx context.Context, h remote.Hello, c *remote
 		_ = old.Close()
 	}
 	r.srv.opt.Log.Info("runner connected", "runner", h.Name, "version", logtext.Clean(h.Version), "servers", len(servers))
-	r.srv.Audit(AuditEntry{Actor: "runner:" + h.Name, Action: "runner.connect", Detail: "version " + h.Version})
+	r.srv.Audit(AuditEntry{Actor: "runner:" + h.Name, Action: "runner.connect", Detail: "version " + bounded(h.Version, maxClient)})
 	for id, srv := range servers {
 		if err := srv.Reattach(ctx, c); err != nil {
 			r.srv.opt.Log.Warn("the runner did not give the server back", "runner", h.Name, "session", id, "error", err.Error())
@@ -499,6 +501,10 @@ func (s *Server) DialSidecar(ctx context.Context, session, sidecar string) (net.
 	sess := s.session(session)
 	if sess == nil {
 		return nil, ErrNoSession
+	}
+	if !sidecarName.MatchString(sidecar) {
+		// The name builds a socket's path: it must not leave the session's folder of sockets.
+		return nil, fmt.Errorf("sidecar %q: not a sidecar's name", sidecar)
 	}
 	k := sess.project.kind
 	if k.runner == "" {
