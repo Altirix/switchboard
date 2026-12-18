@@ -208,6 +208,7 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("POST "+PathEnd, a.end)
 	mux.HandleFunc("GET "+PathUsage, a.usage)
 	mux.HandleFunc("POST "+PathLogs, a.logs)
+	mux.HandleFunc("POST "+PathView, a.view)
 	return mux
 }
 

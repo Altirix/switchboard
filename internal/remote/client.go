@@ -49,13 +49,15 @@ func Accept(ctx context.Context, c net.Conn, check func(Hello) error) (*Client, 
 	if err != nil {
 		return nil, h, err
 	}
-	return &Client{cc: cc, done: done}, h, nil
+	return &Client{cc: cc, done: done, local: c.LocalAddr(), remote: c.RemoteAddr()}, h, nil
 }
 
 // Client calls one runner's API over its connection.
 type Client struct {
 	cc   *http.ClientConn
 	done <-chan struct{}
+	// local and remote are the addresses of the connection.
+	local, remote net.Addr
 }
 
 // Done is closed when the connection has ended.

@@ -469,3 +469,22 @@ func (r *remoteRunners) readiness() Check {
 	}
 	return Check{Name: CheckRunners, OK: true}
 }
+
+// DialSidecar connects to the socket of a sidecar of a live session: on the gateway's host, or over a stream of the
+// session's remote runner. The portal carries a display's WebSocket on it.
+func (s *Server) DialSidecar(ctx context.Context, session, sidecar string) (net.Conn, error) {
+	sess := s.session(session)
+	if sess == nil {
+		return nil, ErrNoSession
+	}
+	k := sess.project.kind
+	if k.runner == "" {
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", SidecarSocket(s.cfg.StateDir, session, sidecar))
+	}
+	c, err := s.runners.client(k.runner)
+	if err != nil {
+		return nil, err
+	}
+	return c.View(ctx, session, sidecar)
+}

@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log/slog"
 	"math/big"
@@ -567,5 +568,32 @@ func TestReadyzFailsWhileARunnerIsAwayWithinItsGraceAndPassesWhenItIsBack(t *tes
 	waitFor(t, "the runners check to pass again", runnersOK)
 	if info, err := e.srv.SessionByID(sid); err != nil || info.State == StateParked {
 		t.Fatalf("session = %+v, %v", info, err)
+	}
+}
+
+func TestDialSidecarOfAnUnknownSessionIsRefused(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+
+	_, err := e.srv.DialSidecar(context.Background(), "S9", "display")
+
+	if !errors.Is(err, ErrNoSession) {
+		t.Fatalf("err = %v, want ErrNoSession", err)
+	}
+}
+
+func TestDialSidecarOfARemoteSessionWhoseRunnerIsAwayIsRefused(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+	stop := startRunner(t, e.runnerConfig(t))
+	sid := e.openWhenReady(t)
+	e.tool(sid, "whoami")
+	stop()
+	waitFor(t, "the runner to go", func() bool { return !e.srv.Runners()[0].Connected })
+
+	_, err := e.srv.DialSidecar(context.Background(), sid, "display")
+
+	if !errors.Is(err, errRunnerAway) {
+		t.Fatalf("err = %v, want the retryable error of a runner that is away", err)
 	}
 }
