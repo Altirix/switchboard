@@ -133,11 +133,22 @@ func (s *Server) SetKindLimits(kind string, l runner.Limits) (KindLimits, error)
 	return KindLimits{Cap: limitCap, Set: l}, nil
 }
 
-// spawnLimits gives the limits that a session's server or sidecar asks the runner for.
-func (s *Server) spawnLimits(kind string) runner.Limits {
-	k, ok := s.KindLimits(kind)
+// spawnLimits gives the limits that a session's server or sidecar asks the runner for: the kind's, with the
+// project's lower memory per session.
+func (s *Server) spawnLimits(p Project) runner.Limits {
+	k, ok := s.KindLimits(p.Kind)
 	if !ok {
 		return runner.Limits{}
 	}
-	return k.allowed()
+	l := k.allowed()
+	l.MemoryMax = lowerLimit(l.MemoryMax, p.MemoryMax)
+	return l
+}
+
+// lowerLimit gives the lower of two limits, where 0 is no limit.
+func lowerLimit(a, b int64) int64 {
+	if a == 0 || b == 0 {
+		return max(a, b)
+	}
+	return min(a, b)
 }

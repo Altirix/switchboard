@@ -19,7 +19,7 @@
     <td data-label="Time" class="mono"><time datetime="{{iso .Time}}" title="{{when .Time}}">{{when .Time}}</time></td>
     <td data-label="Actor">{{.Actor}}</td>
     <td data-label="Project">{{.Project}}</td>
-    <td data-label="Session" class="mono">{{.Session}}</td>
+    <td data-label="Session" class="mono">{{with .Session}}<span title="{{.}}">{{short .}}</span>{{end}}</td>
     <td data-label="Action" class="mono">{{.Action}}</td>
     <td data-label="Target" class="clip" title="{{.Target}}">{{.Target}}</td>
     <td data-label="Result">{{if eq .Result "ok"}}<span class="status tone-ok">ok</span>{{else}}<span class="status tone-danger">{{.Result}}</span>{{with .Detail}}<div class="muted small">{{.}}</div>{{end}}{{end}}</td>

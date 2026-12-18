@@ -7,7 +7,7 @@
 <section aria-labelledby="needs-h">
   <div class="section-head"><h2 id="needs-h">Needs you <span class="count" aria-live="polite">{{len $d.Needs}}</span></h2></div>
   {{if $d.Needs}}
-  <div class="card"><table class="list">
+  <div class="card"><table class="list" data-cards>
     <caption class="sr-only">Items that wait for you</caption>
     <tbody>
     {{range $d.Needs}}<tr>

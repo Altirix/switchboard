@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/runner"
 )
 
 // stateMark is how a session's state shows: a word and a mark, never colour alone (docs/portal.md, PD08).
@@ -144,4 +145,6 @@ var funcs = template.FuncMap{
 		return fmt.Sprintf("%d:%02d", int(d.Minutes()), int(d.Seconds())%60)
 	},
 	"int64": func(n int) int64 { return int64(n) },
+	// bytes writes a size as a form takes it back, such as 2G, or "" for none.
+	"bytes": func(n int64) string { return runner.Limits{MemoryMax: n}.MemoryText() },
 }

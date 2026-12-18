@@ -88,3 +88,12 @@ export async function open(page: Page, path: string): Promise<void> {
   await expect(page.locator('h1')).toBeVisible();
   expect(errors, `console errors on ${path}`).toEqual([]);
 }
+
+/** Clicks the first link that matches and waits for the page it opens, not only for a heading: the list page has one too. */
+export async function follow(page: Page, link: string): Promise<void> {
+  const from = page.url();
+  await page.locator(link).first().click();
+  await page.waitForURL((url) => url.toString() !== from);
+  await page.waitForLoadState('load');
+  await expect(page.locator('h1')).toBeVisible();
+}

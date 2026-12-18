@@ -218,7 +218,7 @@
         {"role": "heading", "level": 2, "name": "/^Project$/i"},
         {"text": "/^Kind \\S+ on host /"},
         {"role": "heading", "level": 2, "name": "/^Change the project$/i"},
-        {"role": "heading", "level": 2, "name": "/^Samples quota$/i", "drift": "No Samples quota card."},
+        {"role": "heading", "level": 2, "name": "/^Samples quota$/i"},
         {"role": "heading", "level": 2, "name": "/^Recent$/i"},
         {"role": "link", "name": "Drain…"},
         {"role": "button", "name": "Remove…"}
@@ -240,7 +240,7 @@
         {"role": "textbox", "name": "Repository"},
         {"role": "textbox", "name": "Base branch"},
         {"text": "Sessions"},
-        {"text": "Memory per session", "drift": "No Memory per session field."},
+        {"text": "Memory per session"},
         {"role": "button", "name": "Create"},
         {"role": "link", "name": "Cancel"}
       ]
@@ -372,9 +372,9 @@
       },
       "elements": [
         {"role": "heading", "level": 1, "name": "/^Evidence/"},
-        {"role": "link", "name": "Download JSON", "drift": "No Download JSON button."},
-        {"role": "textbox", "name": "Filter", "drift": "No Filter box or Kind select. Chips pick the project and the sample."},
-        {"role": "heading", "level": 2, "name": "/^Files per session$/i", "drift": "No Files per session head."}
+        {"role": "link", "name": "Download JSON"},
+        {"role": "searchbox", "name": "Filter"},
+        {"role": "heading", "level": 2, "name": "/^Files per session$/i"}
       ]
     },
     {
@@ -438,8 +438,8 @@
         {"role": "columnheader", "name": "CPU"},
         {"role": "columnheader", "name": "Sessions"},
         {"text": "Memory reserved"},
-        {"text": "Evictions", "drift": "No Evictions tile. The app shows three tiles."},
-        {"role": "heading", "level": 2, "name": "/^Memory used$/i", "drift": "The chart head is Memory, last 24h, with no range buttons."}
+        {"text": "Evictions"},
+        {"role": "heading", "level": 2, "name": "/^Memory used$/i"}
       ]
     },
     {

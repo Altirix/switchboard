@@ -2,8 +2,8 @@
 // Not a check: screenshots.config.ts runs this file alone, so make e2e never writes the pictures.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { devices, expect, test } from '@playwright/test';
-import { open } from './support';
+import { devices, test } from '@playwright/test';
+import { follow, open } from './support';
 
 interface Size {
   width: number;
@@ -47,8 +47,7 @@ for (const shot of settings.shots) {
     test('screenshot', async ({ page }) => {
       await open(page, shot.path);
       if (shot.follow !== undefined) {
-        await page.locator(shot.follow).first().click();
-        await expect(page.locator('h1')).toBeVisible();
+        await follow(page, shot.follow);
       }
       // A phone shows one screen: a full-page phone shot is too tall to read.
       const file = join(import.meta.dirname, '..', settings.out, `${shot.name}.png`);

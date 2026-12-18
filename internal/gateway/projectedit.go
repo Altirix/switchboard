@@ -23,6 +23,8 @@ type ProjectChange struct {
 	Protected  *[]string `json:"protected,omitempty"`
 	// MaxSessions of 0 gives the kind's limit, as for a new project.
 	MaxSessions *int `json:"maxSessions,omitempty"`
+	// MemoryMax of 0 gives the kind's limit, as for a new project.
+	MemoryMax *int64 `json:"memoryMax,omitempty"`
 }
 
 // The fields of a project that a change can name, in the order that the event and the audit list them.
@@ -31,6 +33,7 @@ const (
 	FieldBaseBranch  = "baseBranch"
 	FieldProtected   = "protected"
 	FieldMaxSessions = "maxSessions"
+	FieldMemoryMax   = "memoryMax"
 )
 
 // apply gives p with the change.
@@ -46,6 +49,9 @@ func (c ProjectChange) apply(p Project) Project {
 	}
 	if c.MaxSessions != nil {
 		p.MaxSessions = *c.MaxSessions
+	}
+	if c.MemoryMax != nil {
+		p.MemoryMax = *c.MemoryMax
 	}
 	return p
 }
@@ -64,6 +70,9 @@ func changedFields(a, b Project) []string {
 	}
 	if a.MaxSessions != b.MaxSessions {
 		out = append(out, FieldMaxSessions)
+	}
+	if a.MemoryMax != b.MemoryMax {
+		out = append(out, FieldMemoryMax)
 	}
 	return out
 }

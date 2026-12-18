@@ -54,10 +54,11 @@ IDs: decisions PD01 to PD25, features PF01 to PF16, open questions PO1 to PO12.
 | PD19 | No sign-in, password or token screens. The edge's SSO signs the owner in. The owner menu shows the SSO name and a "Sign out" link to the edge's sign-out address. | The portal is only reachable behind SSO (design.md 12.3). |
 | PD20 | Setup is Nix, user data is the portal's (design.md 14a). Projects belong to the gateway alone, never to Nix. Hosts added on the Hosts page are user data too. So are the limits of a kind's units below the cap of Nix. The tokens of those hosts are not user data: each one is a file in the hub's token folder, and the page names the file. Kinds, the hosts of `portal.peers` and other settings belong to Nix. They show read-only, tagged "Managed by Nix", with the option path. | One source of truth per setting. The portal never writes Nix. A token stays with the secrets tool, not in the portal's data. |
 | PD21 | One portal for all hosts, served by the hub. A host that does not answer keeps its last known values, in muted text with "last known" and an "Unreachable" badge. Its actions are off, with the reason on hover. | A down host must not hide what was on it, and must not look live. |
-| PD22 | One accent colour (indigo) marks what the owner can act on and where they are: links, primary buttons, the current nav item, focus, and meters. Status colours (ok, warn, danger, conflict) mark state only, in badges and status text, never on links or buttons, except the destructive button of a confirm dialog. | Owner feedback: the first boards used colour without a rule. |
+| PD22 | One accent colour (indigo) marks what the owner can act on and where they are: links, primary buttons, the current nav item, focus, and meters. Status colours (ok, warn, danger, conflict) mark state only, in badges and status text, never on links or buttons, except the destructive button of a confirm dialog and the border of a danger zone. | Owner feedback: the first boards used colour without a rule. |
 | PD23 | Large content has limits, and the page says so: diffs, file lists and tables page or fold past a limit (section 10, "Size limits"). The page shows the totals first and offers the full data as a download or a link. | A change request of 300 files must not freeze the page or hide what is in it. |
 | PD24 | Pages are built from a small set of shared parts (header, side nav, page head, table, stat tiles, banner, empty state, key and value list, diff, buttons) fed by data. A page adds its own layout only where no part fits: the browser view, the render view and the Resources chart. | The same parts give the same behaviour everywhere, and the Go templates map one to one. |
 | PD25 | Each page state (normal, empty, many rows, error, host down, dark, phone) is a state of one board, not a copy. | A fix to a page fixes all its states. |
+| PD26 | Text is never squeezed into a thin column, at desktop or phone size. A short value wraps to two lines at most. Longer text keeps three words a line or more. A time, a state and a value with its unit stay on one line. No page scrolls sideways. The e2e check `layout.spec.ts` checks each page. | A squeezed cell is hard to read and looks broken. |
 | PD16 | Boards first: no screen is built until its board is drawn and the owner agrees (as in Balance's UI rules). | No guessing of layout. |
 
 ## 3. Features
@@ -294,7 +295,7 @@ States and their marks:
 
 Project details (`/<host>/projects/<p>`): kind and its capabilities, repo URL, base branch, caps (editable up to the
 kind's limits), the deploy key's fingerprint and "Check access", the MCP address with a copy button,
-the address of each endpoint of the kind with a copy button, samples quota, and the last 10 audit events of the project.
+the address of each endpoint of the kind with a copy button, the samples quota card (use, a meter and the file count), and the last 10 audit events of the project.
 
 The details page has a form to change the repo URL, the base branch, the protected branches and the caps. The
 name and the kind cannot change. A new repo or base branch needs a project with no live or parked session. A refused
@@ -436,7 +437,7 @@ A branch without a live session and older than the retention (PO4) shows "Old". 
 | 1 | Upload | A file picker and drop zone. Shows progress. Hashes on the server, shows sha256 when done. A duplicate hash links to the existing sample. |
 | 2 | Table | Name, short hash (full on hover and copy), size, tags, cache state, sessions using it. |
 | 3 | Sample details | Tags and notes, cache build, download (hidden with `no-download`), delete (name typed, to trash), evidence link. |
-| 4 | Evidence | Per sample: merged view, per-session files, conflicts link, download. |
+| 4 | Evidence | Per sample: merged view, per-session files, conflicts link, download. "Download JSON" gives the view as the API gives it. The Filter box keeps the records whose address or value holds the text, and the files whose path holds it. Case does not matter. The Kind select keeps the records of one kind. The merged head says how many records show. |
 
 ### k. Resources (PF11)
 
@@ -445,9 +446,9 @@ the chart. The chart follows the lab's chart rules (one colour per series, a leg
 
 | # | Element | Purpose |
 |---|---|---|
-| 1 | Slice bar | Memory reserved, used and free in the slice, with the eviction line. |
+| 1 | Slice bar | Memory reserved, used and free in the slice, with the eviction line. The Evictions tile counts the evictions of the last 24 h. It gives the time of the last one. |
 | 2 | Project rows | Memory and CPU now, against the project cap, and sessions. |
-| 3 | Chart | 24 h, one line per project. Eviction and drain events as marks. Range picker: 1 h, 6 h, 24 h. |
+| 3 | Chart | "Memory used" or "CPU used", one line per project. Eviction and drain events as marks. The range picker (1 h, 6 h, 24 h) is in the chart head. |
 | 4 | Link | "Longer history" opens the monitoring dashboard. |
 
 ### l. Audit (PF12)
@@ -492,7 +493,7 @@ by 100. Export as JSON lines.
 | 1 | Kind | The kinds on all hosts that have `projects = true`. One kind: preselected. |
 | 2 | Name | Checked as typed: free, lower case, letters, digits and `-`. It becomes the address path. |
 | 3 | Repository | An SSH URL. Checked for form only until "Check access". |
-| 4 | Caps | Defaults from the kind. Can be lower than the kind's limits, never higher. |
+| 4 | Caps | Defaults from the kind. Can be lower than the kind's limits, never higher. Memory per session is off when the host starts sessions without the runner. A hint says the kind's limits. |
 | 5 | Deploy key | The public key from the relay, with copy, and a link built from the repo URL. "With write access" is stated, because GitHub's default is read-only. |
 | 6 | Check access | Runs `git ls-remote` and a dry-run push of a test ref through the relay. States: Waiting, Read only (key added without write), OK, Refused (with the reason). |
 | 7 | MCP address | Shown when the check passes. The project is live from then. |
@@ -694,6 +695,8 @@ template. A page passes them data and adds no colours of its own.
 | Key and value list | Title, items | For details pages. |
 | Diff | File, counts, lines, or a fold reason | Removed and added lines carry a screen reader word, not only a colour. |
 | Buttons | Label, kind (default, primary, danger, quiet), link or action, disabled | At most one primary per group. |
+| Form | Fields, buttons | The buttons sit on the left, under the last field. |
+| Danger zone | Title, text, the name to type, button | One row in a card with a danger border: the text on the left, the field and the danger button on the right. On a phone it wraps. |
 
 States are props of one board (PD25): a dark board or a state board on the canvas only shows the page board with a
 prop set. The canvas therefore has no copies to keep in step.

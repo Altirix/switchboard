@@ -21,6 +21,7 @@ import (
 	"unicode"
 
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/store"
 )
 
@@ -331,13 +332,15 @@ func (p *Portal) projectsPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Portal) newProjectPage(w http.ResponseWriter, r *http.Request) {
-	p.renderNewProject(w, r, http.StatusOK, gateway.Project{BaseBranch: gateway.DefaultBaseBranch}, "")
+	p.renderNewProject(w, r, http.StatusOK, gateway.Project{BaseBranch: gateway.DefaultBaseBranch}, "", "")
 }
 
-func (p *Portal) renderNewProject(w http.ResponseWriter, r *http.Request, status int, pr gateway.Project, problem string) {
+// renderNewProject shows the new project form with the typed project. mem is the typed memory per session, which a
+// refused form shows as it was typed.
+func (p *Portal) renderNewProject(w http.ResponseWriter, r *http.Request, status int, pr gateway.Project, mem, problem string) {
 	kinds := slices.DeleteFunc(p.srv.Kinds(), func(k gateway.KindInfo) bool { return !k.Projects })
 	p.render(w, r, status, "newproject", "New project", "projects", map[string]any{
-		"Kinds": kinds, "P": pr, "Problem": problem, "MCPBase": p.mcpAddress("<name>"),
+		"Kinds": kinds, "P": pr, "Mem": mem, "Problem": problem, "MCPBase": p.mcpAddress("<name>"),
 	})
 }
 
@@ -349,9 +352,14 @@ func (p *Portal) createProject(w http.ResponseWriter, r *http.Request) {
 	if n, err := strconv.Atoi(r.PostFormValue("maxSessions")); err == nil {
 		pr.MaxSessions = n
 	}
-	added, err := p.addProject(r, pr)
+	mem, err := memoryField(r)
+	pr.MemoryMax = mem
+	var added gateway.Project
+	if err == nil {
+		added, err = p.addProject(r, pr)
+	}
 	if err != nil {
-		p.renderNewProject(w, r, statusOf(err), pr, strings.TrimPrefix(err.Error(), errBadRequest.Error()+": "))
+		p.renderNewProject(w, r, statusOf(err), pr, r.PostFormValue("memoryMax"), strings.TrimPrefix(err.Error(), errBadRequest.Error()+": "))
 		return
 	}
 	if ns, _ := p.projectScope(r, p.cfg.Host, added.Name); ns != nil {
@@ -361,17 +369,27 @@ func (p *Portal) createProject(w http.ResponseWriter, r *http.Request) {
 	p.redirect(w, r, p.link("/projects/"+added.Name), "created")
 }
 
+// memoryField reads the memory per session of a project form, such as 2G. Empty gives 0: the kind's limit.
+func memoryField(r *http.Request) (int64, error) {
+	n, err := runner.ParseBytes(strings.TrimSpace(r.PostFormValue("memoryMax")))
+	if err != nil {
+		return 0, badRequest("memory per session: %s", err.Error())
+	}
+	return n, nil
+}
+
 func (p *Portal) projectPage(w http.ResponseWriter, r *http.Request) {
 	pr, err := p.project(r.PathValue("project"))
 	if err != nil {
 		p.render(w, r, http.StatusNotFound, "notfound", "Not found", "projects", "That project does not exist.")
 		return
 	}
-	p.showProject(w, r, http.StatusOK, pr, pr, "")
+	p.showProject(w, r, http.StatusOK, pr, pr, "", "")
 }
 
-// showProject shows a project's page. The edit form holds edit, and problem says why the last edit was refused.
-func (p *Portal) showProject(w http.ResponseWriter, r *http.Request, status int, pr, edit gateway.Project, problem string) {
+// showProject shows a project's page. The edit form holds edit and mem, the memory per session as it was typed, and
+// problem says why the last edit was refused.
+func (p *Portal) showProject(w http.ResponseWriter, r *http.Request, status int, pr, edit gateway.Project, mem, problem string) {
 	var kind gateway.KindInfo
 	for _, k := range p.srv.Kinds() {
 		if k.Name == pr.Kind {
@@ -382,11 +400,13 @@ func (p *Portal) showProject(w http.ResponseWriter, r *http.Request, status int,
 		"P": pr, "Kind": kind, "MCP": p.mcpAddress(pr.Name), "Endpoints": p.endpointAddresses(pr), "Sessions": p.srv.Sessions(pr.Name),
 		"Recent":   p.srv.AuditTail(10, func(e gateway.AuditEntry) bool { return e.Project == pr.Name }),
 		"Draining": p.srv.Drained(pr.Name).Draining, "Edit": edit, "Problem": problem, "Editable": kind.Projects,
+		"Kinds": []gateway.KindInfo{kind}, "Mem": mem,
 		"Scopes": p.srv.HeldScopes()[pr.Name],
 	}
 	if p.stores[pr.Kind] {
 		used, _ := p.store.Used(pr.Name)
-		data["Used"], data["Quota"] = used, p.store.Quota
+		files, _ := p.store.List(pr.Name)
+		data["Used"], data["Quota"], data["Files"] = used, p.store.Quota, len(files)
 	}
 	p.keyData(pr, data)
 	p.render(w, r, status, "project", pr.Name, "projects", data)
@@ -408,9 +428,14 @@ func (p *Portal) editProject(w http.ResponseWriter, r *http.Request) {
 	if n, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("maxSessions"))); err == nil {
 		edit.MaxSessions = n
 	}
-	change := gateway.ProjectChange{Repo: &edit.Repo, BaseBranch: &edit.BaseBranch, Protected: &edit.Protected, MaxSessions: &edit.MaxSessions}
-	if _, err := p.updateProject(r, pr.Name, projectEdit{ProjectChange: change}); err != nil {
-		p.showProject(w, r, statusOf(err), pr, edit, strings.TrimPrefix(err.Error(), errBadRequest.Error()+": "))
+	mem, err := memoryField(r)
+	edit.MemoryMax = mem
+	change := gateway.ProjectChange{Repo: &edit.Repo, BaseBranch: &edit.BaseBranch, Protected: &edit.Protected, MaxSessions: &edit.MaxSessions, MemoryMax: &edit.MemoryMax}
+	if err == nil {
+		_, err = p.updateProject(r, pr.Name, projectEdit{ProjectChange: change})
+	}
+	if err != nil {
+		p.showProject(w, r, statusOf(err), pr, edit, r.PostFormValue("memoryMax"), strings.TrimPrefix(err.Error(), errBadRequest.Error()+": "))
 		return
 	}
 	p.redirect(w, r, p.link("/projects/"+url.PathEscape(pr.Name)), "updated")

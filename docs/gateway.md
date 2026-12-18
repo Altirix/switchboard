@@ -316,6 +316,7 @@ A project is user data, not setup. The gateway keeps projects in `<stateDir>/pro
 | `baseBranch` | `main` | New branches start from this branch |
 | `protected` | None | More branches that no session can write. The base branch is always protected. |
 | `maxSessions` | The kind's limit | It can lower the kind's limit, but not raise it |
+| `memoryMax` | The kind's limit | The memory of each unit of a session, in bytes. It can lower the kind's limit. It cannot be over the cap that Nix sets. It needs the runner. |
 
 The gateway sets `added`, the time when the owner added the project. A project from before 0.5 has none.
 
@@ -333,6 +334,7 @@ The owner can change a project in the portal after it was added. The name and th
 | `baseBranch` | Only when the project has no live or parked session | New sessions start from the new base branch. The cache stays. |
 | `protected` | At any time | The relay's gate uses the new list for the next push. |
 | `maxSessions` | At any time | Admission uses the new limit for the next session. No live session ends. |
+| `memoryMax` | At any time | Units that start later get the new limit. A running unit keeps its limit. |
 
 A session works on a clone of the cache, and its end step pushes to the remote. Thus a new remote or base branch while a session runs is not safe. End each session first, and push or discard each parked session.
 
@@ -559,7 +561,7 @@ A project whose kind uses the relay has a deploy key panel on its page. It shows
 
 "New key" asks the relay to delete the project's deploy key and make a new one. Type the project's name to confirm. The old key stops working at once. The panel shows the new key when the relay reports it. It tells you to replace the deploy key on the git host. Until you do, the relay cannot reach the remote. When the relay makes no keys, the panel shows the reason. The API is `POST /api/v1/projects/<p>/deploy-key/rotate`. Each request is in the audit as `project.key_rotation`.
 
-The project's page has a form to change the project (section 5.1). The API is `PATCH /api/v1/projects/<p>` with a JSON body. It changes only the fields that the body names: `repo`, `baseBranch`, `protected` and `maxSessions`. The body may hold `name` and `kind` as `GET` gives them, but they must not change. A change while sessions block it gives HTTP 409. Each change is in the audit as `project.update`, with the names of the changed fields.
+The project's page has a form to change the project (section 5.1). The API is `PATCH /api/v1/projects/<p>` with a JSON body. It changes only the fields that the body names: `repo`, `baseBranch`, `protected`, `maxSessions` and `memoryMax`. The body may hold `name` and `kind` as `GET` gives them, but they must not change. A change while sessions block it gives HTTP 409. Each change is in the audit as `project.update`, with the names of the changed fields.
 
 The branches page reads the project's cache, not GitHub. It shows no pull request state. A branch without a session, with a last commit older than 14 days, shows "Old". The filter chips count and keep the live, the parked and the old branches, with `?filter=live`, `parked` or `old`. The portal deletes no branch. The API is `GET /api/v1/projects/<p>/branches`.
 
@@ -1241,7 +1243,7 @@ The runner's `memoryMax` and `tasksMax` are a cap. The owner can set lower limit
 curl -X PUT -H 'X-Portal-Request: 1' -d '{"memoryMax":"1G","tasksMax":"256"}' https://<edge>/api/v1/kinds/firmware/limits
 ```
 
-An empty field takes the cap. The gateway keeps the limits in `limits.json` in the state directory. Each spawn of a session's server or sidecar sends them to the runner. The runner refuses a spawn above the cap. The probe and the cache builds always get the cap. Only units that start after a change get it. If Nix lowers the cap below a saved limit, the cap applies.
+An empty field takes the cap. The gateway keeps the limits in `limits.json` in the state directory. Each spawn of a session's server or sidecar sends them to the runner. The runner refuses a spawn above the cap. A project's `memoryMax` can lower the memory of its own sessions more (section 5). The probe and the cache builds always get the cap. Only units that start after a change get it. If Nix lowers the cap below a saved limit, the cap applies.
 
 The gateway reads the caps from its own config, to check a change and to show it:
 
