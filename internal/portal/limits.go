@@ -19,7 +19,7 @@ type LimitsChange struct {
 }
 
 func (p *Portal) limitRoutes(m *http.ServeMux, h string) {
-	m.HandleFunc("PUT /api/v1/kinds/{kind}/limits", p.apiLimits)
+	m.HandleFunc("PUT /api/v1/kinds/{kind}/limits", jsonAPI("limits", http.StatusOK, p.apiLimits))
 	m.HandleFunc("POST "+h+"/kinds/{kind}/limits", p.limitsForm)
 }
 
@@ -39,14 +39,8 @@ func (p *Portal) setLimits(r *http.Request, kind string, c LimitsChange) (gatewa
 	return set, p.record(r, gateway.AuditEntry{Action: "kind.limits", Target: kind, Detail: set.Applied().String()}, "refused", err)
 }
 
-func (p *Portal) apiLimits(w http.ResponseWriter, r *http.Request) {
-	var c LimitsChange
-	err := decodeJSON(w, r, "limits", &c)
-	var set gateway.KindLimits
-	if err == nil {
-		set, err = p.setLimits(r, r.PathValue("kind"), c)
-	}
-	answer(w, http.StatusOK, set, err)
+func (p *Portal) apiLimits(r *http.Request, c LimitsChange) (any, error) {
+	return p.setLimits(r, r.PathValue("kind"), c)
 }
 
 func (p *Portal) limitsForm(w http.ResponseWriter, r *http.Request) {

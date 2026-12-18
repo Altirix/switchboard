@@ -3,6 +3,7 @@ package portal
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"net/url"
@@ -44,15 +45,28 @@ func (p *Portal) projectGone(r *http.Request, host, project string) {
 	}
 }
 
-// recorder keeps a peer's answer, so that the hub can read it before it answers.
+// maxRecorded is the largest answer of a peer to an add or a remove of a project that the hub keeps.
+const maxRecorded = 1 << 20
+
+// errRecordedTooLarge is the error of a peer's answer over maxRecorded.
+var errRecordedTooLarge = errors.New("the peer's answer is too large")
+
+// recorder keeps a peer's answer, so that the hub can read it before it answers. It keeps at most maxRecorded bytes.
 type recorder struct {
 	header http.Header
 	status int
 	body   bytes.Buffer
 }
 
-func (rec *recorder) Header() http.Header         { return rec.header }
-func (rec *recorder) Write(b []byte) (int, error) { return rec.body.Write(b) }
+func (rec *recorder) Header() http.Header { return rec.header }
+
+func (rec *recorder) Write(b []byte) (int, error) {
+	if rec.body.Len()+len(b) > maxRecorded {
+		return 0, errRecordedTooLarge
+	}
+	return rec.body.Write(b)
+}
+
 func (rec *recorder) WriteHeader(status int) {
 	if rec.status == 0 {
 		rec.status = status

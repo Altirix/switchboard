@@ -200,7 +200,7 @@ func (p *Portal) renderData(ctx context.Context, kind string, q url.Values) rend
 			v.Session = s.Session
 		}
 	}
-	if head, err := p.git.RevParse(ctx, cache, "refs/heads/"+base); err == nil && head != v.Commit {
+	if head, _ := p.git.RevParse(ctx, cache, "refs/heads/"+base); head != "" && head != v.Commit {
 		v.Base = head
 		v.Changed, v.More = p.changedSince(ctx, cache, head, v.Commit)
 		if v.Diff {

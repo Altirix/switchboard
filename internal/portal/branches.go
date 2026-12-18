@@ -40,16 +40,6 @@ type branchRow struct {
 	Compare string `json:"compare,omitempty"`
 }
 
-// gitProjects gives the projects whose kind has a git workspace, and the one the request names.
-func (p *Portal) gitProjects(r *http.Request) ([]gateway.Project, string) {
-	out := slices.DeleteFunc(p.srv.Projects(), func(pr gateway.Project) bool { return !p.gitKinds[pr.Kind] })
-	project := r.URL.Query().Get("project")
-	if project == "" && len(out) > 0 {
-		project = out[0].Name
-	}
-	return out, project
-}
-
 // gitProject gives a project whose kind has a git workspace, by its stored name.
 func (p *Portal) gitProject(name string) (gateway.Project, error) {
 	pr, err := p.project(name)
@@ -69,8 +59,13 @@ func (p *Portal) branchesOf(ctx context.Context, name string) ([]branchRow, erro
 	ctx, cancel := context.WithTimeout(ctx, branchTimeout)
 	defer cancel()
 	cache := workspace.CacheDir(gateway.ProjectDir(p.stateDir, pr.Name))
-	out, err := p.git.Run(ctx, cache, "for-each-ref", "--sort=-committerdate", "--count="+strconv.Itoa(maxBranches+1),
-		"--format=%(refname:lstrip=2)%09%(objectname)%09%(committerdate:unix)", "refs/heads/")
+	// One git call counts the commits of every branch against the base branch, when the base branch is there and
+	// its name fits in a format.
+	format, base := "%(refname:lstrip=2)%09%(objectname)%09%(committerdate:unix)", "refs/heads/"+pr.BaseBranch
+	if head, _ := p.git.RevParse(ctx, cache, base); head != "" && !strings.ContainsAny(base, "%)") {
+		format += "%09%(ahead-behind:" + base + ")"
+	}
+	out, err := p.git.Run(ctx, cache, "for-each-ref", "--sort=-committerdate", "--count="+strconv.Itoa(maxBranches+1), "--format="+format, "refs/heads/")
 	if err != nil {
 		return nil, nil // A project without a cache has no branches yet.
 	}
@@ -83,15 +78,15 @@ func (p *Portal) branchesOf(ctx context.Context, name string) ([]branchRow, erro
 	var rows []branchRow
 	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		f := strings.Split(line, "\t")
-		if len(f) != 3 || f[0] == pr.BaseBranch {
+		if len(f) < 3 || f[0] == pr.BaseBranch {
 			continue
 		}
 		unix, _ := strconv.ParseInt(f[2], 10, 64)
 		row := branchRow{Name: f[0], Commit: f[1], When: time.Unix(unix, 0).UTC(), Compare: compareLink(pr.Repo, pr.BaseBranch, f[0])}
-		if counts, err := p.git.Run(ctx, cache, "rev-list", "--left-right", "--count", "refs/heads/"+pr.BaseBranch+"...refs/heads/"+f[0]); err == nil {
-			if c := strings.Fields(counts); len(c) == 2 {
-				row.Behind, _ = strconv.Atoi(c[0])
-				row.Ahead, _ = strconv.Atoi(c[1])
+		if len(f) == 4 {
+			if c := strings.Fields(f[3]); len(c) == 2 {
+				row.Ahead, _ = strconv.Atoi(c[0])
+				row.Behind, _ = strconv.Atoi(c[1])
 			}
 		}
 		if s, ok := sessions[f[0]]; ok {
@@ -144,7 +139,7 @@ var branchFilters = map[string]func(branchRow) bool{
 }
 
 func (p *Portal) branchesPage(w http.ResponseWriter, r *http.Request) {
-	projects, project := p.gitProjects(r)
+	projects, project := p.pickProject(r, func(kind string) bool { return p.gitKinds[kind] })
 	filter := r.URL.Query().Get("filter")
 	if branchFilters[filter] == nil {
 		filter = ""

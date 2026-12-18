@@ -1,7 +1,6 @@
 package portal
 
 import (
-	"cmp"
 	"context"
 	"net/http"
 	"net/url"
@@ -162,7 +161,7 @@ func (p *Portal) evidenceOf(ctx context.Context, name, sha, sampleName string) (
 	ctx, cancel := context.WithTimeout(ctx, branchTimeout)
 	defer cancel()
 	cache := workspace.CacheDir(gateway.ProjectDir(p.stateDir, pr.Name))
-	if view.Commit, err = p.git.RevParse(ctx, cache, "refs/heads/"+pr.BaseBranch); err != nil {
+	if view.Commit, err = p.git.RevParse(ctx, cache, "refs/heads/"+pr.BaseBranch); err != nil || view.Commit == "" {
 		return view, nil // A project without a cache, or without its base branch, has no evidence yet.
 	}
 	if view.Files, err = p.evidenceFiles(ctx, cache, view.Commit, folders); err != nil {
@@ -266,13 +265,7 @@ func (p *Portal) evidenceDownload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Portal) evidencePage(w http.ResponseWriter, r *http.Request) {
-	projects := slices.DeleteFunc(p.srv.Projects(), func(pr gateway.Project) bool { _, ok := p.evidence[pr.Kind]; return !ok })
-	project := cmp.Or(r.URL.Query().Get("project"), func() string {
-		if len(projects) > 0 {
-			return projects[0].Name
-		}
-		return ""
-	}())
+	projects, project := p.pickProject(r, func(kind string) bool { _, ok := p.evidence[kind]; return ok })
 	sha, name := evidenceQuery(r)
 	data := map[string]any{"Projects": projects, "Project": project, "SHA": sha, "Name": name}
 	if project != "" {

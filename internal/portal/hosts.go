@@ -285,28 +285,6 @@ func (p *Portal) removeHost(r *http.Request, name string) error {
 	return p.record(r, gateway.AuditEntry{Action: "host.remove", Target: name}, "refused", err)
 }
 
-// hostStatus is the HTTP status of a hosts error.
-func hostStatus(err error) int {
-	switch {
-	case errors.Is(err, errNoHost):
-		return http.StatusNotFound
-	case errors.Is(err, errHostExists), errors.Is(err, errHostNix):
-		return http.StatusConflict
-	}
-	return statusOf(err)
-}
-
-func hostAnswer(w http.ResponseWriter, status int, v any, err error) {
-	switch {
-	case err != nil:
-		writeJSON(w, hostStatus(err), map[string]string{"error": err.Error()})
-	case v == nil:
-		w.WriteHeader(status)
-	default:
-		writeJSON(w, status, v)
-	}
-}
-
 func (p *Portal) apiHosts(w http.ResponseWriter, _ *http.Request) {
 	peers := p.peers()
 	out := make([]HostEntry, 0, len(peers))
@@ -316,28 +294,14 @@ func (p *Portal) apiHosts(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (p *Portal) apiAddHost(w http.ResponseWriter, r *http.Request) {
-	var c HostChange
-	err := decodeJSON(w, r, "host", &c)
-	var added HostEntry
-	if err == nil {
-		added, err = p.addHost(r, c)
-	}
-	hostAnswer(w, http.StatusCreated, added, err)
-}
+func (p *Portal) apiAddHost(r *http.Request, c HostChange) (any, error) { return p.addHost(r, c) }
 
-func (p *Portal) apiReplaceHost(w http.ResponseWriter, r *http.Request) {
-	var c HostChange
-	err := decodeJSON(w, r, "host", &c)
-	var changed HostEntry
-	if err == nil {
-		changed, err = p.replaceHost(r, r.PathValue("host"), c)
-	}
-	hostAnswer(w, http.StatusOK, changed, err)
+func (p *Portal) apiReplaceHost(r *http.Request, c HostChange) (any, error) {
+	return p.replaceHost(r, r.PathValue("host"), c)
 }
 
 func (p *Portal) apiRemoveHost(w http.ResponseWriter, r *http.Request) {
-	hostAnswer(w, http.StatusNoContent, nil, p.removeHost(r, r.PathValue("host")))
+	answer(w, http.StatusNoContent, nil, p.removeHost(r, r.PathValue("host")))
 }
 
 // hostForm is what the Hosts page's forms show again after a problem. It names the token file, never a token.
@@ -357,18 +321,13 @@ func (p *Portal) renderHosts(w http.ResponseWriter, r *http.Request, status int,
 	})
 }
 
-// problemText is an error's text for a page, without its "bad request" start.
-func problemText(err error) string {
-	return strings.TrimPrefix(err.Error(), errBadRequest.Error()+": ")
-}
-
 func (p *Portal) createHost(w http.ResponseWriter, r *http.Request) {
 	c := HostChange{
 		Name: strings.TrimSpace(r.PostFormValue("name")), URL: strings.TrimSpace(r.PostFormValue("url")),
 		TokenFile: strings.TrimSpace(r.PostFormValue("tokenFile")),
 	}
 	if _, err := p.addHost(r, c); err != nil {
-		p.renderHosts(w, r, hostStatus(err), hostForm{Name: c.Name, URL: c.URL, TokenFile: c.TokenFile, Problem: problemText(err)})
+		p.renderHosts(w, r, statusOf(err), hostForm{Name: c.Name, URL: c.URL, TokenFile: c.TokenFile, Problem: problemText(err)})
 		return
 	}
 	p.redirect(w, r, "/hosts", "host-added")
@@ -382,7 +341,7 @@ func (p *Portal) changeHost(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errNoHost):
 		p.redirect(w, r, "/hosts", "not-found")
 	case err != nil:
-		p.renderHosts(w, r, hostStatus(err), hostForm{Host: name, URL: c.URL, TokenFile: c.TokenFile, Problem: problemText(err)})
+		p.renderHosts(w, r, statusOf(err), hostForm{Host: name, URL: c.URL, TokenFile: c.TokenFile, Problem: problemText(err)})
 	default:
 		p.redirect(w, r, "/hosts", "host-replaced")
 	}
@@ -411,7 +370,7 @@ func (p *Portal) hostRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /hosts/{host}", p.changeHost)
 	m.HandleFunc("POST /hosts/{host}/remove", p.dropHost)
 	m.HandleFunc("GET /api/v1/hosts", p.apiHosts)
-	m.HandleFunc("POST /api/v1/hosts", p.apiAddHost)
-	m.HandleFunc("PUT /api/v1/hosts/{host}", p.apiReplaceHost)
+	m.HandleFunc("POST /api/v1/hosts", jsonAPI("host", http.StatusCreated, p.apiAddHost))
+	m.HandleFunc("PUT /api/v1/hosts/{host}", jsonAPI("host", http.StatusOK, p.apiReplaceHost))
 	m.HandleFunc("DELETE /api/v1/hosts/{host}", p.apiRemoveHost)
 }

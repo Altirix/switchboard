@@ -82,14 +82,8 @@ func (p *Portal) updateSample(r *http.Request, project, name string, u sampleUpd
 	return x, err
 }
 
-func (p *Portal) apiUpdateSample(w http.ResponseWriter, r *http.Request) {
-	var u sampleUpdate
-	if err := decodeJSON(w, r, "sample", &u); err != nil {
-		apiError(w, err)
-		return
-	}
-	x, err := p.updateSample(r, r.PathValue("project"), r.PathValue("name"), u)
-	answer(w, http.StatusOK, x, err)
+func (p *Portal) apiUpdateSample(r *http.Request, u sampleUpdate) (any, error) {
+	return p.updateSample(r, r.PathValue("project"), r.PathValue("name"), u)
 }
 
 func (p *Portal) deleteSample(r *http.Request, project, name string) error {
@@ -147,7 +141,7 @@ func (p *Portal) download(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Portal) samplesPage(w http.ResponseWriter, r *http.Request) {
-	projects, project := p.pickProject(r, "store")
+	projects, project := p.pickProject(r, func(kind string) bool { return p.stores[kind] })
 	data := map[string]any{"Projects": projects, "Project": project, "MaxFile": p.store.MaxFile, "Quota": p.store.Quota}
 	if project != "" {
 		stored, err := p.storeProject(project)
@@ -303,7 +297,7 @@ func (p *Portal) sampleAction(w http.ResponseWriter, r *http.Request) {
 func (p *Portal) sampleRoutes(m *http.ServeMux, h string) {
 	m.HandleFunc("GET /api/v1/projects/{project}/samples", p.apiSamples)
 	m.HandleFunc("PUT /api/v1/projects/{project}/samples/{name}", p.apiUpload)
-	m.HandleFunc("PATCH /api/v1/projects/{project}/samples/{name}", p.apiUpdateSample)
+	m.HandleFunc("PATCH /api/v1/projects/{project}/samples/{name}", jsonAPI("sample", http.StatusOK, p.apiUpdateSample))
 	m.HandleFunc("DELETE /api/v1/projects/{project}/samples/{name}", p.apiDeleteSample)
 	m.HandleFunc("POST /api/v1/projects/{project}/samples/{name}/verify", p.apiVerify)
 	m.HandleFunc("GET /api/v1/projects/{project}/samples/{name}/content", p.download)

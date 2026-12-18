@@ -64,19 +64,16 @@ func (p *Portal) apiDrainStatus(w http.ResponseWriter, r *http.Request) {
 	answer(w, http.StatusOK, p.drainView(project), err)
 }
 
-func (p *Portal) apiDrain(w http.ResponseWriter, r *http.Request)  { p.apiDrainDo(w, r, true) }
-func (p *Portal) apiResume(w http.ResponseWriter, r *http.Request) { p.apiDrainDo(w, r, false) }
-
-func (p *Portal) apiDrainDo(w http.ResponseWriter, r *http.Request, on bool) {
-	project, err := p.drainTarget(r)
-	if err == nil {
-		err = p.drain(r, project, on)
+// apiDrainDo is the API that starts (on) or stops a drain.
+func (p *Portal) apiDrainDo(on bool) http.HandlerFunc {
+	status := map[bool]int{true: http.StatusAccepted, false: http.StatusOK}[on]
+	return func(w http.ResponseWriter, r *http.Request) {
+		project, err := p.drainTarget(r)
+		if err == nil {
+			err = p.drain(r, project, on)
+		}
+		answer(w, status, p.drainView(project), err)
 	}
-	status := http.StatusOK
-	if on {
-		status = http.StatusAccepted
-	}
-	answer(w, status, p.drainView(project), err)
 }
 
 func (p *Portal) drainPage(w http.ResponseWriter, r *http.Request) {
@@ -120,8 +117,8 @@ func (p *Portal) drainForm(w http.ResponseWriter, r *http.Request) {
 func (p *Portal) drainRoutes(m *http.ServeMux, h string) {
 	for _, scope := range []string{"", "/projects/{project}"} {
 		m.HandleFunc("GET /api/v1"+scope+"/drain", p.apiDrainStatus)
-		m.HandleFunc("POST /api/v1"+scope+"/drain", p.apiDrain)
-		m.HandleFunc("DELETE /api/v1"+scope+"/drain", p.apiResume)
+		m.HandleFunc("POST /api/v1"+scope+"/drain", p.apiDrainDo(true))
+		m.HandleFunc("DELETE /api/v1"+scope+"/drain", p.apiDrainDo(false))
 		m.HandleFunc("GET "+h+scope+"/drain", p.drainPage)
 		m.HandleFunc("POST "+h+scope+"/drain", p.drainForm)
 	}

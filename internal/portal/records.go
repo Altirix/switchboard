@@ -14,7 +14,7 @@ func (p *Portal) recordRoutes(m *http.ServeMux) {
 		return
 	}
 	m.HandleFunc("GET /api/v1/projects/{project}/conflicts", p.apiConflicts)
-	m.HandleFunc("POST /api/v1/projects/{project}/picks", p.apiPick)
+	m.HandleFunc("POST /api/v1/projects/{project}/picks", jsonAPI("pick", http.StatusNoContent, p.apiPick))
 }
 
 // recordsProject gives the stored name of a project whose kind has the records capability.
@@ -57,13 +57,11 @@ func (p *Portal) pickRecord(r *http.Request, name, id string) error {
 	return nil
 }
 
-func (p *Portal) apiPick(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		ID string `json:"id"`
-	}
-	if err := decodeJSON(w, r, "pick", &body); err != nil {
-		apiError(w, err)
-		return
-	}
-	answer(w, http.StatusNoContent, nil, p.pickRecord(r, r.PathValue("project"), body.ID))
+// pick is the body of a pick of a record.
+type pick struct {
+	ID string `json:"id"`
+}
+
+func (p *Portal) apiPick(r *http.Request, body pick) (any, error) {
+	return nil, p.pickRecord(r, r.PathValue("project"), body.ID)
 }
