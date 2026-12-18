@@ -116,7 +116,7 @@ func (p *Portal) hubOf(cfg *gateway.PortalListener) error {
 		}
 		peers[name] = p.newPeer(name, c.URL, "", token)
 	}
-	p.hosts = hostBook{path: hostsPath(p.stateDir), tokenDir: cfg.HostTokenDir, wake: make(chan struct{}, 1)}
+	p.hosts = hostBook{path: hostsPath(p.stateDir), tokens: tokenFolder{dir: cfg.HostTokenDir, uid: p.opt.UID()}, wake: make(chan struct{}, 1)}
 	// A peer shows only itself, unless Nix gives it peers too.
 	p.hosts.open = cfg.Hub == nil || len(cfg.Peers) > 0
 	if p.hosts.open {
@@ -146,7 +146,7 @@ func (p *Portal) tokenOf(pe *peer) ([]byte, error) {
 	if pe.nix {
 		return pe.token, nil
 	}
-	return readTokenFile(p.hosts.tokenDir, pe.tokenFile)
+	return p.hosts.tokens.read(pe.tokenFile)
 }
 
 type peerTokenKey struct{}

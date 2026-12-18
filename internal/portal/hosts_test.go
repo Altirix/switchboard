@@ -85,6 +85,26 @@ func saveHostsFile(t *testing.T, e *env, content string) {
 	}
 }
 
+// restartedAs is a new portal of the same gateway, which runs as the user uid, with the portal config that edit
+// changes.
+func restartedAs(t *testing.T, e *env, uid int, edit func(*gateway.PortalListener)) *env {
+	t.Helper()
+	cfg, listener := e.cfg, *e.cfg.Portal
+	if edit != nil {
+		edit(&listener)
+	}
+	cfg.Portal = &listener
+	p, err := New(e.srv, cfg, nil, Options{UID: func() int { return uid }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := httptest.NewServer(p)
+	t.Cleanup(web.Close)
+	again := *e
+	again.cfg, again.portal, again.web = cfg, p, web
+	return &again
+}
+
 // bareHub is a hub with one kind that needs no server, for the tests that start it more than once.
 func bareHub(t *testing.T) *env {
 	t.Helper()
@@ -387,6 +407,33 @@ func TestATokenFileMayBeALink(t *testing.T) {
 				t.Errorf("the peer got %d reads through the link", len(reads))
 			}
 		})
+	}
+}
+
+func TestATokenFileOfAnotherUserIsRefused(t *testing.T) {
+	t.Parallel()
+	hub := bareHub(t)
+	putToken(t, hub, "rea", reaToken)
+	// The test's user owns the file, and the gateway runs as another user.
+	asOther := restartedAs(t, hub, os.Geteuid()+1, nil)
+
+	status, reply := asOther.api(http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
+
+	if status != http.StatusBadRequest || !strings.Contains(reply, "owns it: the gateway's user") {
+		t.Errorf("add = %d %s", status, reply)
+	}
+}
+
+func TestATokenFolderOfRootIsTaken(t *testing.T) {
+	t.Parallel()
+	hub := bareHub(t)
+	// The root folder belongs to root, and only root may write to it. It has no token file of this name.
+	asOther := restartedAs(t, hub, os.Geteuid()+1, func(c *gateway.PortalListener) { c.HostTokenDir = "/" })
+
+	_, reply := asOther.api(http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "no-such-token-file"}))
+
+	if !strings.Contains(reply, "there is no such file in /") {
+		t.Errorf("add with a token folder of root = %s", reply)
 	}
 }
 

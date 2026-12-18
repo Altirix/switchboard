@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -52,6 +53,8 @@ type Options struct {
 	Version string
 	// Client reads the peers and the metrics store. The default has a timeout.
 	Client *http.Client
+	// UID gives the gateway's user, which must own the hosts' token files. The default is os.Geteuid.
+	UID func() int
 }
 
 // Portal is the portal's HTTP handler.
@@ -106,6 +109,9 @@ func (opt *Options) fill() {
 	}
 	if opt.Client == nil {
 		opt.Client = &http.Client{Timeout: peerTimeout}
+	}
+	if opt.UID == nil {
+		opt.UID = os.Geteuid
 	}
 }
 

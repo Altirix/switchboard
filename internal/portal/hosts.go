@@ -27,10 +27,10 @@ import (
 type hostBook struct {
 	// open is true when the owner may add hosts: the portal is not a peer, or Nix gives it peers too.
 	open bool
-	// path is hosts.json, and tokenDir the folder of the token files.
-	path     string
-	tokenDir string
-	peers    atomic.Pointer[map[string]*peer]
+	// path is hosts.json, and tokens the folder of the token files.
+	path   string
+	tokens tokenFolder
+	peers  atomic.Pointer[map[string]*peer]
 	// mu keeps one change at a time, from the read of the map to its swap.
 	mu sync.Mutex
 	// wake tells RunPeers to read the peers now, after a change.
@@ -104,7 +104,8 @@ func (p *Portal) loadHosts(peers map[string]*peer) error {
 	}
 	moved := false
 	for _, h := range f.Hosts {
-		if h.Token != "" && h.TokenFile == "" {
+		// A host of version 1 gets a token file of its own name.
+		if h.TokenFile == "" {
 			h.TokenFile = h.Name
 		}
 		if err := p.checkHost(h.Name, h.URL, h.TokenFile, peers); err != nil {
@@ -130,12 +131,12 @@ func (p *Portal) loadHosts(peers map[string]*peer) error {
 func (p *Portal) moveToken(host, name, token string) error {
 	b, err := checkToken([]byte(token))
 	if err == nil {
-		err = writeTokenFile(p.hosts.tokenDir, name, b)
+		err = p.hosts.tokens.write(name, b)
 	}
 	if err != nil {
 		return fmt.Errorf("portal hosts: move the token of host %s to a file: %s", host, problemText(err))
 	}
-	p.opt.Log.Info("portal host token moved to a file", "host", host, "file", filepath.Join(p.hosts.tokenDir, name))
+	p.opt.Log.Info("portal host token moved to a file", "host", host, "file", filepath.Join(p.hosts.tokens.dir, name))
 	return nil
 }
 
@@ -221,7 +222,7 @@ func (p *Portal) addHost(r *http.Request, c HostChange) (HostEntry, error) {
 	err := p.changeHosts(func(peers map[string]*peer) error {
 		err := p.checkHost(c.Name, c.URL, c.TokenFile, peers)
 		if err == nil {
-			_, err = readTokenFile(p.hosts.tokenDir, c.TokenFile)
+			_, err = p.hosts.tokens.read(c.TokenFile)
 		}
 		if err == nil {
 			added = p.newPeer(c.Name, c.URL, c.TokenFile, nil)
@@ -253,7 +254,7 @@ func (p *Portal) replaceHost(r *http.Request, name string, c HostChange) (HostEn
 		if err := gateway.CheckPeerURL(rawURL); err != nil {
 			return badRequest("host %s: %s", name, err.Error())
 		}
-		if _, err := readTokenFile(p.hosts.tokenDir, tokenFile); err != nil {
+		if _, err := p.hosts.tokens.read(tokenFile); err != nil {
 			return err
 		}
 		if rawURL != old.base.String() {
@@ -352,7 +353,7 @@ func (p *Portal) hostsPage(w http.ResponseWriter, r *http.Request) {
 func (p *Portal) renderHosts(w http.ResponseWriter, r *http.Request, status int, form hostForm) {
 	p.render(w, r, status, "hosts", "Hosts", "hosts", map[string]any{
 		"Rows": p.hostRows(), "Every": peerEvery, "Version": cmp.Or(p.opt.Version, "dev"), "Form": form,
-		"TokenDir": p.hosts.tokenDir,
+		"TokenDir": p.hosts.tokens.dir,
 	})
 }
 
