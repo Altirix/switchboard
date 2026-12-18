@@ -42,12 +42,16 @@ const (
 	// PathLogs streams the lines that a session's sidecars write, one SidecarLine of JSON a line. The body is the
 	// session's StartRequest: the gateway opens the stream before the first start, so it gets every line.
 	PathLogs = "/v1/logs"
+	// PathView carries a connection to a session's sidecar socket, such as a display's WebSocket. The header HeaderView
+	// holds the ViewRequest. The request's body goes to the socket, and the socket's output is the response's body.
+	PathView = "/v1/view"
 )
 
 // HeaderStart holds the StartRequest of PathStart, as JSON. HeaderUnit holds the unit that the runner started.
 const (
 	HeaderStart = "Switchboard-Start"
 	HeaderUnit  = "Switchboard-Unit"
+	HeaderView  = "Switchboard-View"
 )
 
 // MinToken is the shortest token, in characters.
@@ -125,6 +129,26 @@ type StartRequest struct {
 type SignalRequest struct {
 	Unit   string `json:"unit"`
 	Signal string `json:"signal"`
+}
+
+// ViewRequest names the sidecar socket of PathView.
+type ViewRequest struct {
+	Session string `json:"session"`
+	Sidecar string `json:"sidecar"`
+}
+
+// ParseView reads a ViewRequest. Unknown fields are refused, as for a start.
+func ParseView(b []byte) (ViewRequest, error) {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	var r ViewRequest
+	if err := d.Decode(&r); err != nil {
+		return ViewRequest{}, fmt.Errorf("view: %w", err)
+	}
+	if !sessionRE.MatchString(r.Session) || !ValidName(r.Sidecar) {
+		return ViewRequest{}, errors.New("view: a session id and a sidecar name are required")
+	}
+	return r, nil
 }
 
 // EndRequest stops a session's sidecars. Remove also deletes its folders: the session has ended.

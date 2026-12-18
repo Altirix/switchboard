@@ -1375,6 +1375,9 @@ After the check, the connection carries HTTP/2, with the gateway as the client. 
 | `POST /v1/end` | The end of a session's sidecars. At the end of the session, the runner also deletes its folders. |
 | `GET /v1/usage` | The memory and CPU of a unit, for the Resources page |
 | `POST /v1/logs` | The lines of a session's sidecars. The gateway writes them to its log. |
+| `POST /v1/view` | One connection to a sidecar's socket, such as a display's WebSocket. The request's body goes to the socket. The response's body is the socket's output. |
+
+The view of a remote session works as a local one. The portal checks the `Origin` of the WebSocket as for a local view. Then it carries the WebSocket on a `/v1/view` stream. The runner connects the stream only to a sidecar of a session that runs on it.
 
 A start names only the kind, the project, the session, the client and the owner's limits. The runner refuses a start with any other field, such as a command. Thus a gateway that is taken over cannot run another command on the runner's host. The runner's cap wins over a higher limit of the owner.
 
