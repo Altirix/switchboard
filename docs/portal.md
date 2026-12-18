@@ -50,7 +50,7 @@ IDs: decisions PD01 to PD25, features PF01 to PF15, open questions PO1 to PO12.
 | PD17 | Card titles sit above their cards, as small uppercase headings. The card holds only content. | Owner feedback on the first boards. |
 | PD18 | Notes, legends and explanations sit outside the boards, as canvas notes. A board shows only what the page shows. | Owner feedback. Boards stay true pictures of the page. |
 | PD19 | No sign-in, password or token screens. The edge's SSO signs the owner in. The owner menu shows the SSO name and a "Sign out" link to the edge's sign-out address. | The portal is only reachable behind SSO (design.md 12.3). |
-| PD20 | Setup is Nix, user data is the portal's (design.md 14a). Projects belong to the gateway alone, never to Nix. Hosts added on the Hosts page are user data too. Kinds, the hosts of `portal.peers` and other settings belong to Nix. They show read-only, tagged "Managed by Nix", with the option path. | One source of truth per setting. The portal never writes Nix. |
+| PD20 | Setup is Nix, user data is the portal's (design.md 14a). Projects belong to the gateway alone, never to Nix. Hosts added on the Hosts page are user data too. So are the limits of a kind's units below the cap of Nix. Kinds, the hosts of `portal.peers` and other settings belong to Nix. They show read-only, tagged "Managed by Nix", with the option path. | One source of truth per setting. The portal never writes Nix. |
 | PD21 | One portal for all hosts, served by the hub. A host that does not answer keeps its last known values, in muted text with "last known" and an "Unreachable" badge. Its actions are off, with the reason on hover. | A down host must not hide what was on it, and must not look live. |
 | PD22 | One accent colour (indigo) marks what the owner can act on and where they are: links, primary buttons, the current nav item, focus, and meters. Status colours (ok, warn, danger, conflict) mark state only, in badges and status text, never on links or buttons, except the destructive button of a confirm dialog. | Owner feedback: the first boards used colour without a rule. |
 | PD23 | Large content has limits, and the page says so: diffs, file lists and tables page or fold past a limit (section 10, "Size limits"). The page shows the totals first and offers the full data as a download or a link. | A change request of 300 files must not freeze the page or hide what is in it. |
@@ -75,7 +75,7 @@ IDs: decisions PD01 to PD25, features PF01 to PF15, open questions PO1 to PO12.
 | PF11 | Resources | `transport` | Should |
 | PF12 | Audit | `transport` | Must |
 | PF13 | New project and archive (design.md 14b) | `transport`, `relay` | Must |
-| PF14 | Kinds: what can run behind the gateway, read-only | `transport` | Should |
+| PF14 | Kinds: what can run behind the gateway, and the limits of its units below the cap of Nix | `transport` | Should |
 | PF15 | Hosts: every gateway, its state, version and load. Add, change and remove hosts. | none (hub) | Must |
 
 A page shows only when a project on the host has its capability (design.md section 3, rule 5).
@@ -96,7 +96,7 @@ A page shows only when a project on the host has its capability (design.md secti
 | PF10 | Upload of a 1 GiB sample works through the edge. The sample shows its sha256. Delete needs the name typed and moves to trash. |
 | PF11 | Memory and CPU per project and for the slice, with 24 h of history. |
 | PF13 | "New project" with a kind, name and repo URL shows a public deploy key. After the key is added on GitHub, "Check access" passes and an agent can connect to `/<host>/<project>/mcp` with no deploy. "Export" downloads every project as JSON, and "Import" of that file on an empty gateway recreates them. |
-| PF14 | Every kind declared in Nix shows with its capabilities, caps, address and live session count. A kind added in Nix shows after the deploy with no portal change. The page has no edit actions. |
+| PF14 | Every kind declared in Nix shows with its capabilities, caps, address and live session count. A kind added in Nix shows after the deploy with no portal change. With the runner, each kind has a form for the memory and tasks of its units. They stay at or below the cap of Nix. The next unit of the kind gets them. The page has no other edit actions. |
 | PF15 | Every host shows with its address, kinds, sessions, memory, CPU, gateway version, last contact and state. A host that stops answering shows "Unreachable" within 30 s, and its rows elsewhere show last known values. A peer with an older gateway shows "Older gateway", and pages it cannot serve are hidden for it. A host added on the page is read at once, with no restart. A removed host leaves every page. A host of `portal.peers` shows "Managed by Nix" and has no forms. No page, API, log or audit entry shows a token. |
 | PF12 | Every owner action shows in the audit with who, what, target and result. Filter by project, actor and action. |
 
@@ -504,7 +504,7 @@ A project left at "Waiting" for 7 days is removed, with its key, and the audit s
   To add a kind: services.switchboard.kinds.<name> (design.md 14c)
 ```
 
-Read-only (PD20). Each row shows its preset (design.md 14d), for example `reverseEngineering`. Each row opens a details panel: the claim and record maps, the server command, sidecars, caps, workspace kind, the profile the
+The kinds are read-only (PD20). With the runner, a "Unit limits" section under the table has a form for each kind: memory and tasks. Each form shows the cap from Nix and the limits that apply now. An empty field takes the cap. A value above the cap is refused, and the banner says why. Each row shows its preset (design.md 14d), for example `reverseEngineering`. Each row opens a details panel: the claim and record maps, the server command, sidecars, caps, workspace kind, the profile the
 edge gives it, and the last start error if the kind's process failed to start.
 
 ### o. Hosts (PF15)

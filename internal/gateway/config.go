@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"slices"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/runner"
 )
 
 // Defaults of the config (docs/design.md, sections 5.4 and 12.8).
@@ -95,6 +97,9 @@ type RelayListener struct {
 type RunnerClient struct {
 	// Socket is the runner's unix socket.
 	Socket string `json:"socket"`
+	// Caps are the caps of each kind's units, as the runner's config has them. The owner sets limits below them.
+	Caps map[string]RunnerCap `json:"caps,omitempty"`
+	caps map[string]runner.Limits
 }
 
 // Duration is a time.Duration that reads and writes as a Go duration string, such as "30m".
@@ -191,8 +196,10 @@ func (c *Config) complete() error {
 		}
 		c.Kinds[name] = k
 	}
-	if c.Runner != nil && !filepath.IsAbs(c.Runner.Socket) {
-		return errors.New("runner: an absolute socket is required")
+	if c.Runner != nil {
+		if err := c.Runner.complete(); err != nil {
+			return err
+		}
 	}
 	if c.Relay != nil && (c.Relay.Listen == "" || !filepath.IsAbs(c.Relay.SecretFile)) {
 		return errors.New("relay: listen and an absolute secretFile are required")
@@ -220,4 +227,19 @@ func (c *Config) checkSizes() error {
 // KindNames gives the kind names in order.
 func (c *Config) KindNames() []string {
 	return slices.Sorted(maps.Keys(c.Kinds))
+}
+
+func (r *RunnerClient) complete() error {
+	if !filepath.IsAbs(r.Socket) {
+		return errors.New("runner: an absolute socket is required")
+	}
+	r.caps = make(map[string]runner.Limits, len(r.Caps))
+	for kind, c := range r.Caps {
+		l, err := runner.ParseLimits(c.MemoryMax, c.TasksMax)
+		if err != nil {
+			return fmt.Errorf("runner: caps: %s: %w", kind, err)
+		}
+		r.caps[kind] = l
+	}
+	return nil
 }

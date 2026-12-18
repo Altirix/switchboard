@@ -40,7 +40,19 @@ let
         tokenFile = credential gatewayUnit "peer-${name}-token";
       }) portalSettings.peers;
     })
-    (lib.optionalAttrs cfg.runner.enable { runner.socket = runnerSocket; })
+    # The gateway gets the runner's caps, to check the owner's limits and to show them.
+    (lib.optionalAttrs cfg.runner.enable {
+      runner = {
+        socket = runnerSocket;
+        caps = lib.mapAttrs (
+          _:
+          builtins.intersectAttrs {
+            memoryMax = null;
+            tasksMax = null;
+          }
+        ) cfg.runner.kinds;
+      };
+    })
   ];
   # The runner's config (docs/nixos.md, section 4): each kind of the gateway, with its user and limits.
   runnerSettings = {
@@ -172,13 +184,13 @@ in
                 type = lib.types.nullOr lib.types.str;
                 default = null;
                 example = "2G";
-                description = "MemoryMax of each server's unit.";
+                description = "The cap of MemoryMax of each server's unit. The owner can set a lower limit in the portal.";
               };
               tasksMax = lib.mkOption {
                 type = lib.types.nullOr lib.types.str;
                 default = null;
                 example = "512";
-                description = "TasksMax of each server's unit.";
+                description = "The cap of TasksMax of each server's unit. The owner can set a lower limit in the portal.";
               };
             };
           }

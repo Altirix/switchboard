@@ -874,7 +874,7 @@ switchboard runner -config /etc/switchboard/runner.json
 | `group` | Required | The group of each server. Use the gateway's group. |
 | `systemdRun`, `systemctl` | From `PATH` | The systemd tools |
 | `kinds.<name>.user` | Required | The user of this kind's servers. Do not use root or the gateway's user. |
-| `kinds.<name>.memoryMax`, `kinds.<name>.tasksMax` | None | The limits of each server's unit |
+| `kinds.<name>.memoryMax`, `kinds.<name>.tasksMax` | None | The cap of each unit of the kind, as systemd writes it, such as `2G` and `512` |
 
 The gateway sends one request for each server. The request names the kind, the project, the session, the command and the env. The runner refuses a request when:
 
@@ -902,6 +902,24 @@ The gateway asks the runner to make a path of a live session read only, or writa
 A cache build runs with `systemd-run --wait`, in the unit `switchboard-build-<id>`. It is not connected to the gateway. Its output goes to the journal. The unit binds only the build's folder, sees the samples read only, and has `PrivateNetwork=yes`. The runner sends the exit code to the gateway when the unit ends.
 
 With the runner, each sidecar runs in a unit of its own, `switchboard-sidecar-<session>-<name>`. The probe's sidecars use `switchboard-sidecar-probe-<kind>-<name>`. A sidecar's unit has the same user, limits, folders and hardening as the server's unit. Its input is empty. Its output goes to the gateway's log.
+
+### 15.1 Limits below the cap
+
+The runner's `memoryMax` and `tasksMax` are a cap. The owner can set lower limits for a kind on the Kinds page of the portal, or with this request:
+
+```bash
+curl -X PUT -H 'X-Portal-Request: 1' -d '{"memoryMax":"1G","tasksMax":"256"}' https://<edge>/api/v1/kinds/firmware/limits
+```
+
+An empty field takes the cap. The gateway keeps the limits in `limits.json` in the state directory. Each spawn of a session's server or sidecar sends them to the runner. The runner refuses a spawn above the cap. The probe and the cache builds always get the cap. Only units that start after a change get it. If Nix lowers the cap below a saved limit, the cap applies.
+
+The gateway reads the caps from its own config, to check a change and to show it:
+
+```json
+{"runner": {"socket": "/run/switchboard-runner/runner.sock", "caps": {"firmware": {"memoryMax": "2G", "tasksMax": "512"}}}}
+```
+
+The NixOS module writes `runner.caps` from `runner.kinds`. Without the runner, a kind has no unit limits, and the request gives 409.
 
 The gateway makes the socket folder `sock/<session>` with mode `0770`. The runner binds it into each unit of the session. Thus the server, the sidecars and the gateway reach the sockets through the group.
 

@@ -32,6 +32,7 @@ func (p *Portal) routes() {
 	p.evidenceRoutes(m, h)
 	p.resourceRoutes(m, h)
 	p.keyRoutes(m, h)
+	p.limitRoutes(m, h)
 	p.cacheRoutes(m)
 	p.changeRoutes(m, h)
 	if p.cfg.Endpoints != nil {
@@ -130,11 +131,12 @@ func statusOf(err error) int {
 	var mbe *http.MaxBytesError
 	switch {
 	case errors.Is(err, gateway.ErrNoSession), errors.Is(err, store.ErrNotFound), errors.Is(err, errNoProject),
-		errors.Is(err, unitscap.ErrNotHeld), errors.Is(err, sharedcap.ErrNoChange), errors.Is(err, recordscap.ErrNoConflict), errors.Is(err, render.ErrNotFound):
+		errors.Is(err, unitscap.ErrNotHeld), errors.Is(err, sharedcap.ErrNoChange), errors.Is(err, recordscap.ErrNoConflict), errors.Is(err, render.ErrNotFound),
+		errors.Is(err, gateway.ErrNoKind):
 		return http.StatusNotFound
 	case errors.Is(err, gateway.ErrProjectExists), errors.Is(err, gateway.ErrProjectBusy), errors.Is(err, gateway.ErrProjectChanged),
 		errors.Is(err, store.ErrExists),
-		errors.Is(err, cachecap.ErrBuilding):
+		errors.Is(err, cachecap.ErrBuilding), errors.Is(err, gateway.ErrNoRunner):
 		return http.StatusConflict
 	case errors.Is(err, store.ErrTooLarge), errors.Is(err, store.ErrQuota), errors.As(err, &mbe):
 		return http.StatusRequestEntityTooLarge

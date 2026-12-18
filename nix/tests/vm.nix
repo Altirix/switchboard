@@ -59,7 +59,10 @@ pkgs.testers.runNixOSTest {
             };
           };
         };
-        runner.enable = runner;
+        runner = {
+          enable = runner;
+          kinds.code.tasksMax = "512";
+        };
         relay = {
           enable = true;
           secretFile = "/etc/switchboard-test/relay-secret";

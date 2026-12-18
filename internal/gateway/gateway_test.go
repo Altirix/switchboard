@@ -107,7 +107,7 @@ func TestProbeFails(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			cfg := testConfig(t, testmcp.ModeServe)
+			cfg := testConfig(t)
 			change(&cfg)
 			ctx, cancel := context.WithTimeout(context.Background(), wait)
 			defer cancel()

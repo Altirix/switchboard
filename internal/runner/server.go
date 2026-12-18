@@ -41,7 +41,8 @@ type Config struct {
 type Kind struct {
 	// User runs the server. It must not be root.
 	User string `json:"user"`
-	// MemoryMax and TasksMax are the unit's limits, as systemd reads them, such as "2G" and "512".
+	// MemoryMax and TasksMax are the unit's limits, as systemd reads them, such as "2G" and "512". They are also the
+	// cap of the limits that a spawn of a session may ask for.
 	MemoryMax string `json:"memoryMax,omitempty"`
 	TasksMax  string `json:"tasksMax,omitempty"`
 }
@@ -77,6 +78,9 @@ func (c *Config) complete() error {
 	for name, k := range c.Kinds {
 		if !nameRE.MatchString(name) || k.User == "" || k.User == "root" {
 			return fmt.Errorf("config: kind %q needs a name and a user that is not root", name)
+		}
+		if _, err := k.cap(); err != nil {
+			return fmt.Errorf("config: kind %s: %w", name, err)
 		}
 	}
 	return nil
@@ -331,11 +335,28 @@ func (s *Server) spawnArgs(r *Request) ([]string, error) {
 		return nil, err
 	}
 	ro = append(ro, s.lockable(work, r.Locked)...)
+	limits, err := s.limits(r)
+	if err != nil {
+		return nil, err
+	}
 	return UnitArgs(UnitSpec{
-		Unit: r.unitName(), User: k.User, Group: s.cfg.Group, MemoryMax: k.MemoryMax, TasksMax: k.TasksMax,
+		Unit: r.unitName(), User: k.User, Group: s.cfg.Group, Limits: limits,
 		StateDir: s.cfg.StateDir, SessionDir: dir, ReadOnly: ro, Writable: rw, Workdir: work, Grace: r.Grace, Env: r.Env, Command: r.Command,
 		Build: r.Build,
 	}), nil
+}
+
+// limits gives a unit's limits: the kind's cap, or the lower limits that a session's spawn asks for. A probe and a
+// build always get the cap.
+func (s *Server) limits(r *Request) (Limits, error) {
+	c, err := s.cfg.Kinds[r.Kind].cap()
+	if err != nil || r.Probe || r.Build {
+		return c, err
+	}
+	if err := c.Allows(r.Limits); err != nil {
+		return Limits{}, err
+	}
+	return c.Apply(r.Limits), nil
 }
 
 // lockable gives the locked paths of a spawn that are in the working folder, there, and not links. systemd follows
@@ -378,9 +399,10 @@ func realDir(path string) error {
 
 // UnitSpec is what a unit gets.
 type UnitSpec struct {
-	Unit, User, Group, MemoryMax, TasksMax string
-	StateDir, SessionDir, Workdir          string
-	ReadOnly                               []string
+	Unit, User, Group             string
+	Limits                        Limits
+	StateDir, SessionDir, Workdir string
+	ReadOnly                      []string
 	// Writable are more folders bound in writable, such as the session's socket folder.
 	Writable     []string
 	Grace        time.Duration
@@ -420,11 +442,11 @@ func UnitArgs(u UnitSpec) []string {
 		args[0] = "--wait"
 		args = append(args, "--property=PrivateNetwork=yes")
 	}
-	if u.MemoryMax != "" {
-		args = append(args, "--property=MemoryMax="+u.MemoryMax)
+	if u.Limits.MemoryMax > 0 {
+		args = append(args, "--property=MemoryMax="+strconv.FormatInt(u.Limits.MemoryMax, 10))
 	}
-	if u.TasksMax != "" {
-		args = append(args, "--property=TasksMax="+u.TasksMax)
+	if u.Limits.TasksMax > 0 {
+		args = append(args, "--property=TasksMax="+strconv.FormatInt(u.Limits.TasksMax, 10))
 	}
 	if u.Grace > 0 {
 		args = append(args, "--property=TimeoutStopSec="+strconv.FormatInt(int64(u.Grace/time.Millisecond), 10)+"ms")
@@ -470,3 +492,6 @@ func Listen(ctx context.Context, cfg Config, chownGroup func(path string) error)
 	}
 	return l, nil
 }
+
+// cap gives the kind's limits, the cap of each unit of it.
+func (k Kind) cap() (Limits, error) { return ParseLimits(k.MemoryMax, k.TasksMax) }
