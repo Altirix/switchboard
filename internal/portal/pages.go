@@ -9,6 +9,7 @@ import (
 	"html/template"
 	"io"
 	"io/fs"
+	"math"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/runner"
+	"github.com/Altirix/switchboard/internal/store"
 )
 
 //go:embed templates/*.html
@@ -185,6 +187,11 @@ type projectRow struct {
 	Parked   int
 	Samples  int
 	Draining bool
+	// Cache counts the samples by the state of their analysis cache, when the kind has the cache.
+	Cache map[string]int
+	// Relay is the relay's state, when the kind uses the relay. RelayKnown is false before its first report.
+	Relay      *gateway.RelayState
+	RelayKnown bool
 }
 
 func (p *Portal) projectRows() []projectRow {
@@ -198,10 +205,22 @@ func (p *Portal) projectRows() []projectRow {
 	}
 	for _, pr := range projects {
 		row := projectRow{Project: pr, Live: p.srv.Live(pr.Name), Parked: parked[pr.Name], Draining: p.srv.Drained(pr.Name).Draining}
+		var list []store.Sample
 		if len(p.stores) > 0 {
-			if list, err := p.store.List(pr.Name); err == nil {
-				row.Samples = len(list)
+			list, _ = p.store.List(pr.Name)
+			row.Samples = len(list)
+		}
+		if p.caches[pr.Kind] != nil && p.opt.Cache != nil {
+			row.Cache = map[string]int{}
+			for _, x := range list {
+				if e, err := p.opt.Cache.Entry(pr, x.Name); err == nil {
+					row.Cache[e.State]++
+				}
 			}
+		}
+		if p.relayKinds[pr.Kind] {
+			st, ok := p.srv.RelayState(pr.Name)
+			row.Relay, row.RelayKnown = &st, ok
 		}
 		rows = append(rows, row)
 	}
@@ -440,10 +459,15 @@ func (p *Portal) kindsPage(w http.ResponseWriter, r *http.Request) {
 	p.render(w, r, http.StatusOK, "kinds", "Kinds", "kinds", map[string]any{"Kinds": p.srv.Kinds()})
 }
 
+// auditShown is how many audit entries the Audit page shows.
+const auditShown = 200
+
 func (p *Portal) auditPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	all := p.srv.AuditTail(math.MaxInt, auditFilter(r))
 	p.render(w, r, http.StatusOK, "audit", "Audit", "audit", map[string]any{
-		"Entries": p.srv.AuditTail(200, auditFilter(r)), "Project": q.Get("project"), "Actor": q.Get("actor"), "Action": q.Get("action"),
+		"Entries": all[:min(len(all), auditShown)], "Count": len(all), "Project": q.Get("project"), "Actor": q.Get("actor"),
+		"Action": q.Get("action"), "Refused": refusedOnly(q),
 	})
 }
 

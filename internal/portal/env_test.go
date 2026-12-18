@@ -23,12 +23,13 @@ import (
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/mcptest"
+	"github.com/Altirix/switchboard/internal/runnertest"
 	"github.com/Altirix/switchboard/internal/testcmd"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
 func TestMain(m *testing.M) {
-	testcmd.Main(testcmd.Tools, testcmd.Commands{"render": fakeRender})
+	testcmd.Main(testcmd.Tools, testcmd.Commands{"render": fakeRender}, runnertest.Commands)
 	testmcp.MainIfChild()
 	workspace.SyncWait = 10 * time.Millisecond
 	os.Exit(m.Run())

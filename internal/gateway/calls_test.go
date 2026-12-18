@@ -326,7 +326,10 @@ func TestInstructionsPassThrough(t *testing.T) {
 	if strings.Contains(string(r.msgs[0].Result), "instructions") {
 		t.Errorf("no instructions from the server must give none: %s", r.msgs[0].Result)
 	}
-	e.srv.kinds["p"].main().probe.Instructions = "Use the tools."
+	ep := e.srv.kinds["p"].main()
+	probe := ep.probed()
+	probe.Instructions = "Use the tools."
+	ep.setProbe(probe)
 	r = e.do(http.MethodPost, "", initBody)
 	if !strings.Contains(string(r.msgs[0].Result), `"instructions":"Use the tools."`) {
 		t.Errorf("result = %s", r.msgs[0].Result)

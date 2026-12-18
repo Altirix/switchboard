@@ -100,22 +100,13 @@ func (s *Session) start(ctx context.Context) (*child.Process, error) {
 	if err := s.prepare(ctx); err != nil {
 		return nil, err
 	}
-	expand := templates(s.id, s.project.Name, s.Workdir(), s.Home(), s.project.kind.sockets(SocketDir(s.srv.cfg.StateDir, s.id)))
-	if err := s.startSidecars(ctx, expand); err != nil {
-		return nil, err
-	}
-	req := runner.Request{Kind: s.project.Kind, Project: s.project.Name, Session: s.id, Locked: s.locked(ctx), Limits: s.srv.spawnLimits(s.project.Project)}
-	proc, err := s.srv.startServer(ctx, req, child.Spec{
-		Path:      s.endpoint.server.Command[0],
-		Args:      s.endpoint.args(expand),
-		Dir:       s.Workdir(),
-		Env:       s.env(expand),
+	proc, err := s.spawn(ctx, child.Spec{
 		Stderr:    &logWriter{log: s.srv.opt.Log, session: s.id},
 		OnMessage: s.fromChild,
 		OnBadLine: func(line []byte) {
 			s.srv.opt.Log.Warn("server wrote a line that is not JSON-RPC", "session", s.id, "line", truncate(line))
 		},
-	}, s.grace())
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -135,6 +126,21 @@ func (s *Session) start(ctx context.Context) (*child.Process, error) {
 		return nil, fmt.Errorf("initialize: %w", err)
 	}
 	return proc, nil
+}
+
+// spawn starts the session's sidecars and server, on the gateway's host or on the kind's remote runner. spec has the
+// handlers of the server's messages.
+func (s *Session) spawn(ctx context.Context, spec child.Spec) (*child.Process, error) {
+	if s.project.kind.runner != "" {
+		return s.startRemote(ctx, spec)
+	}
+	expand := templates(s.id, s.project.Name, s.Workdir(), s.Home(), s.project.kind.sockets(SocketDir(s.srv.cfg.StateDir, s.id)))
+	if err := s.startSidecars(ctx, expand); err != nil {
+		return nil, err
+	}
+	req := runner.Request{Kind: s.project.Kind, Project: s.project.Name, Session: s.id, Locked: s.locked(ctx), Limits: s.srv.spawnLimits(s.project.Project)}
+	spec.Path, spec.Args, spec.Dir, spec.Env = s.endpoint.server.Command[0], s.endpoint.args(expand), s.Workdir(), s.env(expand)
+	return s.srv.startServer(ctx, req, spec, s.grace())
 }
 
 // startServer starts a server as a child process, or through the runner when the config has one. req names the

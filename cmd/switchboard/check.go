@@ -14,6 +14,9 @@ const (
 		"the runner socket, and the probe of each kind's server"
 	relayHostChecks  = "the secret file, the state folder, git, ssh, and the gateway's address"
 	runnerHostChecks = "the socket, the socket group, and the user of each kind"
+	// remoteRunnerHostChecks are the checks of a remote runner at start, and when it connects to the gateway.
+	remoteRunnerHostChecks = "the token file, the CA file, the state folder, the gateway's address and certificate, " +
+		"and the kinds that the gateway gives the runner"
 )
 
 // reportCheck writes the result of a config check, and gives the exit code: 0 for a valid config, 1 for a config

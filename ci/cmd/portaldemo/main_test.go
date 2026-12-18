@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -162,8 +164,9 @@ func TestSendAndSeedErrors(t *testing.T) {
 // csrf matches the token of a form and of the page, which each run makes anew.
 var csrf = regexp.MustCompile(`(csrf"? value="|data-csrf="|csrf=)[0-9a-zA-Z_-]*`)
 
-// fixedPages runs a fixed demo on listen, and gives the pages at paths without their tokens.
-func fixedPages(t *testing.T, listen string, paths []string) map[string]string {
+// fixedPages runs a fixed demo on listen, and gives the pages at paths without their tokens. It gives
+// syscall.EADDRINUSE when another program took one of the ports after freePorts found them free.
+func fixedPages(t *testing.T, listen string, paths []string) (map[string]string, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
@@ -175,6 +178,9 @@ func fixedPages(t *testing.T, listen string, paths []string) map[string]string {
 	case a := <-addr:
 		base = "http://" + a
 	case err := <-done:
+		if errors.Is(err, syscall.EADDRINUSE) {
+			return nil, err
+		}
 		t.Fatalf("run ended before ready: %v", err)
 	}
 	pages := map[string]string{}
@@ -185,7 +191,7 @@ func fixedPages(t *testing.T, listen string, paths []string) map[string]string {
 	if err := <-done; err != nil {
 		t.Fatalf("run = %v", err)
 	}
-	return pages
+	return pages, nil
 }
 
 // freePorts gives a listen address on 127.0.0.1 whose port and the next two are free: a fixed demo uses all three.
@@ -219,11 +225,24 @@ func freePorts(t *testing.T) string {
 
 func TestAFixedDemoShowsTheSamePagesOnEachRun(t *testing.T) {
 	t.Parallel()
-	listen := freePorts(t)
 	paths := []string{"/", "/hosts", "/local/sessions", "/local/resources", "/local/audit"}
-	first := fixedPages(t, listen, paths)
-
-	second := fixedPages(t, listen, paths)
+	// Ports that were free can be taken before the demo listens, by a test that runs at the same time. Then both
+	// runs start again on new ports.
+	var first, second map[string]string
+	for range 5 {
+		listen := freePorts(t)
+		var err1, err2 error
+		first, err1 = fixedPages(t, listen, paths)
+		if err1 == nil {
+			second, err2 = fixedPages(t, listen, paths)
+		}
+		if err1 == nil && err2 == nil {
+			break
+		}
+	}
+	if first == nil || second == nil {
+		t.Fatal("no free ports for two runs in five tries")
+	}
 
 	for _, p := range paths {
 		if first[p] != second[p] {

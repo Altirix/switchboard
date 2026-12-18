@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/logtext"
@@ -30,6 +31,8 @@ type Project struct {
 	Protected []string `json:"protected,omitempty"`
 	// MaxSessions may lower the kind's limit, never raise it.
 	MaxSessions int `json:"maxSessions,omitempty"`
+	// Added is when the owner added the project. The gateway sets it; a project from before 0.5 has none.
+	Added time.Time `json:"added,omitzero"`
 	// MemoryMax, in bytes, may lower the memory of each unit of a session below the kind's limit, never raise it
 	// over the cap that Nix sets. 0 takes the kind's limit. It needs the runner.
 	MemoryMax int64 `json:"memoryMax,omitempty"`
@@ -69,17 +72,20 @@ func (p *Project) complete(cfg *Config) error {
 }
 
 // checkMemory refuses a memory per session that is negative, that has no runner to apply it, or that is over the
-// kind's cap.
+// kind's cap. A remote kind's cap is known only when its runner connects, so the config check leaves it to the start.
 func (p *Project) checkMemory(cfg *Config) error {
 	switch {
 	case p.MemoryMax < 0:
 		return fmt.Errorf("project %s: memory per session %d is below 0", p.Name, p.MemoryMax)
 	case p.MemoryMax == 0:
 		return nil
+	case cfg.Kinds[p.Kind].runner != "":
+		// A remote runner says its cap when it connects. spawnLimits keeps each session under it.
+		return nil
 	case cfg.Runner == nil:
 		return fmt.Errorf("project %s: memory per session needs the runner", p.Name)
 	}
-	if err := cfg.capOf(p.Kind).Allows(runner.Limits{MemoryMax: p.MemoryMax}); err != nil {
+	if err := cfg.Runner.caps[p.Kind].Allows(runner.Limits{MemoryMax: p.MemoryMax}); err != nil {
 		return fmt.Errorf("project %s: memory per session: %w", p.Name, err)
 	}
 	return nil
@@ -189,6 +195,7 @@ func (s *Server) addProject(p Project) (Project, error) {
 
 // AddProject adds a project and saves projects.json. The project is live at once (docs/design.md, section 14b).
 func (s *Server) AddProject(p Project) (Project, error) {
+	p.Added = s.opt.Now().UTC().Truncate(time.Second)
 	added, err := s.addProject(p)
 	if err != nil {
 		return Project{}, err
@@ -228,6 +235,7 @@ func (s *Server) RemoveProject(name string) error {
 		return err
 	}
 	s.forgetDeployKey(p.Name)
+	s.relays.forget(p.Name)
 	if err := s.scopes.forget(p.Name); err != nil {
 		s.opt.Log.Error("scopes of a removed project", "project", logtext.Clean(p.Name), "error", logtext.Clean(err.Error()))
 	}

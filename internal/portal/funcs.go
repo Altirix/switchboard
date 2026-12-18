@@ -133,6 +133,7 @@ var funcs = template.FuncMap{
 	"join":    strings.Join,
 	"clock":   func(t time.Time) string { return t.Local().Format("15:04:05") },
 	"when":    func(t time.Time) string { return t.Local().Format("2 Jan 2006 15:04") },
+	"day":     func(t time.Time) string { return t.Local().Format("2 Jan") },
 	"iso":     func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 	"dur":     func(d time.Duration) string { return fmt.Sprintf("%.1f s", d.Seconds()) },
 	"left": func(s gateway.SessionInfo, now time.Time) string {

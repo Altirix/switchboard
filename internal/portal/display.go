@@ -15,8 +15,6 @@ import (
 	"path"
 	"regexp"
 	"strings"
-
-	"github.com/Altirix/switchboard/internal/gateway"
 )
 
 // This file is the display of a view from a sidecar (docs/design.md, section 12.6). The server of a session can
@@ -108,7 +106,6 @@ func (p *Portal) displaySocket(w http.ResponseWriter, r *http.Request, session, 
 		http.Error(w, "Refused: "+err.Error(), http.StatusForbidden)
 		return
 	}
-	sock := gateway.SidecarSocket(p.stateDir, session, sidecar)
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.URL.Path, pr.Out.URL.RawPath = "http", "display", "/websockify", ""
@@ -120,9 +117,9 @@ func (p *Portal) displaySocket(w http.ResponseWriter, r *http.Request, session, 
 		},
 		Transport: &http.Transport{
 			DisableKeepAlives: true,
+			// The sidecar's socket is on the gateway's host, or on a remote runner's host over its stream.
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				var d net.Dialer
-				return d.DialContext(ctx, "unix", sock)
+				return p.srv.DialSidecar(ctx, session, sidecar)
 			},
 		},
 		ModifyResponse: func(resp *http.Response) error {

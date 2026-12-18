@@ -52,6 +52,9 @@ main { padding: 24px 32px 48px; max-width: 1180px; display: grid; grid-template-
 .section-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; min-height: 36px; }
 .section-head h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0; font-weight: 600; display: flex; gap: 8px; align-items: center; }
 .count { background: var(--warn-soft); color: var(--warn); border-radius: 999px; padding: 0 8px; font-size: 12px; }
+.count.tone-neutral { background: var(--neutral-soft); color: var(--muted); }
+.chip[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+button.chip { font: inherit; cursor: pointer; }
 
 /* Cards, tables, key and value lists */
 .display { width: 100%; aspect-ratio: 16 / 10; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
@@ -116,6 +119,7 @@ summary.btn::-webkit-details-marker { display: none; }
 .chips { display: flex; gap: 8px; flex-wrap: wrap; }
 ul.chips { list-style: none; margin: 0; padding: 0; }
 .chip { border: 1px solid var(--control); border-radius: 999px; padding: 6px 14px; color: var(--text); background: var(--surface); }
+.filter-chips { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .chip[aria-current="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 button.chip { font: inherit; font-size: 13px; cursor: pointer; }
 .chip[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
@@ -194,7 +198,8 @@ fieldset.field legend { font-weight: 500; padding: 0; margin-bottom: 6px; }
   main { padding: 16px; }
   .two, .field-row { grid-template-columns: minmax(0, 1fr); }
   .danger-zone, .danger-zone form { flex-wrap: wrap; }
-  .danger-zone form label { flex: 1 1 160px; }
+  .danger-zone form { flex: 1 1 100%; min-width: 0; }
+  .danger-zone form label { flex: 1 1 160px; min-width: 0; }
   .btn { min-height: 44px; }
   table[data-cards] thead { display: none; }
   table[data-cards] tr { display: block; border-bottom: 1px solid var(--border); padding: 8px 0; }

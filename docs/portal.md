@@ -78,8 +78,8 @@ IDs: decisions PD01 to PD25, features PF01 to PF16, open questions PO1 to PO12.
 | PF11 | Resources | `transport` | Should |
 | PF12 | Audit | `transport` | Must |
 | PF13 | New project and archive (design.md 14b) | `transport`, `relay` | Must |
-| PF14 | Kinds: what can run behind the gateway, and the limits of its units below the cap of Nix | `transport` | Should |
-| PF15 | Hosts: every gateway, its state, version and load. Add, change and remove hosts. | none (hub) | Must |
+| PF14 | Kinds: what can run behind the gateway, and where. The limits of its units below the cap of Nix. | `transport` | Should |
+| PF15 | Hosts: every gateway, its state, version and load. Add, change and remove hosts. The remote runners of each gateway, with their state, version and load. | none (hub) | Must |
 | PF16 | Scopes: a key for a set of projects and profiles. Add, change, new key and remove. | none (hub) | Must |
 
 A page shows only when a project on the host has its capability (design.md section 3, rule 5).
@@ -289,7 +289,7 @@ States and their marks:
 | # | Element | Purpose |
 |---|---|---|
 | 1 | Page actions | New project (screen m). Export and Import of the project list (JSON). Drain host (dialog, flow 7d). |
-| 2 | Project rows | Name, kind, added date or Archived, sessions against cap, cache state, relay state, last fetch from GitHub. Archived rows show days of retention left. |
+| 2 | Project rows | Name, kind, added date or Archived, sessions against cap, cache state, relay state, last fetch from GitHub. Archived rows show days of retention left. A draining project, or one with parked sessions, says so under its sessions. The cache column counts the built samples. It shows building or failed first. The relay column shows Waiting until the relay's first report since the gateway started. |
 | 3 | Row menu | Start (allow new sessions), Stop (refuse new sessions, keep live ones), Details, Archive (dialog, name typed). |
 | 4 | Drain dialog | Lists the live sessions that will end with a push. Needs the host name typed. Shows progress per session, then "All pushed" or the parked ones. |
 
@@ -411,7 +411,7 @@ Table: branch, project, session (if live), last commit and time, ahead and behin
 A branch without a live session and older than the retention (PO4) shows "Old". The portal deletes no branch.
 
 ```
-  Branches · ig5236                                  Filter [Old ▾]
+  Branches · ig5236                 Filter (All 5) (Live 2) (Parked 1) (Old 1)
   ┌──────────────────────────────────────────────────────────────────┐
   │ Branch               Session      Last commit        ↑ ↓   PR    │
   │ agent/cloud-3f9a     ● 3f9a       a1b2c3 · 2 min     4 0   Compare↗│
@@ -453,7 +453,7 @@ the chart. The chart follows the lab's chart rules (one colour per series, a leg
 
 ### l. Audit (PF12)
 
-Table: time, actor, project, session, action, target, result. Filters for each column. Newest first. "Load more" pages
+Table: time, actor, project, session, action, target, result. Filters for each column, and "Refused only". The Events head counts the entries that the filters keep. Newest first. "Load more" pages
 by 100. Export as JSON lines.
 
 | Column | Example |

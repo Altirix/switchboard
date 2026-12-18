@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -323,10 +324,21 @@ func (p *Portal) apiKinds(w http.ResponseWriter, _ *http.Request) {
 
 func auditFilter(r *http.Request) func(gateway.AuditEntry) bool {
 	q := r.URL.Query()
-	project, actor, action := q.Get("project"), q.Get("actor"), q.Get("action")
+	project, actor, action, refused := q.Get("project"), q.Get("actor"), q.Get("action"), refusedOnly(q)
 	return func(e gateway.AuditEntry) bool {
-		return (project == "" || e.Project == project) && (actor == "" || e.Actor == actor) && (action == "" || e.Action == action)
+		return (project == "" || e.Project == project) && (actor == "" || e.Actor == actor) && (action == "" || e.Action == action) &&
+			(!refused || e.Result != "ok")
 	}
+}
+
+// refusedOnly reads the "Refused only" filter of the audit: refused=1, which the page's chip turns over with
+// toggle=refused.
+func refusedOnly(q url.Values) bool {
+	on := q.Get("refused") == "1"
+	if q.Get("toggle") == "refused" {
+		on = !on
+	}
+	return on
 }
 
 func (p *Portal) apiAudit(w http.ResponseWriter, r *http.Request) {
