@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -62,9 +63,12 @@ func LoadConfig(path string) (Config, error) {
 	return c, c.complete()
 }
 
+// complete checks and completes the config. Its error joins the problem of each kind, and of the rest, that has one.
+// It checks the config only: the socket, the group and the users are the host's, and the runner meets them later.
 func (c *Config) complete() error {
+	var problems []error
 	if !filepath.IsAbs(c.Socket) || !filepath.IsAbs(c.StateDir) || c.Group == "" {
-		return errors.New("config: an absolute socket and stateDir, and a group, are required")
+		problems = append(problems, errors.New("config: an absolute socket and stateDir, and a group, are required"))
 	}
 	if c.SystemdRun == "" {
 		c.SystemdRun = "systemd-run"
@@ -73,17 +77,19 @@ func (c *Config) complete() error {
 		c.Systemctl = "systemctl"
 	}
 	if len(c.Kinds) == 0 {
-		return errors.New("config: no kinds")
+		problems = append(problems, errors.New("config: no kinds"))
 	}
-	for name, k := range c.Kinds {
+	for _, name := range slices.Sorted(maps.Keys(c.Kinds)) {
+		k := c.Kinds[name]
 		if !nameRE.MatchString(name) || k.User == "" || k.User == "root" {
-			return fmt.Errorf("config: kind %q needs a name and a user that is not root", name)
+			problems = append(problems, fmt.Errorf("config: kind %q needs a name and a user that is not root", name))
+			continue
 		}
 		if _, err := k.cap(); err != nil {
-			return fmt.Errorf("config: kind %s: %w", name, err)
+			problems = append(problems, fmt.Errorf("config: kind %s: %w", name, err))
 		}
 	}
-	return nil
+	return errors.Join(problems...)
 }
 
 // Server is the runner.
@@ -136,9 +142,10 @@ func (s *Server) handle(c net.Conn) {
 		err = req.check()
 	}
 	if err == nil && req.Op != OpSpawn {
-		if req.Op == OpSignal {
+		switch req.Op {
+		case OpSignal:
 			err = s.signal(req.Unit, req.Signal)
-		} else {
+		case OpBind:
 			err = s.bind(req.Unit, req.Path, req.ReadOnly)
 		}
 		s.answer(uc, Response{Unit: req.Unit}, err)
@@ -433,7 +440,8 @@ var hardening = []string{
 // session folder bound in, writable, and the read-only folders bound in when they exist.
 func UnitArgs(u UnitSpec) []string {
 	args := []string{
-		"--pipe", "--quiet", "--collect", "--service-type=exec", "--unit=" + u.Unit, "--working-directory=" + u.Workdir,
+		"--pipe", "--quiet", "--collect", "--service-type=exec", "--unit=" + u.Unit, "--slice=" + Slice,
+		"--working-directory=" + u.Workdir,
 		"--property=User=" + u.User, "--property=Group=" + u.Group,
 		"--property=TemporaryFileSystem=" + u.StateDir, "--property=BindPaths=" + u.SessionDir,
 		"--property=ReadWritePaths=" + u.SessionDir,

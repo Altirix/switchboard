@@ -25,6 +25,8 @@ const (
 	DefaultMaxSessions = 3
 	// DefaultEvictAfterIdle is how long a session must be idle before a new session may end it (section 11.2).
 	DefaultEvictAfterIdle = 5 * time.Minute
+	// DefaultMinFreeSpace is the free space that the readiness probe asks of the state folder: 1 GiB.
+	DefaultMinFreeSpace = 1 << 30
 )
 
 // Config is the gateway's config file, written by the NixOS module (docs/gateway.md). It holds setup only.
@@ -59,6 +61,9 @@ type Config struct {
 	// MemoryBudget is the memory, in bytes, that the sessions of all kinds may reserve together. Zero means no
 	// memory admission (docs/design.md, section 11.1).
 	MemoryBudget int64 `json:"memoryBudget,omitempty"`
+	// MinFreeSpace is the free space, in bytes, that the state folder must have for the readiness probe to pass
+	// (docs/gateway.md, section 12.3). Zero means DefaultMinFreeSpace.
+	MinFreeSpace int64 `json:"minFreeSpace,omitempty"`
 	// Samples are the limits of the sample store (docs/design.md, section 10.3). Zero means the default.
 	Samples SampleLimits `json:"samples,omitzero"`
 	// ParkedRetention is how long a parked session keeps its work before the gateway deletes it. Unset means
@@ -147,7 +152,9 @@ func LoadConfig(path string) (Config, error) {
 	return ParseConfig(b)
 }
 
-// ParseConfig reads a config. Unknown fields are errors, so a typing mistake does not pass in silence.
+// ParseConfig reads a config. Unknown fields are errors, so a typing mistake does not pass in silence. It checks
+// the config itself, not the host: it reads no file and opens no port. The error joins every problem that it finds,
+// one for each part of the config, so a fix of one problem does not only show the next.
 func ParseConfig(b []byte) (Config, error) {
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
@@ -155,13 +162,49 @@ func ParseConfig(b []byte) (Config, error) {
 	if err := d.Decode(&c); err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
 	}
-	if err := c.complete(); err != nil {
-		return Config{}, fmt.Errorf("config: %w", err)
+	if problems := c.completeAll(); len(problems) > 0 {
+		for i, p := range problems {
+			problems[i] = fmt.Errorf("config: %w", p)
+		}
+		return Config{}, errors.Join(problems...)
 	}
 	return c, nil
 }
 
-func (c *Config) complete() error {
+// complete checks and completes the config. Its error joins every problem of completeAll.
+func (c *Config) complete() error { return errors.Join(c.completeAll()...) }
+
+// completeAll checks and completes each part of the config, and gives the problem of each part that has one.
+func (c *Config) completeAll() []error {
+	var problems []error
+	add := func(err error) {
+		if err != nil {
+			problems = append(problems, err)
+		}
+	}
+	add(c.completeTop())
+	for _, name := range c.KindNames() {
+		k := c.Kinds[name]
+		if err := c.completeKind(name, &k); err != nil {
+			add(fmt.Errorf("kind %s: %w", name, err))
+			continue
+		}
+		c.Kinds[name] = k
+	}
+	if c.Runner != nil {
+		add(c.Runner.complete())
+	}
+	if c.Relay != nil && (c.Relay.Listen == "" || !filepath.IsAbs(c.Relay.SecretFile)) {
+		add(errors.New("relay: listen and an absolute secretFile are required"))
+	}
+	if c.Portal != nil {
+		add(c.Portal.complete(c.StateDir))
+	}
+	return problems
+}
+
+// completeTop checks and completes the fields at the top of the config.
+func (c *Config) completeTop() error {
 	if c.Listen == "" {
 		return errors.New("listen is empty")
 	}
@@ -183,29 +226,14 @@ func (c *Config) complete() error {
 	if c.MaxBody == 0 {
 		c.MaxBody = DefaultMaxBody
 	}
+	if c.MinFreeSpace == 0 {
+		c.MinFreeSpace = DefaultMinFreeSpace
+	}
 	if c.Git == "" {
 		c.Git = "git"
 	}
 	if len(c.Kinds) == 0 {
 		return errors.New("no kinds")
-	}
-	for _, name := range c.KindNames() {
-		k := c.Kinds[name]
-		if err := c.completeKind(name, &k); err != nil {
-			return fmt.Errorf("kind %s: %w", name, err)
-		}
-		c.Kinds[name] = k
-	}
-	if c.Runner != nil {
-		if err := c.Runner.complete(); err != nil {
-			return err
-		}
-	}
-	if c.Relay != nil && (c.Relay.Listen == "" || !filepath.IsAbs(c.Relay.SecretFile)) {
-		return errors.New("relay: listen and an absolute secretFile are required")
-	}
-	if c.Portal != nil {
-		return c.Portal.complete(c.StateDir)
 	}
 	return nil
 }
@@ -216,7 +244,7 @@ func (c *Config) checkSizes() error {
 	for _, f := range []struct {
 		name string
 		v    int64
-	}{{"maxBody", c.MaxBody}, {"memoryBudget", c.MemoryBudget}, {"samples.maxFile", c.Samples.MaxFile}, {"samples.quota", c.Samples.Quota}} {
+	}{{"maxBody", c.MaxBody}, {"memoryBudget", c.MemoryBudget}, {"minFreeSpace", c.MinFreeSpace}, {"samples.maxFile", c.Samples.MaxFile}, {"samples.quota", c.Samples.Quota}} {
 		if f.v < 0 {
 			return fmt.Errorf("%s %d is below zero", f.name, f.v)
 		}

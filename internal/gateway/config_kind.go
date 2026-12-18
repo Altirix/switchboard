@@ -223,6 +223,20 @@ func (v *ViewConfig) complete(k *Kind) error {
 	return fmt.Errorf("view type %q: use vnc or render", v.Type)
 }
 
+// checkViewFolders checks on the host that the view.web of each kind is a folder. It is a check of the host, not of
+// the config, so New makes it at start, and ParseConfig does not.
+func (c *Config) checkViewFolders() error {
+	var problems []error
+	for _, name := range c.KindNames() {
+		if v := c.Kinds[name].View; v != nil && v.Web != "" {
+			if fi, err := os.Stat(v.Web); err != nil || !fi.IsDir() {
+				problems = append(problems, fmt.Errorf("kind %s: view.web %s is not a folder", name, v.Web))
+			}
+		}
+	}
+	return errors.Join(problems...)
+}
+
 // completeVNC checks the display of a vnc view: an address, or a sidecar of the kind and a page in it.
 func (v *ViewConfig) completeVNC(k *Kind) error {
 	switch {
@@ -234,9 +248,6 @@ func (v *ViewConfig) completeVNC(k *Kind) error {
 		}
 		if !filepath.IsAbs(v.Web) {
 			return errors.New("view.web must be the absolute path of the display's files, such as noVNC's")
-		}
-		if fi, err := os.Stat(v.Web); err != nil || !fi.IsDir() {
-			return fmt.Errorf("view.web %s is not a folder", v.Web)
 		}
 		if v.Path == "" {
 			v.Path = DefaultViewPath

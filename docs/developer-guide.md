@@ -22,7 +22,7 @@ The other tools are pinned in `tools/go.mod`: golangci-lint, gremlins, deadcode 
 | `internal/testmcp` | A fake MCP server for tests. A test binary runs it as a child when `SWITCHBOARD_TEST_MCP` is set. |
 | `ci/` | The check programs that CI runs, with their configs and tests |
 | `tools/go.mod` | The pinned versions of the check tools |
-| `nix/` | The Nix package, the NixOS module and its VM test |
+| `nix/` | The Nix package, the NixOS module, its VM test and its build-time config check |
 | `docs/` | Design records and this guide |
 | `design/` | The design map of the portal |
 

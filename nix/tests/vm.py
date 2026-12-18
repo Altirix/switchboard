@@ -5,6 +5,7 @@ import shlex
 
 MCP = "http://127.0.0.1:8411/app/mcp"
 PORTAL = "http://127.0.0.1:8413"
+READY = "http://127.0.0.1:8411/readyz"
 HEADERS = "-H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream'"
 
 
@@ -72,6 +73,12 @@ with subtest("a project is data"):
     portal("POST", "/api/v1/projects", {"name": "app", "kind": "code", "repo": "/srv/remote.git"})
     machine.wait_until_succeeds("test -e /var/lib/switchboard/projects/app/cache.git/refs/heads/main", timeout=60)
 
+with subtest("the readiness probe passes, and its relay warning passes once the relay calls"):
+    machine.wait_until_succeeds(f"curl -sf {READY} | jq -e '.warnings[] | select(.name == \"relay\") | .ok'", timeout=60)
+    ready = json.loads(machine.succeed(f"curl -sf {READY}"))
+    names = [c["name"] for c in ready["checks"]]
+    assert ready["ready"] and ("runner" in names) == RUNNER, ready
+
 with subtest("a host's token file: the gateway's file in a folder of root is taken, a file of root is not"):
     portal("POST", "/api/v1/hosts", {"name": "rea", "url": "http://192.0.2.14:8102", "tokenFile": "of-gateway"})
     reply = machine.succeed(
@@ -127,6 +134,17 @@ if RUNNER:
             tasks = machine.succeed(f"systemctl show -p TasksMax --value {unit}.service").strip()
             assert tasks == "256", (unit, tasks)
 
+    with subtest("the runner: the session's units sit in one slice, which has the total limits of Nix"):
+        for unit in [f"switchboard-{sid.lower()}", f"switchboard-sidecar-{sid.lower()}-engine"]:
+            got = machine.succeed(f"systemctl show -p Slice --value {unit}.service").strip()
+            assert got == "switchboard.slice", (unit, got)
+            # The Resources page reads the unit's cgroup in the slice's folder.
+            machine.succeed(f"test -e /sys/fs/cgroup/switchboard.slice/{unit}.service/memory.current")
+        memory = machine.succeed("systemctl show -p MemoryMax --value switchboard.slice").strip()
+        assert memory.isdigit(), memory
+        tasks = machine.succeed("systemctl show -p TasksMax --value switchboard.slice").strip()
+        assert tasks == "4096", tasks
+
 with subtest("an endpoint of the project: its own server, only its listed tools, its own workspace"):
     cli = "http://127.0.0.1:8411/app/cli/mcp"
     cli_sid = open_session("agent/cli", cli)
@@ -155,12 +173,15 @@ with subtest("a drain ends live sessions with a push, then the host is safe to r
     sid = open_session("agent/drain")
     call(sid, "write", {"path": "c.txt", "content": "three"})
     portal("POST", "/api/v1/drain")
+    status = machine.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' {READY}").strip()
+    assert status == "503", status
     machine.wait_until_succeeds(
         f"curl -sf -H 'X-Forwarded-User: owner' {PORTAL}/api/v1/drain | jq -e .safe", timeout=120
     )
     assert remote_file("agent/drain", "c.txt") == "three"
     machine.fail(f"curl -sf {HEADERS} -d '{{}}' {MCP}")
     portal("DELETE", "/api/v1/drain")
+    machine.succeed(f"curl -sf {READY}")
 
 with subtest("the audit log has the owner's actions and the sessions"):
     audit = portal("GET", "/api/v1/audit")

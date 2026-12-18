@@ -43,6 +43,7 @@ func TestRun(t *testing.T) {
 		{name: "gateway without a config prints the usage", args: []string{"gateway"}, code: 2, wantError: usage + "\n"},
 		{name: "gateway with an extra argument", args: []string{"gateway", "-config", "c", "x"}, code: 2, wantError: usage + "\n"},
 		{name: "relay without a config prints the usage", args: []string{"relay"}, code: 2, wantError: usage + "\n"},
+		{name: "check without a config prints the usage", args: []string{"runner", "-check"}, code: 2, wantError: usage + "\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

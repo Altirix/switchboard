@@ -56,6 +56,16 @@ This document tells you how to run the gateway and the relay on NixOS. The flake
 
 The module sets `stateDir` to `/var/lib/switchboard` and `git` to the git of nixpkgs. You can change both.
 
+### Config check at build time
+
+The module checks the config of each service when the system builds. It runs `switchboard <service> -check` on the gateway, runner and relay configs. Thus a bad `settings` fails `nixos-rebuild`, and the build log names each problem. The service still starts from the same config file in the Nix store.
+
+The check runs in the build sandbox, so it checks only the config. The secret files, the state folders, the sockets and the ports are checked when the service starts. See [gateway.md](gateway.md), section 2.1.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `checkConfig` | `true` | Checks each config when the system builds. The check runs the package on the build machine, so set `false` when you cross-compile. |
+
 ### Warning: run only servers that you trust
 
 Without the runner (section 4), each session server runs in the gateway's service, as the user `switchboard`. The gateway puts each server in its own process group, and does nothing more to isolate it. Thus a server can do all that the gateway can do:
@@ -116,6 +126,10 @@ The runner starts each session's server in a transient systemd unit of its own. 
 | `runner.kinds.<name>.user` | `runner.user` | The user of this kind's servers. You make this user, in the group `switchboard`. |
 | `runner.kinds.<name>.memoryMax` | None | The cap of `MemoryMax` of each unit of the kind. The owner can set a lower limit in the portal. |
 | `runner.kinds.<name>.tasksMax` | None | The cap of `TasksMax` of each unit of the kind. The owner can set a lower limit in the portal. |
+| `runner.slice.memoryMax` | `80%` | The `MemoryMax` of `switchboard.slice`, for all the runner's units together. `null` sets no limit. |
+| `runner.slice.tasksMax` | None | The `TasksMax` of `switchboard.slice` |
+| `runner.slice.cpuWeight` | None | The `CPUWeight` of `switchboard.slice`, against the other slices |
+| `runner.slice.cpuQuota` | None | The `CPUQuota` of `switchboard.slice`, such as `400%` for four CPUs |
 
 The gateway sends a small request on a unix socket. Only the group `switchboard` can open the socket. The runner checks each request against its config. The config comes from the module, not from the gateway. The runner then starts the unit `switchboard-<session>.service`:
 
@@ -123,12 +137,15 @@ The gateway sends a small request on a unix socket. Only the group `switchboard`
 - The state directory is an empty tmpfs. The server sees only its own session folder and the samples, read only.
 - The unit has the usual systemd hardening, and no capabilities.
 - The gateway can stop the unit through the runner. The runner stops only the units that it started.
+- The unit is in `switchboard.slice`. The module makes this slice with the limits of `runner.slice`.
 
 Thus a server cannot read the relay's secret, other sessions, or the audit log. It cannot send signals to the gateway.
 
 The gateway sets `UMask` to `0007` with the runner. The gateway and the servers share the session folders through the group `switchboard`.
 
 With the runner, each sidecar also runs in a unit of its own, as the servers' user. See docs/gateway.md, section 15.
+
+The limits of a kind apply to each unit. The limits of `runner.slice` apply to all the units together: servers, sidecars, the probe and the cache builds. Set the slice's `memoryMax` below the memory of the machine. Then the sessions cannot take memory from the gateway, the relay and the system. At the limit, the kernel kills a process in the slice. See docs/gateway.md, section 15.2.
 
 A sidecar can give a session's display to the portal on its socket (docs/gateway.md, section 10.3). The module needs nothing more for it. Set `view.web` to the noVNC folder, `"${pkgs.novnc}/share/webapps/novnc"`. The socket folder belongs to the group `switchboard`. Give websockify `--unix-listen-mode=0660`, so that the group can connect to the socket.
 
@@ -154,17 +171,32 @@ When the gateway stops, each live session makes a WIP commit and pushes it. Then
 
 When the gateway stops without its end path, the next start ends the orphaned sessions. See [gateway.md](gateway.md), section 13.
 
+### 6.1 A health check at the edge
+
+The gateway's `GET /readyz` on `settings.listen` gives HTTP 503 when a new session cannot start, or while the host drains. See [gateway.md](gateway.md), section 12.3. The module does not use it. Give it to the edge, so that the edge stops sending sessions to a host that is not ready. For example, with Caddy:
+
+```nix
+services.caddy.virtualHosts."mcp.example.com".extraConfig = ''
+  reverse_proxy 127.0.0.1:8411 {
+    health_uri /readyz
+    health_interval 10s
+  }
+'';
+```
+
+A relay that does not call is only a warning in the body. It does not give HTTP 503, as new sessions still start. Watch `warnings` in your monitoring to see it. The probe needs no token, and it tells only the names and the states of its checks. To see why a check fails, run `curl http://127.0.0.1:8411/readyz?verbose` on the host. Set `settings.minFreeSpace` to change the free space that the `space` check asks for.
+
 ## 7. The VM test
 
-`nix flake check` runs `checks.<system>.vm` and `checks.<system>.vm-runner`. One VM runs the gateway, the relay and a bare repository for the remote. In `vm-runner`, the runner starts each server.
+`nix flake check` runs `checks.<system>.vm` and `checks.<system>.vm-runner`. It also runs `checks.<system>.config-check`, with no VM. That check builds a system with a good config of each service, and one with a bad config. The bad config must fail the build, and the log must name each problem. One VM runs the gateway, the relay and a bare repository for the remote. In `vm-runner`, the runner starts each server.
 
 | Step | Check |
 |---|---|
-| 1 | The portal API adds a project |
+| 1 | The portal API adds a project. Then `GET /readyz` gives HTTP 200. |
 | 2 | A save reaches the remote through the relay |
 | 3 | Only in `vm-runner`: the server runs as `switchboard-server`, and sees only its own session folder |
 | 4 | After a SIGKILL of the gateway, the restarted gateway pushes the orphan's work |
-| 5 | A drain ends the live session with a push, then says that the host is safe to reset |
+| 5 | A drain ends the live session with a push, then says that the host is safe to reset. `GET /readyz` gives HTTP 503 during the drain, and HTTP 200 after the resume. |
 | 6 | The audit log has the owner's actions and the sessions |
 
 The test needs KVM. On a host without KVM, it is very slow.

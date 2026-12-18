@@ -59,7 +59,8 @@ func LoadConfig(path string) (Config, error) {
 	return ParseConfig(b)
 }
 
-// ParseConfig reads and checks a config. Unknown fields are errors.
+// ParseConfig reads and checks a config. Unknown fields are errors. It checks the config only: it reads no file, so
+// the secret file and the state folder are checked when the relay starts. The error joins every problem that it finds.
 func ParseConfig(b []byte) (Config, error) {
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
@@ -67,24 +68,39 @@ func ParseConfig(b []byte) (Config, error) {
 	if err := d.Decode(&c); err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
 	}
-	u, err := url.Parse(c.Gateway)
-	switch {
-	case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "":
-		return Config{}, fmt.Errorf("config: gateway %q is not an http or https address", c.Gateway)
-	case !filepath.IsAbs(c.SecretFile):
-		return Config{}, errors.New("config: secretFile must be an absolute path")
-	case !filepath.IsAbs(c.StateDir):
-		return Config{}, errors.New("config: stateDir must be an absolute path")
-	case c.DeployKeys && strings.ContainsAny(c.StateDir, "'\n"):
-		return Config{}, errors.New("config: with deployKeys, stateDir must hold no quote and no new line")
-	case c.DeployKeys && slices.Contains(strings.Fields(c.SSHCommand), "-i"):
-		return Config{}, errors.New("config: with deployKeys, sshCommand must name no key: the relay adds each project's key")
+	if err := c.check(); err != nil {
+		return Config{}, err
 	}
 	c.Gateway = strings.TrimSuffix(c.Gateway, "/")
 	if c.SyncEvery <= 0 {
 		c.SyncEvery = gateway.Duration(5 * time.Minute)
 	}
 	return c, nil
+}
+
+// check gives every problem of the config, joined.
+func (c *Config) check() error {
+	var problems []string
+	if u, err := url.Parse(c.Gateway); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		problems = append(problems, fmt.Sprintf("gateway %q is not an http or https address", c.Gateway))
+	}
+	if !filepath.IsAbs(c.SecretFile) {
+		problems = append(problems, "secretFile must be an absolute path")
+	}
+	if !filepath.IsAbs(c.StateDir) {
+		problems = append(problems, "stateDir must be an absolute path")
+	}
+	if c.DeployKeys && strings.ContainsAny(c.StateDir, "'\n") {
+		problems = append(problems, "with deployKeys, stateDir must hold no quote and no new line")
+	}
+	if c.DeployKeys && slices.Contains(strings.Fields(c.SSHCommand), "-i") {
+		problems = append(problems, "with deployKeys, sshCommand must name no key: the relay adds each project's key")
+	}
+	errs := make([]error, 0, len(problems))
+	for _, p := range problems {
+		errs = append(errs, errors.New("config: "+p))
+	}
+	return errors.Join(errs...)
 }
 
 // Relay is one running relay.

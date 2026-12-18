@@ -160,9 +160,20 @@ func TestTerminateAndKillGoThroughSystemctl(t *testing.T) {
 	if time.Since(start) > wait {
 		t.Fatal("not stopped")
 	}
-	// The unit has ended, so a signal for it is refused.
-	if err := Signal(ctx(t), e.cfg.Socket, "switchboard-s1.service", "TERM"); err == nil || !strings.Contains(err.Error(), "not started by this runner") {
-		t.Errorf("signal after the end: %v", err)
+	// The unit has ended, so a signal for it is refused. Stop closes its end at once after the kill, and the runner
+	// lets the unit go when systemd-run exits, a little later.
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		err := Signal(ctx(t), e.cfg.Socket, "switchboard-s1.service", "TERM")
+		if err != nil && strings.Contains(err.Error(), "not started by this runner") {
+			return
+		}
+		select {
+		case <-ctx(t).Done():
+			t.Fatalf("signal after the end: %v", err)
+		case <-tick.C:
+		}
 	}
 }
 
@@ -607,5 +618,29 @@ func TestRemoteUsage(t *testing.T) {
 	}
 	if u, err := (&remote{unit: "switchboard-x.service"}).Usage(); err != nil || u.Memory != 2048 {
 		t.Errorf("usage = %+v, %v", u, err)
+	}
+}
+
+func TestPingAnswersAndStartsNoUnit(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+
+	err := Ping(ctx(t), e.cfg.Socket)
+	if err != nil {
+		t.Fatalf("ping of a live runner: %v", err)
+	}
+	if units, _ := filepath.Glob(filepath.Join(e.fakeDir, "*.args")); len(units) != 0 {
+		t.Errorf("a ping started units: %v", units)
+	}
+}
+
+func TestPingFailsWhenNoRunnerListens(t *testing.T) {
+	t.Parallel()
+	socket := filepath.Join(t.TempDir(), "none.sock")
+
+	err := Ping(ctx(t), socket)
+
+	if err == nil {
+		t.Fatal("a ping without a runner gave no error")
 	}
 }

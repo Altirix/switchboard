@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/jsonrpc"
@@ -63,6 +64,8 @@ type Options struct {
 	Heartbeat time.Duration
 	// Capabilities make the capabilities that kinds name. A kind that names one without a factory is an error.
 	Capabilities map[string]Factory
+	// ReadyTimeout limits one run of the slow readiness checks. Zero means DefaultReadyTimeout.
+	ReadyTimeout time.Duration
 }
 
 // Server is the gateway. It implements http.Handler.
@@ -93,6 +96,10 @@ type Server struct {
 	drainingProjects map[string]bool
 	audit            *auditLog
 	limits           *limitBook
+	// ready keeps the results of the slow readiness checks. relaySeen is the time of the relay's last call, in Unix
+	// nanoseconds, or 0.
+	ready     *readyBook
+	relaySeen atomic.Int64
 }
 
 // kindState is a kind with what the gateway made for it: the probe result, its capabilities and its tools.
@@ -106,7 +113,8 @@ type kindState struct {
 	toolDefs  []json.RawMessage
 }
 
-// New makes a server: it builds each kind's capabilities and reads projects.json. Call Probe before it serves.
+// New makes a server: it checks the files of the host that the config names, builds each kind's capabilities and
+// reads projects.json. Call Probe before it serves.
 func New(cfg Config, opt Options) (*Server, error) {
 	opt.Log = cmp.Or(opt.Log, slog.New(slog.DiscardHandler))
 	if opt.Now == nil {
@@ -119,9 +127,15 @@ func New(cfg Config, opt Options) (*Server, error) {
 	if opt.Heartbeat <= 0 {
 		opt.Heartbeat = 25 * time.Second
 	}
+	if opt.ReadyTimeout <= 0 {
+		opt.ReadyTimeout = DefaultReadyTimeout
+	}
 	s := &Server{
 		cfg: cfg, opt: opt, kinds: map[string]*kindState{}, events: newEventLog(10000), epoch: rand.Text(), base: context.Background(), projects: map[string]*project{}, sessions: map[string]*Session{},
 		parked: map[string]SessionInfo{}, drainingProjects: map[string]bool{}, meter: meter{history: map[string][]UsePoint{}}, audit: &auditLog{path: filepath.Join(cfg.StateDir, "audit", "audit.jsonl")},
+	}
+	if err := cfg.checkViewFolders(); err != nil {
+		return nil, err
 	}
 	if err := s.audit.load(); err != nil {
 		return nil, err
@@ -131,6 +145,7 @@ func New(cfg Config, opt Options) (*Server, error) {
 		return nil, err
 	}
 	s.limits = limits
+	s.ready = s.newReadyBook()
 	edge, err := ParsePrefixes(cfg.TrustedProxies)
 	if err != nil {
 		return nil, err
@@ -193,8 +208,12 @@ func (s *Server) session(id string) *Session {
 	return locked(&s.mu, func() *Session { return s.sessions[id] })
 }
 
-// ServeHTTP routes /<project>/mcp and /<project>/<endpoint>/mcp.
+// ServeHTTP routes /<project>/mcp, /<project>/<endpoint>/mcp and the readiness probe.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == ReadyPath {
+		s.serveReady(w, r)
+		return
+	}
 	p, ep := s.route(r.URL.Path)
 	if p == nil {
 		http.NotFound(w, r)

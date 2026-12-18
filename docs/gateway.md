@@ -52,6 +52,24 @@ The gateway writes JSON log lines to standard error. SIGTERM or SIGINT ends ever
 
 At start, the gateway runs the server of each kind once. It also runs each endpoint's own server, see section 3.2. It reads the server's capabilities and tools, then stops it. This is the probe. When a probe fails, the gateway does not start.
 
+### 2.1 Check a config
+
+```bash
+switchboard gateway -config /etc/switchboard/gateway.json -check
+```
+
+With `-check`, the gateway reads and checks the config the same way as a start, then exits. It does not start. A valid config gives exit code 0 and one line on standard output. A config with problems gives exit code 1 and one line for each problem on standard error. The check finds the problem of each part of the config: the top fields, each kind, the runner, the relay and the portal.
+
+The check reads only the config file. It can run where the host is not ready, such as in a Nix build. These checks of the host stay at start:
+
+- The state folder, with the projects, the limits and the audit log
+- The secret files and the token files
+- The folder of each `view.web`
+- The listen addresses, and the runner's socket
+- The probe of each kind's server
+
+The NixOS module runs the check when the system builds. See [nixos.md](nixos.md), section 2.
+
 ## 3. Config file
 
 The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md). An unknown field is an error. The config holds kinds. A kind is one type of MCP server and the capabilities that it uses.
@@ -112,6 +130,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `samples.maxFile` | 1 GiB | The largest sample, in bytes |
 | `samples.quota` | 50 GiB | The most that the samples of one project can use, in bytes. Each blob counts once. |
 | `memoryBudget` | None | The memory that all sessions can reserve, in bytes. See section 12. |
+| `minFreeSpace` | 1 GiB | The free space that the state folder must have for the readiness probe to pass, in bytes. See section 12.3. |
 | `parkedRetention` | `168h` | How long a parked session keeps its work. Then the gateway deletes it. `0s` keeps it until the owner discards it. See section 13. |
 | `units` | None | How the `units` capability finds units and checks claims. See section 11. |
 | `kinds.<name>` | Required | 1 to 63 of `a-z`, `0-9` and `-` |
@@ -536,7 +555,7 @@ The branches page reads the project's cache, not GitHub. It shows no pull reques
 
 The evidence page also reads the cache, at the base branch. Its folders are the records folder and the paths of the sample units. A folder with `{sample}`, `{sha8}` or `{name}` needs a sample. A sample's page links to its evidence. The API is `GET /api/v1/projects/<p>/evidence?sample=<sha256>`. Each file has a `download` address. The download sends only a file of the list. The page shows no merged.jsonl over 8 MiB, but you can still download it.
 
-The gateway samples the servers of the live sessions each minute. It keeps 24 hours of samples in memory, so a restart clears them. A server in a runner unit gives the memory and CPU of its cgroup, under `/sys/fs/cgroup/system.slice`. A server that the gateway starts itself gives its own process only, from `/proc`. The memory of its child processes is not in it. The API is `GET /api/v1/resources?range=1h`, `6h` or `24h`. The chart draws 8 projects at most. It adds the rest into "Other". The Resources page has no link to a longer history.
+The gateway samples the servers of the live sessions each minute. It keeps 24 hours of samples in memory, so a restart clears them. A server in a runner unit gives the memory and CPU of its cgroup, under `/sys/fs/cgroup/switchboard.slice`. A server that the gateway starts itself gives its own process only, from `/proc`. The memory of its child processes is not in it. The API is `GET /api/v1/resources?range=1h`, `6h` or `24h`. The chart draws 8 projects at most. It adds the rest into "Other". The Resources page has no link to a longer history.
 
 ### 10.1 Several hosts: the hub
 
@@ -549,7 +568,7 @@ Each host runs its own gateway. One gateway's portal can also show the others. T
 | The token | The hub sends a token for each peer. A request from the hub's address without the token gets HTTP 403. |
 | The owner | The hub sends the owner's name from the edge. The peer checks and audits a change as if the owner made it. |
 
-The Hosts page has one row for each host. It shows the sessions, memory, CPU, gateway version and last contact. A peer that does not answer shows "Unreachable", with its last known values and no actions. The hub then waits longer before it reads that peer again, up to 5 minutes. The overview lists a peer that does not answer, and a peer with parked sessions.
+The Hosts page has one row for each host. It shows the sessions, memory, CPU, gateway version, last contact and readiness (section 12.3). A peer that does not answer shows "Unreachable", with its last known values and no actions. The hub then waits longer before it reads that peer again, up to 5 minutes. The overview lists a peer that does not answer, and a peer with parked sessions.
 
 A peer with an older gateway shows "Older gateway". A peer whose `portal.host` is not its name in `portal.peers` shows "Calls itself" and that name. Its pages do not work through the hub until you fix the name.
 
@@ -670,7 +689,7 @@ With `view.sidecar`, a sidecar of each session gives the session's display. The 
 "view": { "type": "vnc", "sidecar": "display", "web": "/nix/store/...-novnc-1.7.0/share/webapps/novnc" }
 ```
 
-In NixOS, set `view.web = "${pkgs.novnc}/share/webapps/novnc"`. Here `display-sidecar` is a script of your own. It starts Xvnc on a display of the session, then this command:
+In NixOS, set `view.web = "${pkgs.novnc}/share/webapps/novnc"`. The gateway checks at start that `view.web` is a folder, not with `-check`. Here `display-sidecar` is a script of your own. It starts Xvnc on a display of the session, then this command:
 
 ```bash
 websockify --unix-listen=<socket> --unix-listen-mode=0660 --unix-target=<Xvnc socket>
@@ -965,6 +984,44 @@ A drain stops new sessions and ends each live session with the reason `drain`. D
 
 A project that drains refuses new sessions with code -32007, and the error names the project. A host drain covers each project. While the host drains, you cannot resume one project on its own. The state of a project drain is in memory: a gateway restart ends it, as it ends a host drain.
 
+### 12.3 Readiness
+
+`GET /readyz` on the MCP listener tells whether a new session can start. It tests what a session needs, so an edge can stop sending sessions before one fails. `GET /api/v1/version` on the portal only tells that the gateway runs.
+
+| Check | Passes when | Present |
+|---|---|---|
+| `state` | The gateway can write and remove a file in `stateDir` | Always |
+| `space` | `stateDir` has at least `minFreeSpace` bytes free | Always |
+| `runner` | The runner answers a ping on its socket | With `runner` |
+| `drain` | The host does not drain. A drain of one project does not count. | Always |
+
+The answer is HTTP 200 when each check passes, else HTTP 503. The body also has `warnings`. A warning is a check that does not change the answer:
+
+| Warning | Passes when | Present |
+|---|---|---|
+| `relay` | The relay called the relay API in the last 2 minutes | When a kind uses the `relay` capability |
+
+A new session starts without the relay, so `relay` is a warning. The body is JSON:
+
+```json
+{"ready":false,"checks":[{"name":"state","ok":true},{"name":"space","ok":true},{"name":"drain","ok":false}],"warnings":[{"name":"relay","ok":true}]}
+```
+
+With `?verbose`, each failed check and warning also has a `reason`. A reason is a fixed text. It names no path, no address and no secret. The log has the full error, once when a check starts to fail.
+
+The probe needs no token, as it tells only the names and the states. It does not change with the project or the client. It answers `GET` and `HEAD` only.
+
+The probe is cheap and has a time limit:
+
+- The `state`, `space` and `runner` checks run at the same time, for at most 2 seconds. A check without an answer in that time fails.
+- Their results stay for 3 seconds. Many probes in that time run the checks only once.
+- A check that hangs, such as on a disk that does not answer, keeps one run at most. The next probes fail it until that run returns.
+- The `relay` and `drain` checks read the gateway's memory at each probe. So a drain shows at once.
+
+The relay long-polls the events for 25 seconds at a time. So a live relay calls much more often than every 2 minutes. When the relay stops, sessions still start and work. Their pushes wait in the end path, or the session parks. Kinds without the relay do not change. A gateway that has just started fails `relay` until the relay calls for the first time.
+
+The hub's Hosts page shows "Not ready" and the failed checks for each host that is not ready. It shows "Warning" and the failed warnings, such as `relay`. A host that drains shows "Draining" only. `GET /api/v1/host` gives the result in `ready`, with the reasons. A gateway older than 0.5 gives no `ready`.
+
 ## 13. Crash recovery
 
 Each session has a private directory, `<stateDir>/projects/<project>/private/<session>`. The server does not use it. The gateway writes `session.json` there when the session is prepared. The workspace capability writes `workspace.json` next to it, with the branch. A parked session also has `parked.json` there. At start, the gateway reads each session directory. It reads the records only from the private directory, never from the session's own directory.
@@ -1015,6 +1072,8 @@ The runner is a small root service. It starts each server in a transient systemd
 ```bash
 switchboard runner -config /etc/switchboard/runner.json
 ```
+
+With `-check`, the runner checks the config and exits, as the gateway does (section 2.1). It does not open the socket, find the socket group, or find the users of the kinds. The runner does these at start or when it starts a unit.
 
 ```json
 {
@@ -1088,3 +1147,22 @@ The gateway makes the socket folder `sock/<session>` with mode `0770`. The runne
 The gateway makes a locked path read only in the server's unit and in each sidecar's unit. Thus a sidecar cannot change a unit that the session does not hold.
 
 A sidecar reads no input, so it cannot see that the gateway stopped. The runner watches the gateway's connection in its place. When the connection closes, the runner stops the sidecar's unit.
+
+### 15.2 One slice for all units
+
+The runner puts each unit in `switchboard.slice`, with `systemd-run --slice`. This is true for servers, sidecars, the probe and the cache builds. A build or a probe uses the same tools as a session. Thus it counts in the same total. The slice is not in `system.slice`. The gateway, the relay and the runner stay in `system.slice`, outside the total.
+
+The NixOS module makes the slice and sets its limits from `runner.slice` (see [nixos.md](nixos.md), section 4). The default `MemoryMax` is 80% of the machine's memory. The portal does not show or change the slice's limits. Without the module, systemd makes the slice with no limits.
+
+| Limit | Applies to |
+|---|---|
+| The kind's cap, or the owner's lower limit (15.1) | Each unit |
+| `runner.slice` | All the units together |
+
+At the slice's `MemoryMax`, the kernel first takes back cache. When that is not sufficient, it kills a process in the slice. That process can be in a session that did not grow. systemd then stops the unit of that process, and `systemd-run` ends. Thus the gateway sees the same thing as when the server exits:
+
+- A killed server makes its session broken. Calls get error -32002. `workspace_restart` starts a new server in a new unit.
+- A killed sidecar stays stopped until the session's server starts again. Then it starts again too.
+- A killed build gives a `failed` cache entry. A killed probe stops the gateway's start (section 2).
+
+The journal has the kernel's message and the name of the unit, such as with `journalctl -k -g oom`.

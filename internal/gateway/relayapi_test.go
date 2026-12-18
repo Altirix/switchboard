@@ -27,6 +27,8 @@ func relayEnv(t *testing.T) (*env, *httptest.Server) {
 		k.Projects, k.Capabilities, k.Workspace = true, []string{"workspace", "relay"}, "git"
 		c.Kinds["code"] = k
 		c.Relay = &RelayListener{Listen: "x", SecretFile: secret}
+		// The readiness tests need a free space that any test disk has.
+		c.MinFreeSpace = 1 << 20
 		o.Capabilities = map[string]Factory{
 			"workspace": func(CapabilityEnv) (Capability, error) { return &fakeCap{}, nil },
 			"relay":     func(CapabilityEnv) (Capability, error) { return &fakeCap{}, nil },

@@ -30,6 +30,8 @@ pkgs.testers.runNixOSTest {
           relaySecretFile = "/etc/switchboard-test/relay-secret";
           settings = {
             listen = "127.0.0.1:8411";
+            # The test disk is small: the readiness probe asks for 64 MiB free, not the default 1 GiB.
+            minFreeSpace = 67108864;
             relay.listen = "127.0.0.1:8412";
             portal = {
               listen = "127.0.0.1:8413";
@@ -78,6 +80,7 @@ pkgs.testers.runNixOSTest {
         runner = {
           enable = runner;
           kinds.code.tasksMax = "512";
+          slice.tasksMax = "4096";
         };
         relay = {
           enable = true;
