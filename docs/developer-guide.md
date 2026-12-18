@@ -96,7 +96,7 @@ A child process reports no coverage to the test that started it. Code that only 
 | Stress of changed packages | `make stress-changed BASE=origin/main` | The same, for the packages with Go files changed since `BASE` |
 | Property tests | `make props RAPID=200000` | A property fails on any of many generated cases |
 
-`ci/mutation-shards.json` splits the packages into shards, so that the release runs them at the same time. The shard with no paths gets each package that no other shard names. Keep the shards near the same size. Move a package to its own shard when its shard takes much longer than the others. A shard with `"parts": N` splits one large package into N shards, `<name>-1` to `<name>-N`. Each part takes some of the package's files, about the same size each. All parts still run the whole package's tests.
+`ci/mutation-shards.json` splits the packages into shards, so that the release runs them at the same time. The shard with no paths gets each package that no other shard names. Keep the shards near the same size. Move a package to its own shard when its shard takes much longer than the others. A shard with `"parts": N` splits one large package into N shards, `<name>-1` to `<name>-N`. Each part takes some of the package's files. The parts have about the same number of mutants. The tool counts the operators in each file that the mutation tool can change. All parts still run the whole package's tests, so a package with slow tests needs more parts.
 
 Mutation testing changes the product code one small edit at a time. Then it runs the tests. A change that no test notices is a "lived" mutant: a test is missing or too weak. Write the behaviour test that kills it, by the [testing rulebook](testing.md). Do not change the thresholds to pass.
 

@@ -1,13 +1,10 @@
 {
-  "_doc": "Shards of the release mutation run (docs/developer-guide.md, section 6). Read by ci/cmd/mutation. Each shard runs in its own job, at the same time as the others. A shard without paths takes every package that no other shard takes. \"parts\": N splits one package into N shards by the size of its files. Balance the shards by their run time: the longest shard sets the time of the release.",
+  "_doc": "Shards of the release mutation run (docs/developer-guide.md, section 6). Read by ci/cmd/mutation. Each shard runs in its own job, at the same time as the others. A shard without paths takes every package that no other shard takes. \"parts\": N splits one package into N shards with about the same number of mutants. Balance the shards by their run time: the longest shard sets the time of the release.",
   "shards": [
-    {"name": "gateway", "paths": ["./internal/gateway"], "parts": 3},
-    {"name": "portal", "paths": ["./internal/portal"], "parts": 3},
+    {"name": "gateway", "paths": ["./internal/gateway"], "parts": 4},
+    {"name": "portal", "paths": ["./internal/portal"], "parts": 6},
     {"name": "cap-units", "paths": ["./internal/cap/units", "./internal/cap/shared"]},
-    {"name": "cap-rest", "paths": ["./internal/cap/records", "./internal/cap/workspace", "./internal/cap/cache", "./internal/cap/relay", "./internal/cap/store"]},
-    {"name": "store", "paths": ["./internal/store"]},
     {"name": "relay", "paths": ["./internal/relay"]},
-    {"name": "runner", "paths": ["./internal/runner"]},
     {"name": "rest"}
   ]
 }
