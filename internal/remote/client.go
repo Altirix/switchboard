@@ -104,22 +104,16 @@ func refusal(resp *http.Response) error {
 	return fmt.Errorf("runner: %s", logtext.Clean(strings.TrimSpace(string(b))))
 }
 
-// stream opens a stream at path, with the header key that holds v as JSON, and body as the request's body. ctx bounds
+// stream opens a stream at path, with the header key that holds v, a StartRequest or a ViewRequest, as JSON, and body as the request's body. ctx bounds
 // the open only: after it, the stream lives until cancel.
 func (c *Client) stream(ctx context.Context, path, key string, v any, body io.Reader) (*http.Response, context.CancelFunc, error) {
 	if err := context.Cause(ctx); err != nil {
 		return nil, nil, err
 	}
-	hdr, err := json.Marshal(v)
-	if err != nil {
-		return nil, nil, err
-	}
+	hdr, _ := json.Marshal(v) // A request of strings, numbers and bools: it does not fail.
 	stream, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	req, err := http.NewRequestWithContext(stream, http.MethodPost, "http://runner"+path, body)
-	if err != nil {
-		cancel()
-		return nil, nil, err
-	}
+	// A fixed method and address: it does not fail.
+	req, _ := http.NewRequestWithContext(stream, http.MethodPost, "http://runner"+path, body)
 	req.Header.Set(key, string(hdr))
 	stop := context.AfterFunc(ctx, cancel)
 	resp, err := c.cc.RoundTrip(req)
