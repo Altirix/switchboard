@@ -71,6 +71,33 @@ func TestRunnerStartsTheProbeAndEachSession(t *testing.T) {
 	waitFor(t, "the session to end", func() bool { return e.srv.session(sid) == nil })
 }
 
+// At the limit of the runner's slice, the kernel kills a process in the slice. The session of a killed server breaks
+// as after any crash, and a restart gives it a new unit.
+func TestAServerKilledInItsUnitBreaksTheSession(t *testing.T) {
+	t.Parallel()
+	var fake string
+	e := newEnv(t, func(c *Config, _ *Options) {
+		c.StateDir = shortDir(t)
+		fake = withRunner(t, c)
+	})
+	sid := e.open()
+	e.tool(sid, "whoami")
+	pid, err := strconv.Atoi(readFile(t, filepath.Join(fake, runner.SessionUnit(sid)+".pid")))
+	must(t, err)
+
+	must(t, syscall.Kill(pid, syscall.SIGKILL))
+
+	s := e.srv.session(sid)
+	waitFor(t, "the broken state", func() bool { return s.State() == StateBroken })
+	if m := e.tool(sid, "whoami"); m.Error == nil || m.Error.Code != CodeServerStopped {
+		t.Fatalf("after the kill = %+v", m)
+	}
+	text(t, e.tool(sid, "workspace_restart"))
+	if w := decode[testmcp.Whoami](t, e.tool(sid, "whoami")); w.Inits != 1 {
+		t.Fatalf("after restart = %+v", w)
+	}
+}
+
 func TestRunnerConfig(t *testing.T) {
 	t.Parallel()
 	if _, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","runner":{"socket":"r.sock"},"kinds":{"p":{"server":{"command":["/bin/x"]}}}}`)); err == nil || !strings.Contains(err.Error(), "absolute socket") {

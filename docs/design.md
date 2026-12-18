@@ -442,6 +442,9 @@ The runner:
    With `sharedTmp`, they also share one private `/tmp` in that folder, such as for an X display and a browser.
 7. Refuses memory and task limits above the kind's cap in its own config. Lower limits in a request apply to the
    unit. The owner sets them in the portal (gateway.md 15.1).
+8. Puts each unit in `switchboard.slice`: servers, sidecars, probes and cache builds. The NixOS module sets the
+   slice's total `MemoryMax`, and optionally `TasksMax`, `CPUWeight` and `CPUQuota`. Thus all the units together
+   cannot take the whole machine (gateway.md 15.2).
 
 ## 7. Implementation stack
 
@@ -873,7 +876,7 @@ KiCad has no analysis cache. Its read-only shared data (symbols, footprints, 3D 
 
 | Level | Limit | Source |
 |-------|-------|--------|
-| Type slice (`rea.slice`, `kicad.slice`) | `MemoryMax` (today 75% on REA) | NixOS config |
+| Runner slice (`switchboard.slice`) | `MemoryMax` (default 80%), optional `TasksMax`, `CPUWeight`, `CPUQuota` | NixOS config (`runner.slice`) |
 | Project | `maxSessions` (default 3) and `memoryShare` | Module option |
 | Session | `MemoryMax`, `TasksMax`, `CPUWeight` in its transient unit | The runner's cap from Nix, or a lower limit that the owner sets in the portal |
 | Job inside a session (KiCad) | Niced, killed first (today's `OOMPolicy=continue`) | Adapter |
@@ -900,8 +903,10 @@ When a new session would break `maxSessions` or the memory budget:
 3. The portal shows a "capacity" banner and a button to end a session.
 4. Option `queueSeconds` (default 0) waits for a slot before failing. It is off because a held HTTP call blocks the agent.
 
-An OOM kill of one session by the kernel ends only that session's cgroup, because the session has its own `MemoryMax`
-inside the slice. The gateway marks it `broken (oom)` and offers `workspace_restart`.
+When a session reaches its own `MemoryMax`, the kernel kills a process in that session's unit only. When all the
+units together reach the slice's `MemoryMax`, the kernel kills a process somewhere in the slice. That process can be
+in a session that did not grow. In both cases systemd stops the unit of the killed process. The gateway marks the
+session `broken`, and `workspace_restart` starts a new server. A killed sidecar starts again with the server.
 
 ## 12. Portal
 
