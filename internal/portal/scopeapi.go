@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/logtext"
 )
 
 // This file changes the scopes of the hub, and sends each gateway the scopes that hold its projects
@@ -289,7 +290,7 @@ func (p *Portal) dropProject(actor, host, project string, since time.Time) {
 		return nil
 	})
 	if err != nil {
-		p.opt.Log.Error("scopes of a removed project", "host", host, "project", project, "error", err.Error())
+		p.opt.Log.Error("scopes of a removed project", "host", logtext.Clean(host), "project", logtext.Clean(project), "error", logtext.Clean(err.Error()))
 		return
 	}
 	for _, name := range slices.Sorted(slices.Values(changed)) {
@@ -332,7 +333,7 @@ func (p *Portal) heldFor(host string) map[string][]string {
 // answer shows other scopes. A peer that does not answer gets them at its next read.
 func (p *Portal) pushHeld(ctx context.Context) {
 	if err := p.srv.SetHeldScopes(p.heldFor(p.cfg.Host)); err != nil {
-		p.opt.Log.Error("scopes of this host", "error", err.Error())
+		p.opt.Log.Error("scopes of this host", "error", logtext.Clean(err.Error()))
 	}
 	for _, pe := range p.peers() {
 		token, err := p.tokenOf(pe)
@@ -354,7 +355,7 @@ func (p *Portal) sendHeld(ctx context.Context, pe *peer, token []byte) {
 	ctx, cancel := context.WithTimeout(ctx, peerTimeout)
 	defer cancel()
 	if err := p.putHeld(ctx, pe, token, want); err != nil {
-		p.opt.Log.Warn("scopes of a peer", "host", pe.name, "error", err.Error())
+		p.opt.Log.Warn("scopes of a peer", "host", logtext.Clean(pe.name), "error", logtext.Clean(err.Error()))
 		return
 	}
 	pe.mu.Lock()
@@ -404,7 +405,7 @@ func (p *Portal) apiSetHeld(w http.ResponseWriter, r *http.Request) {
 // flushScopes writes the last use of the keys, when one changed.
 func (p *Portal) flushScopes() {
 	if err := p.scopes.flush(); err != nil {
-		p.opt.Log.Error("scopes", "error", err.Error())
+		p.opt.Log.Error("scopes", "error", logtext.Clean(err.Error()))
 	}
 }
 

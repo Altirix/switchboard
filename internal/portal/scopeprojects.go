@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/logtext"
 )
 
 // This file gives each new project a scope of its own, and takes a removed project out of its scopes
@@ -30,7 +31,7 @@ func (p *Portal) projectScope(r *http.Request, host, project string) (*NewScope,
 	}
 	ns, err := p.ownScope(r.Context(), user(r.Context()), host, project)
 	if err != nil {
-		p.opt.Log.Error("scope of a new project", "host", host, "project", project, "error", err.Error())
+		p.opt.Log.Error("scope of a new project", "host", logtext.Clean(host), "project", logtext.Clean(project), "error", logtext.Clean(err.Error()))
 		return nil, err.Error()
 	}
 	return &ns, ""
