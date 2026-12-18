@@ -253,9 +253,6 @@ func (p *Portal) replaceHost(r *http.Request, name string, c HostChange) (HostEn
 		if err := gateway.CheckPeerURL(rawURL); err != nil {
 			return badRequest("host %s: %s", name, err.Error())
 		}
-		if err := checkTokenName(tokenFile); err != nil {
-			return err
-		}
 		if _, err := readTokenFile(p.hosts.tokenDir, tokenFile); err != nil {
 			return err
 		}
