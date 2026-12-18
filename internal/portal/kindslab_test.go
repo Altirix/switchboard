@@ -49,7 +49,7 @@ func TestKindsShowTheDetailsOfTheKindThatTheQueryNames(t *testing.T) {
 	page := hub.get("/local/kinds?host=rea&kind=cad", http.StatusOK)
 
 	details := sectionOf(t, page, "details-h")
-	contains(t, details, "Details: cad", `<dd class="mono">rea</dd>`, "git, a clone per session", testmcp.EnvVar+"=serve", "<dd>none</dd>")
+	contains(t, details, "Details: cad", `<dd class="mono">rea</dd>`, "git, a clone per session", "with "+testmcp.EnvVar+"=serve", "<dd>none</dd>")
 }
 
 func TestKindsShowTheDetailsOfTheFirstKindWithoutAGoodQuery(t *testing.T) {

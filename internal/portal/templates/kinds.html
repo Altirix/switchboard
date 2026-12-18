@@ -20,7 +20,7 @@
 <div class="section-head"><h2 id="details-h">Details: {{.Name}}</h2></div>
 <div class="card"><dl class="kv">
   <div><dt>Host</dt><dd class="mono">{{.Host}}</dd></div>
-  <div><dt>Server command</dt><dd class="mono wrap">{{join .Server.Command " "}}{{with .Server.Env}}, with {{range $k, $val := .}}{{$k}}={{$val}} {{end}}{{end}}</dd></div>
+  <div><dt>Server command</dt><dd class="mono wrap"><span>{{join .Server.Command " "}}</span>{{range $k, $val := .Server.Env}}<br><span>with {{$k}}={{$val}}</span>{{end}}</dd></div>
   <div><dt>Sidecars</dt><dd>{{with .Sidecars}}{{range $name, $_ := .}}{{$name}} {{end}}{{else}}none{{end}}</dd></div>
   <div><dt>Caps</dt><dd>{{.MaxSessions}} sessions per project, idle timeout {{.IdleTimeout}}</dd></div>
   <div><dt>Workspace</dt><dd>{{if eq .Workspace "git"}}git, a clone per session{{else if .Workspace}}{{.Workspace}}, a folder per session{{else}}none{{end}}</dd></div>
