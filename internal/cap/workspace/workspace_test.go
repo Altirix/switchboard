@@ -20,6 +20,7 @@ import (
 	"github.com/Altirix/switchboard/internal/cap/relay"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
 	"github.com/Altirix/switchboard/internal/gitx"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
 	"github.com/Altirix/switchboard/internal/mcptest"
@@ -80,7 +81,7 @@ func serve(t *testing.T, srv *gateway.Server, state, repo string) *env {
 	}
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
-	return &env{t: t, srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: ts.Client()}, state: state}
+	return &env{t: t, srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: gatewaytest.Client(ts.Client())}, state: state}
 }
 
 // server is the MCP server of every test kind: this test binary.

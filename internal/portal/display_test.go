@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
 	"github.com/Altirix/switchboard/internal/mcptest"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
@@ -55,7 +56,7 @@ func newViewEnv(t *testing.T, kindsJSON string) *env {
 		mcpSrv.Close()
 		srv.Shutdown()
 	})
-	return &env{t: t, cfg: cfg, srv: srv, portal: p, web: web, mcp: &mcptest.Client{T: t, Base: mcpSrv.URL, HTTP: mcpSrv.Client()}, state: state, user: "owner"}
+	return &env{t: t, cfg: cfg, srv: srv, portal: p, web: web, mcp: &mcptest.Client{T: t, Base: mcpSrv.URL, HTTP: gatewaytest.Client(mcpSrv.Client())}, state: state, user: "owner"}
 }
 
 // server is a kind's server: the fake MCP server of this test binary.

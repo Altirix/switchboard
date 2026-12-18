@@ -264,6 +264,25 @@ func TestSessionOfAnotherProject(t *testing.T) {
 	}
 }
 
+// The handle names a session in commits, records and the portal, so it must not open the session. Only the secret
+// id that initialize gave does.
+func TestOnlyTheSecretIDOpensASession(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, nil)
+	e.client = e.http.Client()
+	secret := e.do(http.MethodPost, "", initBody).header.Get(HeaderSession)
+	handle := handleOf(secret)
+	ping := `{"jsonrpc":"2.0","id":1,"method":"ping"}`
+	for _, sid := range []string{handle, handle + ".", handle + "." + strings.Repeat("A", 26), secret + "A", secret[:len(secret)-1]} {
+		if r := e.do(http.MethodPost, sid, ping); r.status != http.StatusNotFound {
+			t.Errorf("POST with %q = %d, want 404", sid, r.status)
+		}
+	}
+	if r := e.do(http.MethodPost, secret, ping); r.status != http.StatusOK {
+		t.Errorf("POST with the secret = %d %s", r.status, r.body)
+	}
+}
+
 func TestInitializeTwice(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, nil)

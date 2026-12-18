@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/netip"
 	"path/filepath"
 	"slices"
@@ -408,6 +409,32 @@ func TestABadProfileOrKeyHeaderIsRefused(t *testing.T) {
 
 			if err == nil {
 				t.Errorf("the config with %s was taken", name)
+			}
+		})
+	}
+}
+
+// Without a name from the edge, the secret session id is the only credential. The config is valid, but the log says
+// what to set.
+func TestAConfigWithoutTheEdgeWarnsAtStart(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		change func(*Config)
+		warns  bool
+	}{
+		"no edge":         {func(*Config) {}, true},
+		"trusted proxies": {func(c *Config) { c.TrustedProxies = []string{"127.0.0.1"} }, false},
+		"scopes required": {func(c *Config) { c.Scopes = ScopesRequired }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var log lockedLog
+			newEnv(t, func(c *Config, o *Options) {
+				tc.change(c)
+				o.Log = slog.New(slog.NewTextHandler(&log, nil))
+			})
+			if got := strings.Contains(log.String(), "level=WARN msg=\"weak config\"") && strings.Contains(log.String(), "trustedProxies"); got != tc.warns {
+				t.Errorf("warning = %v, want %v:\n%s", got, tc.warns, log.String())
 			}
 		})
 	}

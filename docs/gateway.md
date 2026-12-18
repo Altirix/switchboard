@@ -170,7 +170,7 @@ The command, its arguments and the `env` values can hold these templates:
 
 | Template | Value |
 |---|---|
-| `{session}` | The session id |
+| `{session}` | The session's handle (section 12.1) |
 | `{project}` | The project name |
 | `{workspace}` | The work directory |
 | `{home}` | The session's home directory |
@@ -358,7 +358,7 @@ The gateway adds these variables to the kind's `env`:
 
 | Variable | Value |
 |---|---|
-| `SWITCHBOARD_SESSION` | The session id |
+| `SWITCHBOARD_SESSION` | The session's handle. It does not open the session. |
 | `SWITCHBOARD_PROJECT` | The project name |
 | `SWITCHBOARD_CLIENT` | The client's name from `clientInfo` |
 | `SWITCHBOARD_WORKDIR` | The work directory |
@@ -396,7 +396,7 @@ A session works on one branch. It chooses the branch before its server starts:
 
 `workspace_save` commits every change and moves the branch in the cache. The move must be a fast-forward. Each commit has the trailers `Switchboard-Session` and `Switchboard-Client`. A save makes a `branch_updated` event.
 
-The end path makes a commit `WIP: session <id> (<reason>)` when files changed, then saves it. With the `relay` capability, it then waits up to 5 minutes for the relay to push the last commit. When a step fails, the session is parked. A parked session keeps its directory, so no work is lost until `parkedRetention` ends. See section 13.
+The end path makes a commit `WIP: session <handle> (<reason>)` when files changed, then saves it. With the `relay` capability, it then waits up to 5 minutes for the relay to push the last commit. When a step fails, the session is parked. A parked session keeps its directory, so no work is lost until `parkedRetention` ends. See section 13.
 
 `workspace_status` shows the relay's last report on the branch: `pushed`, `refused` with the reason, or `waiting for the relay`.
 
@@ -1045,6 +1045,8 @@ A dot in an argument's name reaches into an object. When the server answers a ma
 {"id": "<session>/1", "addr": "0x8004010", "kind": "name", "value": "init_clock", "why": "...", "session": "<session>", "unit": "region:a", "ts": "..."}
 ```
 
+Here and in the file names, `<session>` is the session's handle (section 12.1).
+
 With a template in `dir`, the record's sample gives its folder. The unit that owns the address gives the sample: a plan unit with `ranges` can name its `sample`. When no unit owns the address, a held unit with a sample gives it. A record without a sample goes to the rejected file in the folder before the template. The agent then gets a notice.
 
 The record goes to `<dir><session>.jsonl` when the session may write there. That is so when the session holds the unit whose `ranges` own the address. When no unit owns the address, the session must hold a unit. The lead may write anywhere. Any other record goes to `<dir>rejected-<session>.jsonl`, and the agent gets a notice. This is the commit filter of design.md section 9.2. A save commits the files with the rest of the work.
@@ -1089,7 +1091,21 @@ Each session has a client name. The gateway shows it in the portal, the audit an
 
 Set `trustedProxies` to the addresses of the edge. Then the edge can name the client with the `X-MCP-Client` header, for example from the name of the token. The gateway reads the header only from those addresses. From other addresses, it ignores the header. The edge must set the header, not add it: a request with the header two times gets HTTP 400.
 
-A session answers only the client that the edge named when it opened. A request with the session's id from another client gets HTTP 404. Without names from the edge, the session id alone opens the session, so keep it secret.
+A session has two names:
+
+| Name | Detail |
+|---|---|
+| Handle | 16 characters. It names the session in its folders, commits, records, claims, notices, events, the audit, the log and the portal. It does not open the session. |
+| Secret id | The `Mcp-Session-Id` that `initialize` gives: the handle, a dot and 128 random bits. Only the client gets it. The gateway writes it to no file, commit, log line, event or audit row. |
+
+A request with only the handle gets HTTP 404. A session of an older gateway has its full old id as its handle. Thus its folders, records and claims still match after an upgrade.
+
+A session answers only the client that the edge named when it opened. A request with the session's secret id from another client gets HTTP 404.
+
+Without names from the edge, the secret id alone opens the session. So the gateway warns when the MCP listener has no `trustedProxies` and `scopes` is not `required`. The warning is in the log at start and in the output of `switchboard gateway -check`. The gateway still starts. To remove the warning, do one of these:
+
+- Set `trustedProxies` to the edge's addresses. Let the edge set `X-MCP-Client` or `X-Switchboard-Scope` on each request.
+- Set `scopes` to `required` (section 10.4).
 
 A scope from the edge also names the client: `scope:<name>`. See section 10.4.
 

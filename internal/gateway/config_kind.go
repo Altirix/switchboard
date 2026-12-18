@@ -86,7 +86,7 @@ const DefaultSidecarStartTimeout = 60 * time.Second
 // maxSocketPath is the longest path of a unix socket on Linux, without its final zero byte.
 const maxSocketPath = 107
 
-// sessionIDLen is the length of a session id: 128 bits in base32.
+// sessionIDLen is the length of the longest handle: a session id of 0.6 and older, which a recovered session keeps.
 const sessionIDLen = 26
 
 // SocketDir is the folder of a session's sidecar sockets. It is short, because a socket's path must fit in
