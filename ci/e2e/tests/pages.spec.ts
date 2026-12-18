@@ -1,6 +1,6 @@
 // axe (WCAG 2.2 AA) on each portal page of support.ts, in light and dark, and the HTML rules of .htmlvalidate.json.
 import { expect, test } from '@playwright/test';
-import { expectAccessible, expectValidHTML, formPages, host, open, pages } from './support';
+import { expectAccessible, expectValidHTML, follow, formPages, host, open, pages } from './support';
 
 for (const colorScheme of ['light', 'dark'] as const) {
   test.describe(`${colorScheme} mode`, () => {
@@ -31,20 +31,18 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
     test('a session, a session display and a sample pass axe', async ({ page }) => {
       await open(page, `/${host}/sessions`);
-      await page.locator('table a[href*="/sessions/"]').first().click();
-      await expect(page.locator('h1')).toBeVisible();
+      await follow(page, 'table a[href*="/sessions/"]');
       await expectAccessible(page, 'Session');
       await expectValidHTML(page, 'Session');
 
       await open(page, `/${host}/views/screen`);
-      await page.locator('table a[href*="/views/screen/"]').first().click();
+      await follow(page, 'table a[href*="/views/screen/"]');
       await expect(page.locator('iframe.display')).toBeVisible();
       await expectAccessible(page, 'Session display');
       await expectValidHTML(page, 'Session display');
 
       await open(page, `/${host}/samples`);
-      await page.locator('table a[href*="/samples/"]').first().click();
-      await expect(page.locator('h1')).toBeVisible();
+      await follow(page, 'table a[href*="/samples/"]');
       await expectAccessible(page, 'Sample');
       await expectValidHTML(page, 'Sample');
     });

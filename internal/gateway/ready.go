@@ -192,8 +192,9 @@ func (b *readyBook) run(s *Server) (out []Check, errs []error) {
 		}
 		pending++
 		go func() {
-			defer c.busy.Store(false)
 			reason, err := c.run(ctx)
+			// The check is free again before its result is sent, so a probe right after this run can start it.
+			c.busy.Store(false)
 			done <- checkResult{i: i, reason: reason, err: err}
 		}()
 	}

@@ -5,7 +5,7 @@
 // goes. DESIGN_COMPARE_DIR and DESIGN_SHOTS_DIR take pictures of each screen: see design.ts.
 import { expect, type Page, test } from '@playwright/test';
 import { describeElement, designScreens, type DesignScreen, locate, takePictures, type Theme } from './design';
-import { host, open } from './support';
+import { follow, host, open } from './support';
 
 /** How the spec gets to a screen: a path, or a path and the first link that matches a selector there. */
 type Reach = string | { path: string; follow: string };
@@ -49,8 +49,7 @@ async function goTo(page: Page, way: Reach): Promise<void> {
     return;
   }
   await open(page, way.path);
-  await page.locator(way.follow).first().click();
-  await expect(page.locator('h1')).toBeVisible();
+  await follow(page, way.follow);
 }
 
 async function checkElements(page: Page, screen: DesignScreen, theme: Theme): Promise<void> {

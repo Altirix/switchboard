@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -372,5 +373,29 @@ func TestReadyzLogsAFailureOnceAndTheRecovery(t *testing.T) {
 	}
 	if !strings.Contains(text, `msg="ready again" check=state`) {
 		t.Errorf("the recovery is not logged:\n%s", text)
+	}
+}
+
+// Many gateways at once keep the scheduler busy, as on a loaded host, so a check's goroutine can stop between its
+// result and its end.
+func TestReadyzPassesOnProbesThatFollowEachOtherAtOnce(t *testing.T) {
+	t.Parallel()
+	for g := range 16 {
+		t.Run(fmt.Sprint("gateway ", g), func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, nil)
+			var failed []string
+
+			for range 100 {
+				e.clock.Add(readyCache)
+				if code, rd, body := readyz(t, e, "verbose"); code != http.StatusOK || !rd.Ready {
+					failed = append(failed, body)
+				}
+			}
+
+			if len(failed) > 0 {
+				t.Errorf("%d of 100 probes right after the cache ran out failed, the first:\n%s", len(failed), failed[0])
+			}
+		})
 	}
 }
