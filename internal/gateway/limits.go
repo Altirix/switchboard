@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -120,10 +121,7 @@ func (s *Server) SetKindLimits(kind string, l runner.Limits) (KindLimits, error)
 	}
 	s.limits.mu.Lock()
 	defer s.limits.mu.Unlock()
-	set := make(map[string]runner.Limits, len(s.limits.set)+1)
-	for k, v := range s.limits.set {
-		set[k] = v
-	}
+	set := maps.Clone(s.limits.set)
 	set[kind] = l
 	if l == (runner.Limits{}) {
 		delete(set, kind)
