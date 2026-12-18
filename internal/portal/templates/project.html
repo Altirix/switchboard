@@ -22,6 +22,7 @@
     <div><dt>Base branch</dt><dd class="mono">{{$p.BaseBranch}}</dd></div>
     <div><dt>Protected</dt><dd class="mono">{{with $p.Protected}}{{join . ", "}}{{else}}Only the base branch{{end}}</dd></div>
     <div><dt>Sessions</dt><dd>{{len $d.Sessions}} of {{$p.MaxSessions}}</dd></div>
+    <div><dt>Scopes</dt><dd class="mono">{{with $d.Scopes}}{{range $i, $s := .}}{{if $i}}, {{end}}{{if $v.Hub}}<a href="/scopes/{{$s}}">{{$s}}</a>{{else}}{{$s}}{{end}}{{end}}{{else}}None{{end}}</dd></div>
     <div><dt>Capabilities</dt><dd>{{join $d.Kind.Capabilities ", "}}</dd></div>
     {{if $d.Quota}}<div><dt>Samples</dt><dd>{{size $d.Used}} of {{size $d.Quota}} <meter min="0" max="100" value="{{percent $d.Used $d.Quota}}" aria-label="Quota used"></meter></dd></div>{{end}}
   </dl></div>

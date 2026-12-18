@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/gate"
+	"github.com/Altirix/switchboard/internal/logtext"
 )
 
 // DefaultBaseBranch is a project's base branch when it names none.
@@ -211,6 +212,9 @@ func (s *Server) RemoveProject(name string) error {
 	}
 	s.forgetDeployKey(p.Name)
 	s.relays.forget(p.Name)
+	if err := s.scopes.forget(p.Name); err != nil {
+		s.opt.Log.Error("scopes of a removed project", "project", logtext.Clean(p.Name), "error", logtext.Clean(err.Error()))
+	}
 	if p.kind.Has("relay") {
 		s.Emit(Event{Type: EventProjectRemoved, Project: p.Name})
 	}

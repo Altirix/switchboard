@@ -33,6 +33,9 @@ func (p *Portal) routes() {
 	p.evidenceRoutes(m, h)
 	p.resourceRoutes(m, h)
 	p.keyRoutes(m, h)
+	if p.scopes != nil {
+		p.scopeRoutes(m)
+	}
 	p.limitRoutes(m, h)
 	p.cacheRoutes(m)
 	p.changeRoutes(m, h)
@@ -212,7 +215,13 @@ func (p *Portal) apiAddProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	added, err := p.addProject(r, pr)
-	answer(w, http.StatusCreated, ProjectInfo{Project: added, MCPAddress: p.mcpAddress(added.Name)}, err)
+	if err != nil {
+		apiError(w, err)
+		return
+	}
+	created := ProjectCreated{ProjectInfo: ProjectInfo{Project: added, MCPAddress: p.mcpAddress(added.Name)}}
+	created.Scope, created.ScopeError = p.projectScope(r, p.cfg.Host, added.Name)
+	writeJSON(w, http.StatusCreated, created)
 }
 
 // projectEdit is the body of PATCH /api/v1/projects/{project}. The name and the kind may be in it, as GET gives
@@ -255,6 +264,7 @@ func (p *Portal) apiUpdateProject(w http.ResponseWriter, r *http.Request) {
 func (p *Portal) removeProjectNamed(r *http.Request, name string) error {
 	err := p.srv.RemoveProject(name)
 	if err == nil {
+		p.projectGone(r, p.cfg.Host, name)
 		err = p.store.RemoveProject(name)
 	}
 	err = p.record(r, gateway.AuditEntry{Project: name, Action: "project.remove"}, "refused", err)

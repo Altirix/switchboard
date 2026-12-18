@@ -15,6 +15,8 @@ export const pages: [string, string][] = [
   ['Hosts', '/hosts'],
   ['Peer sessions, through the hub', '/lab2/sessions'],
   ['Endpoints', '/endpoints'],
+  ['Scopes', '/scopes'],
+  ['Scope', '/scopes/controller'],
   ['Sessions', `/${host}/sessions`],
   ['Projects', `/${host}/projects`],
   ['New project', `/${host}/projects/new`],
@@ -43,6 +45,19 @@ export const linkedPages: [string, string, string][] = [
   ['Sample', `/${host}/samples`, 'table a[href*="/samples/"]'],
 ];
 
+/** The pages that answer a form: name, the page of the form, and the steps that send it. */
+export const formPages: [string, string, (page: Page) => Promise<void>][] = [
+  [
+    'Scope key',
+    '/scopes/mainboard',
+    async (page) => {
+      await page.getByLabel('Name of the scope, for a new key').fill('mainboard');
+      await page.getByRole('button', { name: 'New key…' }).click();
+      await expect(page.locator('h1')).toHaveText('Key of scope mainboard');
+    },
+  ],
+];
+
 /** axe with the WCAG 2.2 AA rules finds nothing on the page. */
 export async function expectAccessible(page: Page, name: string): Promise<void> {
   const results = await new AxeBuilder({ page })
@@ -52,10 +67,11 @@ export async function expectAccessible(page: Page, name: string): Promise<void> 
   expect(found, `axe on ${name}`).toEqual([]);
 }
 
-/** The HTML of the page, as the server sends it, breaks no rule of .htmlvalidate.json. */
-export async function expectValidHTML(page: Page, name: string): Promise<void> {
-  const resp = await page.request.get(page.url());
-  const report = await validator.validateString(await resp.text(), '.htmlvalidate.json');
+/** The HTML of the page, as the server sends it, breaks no rule of .htmlvalidate.json. A page that answers a form
+ * gives its HTML, since a second request would not show it. */
+export async function expectValidHTML(page: Page, name: string, html?: string): Promise<void> {
+  const source = html ?? (await (await page.request.get(page.url())).text());
+  const report = await validator.validateString(source, '.htmlvalidate.json');
   const found = report.results.flatMap((r) => r.messages.map((m) => `${m.line}:${m.column} ${m.ruleId}: ${m.message}`));
   expect(found, `HTML of ${name}`).toEqual([]);
 }
