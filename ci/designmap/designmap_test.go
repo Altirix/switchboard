@@ -79,3 +79,33 @@ func TestCheckReadErrors(t *testing.T) {
 		t.Error("bad JSON gave no error")
 	}
 }
+
+func TestCheckFindsBadElements(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, element, problem string }{
+		{"role and text", `{"role": "link", "name": "A", "text": "A"}`, "needs a role or a text, not both"},
+		{"neither", `{"name": "A"}`, "needs a role or a text, not both"},
+		{"role with no name", `{"role": "link"}`, "a role needs a name"},
+		{"text with a level", `{"text": "A", "level": 2}`, "a text has no name or level"},
+		{"level of a link", `{"role": "link", "name": "A", "level": 2}`, "only a heading has a level"},
+		{"unknown flag", `{"role": "link", "name": "/^A/q"}`, `"/^A/q" has flags that are not JavaScript flags`},
+		{"drift that is no string", `{"text": "A", "drift": true}`, "a drift is a note that says how the page differs"},
+		{"empty drift", `{"text": "A", "drift": " "}`, "a drift is a note that says how the page differs"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			design := fstest.MapFS{
+				"screens.json": {Data: []byte(`{"screens": [{"id": "o", "route": "/", "boards": {"desktop": "Overview"},
+					"elements": [{"role": "heading", "level": 1, "name": "/^Overview$/i", "drift": "Not yet."}, ` + c.element + `]}]}`)},
+				"boards/overview.png": {},
+			}
+
+			problems, err := Check(design)
+
+			want := []string{`screens[0] "o": elements[1]: ` + c.problem}
+			if err != nil || !reflect.DeepEqual(problems, want) {
+				t.Fatalf("problems %q, err %v, want %q", problems, err, want)
+			}
+		})
+	}
+}

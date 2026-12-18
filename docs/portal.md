@@ -627,13 +627,16 @@ The same method as Balance (its `design/README.md`), in `design/` at the root of
 |---|---|
 | `screens.json` | Every route of section 5, with its boards and states, or listed under `gaps` with the board it needs. Each screen lists `elements` by `role` and `name`, or `text`. |
 | `boards/` | One picture per board, at the board's own size: desktop boards are 1440 wide, phone boards 390 wide. Dark is a board of its own. |
+| `review.config.json` | The settings of the review sheets of `make design-review`. |
 
 | Check | Where it runs | Fails when |
 |---|---|---|
-| Every route has a board or a listed gap | Go test | A route is in neither list, a listed route is gone, or a board has no picture. |
-| The page shows what its board shows | VM test with Playwright | An element of a board is missing, or an element with a `drift` note now shows. |
-| Colour tokens and contrast | Go test over the CSS | A token has no dark value, or text is below 4.5:1 in a theme. |
-| Accessibility | VM test with axe-core | Any serious or critical finding. |
+| Every route has a board or a listed gap | `make design` | A route is in neither list, a listed route is gone, or a board has no picture. |
+| The page shows what its board shows | `make e2e`, Playwright on the demo portal | An element of a board is missing, or an element with a `drift` note now shows. |
+| Colour tokens and contrast | Planned: Go test over the CSS | A token has no dark value, or text is below 4.5:1 in a theme. |
+| Accessibility | `make e2e`, axe-core on the demo portal | axe finds a WCAG 2.2 AA problem. |
+
+On a pull request, CI also uploads each screen next to its board, as the `design-compare` artifact.
 
 Per PD16, the boards were drawn first, from the wireframes of section 6. The owner approved them on 2026-12-15.
 Templates follow the boards. A change to a page starts with a change to its board, and the owner approves it again.

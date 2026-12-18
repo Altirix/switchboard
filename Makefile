@@ -32,13 +32,15 @@ BENCH_BASE := coverage/bench-base
 LOADTIME ?=
 SHELLCHECK ?= shellcheck
 E2E      := cd ci/e2e &&
+# The arguments of make design-review, such as ARGS="-screens hosts,sessions -no-before".
+ARGS     ?=
 # Set to --offline to skip the zizmor audits that ask GitHub, such as impostor commits and known bad actions.
 ZIZMOR_FLAGS ?=
 NIX_FILES := flake.nix $(wildcard nix/*.nix nix/*/*.nix)
 
 .DEFAULT_GOAL := fast
 .PHONY: help fast fmt fmt-check tidy-check lint test floor cover deadcode vuln docs design workflows shell check \
-	diff-cover mutation-changed mutation mutation-shard mutation-merge bench bench-compare load badges screenshots e2e-deps e2e-types e2e lighthouse fuzz fuzz-changed stress stress-changed props nix \
+	diff-cover mutation-changed mutation mutation-shard mutation-merge bench bench-compare load badges screenshots design-review e2e-deps e2e-types e2e lighthouse fuzz fuzz-changed stress stress-changed props nix \
 	audit nix-lint audit-workflows secrets osv release-check
 
 help: ## List the targets.
@@ -79,8 +81,11 @@ vuln: ## Known vulnerabilities in the code paths that run.
 docs: ## Writing rules of ci/docs-lint.json.
 	$(GO) run ./ci/cmd/docslint
 
-design: ## Every board in design/screens.json has its picture.
+design: ## Every board in design/screens.json has its picture, and each element of a board is well formed.
 	$(GO) run ./ci/cmd/designmap
+
+design-review: ## Review sheets of the design screens in design-review/: Before, After and Board (design/README.md).
+	$(GO) run ./ci/cmd/designreview $(ARGS)
 
 check: fmt-check tidy-check lint cover deadcode vuln docs design workflows shell ## Every pull request check, except diff-cover.
 

@@ -5,3 +5,6 @@
 **/testdata/rapid/
 # The cache key file of .github/actions/setup.
 /.go-cache-job
+# The review sheets of make design-review, and its cache of Before pictures.
+/design-review/
+/design-review-cache/
