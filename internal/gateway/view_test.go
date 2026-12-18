@@ -100,15 +100,18 @@ func TestViewFromASidecarIsChecked(t *testing.T) {
 			`"sidecars":{"display":{"command":["/bin/websockify"]}},"view":` + view + `}}}`
 	}
 	for name, tc := range map[string]struct{ cfg, want string }{
-		"no display":            {kind(`{"type":"vnc"}`), "needs view.url or view.sidecar"},
-		"url and sidecar":       {kind(`{"type":"vnc","url":"https://e/","sidecar":"display"}`), "exclude each other"},
-		"unknown sidecar":       {kind(`{"type":"vnc","sidecar":"other"}`), `"other" is not a sidecar`},
-		"path without sidecar":  {kind(`{"type":"vnc","url":"https://e/","path":"vnc.html"}`), "needs view.sidecar"},
-		"absolute path":         {kind(`{"type":"vnc","sidecar":"display","path":"/vnc.html"}`), "relative to the sidecar's root"},
-		"path to another host":  {kind(`{"type":"vnc","sidecar":"display","path":"https://e/vnc.html"}`), "relative to the sidecar's root"},
-		"template in the host":  {kind(`{"type":"vnc","url":"https://{session}.e/"}`), "only in its path and query"},
-		"render with a sidecar": {kind(`{"type":"render","sidecar":"display","command":["/bin/r"]}`), "no url, sidecar or path"},
-		"render with a path":    {kind(`{"type":"render","path":"x","command":["/bin/r"]}`), "no url, sidecar or path"},
+		"no display":             {kind(`{"type":"vnc"}`), "needs view.url or view.sidecar"},
+		"url and sidecar":        {kind(`{"type":"vnc","url":"https://e/","sidecar":"display"}`), "exclude each other"},
+		"unknown sidecar":        {kind(`{"type":"vnc","sidecar":"other"}`), `"other" is not a sidecar`},
+		"path without sidecar":   {kind(`{"type":"vnc","url":"https://e/","path":"vnc.html"}`), "needs view.sidecar"},
+		"absolute path":          {kind(`{"type":"vnc","sidecar":"display","path":"/vnc.html"}`), "relative to the sidecar's root"},
+		"path to another host":   {kind(`{"type":"vnc","sidecar":"display","path":"https://e/vnc.html"}`), "relative to the sidecar's root"},
+		"path with a scheme":     {kind(`{"type":"vnc","sidecar":"display","path":"javascript:alert(1)"}`), "relative to the sidecar's root"},
+		"path of another host":   {kind(`{"type":"vnc","sidecar":"display","path":"//e/vnc.html"}`), "relative to the sidecar's root"},
+		"path that is not a URL": {kind(`{"type":"vnc","sidecar":"display","path":"%zz.html"}`), "relative to the sidecar's root"},
+		"template in the host":   {kind(`{"type":"vnc","url":"https://{session}.e/"}`), "only in its path and query"},
+		"render with a sidecar":  {kind(`{"type":"render","sidecar":"display","command":["/bin/r"]}`), "no url, sidecar or path"},
+		"render with a path":     {kind(`{"type":"render","path":"x","command":["/bin/r"]}`), "no url, sidecar or path"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

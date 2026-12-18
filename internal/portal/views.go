@@ -33,7 +33,7 @@ const displayCSP = "default-src 'self'; img-src 'self' data: blob:; style-src 's
 
 // hasDisplay reports whether a session can have a display: it did not start to end.
 func hasDisplay(s gateway.SessionInfo) bool {
-	return s.State != gateway.StateEnding && s.State != gateway.StateParked && s.State != gateway.StateEnded
+	return slices.Contains([]gateway.State{gateway.StateNew, gateway.StateBound, gateway.StateBroken}, s.State)
 }
 
 // viewKinds gives the kinds with a view, sorted by name.

@@ -178,17 +178,10 @@ func (v *ViewConfig) Page(display string) string {
 	return strings.ReplaceAll(v.Path, "{display}", display)
 }
 
-// escapeAll escapes each byte of s that is not unreserved in a URL (RFC 3986, section 2.3).
+// escapeAll escapes each byte of s that is not unreserved in a URL (RFC 3986, section 2.3). QueryEscape writes a
+// space as "+", and a "+" of s as "%2B".
 func escapeAll(s string) string {
-	var b strings.Builder
-	for _, c := range []byte(s) {
-		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-._~", c) >= 0 {
-			b.WriteByte(c)
-			continue
-		}
-		fmt.Fprintf(&b, "%%%02X", c)
-	}
-	return b.String()
+	return strings.ReplaceAll(url.QueryEscape(s), "+", "%20")
 }
 
 func (v *ViewConfig) complete(k *Kind) error {
@@ -232,7 +225,8 @@ func (v *ViewConfig) completeVNC(k *Kind) error {
 		if v.Path == "" {
 			v.Path = DefaultViewPath
 		}
-		if u, err := url.Parse(v.Page("display")); err != nil || u.Scheme != "" || u.Host != "" || strings.HasPrefix(v.Path, "/") {
+		// A path that starts with a slash may name another host: "//host/".
+		if u, err := url.Parse(v.Page("display")); err != nil || u.IsAbs() || strings.HasPrefix(v.Path, "/") {
 			return fmt.Errorf("view.path %q must be a path relative to the sidecar's root", v.Path)
 		}
 		return nil
