@@ -160,9 +160,20 @@ func TestTerminateAndKillGoThroughSystemctl(t *testing.T) {
 	if time.Since(start) > wait {
 		t.Fatal("not stopped")
 	}
-	// The unit has ended, so a signal for it is refused.
-	if err := Signal(ctx(t), e.cfg.Socket, "switchboard-s1.service", "TERM"); err == nil || !strings.Contains(err.Error(), "not started by this runner") {
-		t.Errorf("signal after the end: %v", err)
+	// The unit has ended, so a signal for it is refused. Stop closes its end at once after the kill, and the runner
+	// lets the unit go when systemd-run exits, a little later.
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		err := Signal(ctx(t), e.cfg.Socket, "switchboard-s1.service", "TERM")
+		if err != nil && strings.Contains(err.Error(), "not started by this runner") {
+			return
+		}
+		select {
+		case <-ctx(t).Done():
+			t.Fatalf("signal after the end: %v", err)
+		case <-tick.C:
+		}
 	}
 }
 
