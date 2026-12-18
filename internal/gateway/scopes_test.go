@@ -3,6 +3,8 @@ package gateway
 import (
 	"net/http"
 	"testing"
+
+	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
 // scopeEnv makes an env whose edge is the test client, with the given scopes mode and a client limit. The scope
@@ -195,4 +197,22 @@ func TestAProjectThatNoScopeHoldsIsLeftOut(t *testing.T) {
 	if got := e.srv.HeldScopes(); len(got) != 0 {
 		t.Errorf("held = %v, want none", got)
 	}
+}
+
+func TestAScopeOpensTheEndpointsOfItsProjectOnly(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *Config, o *Options) {
+		withEndpoint(EndpointConfig{Server: ownServer(testmcp.ModeServe)})(c, o)
+		c.TrustedProxies = []string{asEdge}
+	})
+	must(t, e.srv.SetHeldScopes(map[string][]string{"p": {"board"}}))
+	cli := e.at("cli")
+
+	held := cli.initAs("board")
+	other := cli.initAs("firmware")
+
+	if sess := e.srv.session(held.header.Get(HeaderSession)); sess == nil || sess.Client() != "scope:board" {
+		t.Errorf("initialize on the endpoint = %d %s, want a session of scope:board", held.status, held.body)
+	}
+	scopeRefused(t, other)
 }

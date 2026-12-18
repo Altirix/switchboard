@@ -128,7 +128,7 @@ func TestTheCheckOpensTheScopesProject(t *testing.T) {
 	e := newEnv(t)
 	key := e.newProject("app", "code").Scope.Key
 
-	for _, path := range []string{"/lab/app/mcp", "/lab/app/mcp?branch=agent/x", "/lab/app/tools/mcp"} {
+	for _, path := range []string{"/lab/app/mcp", "/lab/app/mcp?branch=agent/x", "/lab/app/cli/mcp"} {
 		r := e.check(key, path)
 
 		checkIs(t, r, http.StatusOK)
@@ -144,7 +144,7 @@ func TestTheCheckRefusesAGoodKeyOnAnotherPath(t *testing.T) {
 	key := e.newProject("app", "code").Scope.Key
 	e.newProject("other", "code")
 
-	for _, path := range []string{"/lab/other/mcp", "/lab/app", "/lab/app/../other/mcp", "/lab/app/%2e%2e/other/mcp", "/lab//app/mcp", "/lab/app//mcp", `/lab/app/mcp\..\..\code`, "/lab/app/mcp%00", "/lab/app/%zz", "", "/docs/x"} {
+	for _, path := range []string{"/lab/other/mcp", "/lab/other/cli/mcp", "/lab/app", "/lab/app/../other/mcp", "/lab/app/%2e%2e/other/mcp", "/lab//app/mcp", "/lab/app//mcp", `/lab/app/mcp\..\..\code`, "/lab/app/mcp%00", "/lab/app/%zz", "", "/docs/x"} {
 		checkIs(t, e.check(key, path), http.StatusForbidden)
 	}
 }

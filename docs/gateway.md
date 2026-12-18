@@ -779,7 +779,7 @@ For each agent request, the edge asks the hub with a subrequest. It sends the ke
 
 | Answer | When |
 |---|---|
-| 200, with `X-Switchboard-Scope: <name>` | The scope opens the path: `<prefix>/<project>/` and below for each project, or a path of a granted profile |
+| 200, with `X-Switchboard-Scope: <name>` | The scope opens the path: `<prefix>/<project>/` and below for each project, or a path of a granted profile. Thus a project's endpoints (`<prefix>/<project>/<endpoint>/mcp`, section 3.2) open with it. |
 | 401 | No key, or a key that the hub does not know. The answer is the same for each path, so it does not tell whether a project exists. |
 | 403 | A good key on a path that its scope does not open. A path with a `.` or `..` part, `//`, a backslash, a NUL or a bad escape is refused too. |
 | 429 | More than 200 failed checks at once, then more than 20 each second. A good key is never limited. |
@@ -821,7 +821,7 @@ Each gateway checks again, in case the edge is wrong. The hub sends each gateway
 | Request | Result |
 |---|---|
 | `X-Switchboard-Scope` from `trustedProxies`, for a scope that holds the project | The session's client is `scope:<name>`. It counts for `maxSessionsPerClient`, and the audit names the actor `scope:<name>`. |
-| `X-Switchboard-Scope` from `trustedProxies`, for a scope that does not hold the project | HTTP 403 with code -32010 |
+| `X-Switchboard-Scope` from `trustedProxies`, for a scope without the project, at its address or an endpoint | HTTP 403 with code -32010 |
 | No `X-Switchboard-Scope`, with `scopes` `optional` | As without scopes |
 | No `X-Switchboard-Scope`, with `scopes` `required` | HTTP 403 with code -32010 |
 | `X-Switchboard-Scope` from another address | Ignored, as `X-MCP-Client` is |
