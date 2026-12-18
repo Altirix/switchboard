@@ -366,3 +366,17 @@ func (s *Server) Runners() []RunnerInfo {
 	}
 	return out
 }
+
+// readiness is the readiness check of the remote runners. Each runner in the config runs at least one kind, so each one
+// must be connected. A runner within its reconnect grace is not ready: its sessions wait for it, but a new session
+// of its kinds cannot start until it is back.
+func (r *remoteRunners) readiness() Check {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, st := range r.state {
+		if st.client == nil {
+			return Check{Name: CheckRunners, Reason: "a remote runner is not connected"}
+		}
+	}
+	return Check{Name: CheckRunners, OK: true}
+}

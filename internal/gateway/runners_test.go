@@ -353,3 +353,29 @@ func TestRunnerConnectsOverTLSToTheGatewaysPinnedCertificate(t *testing.T) {
 		t.Fatalf("the server ran in %s", w.Dir)
 	}
 }
+
+func TestReadyzFailsWhileARemoteRunnerIsNotConnected(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+
+	status, rd, _ := readyz(t, e.env, "verbose")
+
+	c := checkOf(t, rd, CheckRunners)
+	if status != http.StatusServiceUnavailable || rd.Ready || c.OK || c.Reason == "" {
+		t.Fatalf("status %d, %+v", status, rd)
+	}
+	if strings.Contains(c.Reason, "web") || strings.Contains(c.Reason, e.ln.Addr().String()) {
+		t.Fatalf("the reason names the runner or its address: %q", c.Reason)
+	}
+}
+
+func TestReadyzPassesTheRunnersCheckOnceTheRunnerIsConnected(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+	startRunner(t, e.runnerConfig(t))
+
+	waitFor(t, "the runners check to pass", func() bool {
+		_, rd, _ := readyz(t, e.env, "")
+		return checkOf(t, rd, CheckRunners).OK
+	})
+}

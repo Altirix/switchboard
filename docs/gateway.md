@@ -1001,6 +1001,7 @@ A project that drains refuses new sessions with code -32007, and the error names
 | `space` | `stateDir` has at least `minFreeSpace` bytes free | Always |
 | `runner` | The runner answers a ping on its socket | With `runner` |
 | `drain` | The host does not drain. A drain of one project does not count. | Always |
+| `runners` | Each remote runner in `runners.remote` is connected | With `runners` |
 
 The answer is HTTP 200 when each check passes, else HTTP 503. The body also has `warnings`. A warning is a check that does not change the answer:
 
@@ -1023,9 +1024,11 @@ The probe is cheap and has a time limit:
 - The `state`, `space` and `runner` checks run at the same time, for at most 2 seconds. A check without an answer in that time fails.
 - Their results stay for 3 seconds. Many probes in that time run the checks only once.
 - A check that hangs, such as on a disk that does not answer, keeps one run at most. The next probes fail it until that run returns.
-- The `relay` and `drain` checks read the gateway's memory at each probe. So a drain shows at once.
+- The `relay`, `drain` and `runners` checks read the gateway's memory at each probe. So a drain shows at once.
 
 The relay long-polls the events for 25 seconds at a time. So a live relay calls much more often than every 2 minutes. When the relay stops, sessions still start and work. Their pushes wait in the end path, or the session parks. Kinds without the relay do not change. A gateway that has just started fails `relay` until the relay calls for the first time.
+
+Each remote runner runs at least one kind. While a runner is away, a new session of its kinds cannot start. So `runners` is a check, not a warning. A runner within its reconnect grace also fails `runners`. Its sessions wait for it, but a new session of its kinds is refused until it is back. A gateway that has just started fails `runners` until each runner connects.
 
 The hub's Hosts page shows "Not ready" and the failed checks for each host that is not ready. It shows "Warning" and the failed warnings, such as `relay`. A host that drains shows "Draining" only. `GET /api/v1/host` gives the result in `ready`, with the reasons. A gateway older than 0.5 gives no `ready`.
 
