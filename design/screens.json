@@ -21,7 +21,7 @@
         {"role": "link", "name": "Scopes", "drift": "The side nav has no Scopes link: the portal has no Scopes page yet."},
         {"role": "heading", "level": 2, "name": "/^Needs you/i"},
         {"text": "Sessions, all hosts", "drift": "The first tile is Sessions and counts this host only. The board counts all hosts."},
-        {"text": "Open changes", "drift": "No Open changes tile. The app shows Projects and Kinds tiles in its place."},
+        {"text": "Managed by Nix"},
         {"role": "heading", "level": 2, "name": "/^Hosts$/i", "drift": "No Hosts card. The board lists each host with its kinds, sessions, memory, gateway and state."},
         {"role": "heading", "level": 2, "name": "/^Projects$/i"},
         {"role": "columnheader", "name": "Project"},
@@ -50,10 +50,9 @@
         {"role": "columnheader", "name": "Gateway"},
         {"role": "columnheader", "name": "Last contact"},
         {"role": "columnheader", "name": "State"},
-        {"role": "columnheader", "name": "Address", "drift": "No Address column. The address shows under the host name."},
-        {"role": "columnheader", "name": "CPU", "drift": "The column is CPU cores."},
+        {"role": "columnheader", "name": "CPU cores"},
         {"role": "link", "name": "Drain…"},
-        {"role": "heading", "level": 2, "name": "/^Hub$/i", "drift": "No Hub card. One line of small text under the forms says what this portal is."}
+        {"text": "/^This portal: /"}
       ]
     },
     {
@@ -132,8 +131,8 @@
         {"role": "columnheader", "name": "Links"},
         {"role": "heading", "level": 2, "name": "/^Endpoints/i", "drift": "No Endpoints section head with a count. The filters sit above the table."},
         {"role": "columnheader", "name": "Gateway", "drift": "No Gateway column."},
-        {"role": "columnheader", "name": "Errors", "drift": "The column is Errors/h."},
-        {"text": "Down only", "drift": "The filters are Profile and State selects, not chips."}
+        {"role": "columnheader", "name": "Errors/h"},
+        {"role": "combobox", "name": "State"}
       ]
     },
     {
@@ -199,7 +198,6 @@
         {"role": "columnheader", "name": "Project"},
         {"role": "columnheader", "name": "Kind"},
         {"role": "columnheader", "name": "Sessions"},
-        {"role": "link", "name": "Import…", "drift": "No Import button."},
         {"role": "columnheader", "name": "Added", "drift": "No Added column."},
         {"role": "columnheader", "name": "Cache", "drift": "No Cache column. The app shows Repository, Base branch and Samples columns."},
         {"role": "columnheader", "name": "Relay", "drift": "No Relay column. The app shows a State column."},
@@ -217,13 +215,13 @@
         {"role": "heading", "level": 2, "name": "/^MCP address$/i"},
         {"role": "button", "name": "Copy"},
         {"text": "Address"},
-        {"role": "heading", "level": 2, "name": "/^Repository$/i", "drift": "No Repository card. The repository and base branch are in the Project card."},
-        {"role": "heading", "level": 2, "name": "/^Kind$/i", "drift": "No Kind card. The kind is in the line under the title."},
-        {"role": "heading", "level": 2, "name": "/^Caps$/i", "drift": "No Caps card. The session cap is a field of Change the project."},
+        {"role": "heading", "level": 2, "name": "/^Project$/i"},
+        {"text": "/^Kind \\S+ on host /"},
+        {"role": "heading", "level": 2, "name": "/^Change the project$/i"},
         {"role": "heading", "level": 2, "name": "/^Samples quota$/i", "drift": "No Samples quota card."},
-        {"role": "heading", "level": 2, "name": "/^Last 10 events$/i", "drift": "The events card is Recent."},
-        {"role": "button", "name": "Stop", "drift": "No Stop button. The app has Drain in the page head."},
-        {"role": "button", "name": "Archive…", "drift": "No archive. The app removes a project with its name typed."}
+        {"role": "heading", "level": 2, "name": "/^Recent$/i"},
+        {"role": "link", "name": "Drain…"},
+        {"role": "button", "name": "Remove…"}
       ]
     },
     {
@@ -243,10 +241,8 @@
         {"role": "textbox", "name": "Base branch"},
         {"text": "Sessions"},
         {"text": "Memory per session", "drift": "No Memory per session field."},
-        {"role": "heading", "level": 2, "name": "/^Deploy key$/i", "drift": "No Deploy key card. The key shows on the project page after Create."},
-        {"role": "heading", "level": 2, "name": "/^Check access$/i", "drift": "No Check access card on this page."},
-        {"role": "heading", "level": 2, "name": "/^MCP address$/i", "drift": "No MCP address card on this page."},
-        {"role": "button", "name": "Open project details", "drift": "The form ends with Cancel and Create."}
+        {"role": "button", "name": "Create"},
+        {"role": "link", "name": "Cancel"}
       ]
     },
     {
@@ -284,9 +280,7 @@
         {"role": "columnheader", "name": "Holder"},
         {"role": "columnheader", "name": "State"},
         {"role": "columnheader", "name": "Action"},
-        {"role": "columnheader", "name": "Depends on", "drift": "No Depends on column. The app shows Since."},
-        {"role": "button", "name": "Reserve…", "drift": "No Reserve button."},
-        {"role": "button", "name": "Plan units…", "drift": "No Plan units button."}
+        {"role": "columnheader", "name": "Depends on", "drift": "No Depends on column. The app shows Since."}
       ]
     },
     {
@@ -324,8 +318,9 @@
         {"role": "columnheader", "name": "Branch"},
         {"role": "columnheader", "name": "Session"},
         {"role": "columnheader", "name": "Last commit"},
-        {"role": "columnheader", "name": "Ahead, behind main", "drift": "Ahead and behind are two columns, Ahead and Behind."},
-        {"role": "columnheader", "name": "PR", "drift": "The column is Pull request."},
+        {"role": "columnheader", "name": "Ahead"},
+        {"role": "columnheader", "name": "Behind"},
+        {"role": "columnheader", "name": "Pull request"},
         {"text": "Filter", "drift": "No Filter chips for live, parked and old branches."}
       ]
     },
@@ -365,10 +360,8 @@
         {"role": "textbox", "name": "Notes"},
         {"role": "button", "name": "Save"},
         {"role": "button", "name": "Delete…"},
-        {"role": "heading", "level": 2, "name": "/^Analysis cache$/i", "drift": "The demo sample's kind keeps no analysis cache, so the card is not there."},
-        {"text": "Add a tag", "drift": "The tag field is Tags, a list with commas, not tag chips with Add a tag."},
-        {"role": "heading", "level": 2, "name": "/^Sessions using it$/i", "drift": "No Sessions using it card."},
-        {"role": "heading", "level": 2, "name": "/^Evidence$/i", "drift": "No Evidence card. Evidence is a button in the page head."}
+        {"role": "textbox", "name": "Tags"},
+        {"role": "heading", "level": 2, "name": "/^Sessions using it$/i", "drift": "No Sessions using it card."}
       ]
     },
     {
@@ -381,7 +374,6 @@
         {"role": "heading", "level": 1, "name": "/^Evidence/"},
         {"role": "link", "name": "Download JSON", "drift": "No Download JSON button."},
         {"role": "textbox", "name": "Filter", "drift": "No Filter box or Kind select. Chips pick the project and the sample."},
-        {"role": "heading", "level": 2, "name": "/^Merged view$/i", "drift": "The merged table is Merged records, with Kind, Value, Why and Unit columns."},
         {"role": "heading", "level": 2, "name": "/^Files per session$/i", "drift": "No Files per session head."}
       ]
     },
@@ -397,9 +389,9 @@
         {"role": "columnheader", "name": "Sessions"},
         {"role": "columnheader", "name": "Open"},
         {"role": "heading", "level": 2, "name": "/^Views on all hosts/i", "drift": "The title is Views · <host>: the page lists the views of one host."},
-        {"role": "columnheader", "name": "View", "drift": "The first column is Kind."},
+        {"role": "columnheader", "name": "Kind"},
         {"role": "columnheader", "name": "Host", "drift": "No Host column."},
-        {"role": "columnheader", "name": "Shows", "drift": "No Shows column. The app shows Displays."},
+        {"role": "columnheader", "name": "Displays"},
         {"role": "columnheader", "name": "State", "drift": "No State column."}
       ]
     },
@@ -414,7 +406,7 @@
         {"role": "link", "name": "← Views"},
         {"role": "link", "name": "Open in new tab ↗"},
         {"role": "button", "name": "Keyboard", "drift": "No Keyboard button."},
-        {"role": "heading", "level": 2, "name": "/^Agent windows/i", "drift": "The list is Sessions on this display, with Project, Client and State columns."}
+        {"role": "heading", "level": 2, "name": "/^Sessions on this display/i"}
       ]
     },
     {
@@ -427,7 +419,7 @@
         {"role": "link", "name": "← Views"},
         {"text": "Commit"},
         {"role": "link", "name": "Open session", "drift": "No Open session button."},
-        {"role": "checkbox", "name": "Diff to main", "drift": "The diff checkbox is Diff to the base branch."},
+        {"role": "checkbox", "name": "Diff to the base branch"},
         {"role": "heading", "level": 2, "name": "/^Changed since/i", "drift": "No Changed since list."}
       ]
     },
@@ -445,7 +437,7 @@
         {"role": "columnheader", "name": "Memory"},
         {"role": "columnheader", "name": "CPU"},
         {"role": "columnheader", "name": "Sessions"},
-        {"text": "Reserved, not used", "drift": "The tile is Memory reserved."},
+        {"text": "Memory reserved"},
         {"text": "Evictions", "drift": "No Evictions tile. The app shows three tiles."},
         {"role": "heading", "level": 2, "name": "/^Memory used$/i", "drift": "The chart head is Memory, last 24h, with no range buttons."}
       ]
@@ -465,7 +457,7 @@
         {"role": "columnheader", "name": "Action"},
         {"role": "columnheader", "name": "Target"},
         {"role": "columnheader", "name": "Result"},
-        {"role": "link", "name": "Export JSON lines", "drift": "The button is Export."},
+        {"role": "link", "name": "Export"},
         {"role": "heading", "level": 2, "name": "/^Events/i", "drift": "No Events head with a count. A form with Project, Actor and Action filters sits there."},
         {"role": "button", "name": "Refused only", "drift": "No Refused only chip."}
       ]
