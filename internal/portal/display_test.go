@@ -2,6 +2,7 @@ package portal
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -421,5 +422,50 @@ func TestSidecarDisplayThatDoesNotRunGivesBadGateway(t *testing.T) {
 
 	if status != http.StatusBadGateway || strings.Contains(body, e.state) {
 		t.Errorf("upgrade = %d, want 502 without the socket's path\n%s", status, body)
+	}
+}
+
+func TestSidecarDisplayTakesAWebSocketOnlyWithTheUpgradeOfTheConnection(t *testing.T) {
+	t.Parallel()
+	e := newViewEnv(t, `{`+screenKind(noVNC(t))+`}`)
+	sid := boundScreen(e)
+
+	resp := e.do(http.MethodGet, "/local/views/screen/"+sid+"/display/websockify", nil,
+		map[string]string{"Upgrade": "websocket", "Connection": "keep-alive", "Origin": e.web.URL})
+
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("GET = %d, want 404", resp.StatusCode)
+	}
+}
+
+func TestSidecarDisplayRefusesAPageOverItsLimit(t *testing.T) {
+	t.Parallel()
+	web := t.TempDir()
+	if err := os.WriteFile(filepath.Join(web, "huge.html"), bytes.Repeat([]byte("a"), maxDisplayPage+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := newViewEnv(t, `{`+screenKind(web)+`}`)
+	sid := boundScreen(e)
+
+	resp := e.do(http.MethodGet, "/local/views/screen/"+sid+"/display/huge.html", nil, nil)
+
+	if resp.StatusCode != http.StatusInternalServerError || strings.Contains(resp.Body, "aaaa") {
+		t.Errorf("GET = %d, want 500 without the page", resp.StatusCode)
+	}
+}
+
+func TestSidecarDisplayWhoseFolderWentIsNotFound(t *testing.T) {
+	t.Parallel()
+	web := noVNC(t)
+	e := newViewEnv(t, `{`+screenKind(web)+`}`)
+	sid := boundScreen(e)
+	if err := os.RemoveAll(web); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := e.do(http.MethodGet, "/local/views/screen/"+sid+"/display/vnc.html", nil, nil)
+
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("GET = %d, want 404", resp.StatusCode)
 	}
 }
