@@ -338,8 +338,7 @@
         {"role": "columnheader", "name": "sha256"},
         {"role": "columnheader", "name": "Size"},
         {"role": "columnheader", "name": "Tags"},
-        {"role": "columnheader", "name": "Cache"},
-        {"role": "columnheader", "name": "Sessions", "drift": "No Sessions column."}
+        {"role": "columnheader", "name": "Cache"}
       ]
     },
     {
@@ -360,8 +359,7 @@
         {"role": "textbox", "name": "Notes"},
         {"role": "button", "name": "Save"},
         {"role": "button", "name": "Delete…"},
-        {"role": "textbox", "name": "Tags"},
-        {"role": "heading", "level": 2, "name": "/^Sessions using it$/i", "drift": "No Sessions using it card."}
+        {"role": "textbox", "name": "Tags"}
       ]
     },
     {
