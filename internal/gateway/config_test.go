@@ -379,3 +379,36 @@ func TestPortalEndpointsNeedNoDashboard(t *testing.T) {
 		t.Errorf("metricsUrl = %q, want it without the trailing slash", c.Portal.Endpoints.MetricsURL)
 	}
 }
+
+func TestAnUnknownScopesModeIsRefused(t *testing.T) {
+	t.Parallel()
+
+	_, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","scopes":"sometimes","kinds":{"p":{"server":{"command":["/bin/x"]}}}}`))
+
+	if err == nil || !strings.Contains(err.Error(), "scopes") {
+		t.Errorf("err = %v, want a refusal of scopes", err)
+	}
+}
+
+func TestABadProfileOrKeyHeaderIsRefused(t *testing.T) {
+	t.Parallel()
+	for name, portal := range map[string]string{
+		"a bad profile name":        `"profiles":{"Web!":{"paths":["/web/"]}}`,
+		"a profile with no path":    `"profiles":{"web":{"paths":[]}}`,
+		"a path that is not a path": `"profiles":{"web":{"paths":["web/"]}}`,
+		"a path with a query":       `"profiles":{"web":{"paths":["/web/?x=1"]}}`,
+		"a bad key header":          `"keyHeader":"X Key"`,
+		"a key header with DEL":     `"keyHeader":"X-Key\u007f"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["127.0.0.1"],` + portal + `},
+				"kinds":{"p":{"server":{"command":["/bin/x"]}}}}`))
+
+			if err == nil {
+				t.Errorf("the config with %s was taken", name)
+			}
+		})
+	}
+}

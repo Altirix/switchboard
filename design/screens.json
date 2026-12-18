@@ -18,7 +18,7 @@
         {"role": "navigation", "name": "Pages"},
         {"role": "link", "name": "Hosts"},
         {"role": "link", "name": "Endpoints"},
-        {"role": "link", "name": "Scopes", "drift": "The side nav has no Scopes link: the portal has no Scopes page yet."},
+        {"role": "link", "name": "Scopes"},
         {"role": "heading", "level": 2, "name": "/^Needs you/i"},
         {"text": "Sessions, all hosts", "drift": "The first tile is Sessions and counts this host only. The board counts all hosts."},
         {"text": "Managed by Nix"},

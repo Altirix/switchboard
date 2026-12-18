@@ -36,6 +36,24 @@ type PortalListener struct {
 	HostTokenDir string `json:"hostTokenDir,omitempty"`
 	// Endpoints is where the Endpoints page reads its data (docs/design.md, section 12.5). Without it, there is no page.
 	Endpoints *PortalEndpoints `json:"endpoints,omitempty"`
+	// Profiles, on the hub, are the privileged servers outside Switchboard that a scope's key may also open, by name
+	// (docs/design.md, section 12.3). Their paths stay here, so the portal cannot widen them.
+	Profiles map[string]Profile `json:"profiles,omitempty"`
+	// KeyHeader, on the hub, is the header of the edge's check request that carries the scope's key. The default
+	// is Authorization.
+	KeyHeader string `json:"keyHeader,omitempty"`
+}
+
+// Profile is a privileged server outside Switchboard that a scope can open.
+type Profile struct {
+	Description string `json:"description,omitempty"`
+	// Paths are the edge's paths of the server. A path matches from its start, and * in it matches any characters,
+	// / too. End a prefix with / so that it does not match a longer name.
+	Paths []string `json:"paths"`
+	// Web marks a server whose tools read untrusted content from the web.
+	Web bool `json:"web,omitempty"`
+	// Data marks a server whose tools reach the owner's private data.
+	Data bool `json:"data,omitempty"`
 }
 
 // PortalHub is the hub that may call a peer's portal for the owner.
@@ -89,7 +107,7 @@ type PortalEndpoints struct {
 func (p *PortalListener) Prefixes() ([]netip.Prefix, error) { return ParsePrefixes(p.TrustedProxies) }
 
 // reservedHosts are the first parts of the portal's own paths, so a host cannot use them.
-var reservedHosts = []string{"api", "static", "hosts", "endpoints"}
+var reservedHosts = []string{"api", "static", "hosts", "endpoints", "scopes"}
 
 func (p *PortalListener) complete(stateDir string) error {
 	if p.Listen == "" || len(p.TrustedProxies) == 0 {
@@ -117,7 +135,34 @@ func (p *PortalListener) complete(stateDir string) error {
 		}
 		e.MetricsURL = strings.TrimSuffix(e.MetricsURL, "/")
 	}
+	if err := p.checkProfiles(); err != nil {
+		return err
+	}
 	return p.checkHub()
+}
+
+// checkProfiles checks the profiles and the key header.
+func (p *PortalListener) checkProfiles() error {
+	for name, pr := range p.Profiles {
+		if !ValidName(name) {
+			return fmt.Errorf("portal: profile %q: use 1 to 63 of a-z, 0-9 and -", name)
+		}
+		if len(pr.Paths) == 0 {
+			return fmt.Errorf("portal: profile %s: give at least one path", name)
+		}
+		for _, path := range pr.Paths {
+			if !strings.HasPrefix(path, "/") || strings.ContainsAny(path, "?#") {
+				return fmt.Errorf("portal: profile %s: path %q must start with / and hold no query", name, path)
+			}
+		}
+	}
+	if p.KeyHeader == "" {
+		p.KeyHeader = "Authorization"
+	}
+	if strings.ContainsFunc(p.KeyHeader, func(c rune) bool { return c <= ' ' || c >= 0x7f || strings.ContainsRune("()<>@,;:\\\"/[]?={}", c) }) {
+		return fmt.Errorf("portal: keyHeader %q is not a header name", p.KeyHeader)
+	}
+	return nil
 }
 
 // checkHub checks the hub of a peer and the peers of a hub (docs/design.md, section 12.7).

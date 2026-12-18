@@ -33,6 +33,34 @@ def open_session(branch, mcp=MCP):
     raise Exception("no session id in: " + out)
 
 
+def check(key, path):
+    """The edge's check of a scope key: gives the status and the scope header."""
+    auth = f"-H 'Authorization: Bearer {key}' " if key else ""
+    out = machine.succeed(
+        f"curl -s -D - -o /dev/null {auth}-H 'X-Original-URI: {path}' {PORTAL}/_scope/check"
+    )
+    status = int(out.split()[1])
+    scope = ""
+    for line in out.splitlines():
+        if line.lower().startswith("x-switchboard-scope:"):
+            scope = line.split(":", 1)[1].strip()
+    return status, scope
+
+
+def initialize_as(scope):
+    """Sends initialize to app with a scope from the edge, and gives the HTTP status."""
+    body = {
+        "jsonrpc": "2.0",
+        "id": 0,
+        "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "vm-test", "version": "1"}},
+    }
+    return machine.succeed(
+        f"curl -s -o /dev/null -w '%{{http_code}}' {HEADERS} -H 'X-Switchboard-Scope: {scope}' "
+        f"-d {shlex.quote(json.dumps(body))} '{MCP}?branch=agent/scoped'"
+    ).strip()
+
+
 def rpc(sid, method, params, mcp=MCP):
     body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
     return json.loads(
@@ -70,8 +98,32 @@ with subtest("the services start"):
     machine.wait_for_open_port(8413)
 
 with subtest("a project is data"):
-    portal("POST", "/api/v1/projects", {"name": "app", "kind": "code", "repo": "/srv/remote.git"})
+    created = json.loads(portal("POST", "/api/v1/projects", {"name": "app", "kind": "code", "repo": "/srv/remote.git"}))
     machine.wait_until_succeeds("test -e /var/lib/switchboard/projects/app/cache.git/refs/heads/main", timeout=60)
+    KEY = created["scope"]["key"]
+    assert created["scope"]["scope"]["name"] == "app", created
+    assert KEY.startswith("sbk_"), created
+
+with subtest("a scope key: the edge's check opens its project only"):
+    portal("POST", "/api/v1/projects", {"name": "other", "kind": "code"})
+    assert check(KEY, "/app/mcp") == (200, "app"), check(KEY, "/app/mcp")
+    assert check(KEY, "/other/mcp")[0] == 403
+    assert check("", "/app/mcp")[0] == 401
+    assert check("sbk_not-a-key", "/app/mcp")[0] == 401
+    stored = machine.succeed("cat /var/lib/switchboard/scopes.json")
+    assert KEY not in stored, "scopes.json holds the key"
+    assert machine.succeed("stat -c %a /var/lib/switchboard/scopes.json").strip() == "600"
+
+with subtest("a scope cannot mix web reading with a project that pushes to git"):
+    reply = machine.succeed(
+        "curl -s -X POST -H 'X-Forwarded-User: owner' -H 'X-Portal-Request: 1' -H 'Content-Type: application/json' "
+        f"""-d '{{"name":"mixed","members":[{{"host":"local","project":"app"}}],"profiles":["web"]}}' {PORTAL}/api/v1/scopes"""
+    )
+    assert "cannot mix web reading" in reply and "pushes to git" in reply, reply
+
+with subtest("the gateway refuses a scope that does not hold the project"):
+    assert initialize_as("other") == "403"
+    assert initialize_as("app") == "200"
 
 with subtest("the readiness probe passes, and its relay warning passes once the relay calls"):
     machine.wait_until_succeeds(f"curl -sf {READY} | jq -e '.warnings[] | select(.name == \"relay\") | .ok'", timeout=60)
@@ -185,5 +237,5 @@ with subtest("a drain ends live sessions with a push, then the host is safe to r
 
 with subtest("the audit log has the owner's actions and the sessions"):
     audit = portal("GET", "/api/v1/audit")
-    for action in ["project.create", "session.start", "session.end", "drain", "drain.resume"]:
+    for action in ["project.create", "scope.create", "session.start", "session.end", "drain", "drain.resume"]:
         assert f'"action":"{action}"' in audit, action

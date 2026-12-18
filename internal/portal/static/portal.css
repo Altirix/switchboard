@@ -40,6 +40,7 @@ h1 .mono { font-size: inherit; }
 .nav-group { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 8px 12px; font-weight: 600; }
 main { padding: 24px 32px 48px; max-width: 1180px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-content: start; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.stack { display: grid; gap: 24px; align-content: start; }
 
 /* Page head and section head */
 .page-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
@@ -121,6 +122,10 @@ input, select, textarea { color: var(--text); background: var(--surface); border
 .field { display: grid; gap: 6px; }
 .field label { font-weight: 500; }
 .field input, .field select, .field textarea { width: 100%; }
+fieldset.field { border: 0; margin: 0; padding: 0; min-width: 0; }
+fieldset.field legend { font-weight: 500; padding: 0; margin-bottom: 6px; }
+.field .field-inline { justify-self: start; min-height: 28px; }
+.field .field-inline input { width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .hint { margin: 0; color: var(--muted); font-size: 13px; }
 .form-actions { display: flex; gap: 8px; justify-content: flex-end; }

@@ -28,14 +28,25 @@ pkgs.testers.runNixOSTest {
           # A folder of root, as a secrets tool makes. vm.py adds a host with each token file in it.
           hostTokenDir = "/etc/switchboard-test/host-tokens";
           relaySecretFile = "/etc/switchboard-test/relay-secret";
+          # A scope may open these. vm.py checks that a web profile cannot sit with a project that pushes.
+          profiles = {
+            docs.paths = [ "/docs/" ];
+            web = {
+              paths = [ "/web/" ];
+              web = true;
+            };
+          };
           settings = {
             listen = "127.0.0.1:8411";
             # The test disk is small: the readiness probe asks for 64 MiB free, not the default 1 GiB.
             minFreeSpace = 67108864;
+            # The test's curl is the edge: it may name the scope.
+            trustedProxies = [ "127.0.0.1" ];
             relay.listen = "127.0.0.1:8412";
             portal = {
               listen = "127.0.0.1:8413";
               trustedProxies = [ "127.0.0.1" ];
+              mcpBase = "http://127.0.0.1:8411";
             };
             kinds.code = {
               capabilities = [
