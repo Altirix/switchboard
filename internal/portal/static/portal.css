@@ -187,8 +187,7 @@ fieldset.field legend { font-weight: 500; padding: 0; margin-bottom: 6px; }
   main { padding: 16px; }
   .two, .field-row { grid-template-columns: minmax(0, 1fr); }
   .danger-zone, .danger-zone form { flex-wrap: wrap; }
-  .danger-zone > div, .danger-zone form { flex: 1 1 100%; min-width: 0; }
-  .danger-zone form label { flex: 1 1 0; min-width: 0; }
+  .danger-zone form label { flex: 1 1 160px; }
   .btn { min-height: 44px; }
   table[data-cards] thead { display: none; }
   table[data-cards] tr { display: block; border-bottom: 1px solid var(--border); padding: 8px 0; }
