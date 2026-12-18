@@ -11,7 +11,7 @@
     <td data-label="Profiles" class="mono">{{with .Profiles}}{{join . ", "}}{{else}}-{{end}}</td>
     <td data-label="Key made"><time datetime="{{iso .Created}}" title="{{when .Created}}">{{ago .Created $v.Now}}</time></td>
     <td data-label="Last used">{{if .LastUsed.IsZero}}Never{{else}}<time datetime="{{iso .LastUsed}}" title="{{when .LastUsed}}">{{ago .LastUsed $v.Now}}</time>{{end}}</td>
-    <td data-label="State">{{if .Problem}}<span class="badge tone-danger"><span aria-hidden="true">⚠</span> Profiles closed</span>{{else}}<span class="badge tone-ok"><span aria-hidden="true">✔</span> OK</span>{{end}}</td>
+    <td data-label="State">{{if .Problem}}{{template "badge" (dict "Tone" "danger" "Mark" "⚠" "Word" "Profiles closed")}}{{else}}{{template "badge" (dict "Tone" "ok" "Mark" "✔" "Word" "OK")}}{{end}}</td>
   </tr>{{end}}</tbody>
 </table></div>
 {{else}}
