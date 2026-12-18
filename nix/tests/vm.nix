@@ -81,16 +81,18 @@ pkgs.testers.runNixOSTest {
       systemd.services.switchboard-relay.serviceConfig.ReadWritePaths = [ "/srv/remote.git" ];
 
       # A test secret. A real one comes from a secret manager, never from the Nix store.
-      environment.etc."switchboard-test/relay-secret".text = "a-test-secret-of-32-characters!!";
-      # The gateway's token file, and one of root that the gateway refuses. Each has mode 0600.
-      environment.etc."switchboard-test/host-tokens/of-gateway" = {
-        text = "a-host-token-of-the-gateway";
-        mode = "0600";
-        user = "switchboard";
-      };
-      environment.etc."switchboard-test/host-tokens/of-root" = {
-        text = "a-host-token-of-root-only";
-        mode = "0600";
+      environment.etc = {
+        "switchboard-test/relay-secret".text = "a-test-secret-of-32-characters!!";
+        # The gateway's token file, and one of root that the gateway refuses. Each has mode 0600.
+        "switchboard-test/host-tokens/of-gateway" = {
+          text = "a-host-token-of-the-gateway";
+          mode = "0600";
+          user = "switchboard";
+        };
+        "switchboard-test/host-tokens/of-root" = {
+          text = "a-host-token-of-root-only";
+          mode = "0600";
+        };
       };
 
       environment.systemPackages = [
