@@ -130,20 +130,45 @@ func (p *Portal) apiBranches(w http.ResponseWriter, r *http.Request) {
 	answer(w, http.StatusOK, rows, err)
 }
 
+// branchFilter is one filter chip of the Branches page, with the number of branches that it keeps.
+type branchFilter struct {
+	Key, Label string
+	Count      int
+}
+
+// branchFilters are the filters of the Branches page, and what each keeps (docs/portal.md, section 6k).
+var branchFilters = map[string]func(branchRow) bool{
+	"live":   func(b branchRow) bool { return b.Session != "" && b.State != string(gateway.StateParked) },
+	"parked": func(b branchRow) bool { return b.State == string(gateway.StateParked) },
+	"old":    func(b branchRow) bool { return b.Old },
+}
+
 func (p *Portal) branchesPage(w http.ResponseWriter, r *http.Request) {
 	projects, project := p.gitProjects(r)
-	old := r.URL.Query().Get("filter") == "old"
-	data := map[string]any{"Projects": projects, "Project": project, "Old": old}
+	filter := r.URL.Query().Get("filter")
+	if branchFilters[filter] == nil {
+		filter = ""
+	}
+	data := map[string]any{"Projects": projects, "Project": project, "Filter": filter}
 	if project != "" {
 		rows, err := p.branchesOf(r.Context(), project)
 		if err != nil {
 			p.render(w, r, statusOf(err), "notfound", "Not found", "branches", "That project does not exist, or has no git workspace.")
 			return
 		}
-		if old {
-			rows = slices.DeleteFunc(rows, func(b branchRow) bool { return !b.Old })
+		chips := []branchFilter{{"", "All", len(rows)}, {"live", "Live", 0}, {"parked", "Parked", 0}, {"old", "Old", 0}}
+		for i := range chips[1:] {
+			c := &chips[i+1]
+			for _, b := range rows {
+				if branchFilters[c.Key](b) {
+					c.Count++
+				}
+			}
 		}
-		data["Branches"] = rows
+		if keep := branchFilters[filter]; keep != nil {
+			rows = slices.DeleteFunc(rows, func(b branchRow) bool { return !keep(b) })
+		}
+		data["Branches"], data["Filters"] = rows, chips
 		if pr, err := p.project(project); err == nil {
 			data["Base"] = cmp.Or(pr.BaseBranch, "main")
 		}

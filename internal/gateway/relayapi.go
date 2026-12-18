@@ -208,6 +208,7 @@ func (a *RelayAPI) report(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "report: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	a.srv.relays.note(rep, a.srv.opt.Now().UTC())
 	e := a.srv.Emit(Event{
 		Type: rep.Type, Project: rep.Project, Branch: rep.Branch, Commit: rep.Commit, Detail: rep.Detail,
 		Answers: rep.Answers,

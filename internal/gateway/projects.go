@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Altirix/switchboard/internal/gate"
 )
@@ -28,6 +29,8 @@ type Project struct {
 	Protected []string `json:"protected,omitempty"`
 	// MaxSessions may lower the kind's limit, never raise it.
 	MaxSessions int `json:"maxSessions,omitempty"`
+	// Added is when the owner added the project. The gateway sets it; a project from before 0.5 has none.
+	Added time.Time `json:"added,omitzero"`
 }
 
 // ErrProjectExists is returned when a project or kind already has the name.
@@ -167,6 +170,7 @@ func (s *Server) addProject(p Project) (Project, error) {
 
 // AddProject adds a project and saves projects.json. The project is live at once (docs/design.md, section 14b).
 func (s *Server) AddProject(p Project) (Project, error) {
+	p.Added = s.opt.Now().UTC().Truncate(time.Second)
 	added, err := s.addProject(p)
 	if err != nil {
 		return Project{}, err
@@ -206,6 +210,7 @@ func (s *Server) RemoveProject(name string) error {
 		return err
 	}
 	s.forgetDeployKey(p.Name)
+	s.relays.forget(p.Name)
 	if p.kind.Has("relay") {
 		s.Emit(Event{Type: EventProjectRemoved, Project: p.Name})
 	}

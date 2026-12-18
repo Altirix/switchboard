@@ -157,9 +157,24 @@ func (p *Portal) samplesPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		used, _ := p.store.Used(stored)
-		data["Samples"], data["Used"] = list, used
+		data["Samples"], data["Used"], data["Caches"] = list, used, p.cacheStates(stored, list)
 	}
 	p.render(w, r, http.StatusOK, "samples", "Samples", "samples", data)
+}
+
+// cacheStates gives the state of each sample's analysis cache by name, or nil when the project's kind has no cache.
+func (p *Portal) cacheStates(project string, list []store.Sample) map[string]string {
+	pr, err := p.cacheProject(project)
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]string, len(list))
+	for _, x := range list {
+		if e, err := p.opt.Cache.Entry(pr, x.Name); err == nil {
+			out[x.Name] = e.State
+		}
+	}
+	return out
 }
 
 // uploadForm takes a multipart upload from the page without JavaScript. It streams the file part; the form token is

@@ -200,10 +200,10 @@
         {"role": "columnheader", "name": "Kind"},
         {"role": "columnheader", "name": "Sessions"},
         {"role": "link", "name": "Import…", "drift": "No Import button."},
-        {"role": "columnheader", "name": "Added", "drift": "No Added column."},
-        {"role": "columnheader", "name": "Cache", "drift": "No Cache column. The app shows Repository, Base branch and Samples columns."},
-        {"role": "columnheader", "name": "Relay", "drift": "No Relay column. The app shows a State column."},
-        {"role": "columnheader", "name": "Fetched", "drift": "No Fetched column."}
+        {"role": "columnheader", "name": "Added"},
+        {"role": "columnheader", "name": "Cache"},
+        {"role": "columnheader", "name": "Relay"},
+        {"role": "columnheader", "name": "Fetched"}
       ]
     },
     {
@@ -284,7 +284,7 @@
         {"role": "columnheader", "name": "Holder"},
         {"role": "columnheader", "name": "State"},
         {"role": "columnheader", "name": "Action"},
-        {"role": "columnheader", "name": "Depends on", "drift": "No Depends on column. The app shows Since."},
+        {"role": "columnheader", "name": "Depends on"},
         {"role": "button", "name": "Reserve…", "drift": "No Reserve button."},
         {"role": "button", "name": "Plan units…", "drift": "No Plan units button."}
       ]
@@ -326,7 +326,7 @@
         {"role": "columnheader", "name": "Last commit"},
         {"role": "columnheader", "name": "Ahead, behind main", "drift": "Ahead and behind are two columns, Ahead and Behind."},
         {"role": "columnheader", "name": "PR", "drift": "The column is Pull request."},
-        {"text": "Filter", "drift": "No Filter chips for live, parked and old branches."}
+        {"text": "Filter"}
       ]
     },
     {
@@ -343,7 +343,7 @@
         {"role": "columnheader", "name": "sha256"},
         {"role": "columnheader", "name": "Size"},
         {"role": "columnheader", "name": "Tags"},
-        {"role": "columnheader", "name": "Cache", "drift": "No Cache column. The app shows Uploaded."},
+        {"role": "columnheader", "name": "Cache"},
         {"role": "columnheader", "name": "Sessions", "drift": "No Sessions column."}
       ]
     },
@@ -466,8 +466,8 @@
         {"role": "columnheader", "name": "Target"},
         {"role": "columnheader", "name": "Result"},
         {"role": "link", "name": "Export JSON lines", "drift": "The button is Export."},
-        {"role": "heading", "level": 2, "name": "/^Events/i", "drift": "No Events head with a count. A form with Project, Actor and Action filters sits there."},
-        {"role": "button", "name": "Refused only", "drift": "No Refused only chip."}
+        {"role": "heading", "level": 2, "name": "/^Events/i"},
+        {"role": "button", "name": "Refused only"}
       ]
     }
   ],

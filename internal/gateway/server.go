@@ -104,6 +104,8 @@ type Server struct {
 	// nanoseconds, or 0.
 	ready     *readyBook
 	relaySeen atomic.Int64
+	// relays is the relay's state of each project, from its reports.
+	relays relayBook
 }
 
 // kindState is a kind with what the gateway made for it: the probe result, its capabilities and its tools.

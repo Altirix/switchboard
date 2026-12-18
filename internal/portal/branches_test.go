@@ -99,3 +99,47 @@ func TestCompareLink(t *testing.T) {
 		}
 	}
 }
+
+func TestTheBranchFiltersCountAndKeepTheirBranches(t *testing.T) {
+	t.Parallel()
+	// Arrange: agent/x has a live session, stale is old, and fresh has no session.
+	e := newEnv(t)
+	e.addProject("hw", "eda")
+	e.seedCache("hw")
+	cache := workspace.CacheDir(gateway.ProjectDir(e.state, "hw"))
+	gitRun(t, cache, nil, "branch", "agent/x", "fresh")
+	sid := e.mcp.Open("hw", "?branch=agent/x")
+	e.mcp.OK("hw", sid, "whoami", `{}`)
+
+	// Act
+	all := e.get("/local/branches?project=hw", http.StatusOK)
+	live := e.get("/local/branches?project=hw&filter=live", http.StatusOK)
+	parked := e.get("/local/branches?project=hw&filter=parked", http.StatusOK)
+	unknown := e.get("/local/branches?project=hw&filter=nope", http.StatusOK)
+
+	// Assert
+	contains(t, all, `<span id="filter-l" class="muted small">Filter</span>`, `aria-current="true">All 3</a>`, ">Live 1</a>", ">Parked 0</a>", ">Old 1</a>")
+	contains(t, live, `aria-current="true">Live 1</a>`, `<td data-label="Branch" class="mono clip">agent/x</td>`)
+	if strings.Contains(live, `>stale</td>`) || strings.Contains(live, `>fresh</td>`) {
+		t.Error("the live filter keeps a branch with no session")
+	}
+	contains(t, parked, "No branches.")
+	contains(t, unknown, `aria-current="true">All 3</a>`)
+}
+
+func TestTheParkedFilterKeepsTheBranchOfAParkedSession(t *testing.T) {
+	t.Parallel()
+	// Arrange: the relay of flaky refuses the end step, so the session parks.
+	e := newEnv(t)
+	e.addProject("fw", "flaky")
+	sid := e.mcp.Open("fw", "?branch=agent/x")
+	e.mcp.OK("fw", sid, "write", `{"path":"notes.txt","content":"x"}`)
+	e.apiTo(http.StatusAccepted, http.MethodPost, "/api/v1/sessions/"+sid+"/end", "")
+	waitEnd(t, e, sid)
+
+	// Act
+	parked := e.get("/local/branches?project=fw&filter=parked", http.StatusOK)
+
+	// Assert
+	contains(t, parked, `aria-current="true">Parked 1</a>`, ">Live 0</a>", `<td data-label="Branch" class="mono clip">agent/x</td>`)
+}
