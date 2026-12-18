@@ -17,6 +17,7 @@ import (
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
+	"github.com/Altirix/switchboard/internal/testcmd"
 )
 
 // A branch name that the gate does not accept gets a refusal, so the session that waits for a report gets one.
@@ -41,7 +42,7 @@ func TestRemoteUsesTheSSHCommand(t *testing.T) {
 	all, app := filepath.Join(dir, "all"), filepath.Join(dir, "app")
 	r := &Relay{cfg: Config{SSHCommand: "touch " + all + "; false", SSHCommands: map[string]string{"app": "touch " + app + "; false"}}, git: gitx.Git{}}
 	for _, name := range []string{"app", "other"} {
-		if _, err := r.remote(context.Background(), dir, gateway.RelayProject{Name: name}, "ls-remote", "ssh://example.invalid/x.git"); err == nil {
+		if err := r.remote(context.Background(), dir, gateway.RelayProject{Name: name, Repo: "ssh://example.invalid/x.git"}, []string{"ls-remote"}); err == nil {
 			t.Errorf("%s: ls-remote through a failing ssh command must fail", name)
 		}
 	}
@@ -52,9 +53,21 @@ func TestRemoteUsesTheSSHCommand(t *testing.T) {
 	}
 	// Without an ssh command, the relay adds none: gitx's "false" stays, so ssh remotes do not work.
 	plain := &Relay{git: gitx.Git{}}
-	out, _ := plain.remote(context.Background(), dir, gateway.RelayProject{Name: "app"}, "config", "--show-scope", "--get-all", "core.sshCommand")
-	if out != "command\tfalse\n" {
-		t.Errorf("core.sshCommand = %q", out)
+	if err := plain.remote(context.Background(), dir, gateway.RelayProject{Name: "app", Repo: "ssh://example.invalid/x.git"}, []string{"ls-remote"}); err == nil {
+		t.Error("an ssh remote without an ssh command must fail")
+	}
+}
+
+// A remote that never answers fails the command when the relay's time for it ends, so it cannot stop the relay.
+func TestARemoteThatDoesNotAnswerTimesOut(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	r := &Relay{cfg: Config{SSHCommand: strings.Join(testcmd.Command(t, "silent"), " ")}, git: gitx.Git{}, remoteWait: 100 * time.Millisecond}
+
+	err := r.remote(context.Background(), dir, gateway.RelayProject{Name: "app", Repo: "ssh://example.invalid/x.git"}, []string{"ls-remote"})
+
+	if err == nil {
+		t.Error("ls-remote of a remote that does not answer must fail")
 	}
 }
 

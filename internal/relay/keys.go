@@ -168,15 +168,12 @@ func (r *Relay) accessReport(ctx context.Context, name string, answers int64) {
 // checkAccess reads the remote's branches, then makes a dry-run push of an empty commit to a test branch. The
 // remote checks the key's write access for the dry run, but takes nothing.
 func (r *Relay) checkAccess(ctx context.Context, p gateway.RelayProject) string {
-	if p.Repo == "" {
-		return gateway.AccessRefused + ": the project has no repo"
-	}
 	dir, err := r.repo(ctx, p)
 	if err != nil {
 		return gateway.AccessRefused + ": " + err.Error()
 	}
-	if _, err := r.remote(ctx, dir, p, "ls-remote", "--heads", "--end-of-options", p.Repo); err != nil {
-		return gateway.AccessRefused + ": " + gitReason(err)
+	if err := r.remote(ctx, dir, p, []string{"ls-remote", "--heads"}); err != nil {
+		return gateway.AccessRefused + ": " + gitx.Reason(err)
 	}
 	tree, err := r.git.RunInput(ctx, dir, nil, strings.NewReader(""), "mktree")
 	if err != nil {
@@ -187,16 +184,8 @@ func (r *Relay) checkAccess(ctx context.Context, p gateway.RelayProject) string 
 		return gateway.AccessRefused + ": " + err.Error()
 	}
 	spec := strings.TrimSpace(commit) + ":" + accessRef
-	if _, err := r.remote(ctx, dir, p, "push", "--dry-run", "--quiet", "--no-verify", "--end-of-options", p.Repo, spec); err != nil {
-		return gateway.AccessReadOnly + ": " + gitReason(err)
+	if err := r.remote(ctx, dir, p, []string{"push", "--dry-run", "--quiet", "--no-verify"}, spec); err != nil {
+		return gateway.AccessReadOnly + ": " + gitx.Reason(err)
 	}
 	return gateway.AccessOK
-}
-
-// gitReason is the remote's own message of a failed git command, or the error when git wrote none.
-func gitReason(err error) string {
-	if ge, ok := errors.AsType[*gitx.Error](err); ok {
-		return cmp.Or(strings.TrimSpace(ge.Stderr), err.Error())
-	}
-	return err.Error()
 }

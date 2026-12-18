@@ -2,6 +2,7 @@ package relay
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -31,14 +33,53 @@ func (r *Relay) repo(ctx context.Context, p gateway.RelayProject) (string, error
 	return dir, gitx.EnsureBare(ctx, r.git, dir)
 }
 
-// remote runs git against the project's remote, with the project's ssh command.
-func (r *Relay) remote(ctx context.Context, dir string, p gateway.RelayProject, args ...string) (string, error) {
-	ssh := r.sshCommand(p.Name)
-	pre := []string{"-c", "protocol.ssh.allow=always", "-c", "protocol.https.allow=always"}
-	if ssh != "" {
-		pre = append(pre, "-c", "core.sshCommand="+ssh)
+// remoteTimeout is the longest time of one git command against a remote, so a remote that does not answer cannot
+// stop the relay for every project.
+const remoteTimeout = time.Hour
+
+// remote runs git against the project's remote, with the project's ssh command: the options, then the remote, then
+// the refspecs. It refuses a repo that would make git read the relay's own state.
+func (r *Relay) remote(ctx context.Context, dir string, p gateway.RelayProject, opts []string, specs ...string) error {
+	if err := r.checkRepo(p.Repo); err != nil {
+		return err
 	}
-	return r.git.Run(ctx, dir, append(pre, args...)...)
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(r.remoteWait, remoteTimeout))
+	defer cancel()
+	args := []string{"-c", "protocol.ssh.allow=always", "-c", "protocol.https.allow=always"}
+	if ssh := r.sshCommand(p.Name); ssh != "" {
+		args = append(args, "-c", "core.sshCommand="+ssh)
+	}
+	args = append(append(args, opts...), "--end-of-options", p.Repo)
+	_, err := r.git.Run(ctx, dir, append(args, specs...)...)
+	return err
+}
+
+// checkRepo refuses an empty repo, and a repo on this host that is not a plain absolute path or that is in the relay's
+// state folder, where a project could read another project's quarantine repository. As git tells them apart, a repo
+// is on this host when it is a file:// address, or has no "://" and no "host:" before its first "/".
+func (r *Relay) checkRepo(repo string) error {
+	path, file := strings.CutPrefix(repo, "file://")
+	colon, slash := strings.IndexByte(repo, ':'), strings.IndexByte(repo, '/')
+	switch {
+	case repo == "":
+		return errors.New("the project has no repo")
+	case !file && (strings.Contains(repo, "://") || colon > 0 && (slash < 0 || colon < slash)):
+		return nil
+	case !filepath.IsAbs(path) || strings.Contains(path, "%"):
+		return fmt.Errorf("repo %q: a repo on this host must be a plain absolute path", repo)
+	}
+	if rel, _ := filepath.Rel(realPath(r.cfg.StateDir), realPath(path)); rel != ".." && !strings.HasPrefix(rel, "../") {
+		return fmt.Errorf("repo %q is in the relay's state folder", repo)
+	}
+	return nil
+}
+
+// realPath is path with its symbolic links resolved, or path when it does not exist.
+func realPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return filepath.Clean(path)
 }
 
 // gatewayGit runs git against the gateway's git endpoint of the project. The secret goes in the environment, not on
@@ -89,11 +130,7 @@ func (r *Relay) sync(ctx context.Context, p gateway.RelayProject) (string, error
 }
 
 func (r *Relay) fetchRemote(ctx context.Context, dir string, p gateway.RelayProject) error {
-	if p.Repo == "" {
-		return errors.New("the project has no repo")
-	}
-	_, err := r.remote(ctx, dir, p, "fetch", "--quiet", "--no-tags", "--prune", "--end-of-options", p.Repo, "+refs/heads/*:"+upstreamRefs+"*")
-	return err
+	return r.remote(ctx, dir, p, []string{"fetch", "--quiet", "--no-tags", "--prune"}, "+refs/heads/*:"+upstreamRefs+"*")
 }
 
 // sessionBranches lists the session branches in the gateway's cache.
@@ -164,7 +201,7 @@ func (r *Relay) push(ctx context.Context, p gateway.RelayProject, branch string)
 	if refusal := gate.Check(pol, u); refusal != nil {
 		return commit, refusal.String(), nil
 	}
-	if _, err := r.remote(ctx, dir, p, "push", "--quiet", "--no-verify", "--end-of-options", p.Repo, commit+":refs/heads/"+branch); err != nil {
+	if err := r.remote(ctx, dir, p, []string{"push", "--quiet", "--no-verify"}, commit+":refs/heads/"+branch); err != nil {
 		return commit, "", err
 	}
 	_, err = r.git.Run(ctx, dir, "update-ref", upstreamRefs+branch, commit)

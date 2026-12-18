@@ -27,7 +27,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	testcmd.Main(testcmd.Commands{"read-only-host": readOnlyHost})
+	testcmd.Main(testcmd.Commands{"read-only-host": readOnlyHost, "silent": silent})
 	testmcp.MainIfChild()
 	// A test that fails must not wait five minutes for a report in its cleanup.
 	relaycap.PushWait = 20 * time.Second

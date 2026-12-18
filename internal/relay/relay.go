@@ -25,8 +25,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
+	"github.com/Altirix/switchboard/internal/logtext"
 )
 
 // Config is the relay's config file.
@@ -112,6 +114,8 @@ type Relay struct {
 	log    *slog.Logger
 	// Retry is the wait after a failed events request. New sets it to 2 seconds.
 	Retry time.Duration
+	// remoteWait is the longest time of one git command against a remote. Zero means remoteTimeout.
+	remoteWait time.Duration
 
 	mu       sync.Mutex
 	projects map[string]gateway.RelayProject
@@ -266,6 +270,12 @@ func (r *Relay) refresh(ctx context.Context) error {
 	}
 	m := make(map[string]gateway.RelayProject, len(ps))
 	for _, p := range ps {
+		// The name goes into paths and into the ssh command, and the branches into git's arguments: take only what
+		// the gateway itself accepts.
+		if !gateway.ValidName(p.Name) || slices.ContainsFunc(append([]string{p.BaseBranch}, p.Protected...), func(b string) bool { return !gate.ValidBranch(b) }) {
+			r.log.Warn("ignored a project with a name or a branch that is not valid", "project", logtext.Clean(p.Name))
+			continue
+		}
 		m[p.Name] = p
 	}
 	r.mu.Lock()
