@@ -1,7 +1,7 @@
 {{define "content"}}{{$v := .}}{{$d := .Data}}
 <div class="page-head"><div>
   <h1>Overview</h1>
-  <p class="sub">Host {{.Host}}: {{$d.Live}} sessions, {{len $d.Projects}} projects, {{$d.Kinds}} kinds</p>
+  <p class="sub">{{plural (len $d.Lab.Hosts) "host"}}, {{plural $d.Lab.Live "session"}}, {{plural (len $d.Lab.Projects) "project"}}</p>
 </div></div>
 
 <section aria-labelledby="needs-h">
@@ -23,24 +23,40 @@
 </section>
 
 <div class="tiles">
-  <div class="tile"><p class="tile-label">Sessions</p><p class="tile-value">{{$d.Live}} of {{$d.Capacity}}</p>
-    <meter class="meter" min="0" max="100" value="{{percent (int64 $d.Live) (int64 $d.Capacity)}}" aria-label="{{$d.Live}} of {{$d.Capacity}} sessions"></meter>
-    <p class="muted small">The sum of the projects' session limits</p></div>
-  <div class="tile"><p class="tile-label">Projects</p><p class="tile-value">{{len $d.Projects}}</p><p class="muted small">On host {{.Host}}</p></div>
-  <div class="tile"><p class="tile-label">Kinds</p><p class="tile-value">{{$d.Kinds}}</p><p class="muted small">Managed by Nix</p></div>
+  <div class="tile"><p class="tile-label">Sessions, all hosts</p><p class="tile-value">{{$d.Lab.Live}} of {{$d.Lab.Capacity}}</p>
+    <meter class="meter" min="0" max="100" value="{{percent (int64 $d.Lab.Live) (int64 $d.Lab.Capacity)}}" aria-label="{{$d.Lab.Live}} of {{$d.Lab.Capacity}} sessions"></meter>
+    <p class="muted small">{{with $d.Lab.PerHost}}{{join . ", "}}{{else}}No host answered yet{{end}}</p></div>
+  <div class="tile"><p class="tile-label">Projects</p><p class="tile-value">{{len $d.Lab.Projects}}</p><p class="muted small">On all hosts</p></div>
+  <div class="tile"><p class="tile-label">Kinds</p><p class="tile-value">{{$d.Lab.Kinds}}</p><p class="muted small">Managed by Nix</p></div>
 </div>
+
+<section aria-labelledby="hosts-h">
+  <div class="section-head"><h2 id="hosts-h">Hosts</h2>{{if .Hub}}<a href="/hosts">All hosts</a>{{end}}</div>
+  <div class="card"><table class="list" data-cards>
+    <caption class="sr-only">Hosts</caption>
+    <thead><tr><th scope="col">Host</th><th scope="col">Kinds</th><th scope="col">Sessions</th><th scope="col">Memory</th><th scope="col">Gateway</th><th scope="col">State</th></tr></thead>
+    <tbody>{{range $d.Lab.Hosts}}<tr{{if or .Down .Other}} class="row-warn"{{end}}>
+      <td data-label="Host" class="mono">{{if .Known}}<a href="/{{.Name}}/sessions">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{if and .Self $v.Hub}}<br><span class="muted small">hub</span>{{end}}</td>
+      <td class="w-list" data-label="Kinds">{{with .Info.Kinds}}{{join . ", "}}{{else}}-{{end}}</td>
+      <td data-label="Sessions">{{if .Known}}{{.Info.Live}} of {{.Info.Max}}{{else}}-{{end}}</td>
+      <td data-label="Memory">{{if not .Known}}-{{else if .Info.Budget}}{{percent .Info.Memory .Info.Budget}}%{{else}}{{size .Info.Memory}}{{end}}</td>
+      <td data-label="Gateway" class="mono">{{or .Info.Version "-"}}</td>
+      <td data-label="State">{{template "hoststate" .}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>
+</section>
 
 <div class="two">
 <section aria-labelledby="projects-h">
   <div class="section-head"><h2 id="projects-h">Projects</h2><a href="/{{.Host}}/projects">All projects</a></div>
-  {{if $d.Projects}}
+  {{if $d.Lab.Projects}}
   <div class="card"><table class="list" data-cards>
-    <thead><tr><th scope="col">Project</th><th scope="col">Kind</th><th scope="col">Sessions</th><th scope="col">State</th></tr></thead>
-    <tbody>{{range $d.Projects}}<tr>
-      <td data-label="Project"><a href="/{{$v.Host}}/projects/{{.Name}}">{{.Name}}</a></td>
-      <td data-label="Kind">{{.Kind}}</td>
-      <td data-label="Sessions">{{.Live}} of {{.MaxSessions}}</td>
-      <td data-label="State">{{if .Parked}}<span class="status tone-warn"><span aria-hidden="true">⚠</span> {{.Parked}} parked</span>{{else}}<span class="status tone-ok">{{template "mark" "✔"}} OK</span>{{end}}</td>
+    <thead><tr><th scope="col">Project</th><th scope="col">Host</th><th scope="col">Sessions</th><th scope="col">Relay</th></tr></thead>
+    <tbody>{{range $d.Lab.Projects}}<tr>
+      <td data-label="Project"><a href="/{{.Host}}/projects/{{.Name}}">{{.Name}}</a></td>
+      <td data-label="Host" class="mono">{{.Host}}{{if .Down}}<br><span class="muted small">last known</span>{{end}}</td>
+      <td data-label="Sessions">{{if .Max}}{{.Live}} of {{.Max}}{{if .Parked}}<div><span class="status tone-warn"><span aria-hidden="true">⚠</span> {{.Parked}} parked</span></div>{{end}}{{else}}-{{end}}</td>
+      <td data-label="Relay">{{template "relay" .}}</td>
     </tr>{{end}}</tbody>
   </table></div>
   {{else}}{{template "empty" (dict "Title" "No projects yet." "Text" "Add one in Projects. A project is data, no deploy needed.")}}{{end}}

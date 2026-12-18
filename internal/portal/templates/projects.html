@@ -13,7 +13,7 @@
     <td data-label="Added">{{if .Added.IsZero}}-{{else}}<time datetime="{{iso .Added}}" title="{{when .Added}}">{{day .Added}}</time>{{end}}</td>
     <td data-label="Sessions">{{.Live}} of {{.MaxSessions}}{{if .Draining}}<div><span class="status tone-warn">{{template "mark" "⏸"}} Draining</span></div>{{else if .Parked}}<div><span class="status tone-warn"><span aria-hidden="true">⚠</span> {{.Parked}} parked</span></div>{{end}}</td>
     <td data-label="Cache">{{with .Cache}}{{if .building}}<span class="status tone-neutral">{{template "mark" "◐"}} building</span>{{else if .failed}}<span class="status tone-warn"><span aria-hidden="true">⚠</span> {{.failed}} failed</span>{{else if .ready}}<span class="status tone-ok">{{template "mark" "✔"}} {{.ready}} built</span>{{else}}<span class="muted">None built</span>{{end}}{{else}}-{{end}}</td>
-    <td data-label="Relay">{{if .Relay}}{{if not .RelayKnown}}<span class="muted">Waiting</span>{{else if .Relay.SyncError}}<span class="status tone-warn" title="{{.Relay.SyncError}}"><span aria-hidden="true">⚠</span> fetch failed</span>{{else if .Relay.Refused}}<span class="status tone-warn"><span aria-hidden="true">⚠</span> {{.Relay.Refused}} {{if eq .Relay.Refused 1}}push{{else}}pushes{{end}} failed</span>{{else}}<span class="status tone-ok">{{template "mark" "✔"}} OK</span>{{end}}{{else}}-{{end}}</td>
+    <td data-label="Relay">{{template "relay" .}}</td>
     <td data-label="Fetched" class="mono">{{if and .Relay (not .Relay.Fetched.IsZero)}}<time datetime="{{iso .Relay.Fetched}}" title="{{when .Relay.Fetched}}">{{clock .Relay.Fetched}}</time>{{else}}-{{end}}</td>
   </tr>{{end}}</tbody>
   <tfoot><tr><td colspan="7" class="muted">{{len $d.Projects}} projects. Export saves them as JSON.</td></tr></tfoot>

@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/Altirix/switchboard/internal/gateway"
 )
 
 // This file is what the hub knows of each host's projects, and the rule of scopes: a scope cannot mix web reading
@@ -18,6 +20,15 @@ type HostProject struct {
 	// owner's private data.
 	Pushes bool `json:"pushes,omitempty"`
 	Data   bool `json:"data,omitempty"`
+	// Live counts the project's live sessions, Parked its parked ones, and Max is its session limit. An
+	// older gateway sends none of them, so Max is 0.
+	Live   int `json:"live,omitempty"`
+	Parked int `json:"parked,omitempty"`
+	Max    int `json:"max,omitempty"`
+	// Relay is the relay's state, when the project's kind uses the relay. RelayKnown is false before its first
+	// report.
+	Relay      *gateway.RelayState `json:"relay,omitempty"`
+	RelayKnown bool                `json:"relayKnown,omitempty"`
 }
 
 // hostFacts is what the hub knows of one host.
@@ -39,6 +50,31 @@ func (p *Portal) localProjects() []HostProject {
 	out := make([]HostProject, 0, len(projects))
 	for _, pr := range projects {
 		out = append(out, HostProject{Name: pr.Name, Kind: pr.Kind, Pushes: pushes[pr.Kind], Data: data[pr.Kind]})
+	}
+	return out
+}
+
+// hostProjects gives this gateway's projects for the hub: the scope rule's facts, and the sessions and relay state
+// that the overview shows.
+func (p *Portal) hostProjects() []HostProject {
+	out := p.localProjects()
+	parked := map[string]int{}
+	for _, s := range p.srv.Sessions("") {
+		if s.State == gateway.StateParked {
+			parked[s.Project]++
+		}
+	}
+	limit := map[string]int{}
+	for _, pr := range p.srv.Projects() {
+		limit[pr.Name] = pr.MaxSessions
+	}
+	for i := range out {
+		hp := &out[i]
+		hp.Live, hp.Parked, hp.Max = p.srv.Live(hp.Name), parked[hp.Name], limit[hp.Name]
+		if p.relayKinds[hp.Kind] {
+			st, ok := p.srv.RelayState(hp.Name)
+			hp.Relay, hp.RelayKnown = &st, ok
+		}
 	}
 	return out
 }

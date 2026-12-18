@@ -230,23 +230,18 @@ func (p *Portal) projectRows() []projectRow {
 func (p *Portal) overview(w http.ResponseWriter, r *http.Request) {
 	sessions := p.srv.Sessions("")
 	var needs []need
-	live, capacity := 0, 0
 	for _, s := range sessions {
 		if s.State == gateway.StateParked {
 			needs = append(needs, need{
 				Tone: "warn", Label: "Parked", Title: s.Project + ": " + cmp.Or(s.Branch(), s.Session) + " could not finish",
 				Text: strings.TrimSuffix(s.Error, ".") + ". The work is kept.", Link: p.link("/sessions/" + s.Session), LinkText: "Open session", Since: s.Ended,
 			})
-			continue
 		}
-		live++
 	}
 	needs = append(needs, p.hostNeeds()...)
 	needs = append(needs, p.scopeNeeds()...)
 	needs = append(needs, p.endpointNeeds(r.Context())...)
-	rows := p.projectRows()
-	for _, pr := range rows {
-		capacity += pr.MaxSessions
+	for _, pr := range p.projectRows() {
 		if pr.Live >= pr.MaxSessions { // A project always has a limit.
 			needs = append(needs, need{
 				Tone: "warn", Label: "At cap", Title: fmt.Sprintf("%s: %d of %d sessions", pr.Name, pr.Live, pr.MaxSessions),
@@ -254,10 +249,46 @@ func (p *Portal) overview(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
+	lab := labOf(p.hostRows())
 	p.render(w, r, http.StatusOK, "overview", "Overview", "overview", map[string]any{
-		"Needs": needs, "Live": live, "Capacity": capacity, "Projects": rows, "Kinds": len(p.srv.Kinds()),
-		"Recent": p.srv.AuditTail(5, nil),
+		"Needs": needs, "Lab": lab, "Recent": p.srv.AuditTail(5, nil),
 	})
+}
+
+// labProject is a project of one host, as a row of the overview.
+type labProject struct {
+	HostProject
+	Host string
+	// Down is true when the host does not answer now: the row shows its last known values.
+	Down bool
+}
+
+// labSum is what the overview adds up over the hosts that answered at least once.
+type labSum struct {
+	Hosts []hostRow
+	// Live and Capacity are the sessions of all hosts and the sum of their limits. PerHost names each host's live
+	// sessions, such as "rea 5".
+	Live, Capacity int
+	PerHost        []string
+	Projects       []labProject
+	Kinds          int
+}
+
+func labOf(rows []hostRow) labSum {
+	lab := labSum{Hosts: rows}
+	for _, row := range rows {
+		if !row.Known {
+			continue
+		}
+		lab.Live += row.Info.Live
+		lab.Capacity += row.Info.Max
+		lab.PerHost = append(lab.PerHost, fmt.Sprintf("%s %d", row.Name, row.Info.Live))
+		lab.Kinds += len(row.Info.Kinds)
+		for _, hp := range row.Info.Projects {
+			lab.Projects = append(lab.Projects, labProject{HostProject: hp, Host: row.Name, Down: row.Down != ""})
+		}
+	}
+	return lab
 }
 
 func (p *Portal) sessionsPage(w http.ResponseWriter, r *http.Request) {
