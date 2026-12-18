@@ -169,11 +169,7 @@ func (p *Portal) display(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	target, err := url.Parse("http://display" + rest)
-	if err != nil {
-		p.notFoundView(w, r)
-		return
-	}
+	target, _ := url.Parse("http://display" + rest) // rest is a part of the request's own path, which parsed.
 	sock := gateway.SidecarSocket(p.stateDir, s.Session, v.Sidecar)
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
