@@ -9,6 +9,40 @@ const validator = new HtmlValidate(new FileSystemConfigLoader());
 /** The host of the demo portal in its paths. */
 export const host = 'local';
 
+/** Each page of the demo portal, by name and path. A new page gets a line here. */
+export const pages: [string, string][] = [
+  ['Overview', '/'],
+  ['Hosts', '/hosts'],
+  ['Peer sessions, through the hub', '/lab2/sessions'],
+  ['Endpoints', '/endpoints'],
+  ['Sessions', `/${host}/sessions`],
+  ['Projects', `/${host}/projects`],
+  ['New project', `/${host}/projects/new`],
+  ['Project', `/${host}/projects/controller`],
+  ['Kinds', `/${host}/kinds`],
+  ['Samples', `/${host}/samples`],
+  ['Units', `/${host}/units`],
+  ['Branches', `/${host}/branches`],
+  ['Evidence', `/${host}/evidence`],
+  ['Resources', `/${host}/resources`],
+  ['Views', `/${host}/views`],
+  ['View', `/${host}/views/browser`],
+  ['View with a display per session', `/${host}/views/screen`],
+  ['Render', `/${host}/views/boards`],
+  ['Render diff', `/${host}/views/boards?diff=1`],
+  ['Drain', `/${host}/drain`],
+  ['Project drain', `/${host}/projects/controller/drain`],
+  ['Audit', `/${host}/audit`],
+  ['Not found', `/${host}/projects/none`],
+];
+
+/** The pages that open from the first link of a list: name, list path and link. */
+export const linkedPages: [string, string, string][] = [
+  ['Session', `/${host}/sessions`, 'table a[href*="/sessions/"]'],
+  ['Session display', `/${host}/views/screen`, 'table a[href*="/views/screen/"]'],
+  ['Sample', `/${host}/samples`, 'table a[href*="/samples/"]'],
+];
+
 /** axe with the WCAG 2.2 AA rules finds nothing on the page. */
 export async function expectAccessible(page: Page, name: string): Promise<void> {
   const results = await new AxeBuilder({ page })

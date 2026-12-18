@@ -28,7 +28,7 @@
   <thead><tr><th scope="col">Target</th><th scope="col">State</th><th scope="col">Tools</th><th scope="col">Probe</th>{{if $d.Calls}}<th scope="col">Calls/h</th>{{end}}{{if $d.Errors}}<th scope="col">Errors/h</th>{{end}}<th scope="col">Profile</th><th scope="col" class="right"><span class="sr-only">Links</span></th></tr></thead>
   <tbody>{{range $d.Shown}}<tr{{if not .Up}} class="row-warn"{{end}}>
     <td data-label="Target" class="mono">{{.Target}}</td>
-    <td data-label="State">{{if .Up}}<span class="status tone-ok"><span aria-hidden="true">✔</span> Up</span>{{else}}<span class="status tone-danger"><span aria-hidden="true">✖</span> Down</span>{{end}}</td>
+    <td data-label="State">{{if .Up}}<span class="status tone-ok">{{template "mark" "✔"}} Up</span>{{else}}<span class="status tone-danger">{{template "mark" "✖"}} Down</span>{{end}}</td>
     <td data-label="Tools">{{if ge .Tools 0}}{{.Tools}}{{else}}-{{end}}</td>
     <td data-label="Probe">{{if ge .Seconds 0.0}}{{printf "%.1f" .Seconds}} s{{else}}-{{end}}</td>
     {{if $d.Calls}}<td data-label="Calls/h">{{if ge .Calls 0.0}}{{printf "%.0f" .Calls}}{{else}}-{{end}}</td>{{end}}

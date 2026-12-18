@@ -20,7 +20,8 @@ export default defineConfig({
   // The flows change the demo data (a drain ends every session), so they run after the page checks.
   projects: [
     { name: 'pages', testMatch: 'pages.spec.ts' },
-    { name: 'flows', testMatch: 'flows.spec.ts', dependencies: ['pages'] },
+    { name: 'fonts', testMatch: 'fonts.spec.ts' },
+    { name: 'flows', testMatch: 'flows.spec.ts', dependencies: ['pages', 'fonts'] },
   ],
   webServer: {
     command: `go run ./ci/cmd/portaldemo -listen 127.0.0.1:${port}`,

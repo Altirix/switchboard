@@ -218,12 +218,13 @@ The portal is a web page, so CI also checks it in a browser. `ci/cmd/portaldemo`
 | Accessibility | `make e2e` | axe finds a WCAG 2.2 AA problem on a portal page, in light or dark mode. A page with a console error also fails. |
 | HTML | `make e2e` | The HTML that the server sends for a page breaks a rule of `ci/e2e/.htmlvalidate.json` (html-validate). Trailing spaces from the templates are allowed. |
 | Types | `make e2e-types` | `tsc` finds a type error in the specs, with the strict rules of `ci/e2e/tsconfig.json` |
+| Fonts | `make e2e` | A glyph of a portal page shows in a font other than Inter or JetBrains Mono. Or a font that the page needs does not load. |
 | Owner flows | `make e2e` | An owner flow fails through the pages: a project, a host, a claim, or a drain |
 | Lighthouse | `make lighthouse` | A main page scores under 90 for performance or best practices, or under 95 for accessibility (`ci/e2e/lighthouserc.json`) |
 | Workflows | `make workflows` | actionlint finds a problem in a workflow. With shellcheck on `PATH`, it also checks the scripts in the workflows. |
 | Shell scripts | `make shell` | shellcheck finds a problem in a script of `ci/` |
 
-A new portal page gets a line in `ci/e2e/tests/pages.spec.ts`.
+A new portal page gets a line in `ci/e2e/tests/support.ts`. The axe check and the font check then both cover it.
 
 The `overrides` entry of `ci/e2e/package.json` keeps the axe plugin on the Playwright version of the tests. Without it, two versions of Playwright are installed, and their types do not match.
 

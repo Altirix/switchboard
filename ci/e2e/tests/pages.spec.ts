@@ -1,32 +1,6 @@
-// axe (WCAG 2.2 AA) on each portal page, in light and dark, and the HTML rules of .htmlvalidate.json. A new page gets a line here.
+// axe (WCAG 2.2 AA) on each portal page of support.ts, in light and dark, and the HTML rules of .htmlvalidate.json.
 import { expect, test } from '@playwright/test';
-import { expectAccessible, expectValidHTML, host, open } from './support';
-
-const pages: [string, string][] = [
-  ['Overview', '/'],
-  ['Hosts', '/hosts'],
-  ['Peer sessions, through the hub', '/lab2/sessions'],
-  ['Endpoints', '/endpoints'],
-  ['Sessions', `/${host}/sessions`],
-  ['Projects', `/${host}/projects`],
-  ['New project', `/${host}/projects/new`],
-  ['Project', `/${host}/projects/controller`],
-  ['Kinds', `/${host}/kinds`],
-  ['Samples', `/${host}/samples`],
-  ['Units', `/${host}/units`],
-  ['Branches', `/${host}/branches`],
-  ['Evidence', `/${host}/evidence`],
-  ['Resources', `/${host}/resources`],
-  ['Views', `/${host}/views`],
-  ['View', `/${host}/views/browser`],
-  ['View with a display per session', `/${host}/views/screen`],
-  ['Render', `/${host}/views/boards`],
-  ['Render diff', `/${host}/views/boards?diff=1`],
-  ['Drain', `/${host}/drain`],
-  ['Project drain', `/${host}/projects/controller/drain`],
-  ['Audit', `/${host}/audit`],
-  ['Not found', `/${host}/projects/none`],
-];
+import { expectAccessible, expectValidHTML, host, open, pages } from './support';
 
 for (const colorScheme of ['light', 'dark'] as const) {
   test.describe(`${colorScheme} mode`, () => {
