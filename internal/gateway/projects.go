@@ -71,10 +71,10 @@ func (p *Project) complete(cfg *Config) error {
 // kind's cap.
 func (p *Project) checkMemory(cfg *Config) error {
 	switch {
-	case p.MemoryMax == 0:
-		return nil
 	case p.MemoryMax < 0:
 		return fmt.Errorf("project %s: memory per session %d is below 0", p.Name, p.MemoryMax)
+	case p.MemoryMax == 0:
+		return nil
 	case cfg.Runner == nil:
 		return fmt.Errorf("project %s: memory per session needs the runner", p.Name)
 	}

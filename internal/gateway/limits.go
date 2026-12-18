@@ -141,8 +141,14 @@ func (s *Server) spawnLimits(p Project) runner.Limits {
 		return runner.Limits{}
 	}
 	l := k.allowed()
-	if p.MemoryMax > 0 && (l.MemoryMax == 0 || p.MemoryMax < l.MemoryMax) {
-		l.MemoryMax = p.MemoryMax
-	}
+	l.MemoryMax = lowerLimit(l.MemoryMax, p.MemoryMax)
 	return l
+}
+
+// lowerLimit gives the lower of two limits, where 0 is no limit.
+func lowerLimit(a, b int64) int64 {
+	if a == 0 || b == 0 {
+		return max(a, b)
+	}
+	return min(a, b)
 }
