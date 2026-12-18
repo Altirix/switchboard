@@ -116,8 +116,6 @@ func TestViewFromASidecarIsChecked(t *testing.T) {
 		"web without sidecar":    {kind(`{"type":"vnc","url":"https://e/","web":"` + web + `"}`), "need view.sidecar"},
 		"sidecar without web":    {kind(`{"type":"vnc","sidecar":"display"}`), "view.web must be the absolute path"},
 		"relative web":           {kind(`{"type":"vnc","sidecar":"display","web":"novnc"}`), "view.web must be the absolute path"},
-		"missing web":            {kind(`{"type":"vnc","sidecar":"display","web":"` + web + `/none"}`), "is not a folder"},
-		"web that is a file":     {kind(`{"type":"vnc","sidecar":"display","web":"` + file + `"}`), "is not a folder"},
 		"absolute path":          {sidecar(`,"path":"/vnc.html"`), "relative to view.web"},
 		"path to another host":   {sidecar(`,"path":"https://e/vnc.html"`), "relative to view.web"},
 		"path with a scheme":     {sidecar(`,"path":"javascript:alert(1)"`), "relative to view.web"},
@@ -135,6 +133,35 @@ func TestViewFromASidecarIsChecked(t *testing.T) {
 
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestNewChecksViewWebOnTheHost(t *testing.T) {
+	t.Parallel()
+	web := t.TempDir()
+	file := filepath.Join(web, "vnc.html")
+	must(t, os.WriteFile(file, []byte("<html>"), 0o600))
+	for name, path := range map[string]string{
+		"missing web":        filepath.Join(web, "none"),
+		"web that is a file": file,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			// The state folder is short: a sidecar's socket path in it must fit in 107 bytes.
+			state, err := os.MkdirTemp("", "vw") //nolint:usetesting // t.TempDir holds the test's name: too long.
+			must(t, err)
+			t.Cleanup(func() { _ = os.RemoveAll(state) })
+			cfg, err := ParseConfig([]byte(`{"listen":"x","stateDir":` + quote(state) + `,"kinds":{"p":{
+				"capabilities":["sidecars","view"],"server":{"command":["/bin/x"]},"sidecars":{"display":{"command":["/bin/websockify"]}},
+				"view":{"type":"vnc","sidecar":"display","web":` + quote(path) + `}}}}`))
+			must(t, err)
+
+			_, err = New(cfg, Options{})
+
+			if err == nil || !strings.Contains(err.Error(), "is not a folder") {
+				t.Errorf("New: err = %v, want a view.web that is not a folder", err)
 			}
 		})
 	}

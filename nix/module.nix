@@ -1,4 +1,4 @@
-# The NixOS module: the gateway and the relay as two systemd services (docs/nixos.md).
+# The NixOS module: the gateway, the runner and the relay as systemd services (docs/nixos.md).
 #
 # Each service gets its config as one JSON file in the Nix store. Secrets never go in it: the module loads each
 # secret file as a systemd credential, and the config names the credential's path.
@@ -74,6 +74,21 @@ let
     secretFile = credential relayUnit "relay-secret";
   };
 
+  # The config file of each service, in the Nix store.
+  gatewayConfig = json.generate "gateway.json" gatewaySettings;
+  runnerConfig = json.generate "runner.json" runnerSettings;
+  relayConfig = json.generate "relay.json" relaySettings;
+
+  # A build step that checks a config file with `-check`, so a bad config fails the build of the system, not the
+  # start of the service. It runs in the build sandbox, so it checks the config only: the service checks the host
+  # (files, sockets, ports) when it starts.
+  checkConfig =
+    role: file:
+    pkgs.runCommandLocal "switchboard-${role}-config-check" { } ''
+      ${lib.getExe cfg.package} ${role} -check -config ${file}
+      touch $out
+    '';
+
   # Settings that both services share. Each service may run a child as its own user, so it gets a private /tmp.
   hardening = {
     NoNewPrivileges = true;
@@ -105,6 +120,15 @@ in
     package = lib.mkOption {
       type = lib.types.package;
       description = "The switchboard package.";
+    };
+
+    checkConfig = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Check the config of each service with `-check` when the system builds, so a bad `settings` fails the build.
+        The check runs the package on the build machine: turn it off when you cross-compile.
+      '';
     };
 
     gateway = {
@@ -305,6 +329,8 @@ in
         }
       ];
 
+      system.checks = lib.optional cfg.checkConfig (checkConfig "gateway" gatewayConfig);
+
       services.switchboard.gateway.settings = {
         stateDir = lib.mkDefault "/var/lib/switchboard";
         git = lib.mkDefault (lib.getExe pkgs.git);
@@ -329,7 +355,7 @@ in
         wants = [ "network-online.target" ];
         path = [ pkgs.git ] ++ cfg.gateway.path;
         serviceConfig = hardening // {
-          ExecStart = "${lib.getExe cfg.package} gateway -config ${json.generate "gateway.json" gatewaySettings}";
+          ExecStart = "${lib.getExe cfg.package} gateway -config ${gatewayConfig}";
           User = "switchboard";
           Group = "switchboard";
           StateDirectory =
@@ -369,6 +395,8 @@ in
         }
       ];
 
+      system.checks = lib.optional cfg.checkConfig (checkConfig "runner" runnerConfig);
+
       users.users.${cfg.runner.user} = {
         isSystemUser = true;
         group = "switchboard";
@@ -392,7 +420,7 @@ in
         description = "Switchboard runner";
         wantedBy = [ "multi-user.target" ];
         serviceConfig = {
-          ExecStart = "${lib.getExe cfg.package} runner -config ${json.generate "runner.json" runnerSettings}";
+          ExecStart = "${lib.getExe cfg.package} runner -config ${runnerConfig}";
           RuntimeDirectory = runnerUnit;
           RuntimeDirectoryMode = "0755";
           UMask = "0077";
@@ -416,6 +444,8 @@ in
         }
       ];
 
+      system.checks = lib.optional cfg.checkConfig (checkConfig "relay" relayConfig);
+
       services.switchboard.relay.settings = {
         stateDir = lib.mkDefault "/var/lib/switchboard-relay";
         git = lib.mkDefault (lib.getExe pkgs.git);
@@ -438,7 +468,7 @@ in
           pkgs.openssh
         ];
         serviceConfig = hardening // {
-          ExecStart = "${lib.getExe cfg.package} relay -config ${json.generate "relay.json" relaySettings}";
+          ExecStart = "${lib.getExe cfg.package} relay -config ${relayConfig}";
           User = "switchboard-relay";
           Group = "switchboard-relay";
           SupplementaryGroups = cfg.relay.supplementaryGroups;
