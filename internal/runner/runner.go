@@ -278,6 +278,12 @@ func SidecarUnit(session, name string) string {
 // "probe". The runner binds it into each unit of the session, so the server and the sidecars reach the sockets.
 func SocketDir(stateDir, session string) string { return filepath.Join(stateDir, "sock", session) }
 
+// TmpDir is the private /tmp that a session's server and sidecars share, in the session's socket folder. The gateway
+// makes it only for a kind with sharedTmp.
+func TmpDir(stateDir, session string) string {
+	return filepath.Join(SocketDir(stateDir, session), "tmp")
+}
+
 // unitName is the unit of a request: switchboard-<session>.service, switchboard-probe-<kind>.service,
 // switchboard-build-<id>.service, or for a sidecar switchboard-sidecar-<session>-<name>.service and
 // switchboard-sidecar-probe-<kind>-<name>.service.

@@ -125,6 +125,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `evictAfterIdle` | 5m | At a limit, a new session ends the session that is idle longest, if it is idle for this time |
 | `memoryReserve` | 0 | The memory that one session of the kind reserves, in bytes. It must not be more than `memoryBudget`. |
 | `sidecars.<name>` | None | A process that starts before the server. It needs the `sidecars` capability. See section 4.1. |
+| `sharedTmp` | `false` | The server and the sidecars of a session share one private `/tmp`. It needs sidecars and the runner. See section 4.2. |
 | `shared` | None | The shared units and what needs them. It needs the `shared` capability. See section 11.1. |
 | `cache` | None | How to build the analysis cache of a sample. It needs the `cache` capability. See section 9.1. |
 | `view` | None | The display of the kind's servers in the portal. It needs the `view` capability. See section 10.3. |
@@ -194,6 +195,19 @@ The name of a sidecar is 1 to 32 of `a-z`, `0-9` and `-`. The server and each si
 The sockets are in `<stateDir>/sock/<session>`. A socket path can have at most 107 bytes, so the gateway refuses a `stateDir` that is too long. The probe's sockets are in `<stateDir>/sock/probe`. At start, the gateway removes the sockets of an earlier run.
 
 `workspace_status` shows each sidecar and whether it runs.
+
+### 4.2 A shared private /tmp
+
+Some programs find each other only through `/tmp`. For example, an X client finds the X server at `/tmp/.X11-unix/X<n>`. A headed browser and its Xvnc display need the same `/tmp`. With `"sharedTmp": true`, the units of one session share one `/tmp`:
+
+- The gateway makes `<stateDir>/sock/<session>/tmp` with mode `1770`, for the gateway's group.
+- The runner binds it at `/tmp` and `/var/tmp` in the server's unit and in each sidecar's unit.
+- The units of other sessions do not see it.
+- The folder goes when the session ends.
+
+Without `sharedTmp`, each unit has a `/tmp` of its own. `sharedTmp` needs the runner. Without the runner, all servers share the machine's `/tmp`, so the gateway refuses the config.
+
+An X server also listens on TCP and on an abstract socket by default. Every user of the machine can reach those. Start Xvnc with `-nolisten tcp` and `-nolisten local`. Give its VNC port as a unix socket with `-rfbunixpath`, and `-rfbport -1`. Put that socket in the session's socket folder, with a sidecar template.
 
 ## 5. Projects
 
@@ -889,7 +903,7 @@ The runner then runs `systemd-run --pipe`. The server's standard input and outpu
 |---|---|
 | `User`, `Group` | The kind's user, and `group` |
 | `TemporaryFileSystem` | The state directory. The server sees an empty folder. |
-| `BindPaths` | The session folder, and the session's socket folder when the kind has sidecars |
+| `BindPaths` | The session folder, and the session's socket folder when the kind has sidecars. With `sharedTmp`, the session's `tmp` folder at `/tmp` and `/var/tmp`, in place of `PrivateTmp`. |
 | `BindReadOnlyPaths` | The project's samples and cache, when the folders are there |
 | Hardening | `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `ProtectProc=invisible`, no capabilities, and more |
 | `UMask` | `0007`. The gateway reads and changes the files through the group. |
