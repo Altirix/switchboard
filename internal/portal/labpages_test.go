@@ -146,7 +146,7 @@ func TestHostsPageCountsItsGateways(t *testing.T) {
 
 	page := hub.get("/hosts", http.StatusOK)
 
-	contains(t, page, `Gateways <span class="count">2</span>`)
+	contains(t, page, `Gateways <span class="count tone-neutral">2</span>`)
 }
 
 func TestOverviewCountsTheKindsOfEveryHost(t *testing.T) {
