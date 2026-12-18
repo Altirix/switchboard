@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Altirix/switchboard/internal/cap/kit"
+	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/reduce/records"
 	"github.com/Altirix/switchboard/internal/units"
@@ -34,13 +36,11 @@ type folderResult struct {
 
 // reduce runs reduce_records.
 func (c *Capability) reduce(ctx context.Context, s *gateway.Session, raw json.RawMessage) (string, error) {
-	var a struct {
+	a, err := kit.Args[struct {
 		Pick string `json:"pick"`
-	}
-	d := json.NewDecoder(strings.NewReader(string(raw)))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&a); err != nil {
-		return "", fmt.Errorf("arguments: %w", err)
+	}](raw)
+	if err != nil {
+		return "", err
 	}
 	if l, err := c.units.LeadOf(s.Project().Name); err != nil || l == nil || l.Session != s.ID() {
 		return "", errors.Join(err, errors.New("only the lead may merge records. The owner names the lead in the portal"))
@@ -111,8 +111,8 @@ func reduceFolder(root *os.Root, dir string, owner records.Owner, write bool) (f
 	merged, conflicts := records.Reduce(list, owner)
 	if write {
 		if err := errors.Join(
-			root.WriteFile(dir+MergedFile, records.Lines(merged), 0o660),
-			root.WriteFile(dir+ConflictsFile, records.Markdown(conflicts), 0o660),
+			workspace.WriteFile(root, dir+MergedFile, records.Lines(merged), 0o660),
+			workspace.WriteFile(root, dir+ConflictsFile, records.Markdown(conflicts), 0o660),
 		); err != nil {
 			return folderResult{}, err
 		}
@@ -206,10 +206,7 @@ func read(root *os.Root, dir string) ([]records.Record, error) {
 		if !e.Type().IsRegular() || !strings.HasSuffix(n, ".jsonl") || strings.HasPrefix(n, rejectedFile) {
 			continue
 		}
-		if info, err := e.Info(); err != nil || info.Size() > maxFile {
-			return nil, fmt.Errorf("%s%s is larger than %d bytes", dir, n, maxFile)
-		}
-		b, err := root.ReadFile(dir + n)
+		b, err := workspace.ReadFile(root, dir+n, maxFile)
 		if err != nil {
 			return nil, err
 		}
@@ -234,12 +231,12 @@ func (c *Capability) pick(s *gateway.Session, id string) (found bool, err error)
 	if err != nil {
 		return false, err
 	}
+	defer root.Close()
 	var p *records.Record
 	dir := ""
 	for _, d := range c.folders(root, false) {
 		list, err := read(root, d)
 		if err != nil {
-			_ = root.Close()
 			return false, err
 		}
 		if i := slices.IndexFunc(list, func(r records.Record) bool { return r.ID == id }); i >= 0 {
@@ -247,7 +244,6 @@ func (c *Capability) pick(s *gateway.Session, id string) (found bool, err error)
 			break
 		}
 	}
-	_ = root.Close()
 	if p == nil {
 		return false, nil
 	}
@@ -264,8 +260,9 @@ func summary(results []folderResult) string {
 		return "No records to merge."
 	}
 	var b strings.Builder
-	listed := 0
+	listed, total := 0, 0
 	for _, f := range results {
+		total += len(f.conflicts)
 		fmt.Fprintf(&b, "Merged %d records into %d in %s%s. %d conflicts are in %s%s.\n",
 			f.n, len(f.merged), f.dir, MergedFile, len(f.conflicts), f.dir, ConflictsFile)
 		for _, cf := range f.conflicts {
@@ -280,17 +277,9 @@ func summary(results []folderResult) string {
 			fmt.Fprintf(&b, "%s %s: records %s. Pick one with reduce_records and pick.\n", cf.Addr, cf.Kind, strings.Join(ids, ", "))
 		}
 	}
-	if total := countConflicts(results); total > listed {
+	if total > listed {
 		fmt.Fprintf(&b, "%d more conflicts are in the files.\n", total-listed)
 	}
 	b.WriteString("Save to commit them.")
 	return b.String()
-}
-
-func countConflicts(results []folderResult) int {
-	n := 0
-	for _, f := range results {
-		n += len(f.conflicts)
-	}
-	return n
 }

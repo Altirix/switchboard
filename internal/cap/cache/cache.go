@@ -12,8 +12,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
+	"github.com/Altirix/switchboard/internal/cap/kit"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/store"
 )
@@ -52,16 +52,16 @@ func (c *Capability) Tools() []gateway.Tool {
 }
 
 func sampleArg(raw json.RawMessage) (string, error) {
-	var a struct {
+	a, err := kit.Args[struct {
 		Sample string `json:"sample"`
-	}
-	d := json.NewDecoder(strings.NewReader(string(raw)))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&a); err != nil {
-		return "", fmt.Errorf("arguments: %w", err)
-	}
-	if a.Sample == "" {
+	}](raw)
+	switch {
+	case err != nil:
+		return "", err
+	case a.Sample == "":
 		return "", errors.New("sample is empty: call samples_list for the names")
+	case !store.ValidName(a.Sample):
+		return "", errors.New("sample is not a sample name: call samples_list for the names")
 	}
 	return a.Sample, nil
 }

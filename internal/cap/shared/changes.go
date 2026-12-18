@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Altirix/switchboard/internal/cap/kit"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 )
@@ -18,7 +19,7 @@ import (
 // This file is the change requests: a session asks the owner of a shared unit for a change, and the owner resolves it.
 
 func (c *Capability) request(ctx context.Context, s *gateway.Session, raw json.RawMessage) (string, error) {
-	a, err := args[requestArgs](raw)
+	a, err := kit.Args[requestArgs](raw)
 	if err != nil {
 		return "", err
 	}
@@ -60,23 +61,14 @@ func (c *Capability) request(ctx context.Context, s *gateway.Session, raw json.R
 		return "", err
 	}
 	s.Emit(gateway.Event{Type: EventChangeRequested, Branch: branch, Detail: ch.ID + " " + a.Target})
-	if held && s.NotifySession(h.Session, fmt.Sprintf("change %s asks for a change to %s, which you hold: %q. Call list_changes, then resolve_change.", ch.ID, a.Target, clip(a.Text))) {
+	if held && s.NotifySession(h.Session, fmt.Sprintf("change %s asks for a change to %s, which you hold: %q. Call list_changes, then resolve_change.", ch.ID, a.Target, kit.Clip(a.Text, maxNotice))) {
 		return fmt.Sprintf("Change %s is open. The holder of %s has a notice.", ch.ID, a.Target), nil
 	}
 	return fmt.Sprintf("Change %s is open. No live session holds %s: its next holder sees the request.", ch.ID, a.Target), nil
 }
 
-// clip shortens a text for a notice.
-func clip(s string) string {
-	const n = 200
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	return string([]rune(s)[:n]) + "..."
-}
-
 func (c *Capability) list(_ context.Context, s *gateway.Session, raw json.RawMessage) (string, error) {
-	a, err := args[listArgs](raw)
+	a, err := kit.Args[listArgs](raw)
 	if err != nil {
 		return "", err
 	}
@@ -104,7 +96,7 @@ func (c *Capability) list(_ context.Context, s *gateway.Session, raw json.RawMes
 }
 
 func (c *Capability) resolve(ctx context.Context, s *gateway.Session, raw json.RawMessage) (string, error) {
-	a, err := args[resolveArgs](raw)
+	a, err := kit.Args[resolveArgs](raw)
 	if err != nil {
 		return "", err
 	}
@@ -175,7 +167,7 @@ var ErrNoChange = errors.New("no such change")
 func ResolvedNotice(ch Change) string {
 	note := fmt.Sprintf("your change %s to %s is %s.", ch.ID, ch.Target, ch.Status)
 	if ch.Note != "" {
-		note += fmt.Sprintf(" Note: %q.", clip(ch.Note))
+		note += fmt.Sprintf(" Note: %q.", kit.Clip(ch.Note, maxNotice))
 	}
 	return note
 }

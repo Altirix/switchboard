@@ -91,11 +91,16 @@ func (t *Table) Moved(branch, commit string) []string {
 
 // ReadyOf gives the ready mark of a unit.
 func (t *Table) ReadyOf(unit string) (Ready, bool) {
-	i := slices.IndexFunc(t.Ready, func(r Ready) bool { return r.Unit == unit })
-	if i < 0 {
-		return Ready{}, false
+	return find(t.Ready, func(r Ready) bool { return r.Unit == unit })
+}
+
+// find gives the first item of list that match accepts.
+func find[T any](list []T, match func(T) bool) (T, bool) {
+	if i := slices.IndexFunc(list, match); i >= 0 {
+		return list[i], true
 	}
-	return t.Ready[i], true
+	var zero T
+	return zero, false
 }
 
 // Errors of Take.
@@ -111,11 +116,8 @@ func (t *Table) IsLead(session string) bool { return t.Lead != nil && t.Lead.Ses
 
 // ReservedFor gives whom a unit is kept for, or "".
 func (t *Table) ReservedFor(unit string) string {
-	i := slices.IndexFunc(t.Reserved, func(r Reservation) bool { return r.Unit == unit })
-	if i < 0 {
-		return ""
-	}
-	return t.Reserved[i].For
+	r, _ := find(t.Reserved, func(r Reservation) bool { return r.Unit == unit })
+	return r.For
 }
 
 // Reserve keeps a unit for a client name or branch. An empty for drops the reservation. It reports whether the table
@@ -134,11 +136,7 @@ func (t *Table) Reserve(unit, forWhom string) bool {
 
 // Holder gives the claim on a unit.
 func (t *Table) Holder(unit string) (Claim, bool) {
-	i := slices.IndexFunc(t.Claims, func(c Claim) bool { return c.Unit == unit })
-	if i < 0 {
-		return Claim{}, false
-	}
-	return t.Claims[i], true
+	return find(t.Claims, func(c Claim) bool { return c.Unit == unit })
 }
 
 // Held gives the claims of a session.

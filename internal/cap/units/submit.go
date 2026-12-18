@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Altirix/switchboard/internal/cap/kit"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/units"
@@ -18,10 +19,6 @@ const EventSubmitted = "unit_submitted"
 
 // maxCheckText is how much of a failed check's text unit_submit gives back.
 const maxCheckText = 4000
-
-var submitTool = gateway.Tool{
-	Definition: json.RawMessage(`{"name":"unit_submit","description":"Mark a unit that you hold as ready for review. It runs the project's checks, saves and pushes your work, and tells the owner. It refuses while a check fails or a shared unit that the unit needs has a newer version.","inputSchema":{"type":"object","properties":{"unit":{"type":"string","description":"The unit id."}},"required":["unit"]}}`),
-}
 
 // submit runs the checks of a unit, saves and pushes, and marks the unit as ready (docs/design.md, section 9.3).
 func (c *Capability) submit(ctx context.Context, s *gateway.Session, args json.RawMessage) (string, error) {
@@ -38,12 +35,7 @@ func (c *Capability) submit(ctx context.Context, s *gateway.Session, args json.R
 	if !ok {
 		return "", fmt.Errorf("%s is not a unit of this project. Call list_units for the ids", id)
 	}
-	var held bool
-	_ = c.m.read(p.Name, func(t *Table) {
-		h, ok := t.Holder(id)
-		held = ok && h.Session == s.ID()
-	})
-	if !held {
+	if !c.holds(s, id) {
 		return "", fmt.Errorf("this session does not hold %s: claim it first", id)
 	}
 	if err := c.check(ctx, s, u); err != nil {
@@ -65,7 +57,7 @@ func (c *Capability) submit(ctx context.Context, s *gateway.Session, args json.R
 		return "", err
 	}
 	s.Emit(gateway.Event{Type: EventSubmitted, Branch: branch, Commit: commit, Detail: id})
-	return fmt.Sprintf("%s %s is ready for review on branch %s at %s. A new save on the branch clears the mark: submit again after it.", note, id, branch, commit[:min(12, len(commit))]), nil
+	return fmt.Sprintf("%s %s is ready for review on branch %s at %s. A new save on the branch clears the mark: submit again after it.", note, id, branch, kit.Short(commit)), nil
 }
 
 // check runs the checks of the other capabilities, then the server's tools of units.submit.checks.
@@ -85,7 +77,7 @@ func (c *Capability) check(ctx context.Context, s *gateway.Session, u units.Unit
 		case err != nil:
 			failed = append(failed, err.Error())
 		case isErr:
-			failed = append(failed, chk.Tool+" failed: "+clip(text))
+			failed = append(failed, chk.Tool+" failed: "+kit.Clip(text, maxCheckText))
 		}
 	}
 	if len(failed) > 0 {
@@ -115,13 +107,6 @@ func Expand(args json.RawMessage, pairs ...string) json.RawMessage {
 		quoted[i] = string(b[1 : len(b)-1])
 	}
 	return json.RawMessage(strings.NewReplacer(quoted...).Replace(string(args)))
-}
-
-func clip(s string) string {
-	if len(s) > maxCheckText {
-		return s[:maxCheckText] + "…"
-	}
-	return s
 }
 
 // Observe drops the ready marks of a branch that has new work.

@@ -73,6 +73,7 @@ func TestTools(t *testing.T) {
 		{"cache_build", `{"sample":"none.bin"}`, "no sample none.bin"},
 		{"cache_lookup", `{}`, "sample is empty"},
 		{"cache_build", `{"x":1}`, "arguments"},
+		{"cache_build", `{"sample":"../fw.bin"}`, "not a sample name"},
 	} {
 		if out, isErr := c.Call("app", sid, bad.tool, bad.args); !isErr || !strings.Contains(out, bad.want) {
 			t.Errorf("%s %s = %s", bad.tool, bad.args, out)

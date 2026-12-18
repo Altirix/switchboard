@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/build"
+	"github.com/Altirix/switchboard/internal/cap/kit"
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/store"
@@ -86,25 +87,16 @@ type Manager struct {
 // maxBuilds is how many builds run at once on one gateway.
 const maxBuilds = 2
 
-var (
-	openMu sync.Mutex
-	opened = map[string]*Manager{}
-)
+var opened kit.PerDir[Manager]
 
 // Open gives the manager of a gateway config. Every caller with the same state folder gets the same Manager.
 func Open(cfg *gateway.Config) *Manager {
-	openMu.Lock()
-	defer openMu.Unlock()
-	root := filepath.Clean(cfg.StateDir)
-	if m, ok := opened[root]; ok {
-		return m
-	}
-	m := &Manager{
-		cfg: cfg, store: storecap.Open(cfg), Log: slog.New(slog.DiscardHandler), Now: time.Now, ctx: context.Background(),
-		slots: make(chan struct{}, maxBuilds), jobs: map[string]*job{},
-	}
-	opened[root] = m
-	return m
+	return opened.Get(cfg.StateDir, func(string) *Manager {
+		return &Manager{
+			cfg: cfg, store: storecap.Open(cfg), Log: slog.New(slog.DiscardHandler), Now: time.Now, ctx: context.Background(),
+			slots: make(chan struct{}, maxBuilds), jobs: map[string]*job{},
+		}
+	})
 }
 
 // Wait returns when no build runs.
@@ -120,22 +112,19 @@ func (m *Manager) key(p gateway.Project, c *gateway.CacheConfig, sum string) str
 	return filepath.Join(m.projectDir(p.Name), "cache", sum, c.Profile+"-"+hex.EncodeToString(v[:6]))
 }
 
-// config gives the cache config of a project's kind.
-func (m *Manager) config(p gateway.Project) (*gateway.CacheConfig, error) {
+// sample gives the cache config of a project's kind and one of its samples.
+func (m *Manager) sample(p gateway.Project, name string) (*gateway.CacheConfig, store.Sample, error) {
 	k, ok := m.cfg.Kinds[p.Kind]
 	if !ok || k.Cache == nil {
-		return nil, fmt.Errorf("the kind of project %s has no cache", p.Name)
+		return nil, store.Sample{}, fmt.Errorf("the kind of project %s has no cache", p.Name)
 	}
-	return k.Cache, nil
+	s, err := m.store.Get(p.Name, name)
+	return k.Cache, s, err
 }
 
 // Entry gives the state of a sample's entry.
 func (m *Manager) Entry(p gateway.Project, name string) (Entry, error) {
-	c, err := m.config(p)
-	if err != nil {
-		return Entry{}, err
-	}
-	s, err := m.store.Get(p.Name, name)
+	c, s, err := m.sample(p, name)
 	if err != nil {
 		return Entry{}, err
 	}
@@ -168,11 +157,7 @@ func (m *Manager) entry(p gateway.Project, c *gateway.CacheConfig, s store.Sampl
 
 // Build starts the build of a sample's entry, unless it is ready or building. It does not wait for the build.
 func (m *Manager) Build(p gateway.Project, name string) (Entry, error) {
-	c, err := m.config(p)
-	if err != nil {
-		return Entry{}, err
-	}
-	s, err := m.store.Get(p.Name, name)
+	c, s, err := m.sample(p, name)
 	if err != nil {
 		return Entry{}, err
 	}
@@ -211,11 +196,7 @@ var ErrBuilding = errors.New("the cache of this sample is building: wait for the
 
 // Purge deletes a sample's entry, so the next build makes it again.
 func (m *Manager) Purge(p gateway.Project, name string) error {
-	c, err := m.config(p)
-	if err != nil {
-		return err
-	}
-	s, err := m.store.Get(p.Name, name)
+	c, s, err := m.sample(p, name)
 	if err != nil {
 		return err
 	}

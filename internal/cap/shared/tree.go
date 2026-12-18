@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gitx"
 )
 
@@ -34,7 +35,8 @@ func tree(ctx context.Context, g gitx.Git, cache, commit string, paths []string)
 	if commit == "" || len(paths) == 0 {
 		return out, nil
 	}
-	args := append([]string{"ls-tree", "-r", "-l", "-z", "--full-tree", commit, "--"}, paths...)
+	// The paths are literal: a unit path such as ":(glob)**" must not reach files of other units.
+	args := append([]string{"--literal-pathspecs", "ls-tree", "-r", "-l", "-z", "--full-tree", commit, "--"}, paths...)
 	text, err := g.Run(ctx, cache, args...)
 	if err != nil {
 		return nil, err
@@ -94,7 +96,7 @@ func write(ctx context.Context, g gitx.Git, cache string, root *os.Root, paths [
 		if e.exec {
 			mode = 0o770
 		}
-		if err := root.WriteFile(name, []byte(content), mode); err != nil {
+		if err := workspace.WriteFile(root, name, []byte(content), mode); err != nil {
 			return errors.Join(fmt.Errorf("write %s", name), err)
 		}
 	}
