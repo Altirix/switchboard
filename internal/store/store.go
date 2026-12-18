@@ -143,8 +143,9 @@ func (s *Store) load(project string) (map[string]Sample, error) {
 	out := make(map[string]Sample, len(list))
 	for _, x := range list {
 		// Today a session's server runs as the gateway's user, so it can write this file (docs/design.md, section
-		// 10.2). An entry with a bad name or sum could reach a path outside the project's folder.
-		if !ValidName(x.Name) || !validSum(x.SHA256) {
+		// 10.2). An entry with a bad name or sum could reach a path outside the project's folder, and one with a
+		// negative size could lower the project's use under its quota.
+		if !ValidName(x.Name) || !validSum(x.SHA256) || x.Size < 0 {
 			s.Log.Warn("dropped a bad entry of samples.json", "project", logtext.Clean(project), "name", logtext.Clean(x.Name), "sha256", logtext.Clean(x.SHA256))
 			continue
 		}

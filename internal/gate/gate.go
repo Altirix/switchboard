@@ -263,7 +263,7 @@ func isZeroID(id string) bool {
 // safe as a single command argument.
 func ValidBranch(b string) bool {
 	if b == "" || len(b) > MaxBranchLen || strings.HasPrefix(b, "-") || strings.HasPrefix(b, "/") || strings.HasSuffix(b, "/") ||
-		strings.HasSuffix(b, ".") || strings.HasSuffix(b, ".lock") || strings.Contains(b, "..") ||
+		strings.HasSuffix(b, ".") || strings.HasSuffix(b, ".lock") || strings.Contains(b, ".lock/") || strings.Contains(b, "..") ||
 		strings.Contains(b, "//") || strings.Contains(b, "@{") || b == "@" ||
 		strings.HasPrefix(b, ".") || strings.Contains(b, "/.") { // No part may start with a dot.
 		return false
