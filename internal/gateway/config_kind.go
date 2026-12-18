@@ -46,6 +46,9 @@ type Kind struct {
 	// Sidecars are more processes for each session, by name. They start before the server and stop after it
 	// (docs/design.md, section 14c). They need the sidecars capability.
 	Sidecars map[string]SidecarConfig `json:"sidecars,omitempty"`
+	// SharedTmp gives a session's server and sidecars one private /tmp, such as for an X display and a browser. It
+	// needs the sidecars capability and the runner. Without it, each unit has a /tmp of its own.
+	SharedTmp bool `json:"sharedTmp,omitempty"`
 	// View is what the portal shows of the kind's servers (docs/design.md, section 12.6). It needs the view
 	// capability.
 	View *ViewConfig `json:"view,omitempty"`
@@ -188,6 +191,12 @@ func (c *Config) completeKind(name string, k *Kind) error {
 	}
 	if k.Has("relay") && c.Relay == nil {
 		return errors.New("capability relay needs the relay listener")
+	}
+	switch {
+	case k.SharedTmp && len(k.Sidecars) == 0:
+		return errors.New("sharedTmp needs sidecars: it shares /tmp between the server and its sidecars")
+	case k.SharedTmp && c.Runner == nil:
+		return errors.New("sharedTmp needs the runner: without it, every server shares the machine's /tmp")
 	}
 	return nil
 }

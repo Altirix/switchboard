@@ -101,6 +101,14 @@ if RUNNER:
         machine.succeed(f"systemctl is-active switchboard-{sid.lower()}.service")
         machine.succeed(f"systemctl is-active switchboard-sidecar-{sid.lower()}-engine.service")
 
+    with subtest("the runner: the server and its sidecar share one private /tmp"):
+        seen = json.loads(call(sid, "look", {"path": "/tmp"}))
+        assert "from-sidecar" in seen["names"], seen
+        machine.fail("test -e /tmp/from-sidecar")
+        tmp = f"/var/lib/switchboard/sock/{sid}/tmp"
+        assert machine.succeed(f"stat -c %a {tmp}").strip() == "1770"
+        machine.succeed(f"test -e {tmp}/from-sidecar")
+
     with subtest("the runner: the session's units get the owner's limit"):
         for unit in [f"switchboard-{sid.lower()}", f"switchboard-sidecar-{sid.lower()}-engine"]:
             tasks = machine.succeed(f"systemctl show -p TasksMax --value {unit}.service").strip()

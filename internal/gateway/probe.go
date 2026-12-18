@@ -82,7 +82,7 @@ func (s *Server) probeKind(ctx context.Context, k *kindState) (probeResult, erro
 
 // probeSidecars starts the kind's sidecars for the probe. stop stops them and removes their sockets.
 func (s *Server) probeSidecars(ctx context.Context, k *kindState, expand func(string) string, sockDir, work string, vars map[string]string) (stop func(), err error) {
-	if err := s.makeSocketDir(sockDir); err != nil {
+	if err := s.makeSocketDir(sockDir, k); err != nil {
 		return nil, err
 	}
 	grace := time.Duration(k.StopGrace)
