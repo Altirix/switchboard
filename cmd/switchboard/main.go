@@ -352,7 +352,7 @@ func serve(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Logge
 		defer stopRunners()
 		log.Info("remote runners listening", "address", l.runners.Addr().String())
 		go func() {
-			if err := srv.ServeRunners(runnersCtx, l.runners); err != nil {
+			if err := srv.ServeRunners(runnersCtx, limitListen(l.runners, maxConns)); err != nil {
 				log.Error("remote runners", "error", err.Error())
 			}
 		}()

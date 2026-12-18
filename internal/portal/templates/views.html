@@ -11,7 +11,7 @@
     <td data-label="Host" class="mono">{{.Host}}{{if .Down}}<br><span class="muted small">last known</span>{{end}}</td>
     <td data-label="Type" class="mono">{{.Type}}</td>
     <td data-label="Sessions">{{len .Sessions}}</td>
-    <td data-label="Displays">{{if .PerSession}}{{if .Live}}<ul class="chips">{{range .Live}}<li><a class="chip" href="/{{$h}}/views/{{$k}}/{{.Session}}">{{.Client}} · <span class="mono">{{slice .Session 0 6}}</span></a></li>{{end}}</ul>{{else}}<span class="muted">None live</span>{{end}}{{else if eq .Type "render"}}-{{else}}One for the kind{{end}}</td>
+    <td data-label="Displays">{{if .PerSession}}{{if .Live}}<ul class="chips">{{range .Live}}<li><a class="chip" href="/{{$h}}/views/{{$k}}/{{.Session}}">{{.Client}} · <span class="mono">{{head .Session 6}}</span></a></li>{{end}}</ul>{{else}}<span class="muted">None live</span>{{end}}{{else if eq .Type "render"}}-{{else}}One for the kind{{end}}</td>
     <td data-label="State">{{if eq .Type "render"}}<span class="muted">On demand</span>{{else if .PerSession}}{{if .Live}}<span class="status tone-ok"><span aria-hidden="true">●</span> {{len .Live}} live</span>{{else}}<span class="muted">None live</span>{{end}}{{else if .Sessions}}<span class="status tone-ok"><span aria-hidden="true">●</span> live</span>{{else}}<span class="muted">No session</span>{{end}}</td>
     <td data-label="Open" class="right"><a href="/{{.Host}}/views/{{.Kind}}">{{if eq .Type "render"}}Open render{{else}}Open view{{end}}</a></td>
   </tr>{{end}}</tbody>

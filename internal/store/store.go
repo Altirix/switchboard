@@ -91,9 +91,10 @@ func Open(stateDir string) *Store {
 
 // ValidName reports whether name may name a sample: one plain file name that is safe in a path and in a header.
 // It refuses control characters (C0 and C1) and format characters, such as bidi and zero-width marks, which make a
-// name show as another. It also refuses a name of only spaces.
+// name show as another. It also refuses a name of only spaces, and a name that starts with "-", which a cache command
+// could read as an option.
 func ValidName(name string) bool {
-	if strings.TrimSpace(name) == "" || len(name) > 200 || !utf8.ValidString(name) || strings.HasPrefix(name, ".") {
+	if strings.TrimSpace(name) == "" || len(name) > 200 || !utf8.ValidString(name) || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "-") {
 		return false
 	}
 	return !strings.ContainsFunc(name, func(r rune) bool {

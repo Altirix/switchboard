@@ -209,3 +209,24 @@ func TestProjectLimitsAndOrder(t *testing.T) {
 		t.Errorf("projects.json = %s, %v", b, err)
 	}
 }
+
+// A project's repo on the gateway's own host must not be in the gateway's state folder, where the cache of another
+// project is. A local repo outside it still works.
+func TestARepoInTheStateFolderIsRefused(t *testing.T) {
+	t.Parallel()
+	e := projectEnv(t)
+	state := e.srv.cfg.StateDir
+	for name, repo := range map[string]string{
+		"an absolute path":      filepath.Join(state, "projects", "p", "cache.git"),
+		"a file address":        "file://" + filepath.Join(state, "projects", "p", "cache.git"),
+		"a relative path":       "../p/cache.git",
+		"a path with an escape": "file://" + filepath.Join(state, "%70rojects"),
+	} {
+		if _, err := e.srv.AddProject(Project{Name: "thief", Kind: "code", Repo: repo}); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	if _, err := e.srv.AddProject(Project{Name: "app", Kind: "code", Repo: filepath.Join(t.TempDir(), "app.git")}); err != nil {
+		t.Errorf("a local repo outside the state folder: %v", err)
+	}
+}

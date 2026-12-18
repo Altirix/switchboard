@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/gate"
+	"github.com/Altirix/switchboard/internal/gitx"
 	"github.com/Altirix/switchboard/internal/logtext"
 	"github.com/Altirix/switchboard/internal/runner"
 )
@@ -64,6 +65,12 @@ func (p *Project) complete(cfg *Config) error {
 	}
 	if strings.ContainsAny(p.Repo, "\x00\n") {
 		return fmt.Errorf("project %s: repo has a control character", p.Name)
+	}
+	if p.Repo != "" {
+		// A local repo in the state folder would let this project fetch the cache of another one.
+		if err := gitx.CheckRepo(p.Repo, cfg.StateDir); err != nil {
+			return fmt.Errorf("project %s: %w", p.Name, err)
+		}
 	}
 	if p.MaxSessions <= 0 || p.MaxSessions > k.MaxSessions {
 		p.MaxSessions = k.MaxSessions

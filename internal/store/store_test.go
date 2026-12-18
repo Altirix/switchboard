@@ -46,7 +46,7 @@ func TestValidName(t *testing.T) {
 		"": false, ".hidden": false, "..": false, "a/b": false, "a\\b": false, "a\nb": false, "a\x7fb": false,
 		strings.Repeat("a", 201): false, "\xff": false,
 		"x y": true, "invoice\u202efdp.exe": false, "a\u0085b": false, "a\u200bb": false, "a\ufeffb": false,
-		" ": false, " \t ": false, "\u00a0\u3000": false,
+		"-rf": false, "--help.bin": false, "a-b": true, " ": false, " \t ": false, "\u00a0\u3000": false,
 	} {
 		if ValidName(name) != want {
 			t.Errorf("ValidName(%q) = %v", name, !want)
