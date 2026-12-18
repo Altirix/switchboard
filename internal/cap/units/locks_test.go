@@ -23,7 +23,7 @@ func TestTheRunnerLocksOtherUnits(t *testing.T) {
 	}
 	args := strings.Split(string(b), "\n")
 	for _, board := range []string{"main", "io"} {
-		if !slices.Contains(args, "--property=BindReadOnlyPaths=-"+filepath.Join(work, "boards", board)) {
+		if !slices.Contains(args, "--property=ReadOnlyPaths=-"+filepath.Join(work, "boards", board)) {
 			t.Errorf("boards/%s is not locked at the start: %v", board, args)
 		}
 	}
