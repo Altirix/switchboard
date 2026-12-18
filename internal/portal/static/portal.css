@@ -134,12 +134,17 @@ fieldset.field legend { font-weight: 500; padding: 0; margin-bottom: 6px; }
 .field .field-inline input { width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .hint { margin: 0; color: var(--muted); font-size: 13px; }
-.form-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.form-actions { display: flex; gap: 8px; justify-content: flex-start; }
 .upload { padding: 16px 20px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; border-style: dashed; }
 .upload-pick { min-width: 0; max-width: 100%; }
 .upload-pick input[type="file"] { max-width: 100%; }
 .upload-progress { width: 100%; display: flex; gap: 12px; align-items: center; }
 .upload-progress progress { flex: 1; }
+
+/* A quota card, as the project details board draws it: the use in large type over its meter. */
+.quota { padding: 16px 20px; display: grid; gap: 8px; }
+.quota p { margin: 0; }
+.quota-value { font-size: 22px; font-weight: 600; }
 
 /* Banners, empty states and the danger zone */
 .banner { border-radius: 10px; padding: 12px 16px; border: 1px solid var(--border); background: var(--surface); }
@@ -149,11 +154,13 @@ fieldset.field legend { font-weight: 500; padding: 0; margin-bottom: 6px; }
 .banner span, .banner details { color: var(--text); }
 .empty { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 24px; text-align: center; }
 .empty-title { font-size: 16px; margin: 0 0 4px; }
-/* A confirm, as the drain board draws it: a plain card. Only the destructive button carries the danger colour (PD22). */
-.danger-zone { display: flex; justify-content: space-between; gap: 16px; align-items: center; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; flex-wrap: wrap; }
-.danger-zone p { margin: 4px 0 0; }
-.danger-zone form { display: flex; flex-wrap: wrap; gap: 8px; }
-.danger-zone form label { flex: 1 1 160px; }
+/* A confirm, as the scope details board draws it: one row in a card with a danger border. The text takes the room
+   that the field and the button leave. */
+.danger-zone { display: flex; justify-content: space-between; gap: 16px; align-items: center; background: var(--surface); border: 1px solid var(--danger); border-radius: 10px; padding: 16px 20px; }
+.danger-zone > div { flex: 1 1 auto; min-width: 0; }
+.danger-zone p { margin: 4px 0 0; color: var(--muted); }
+.danger-zone form { display: flex; flex: 0 0 auto; gap: 16px; align-items: center; }
+.danger-zone form label { flex: 0 0 200px; }
 .danger-zone form input { width: 100%; }
 
 /* Below the boards' width, list tables take less space between columns, so wide tables fit a 1280 px window. */
@@ -175,6 +182,8 @@ fieldset.field legend { font-weight: 500; padding: 0; margin-bottom: 6px; }
   .live [data-live-word] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   main { padding: 16px; }
   .two, .field-row { grid-template-columns: minmax(0, 1fr); }
+  .danger-zone, .danger-zone form { flex-wrap: wrap; }
+  .danger-zone form label { flex: 1 1 160px; }
   .btn { min-height: 44px; }
   table[data-cards] thead { display: none; }
   table[data-cards] tr { display: block; border-bottom: 1px solid var(--border); padding: 8px 0; }

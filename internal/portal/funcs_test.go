@@ -116,8 +116,8 @@ func TestProjectAndSampleDetails(t *testing.T) {
 	upload(t, e, "app", "a.bin", "same")
 	upload(t, e, "app", "b.bin", "same")
 	upload(t, e, "app", "c.bin", "other")
-	contains(t, e.get("/local/projects/app", http.StatusOK), "workspace, store", "9 B of 4.9 KiB")
-	if body := e.get("/local/projects/plain", http.StatusOK); strings.Contains(body, "Quota used") || !strings.Contains(body, "workspace, relay") {
+	contains(t, e.get("/local/projects/app", http.StatusOK), "workspace, store", "Samples quota", "9 B of 4.9 KiB", "3 files.")
+	if body := e.get("/local/projects/plain", http.StatusOK); strings.Contains(body, "Samples quota") || !strings.Contains(body, "workspace, relay") {
 		t.Error("a project without the store shows no quota, and shows its own kind")
 	}
 	list, err := e.portal.store.List("app")

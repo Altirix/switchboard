@@ -25,19 +25,30 @@ func withRunner(t *testing.T, c *Config) string {
 // withRunnerKind is withRunner with the runner's kind "p", such as one with a cap. The gateway gets the same cap.
 func withRunnerKind(t *testing.T, c *Config, k runner.Kind) string {
 	t.Helper()
+	return withRunnerKinds(t, c, map[string]runner.Kind{"p": k})
+}
+
+// withRunnerKinds starts a runner with fake systemd tools for the named kinds, with each kind's limits as its cap. It
+// gives the folder where the fakes write their arguments.
+func withRunnerKinds(t *testing.T, c *Config, kinds map[string]runner.Kind) string {
+	t.Helper()
 	dir := shortDir(t)
 	fake := filepath.Join(dir, "fake")
 	must(t, os.MkdirAll(fake, 0o700))
 	run, ctl := runnertest.Link(t, fake, "systemd-run"), runnertest.Link(t, fake, "systemctl")
 	rc := runner.Config{
 		Socket: filepath.Join(dir, "r.sock"), StateDir: c.StateDir, Group: "switchboard", SystemdRun: run, Systemctl: ctl,
-		Kinds: map[string]runner.Kind{"p": k},
+		Kinds: kinds,
 	}
 	l, err := runner.Listen(context.Background(), rc, nil)
 	must(t, err)
 	t.Cleanup(func() { _ = l.Close() })
 	go func() { _ = runner.NewServer(rc, slog.New(slog.DiscardHandler)).Serve(l) }()
-	c.Runner = &RunnerClient{Socket: rc.Socket, Caps: map[string]RunnerCap{"p": {MemoryMax: k.MemoryMax, TasksMax: k.TasksMax}}}
+	caps := map[string]RunnerCap{}
+	for name, k := range kinds {
+		caps[name] = RunnerCap{MemoryMax: k.MemoryMax, TasksMax: k.TasksMax}
+	}
+	c.Runner = &RunnerClient{Socket: rc.Socket, Caps: caps}
 	must(t, c.Runner.complete())
 	return fake
 }

@@ -16,10 +16,8 @@
   <div class="field"><label for="repo">Repository</label>
     <input type="text" id="repo" name="repo" value="{{$d.P.Repo}}" placeholder="git@github.com:owner/repo.git" autocomplete="off" aria-describedby="repo-hint">
     <p class="hint" id="repo-hint">The relay fetches and pushes here. Leave it empty for a project without a remote.</p></div>
-  <div class="field-row">
-    <div class="field"><label for="base">Base branch</label><input type="text" id="base" name="baseBranch" value="{{$d.P.BaseBranch}}" autocomplete="off"></div>
-    <div class="field"><label for="max">Sessions</label><input id="max" name="maxSessions" type="number" min="1" value="{{with $d.P.MaxSessions}}{{.}}{{end}}" placeholder="The kind's limit"></div>
-  </div>
+  <div class="field"><label for="base">Base branch</label><input type="text" id="base" name="baseBranch" value="{{$d.P.BaseBranch}}" autocomplete="off"></div>
+  {{template "caps" (dict "P" $d.P "Kinds" $d.Kinds "Mem" $d.Mem)}}
   <div class="form-actions"><a class="btn" href="/{{.Host}}/projects">Cancel</a><button class="btn primary" type="submit">Create</button></div>
 </form>
 </section>
