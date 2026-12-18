@@ -50,7 +50,7 @@ func TestStartWaitsForEachSocketThenStops(t *testing.T) {
 	if err := os.WriteFile(a.Socket, nil, 0o600); err != nil { // an old socket from a crash
 		t.Fatal(err)
 	}
-	g, err := Start(context.Background(), []Spec{a, b}, grace)
+	g, err := Start(context.Background(), []Spec{a, b}, grace, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,16 +74,14 @@ func TestStartWaitsForEachSocketThenStops(t *testing.T) {
 
 func TestAliveIsFalseWhenOneExits(t *testing.T) {
 	t.Parallel()
-	g, err := Start(context.Background(), []Spec{spec(t, "a", true)}, grace)
+	g, err := Start(context.Background(), []Spec{spec(t, "a", true)}, grace, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer g.Stop(grace)
 	p := g.procs[0]
-	if err := p.cmd.Process.Kill(); err != nil {
-		t.Fatal(err)
-	}
-	<-p.done
+	p.Signal(true)
+	<-p.Done()
 	if g.Alive() || g.Status()[0].Running {
 		t.Fatal("alive after the sidecar died")
 	}
@@ -96,7 +94,7 @@ func TestStartFailsAndStopsTheOthers(t *testing.T) {
 	bad := spec(t, "bad", true)
 	bad.Socket = filepath.Join(t.TempDir(), "none", "bad.sock")
 	bad.Env[1] = testmcp.SocketVar + "=" + bad.Socket
-	_, err := Start(context.Background(), []Spec{a, bad}, grace)
+	_, err := Start(context.Background(), []Spec{a, bad}, grace, nil)
 	if err == nil || !strings.Contains(err.Error(), "sidecar bad: it exited before it listened") {
 		t.Fatalf("err = %v", err)
 	}
@@ -112,7 +110,7 @@ func TestStartTimesOutWithoutASocket(t *testing.T) {
 	// The sidecar listens elsewhere, so its socket never appears.
 	s.Env[1] = testmcp.SocketVar + "=" + filepath.Join(t.TempDir(), "elsewhere.sock")
 	s.Timeout = 200 * time.Millisecond
-	_, err := Start(context.Background(), []Spec{s}, grace)
+	_, err := Start(context.Background(), []Spec{s}, grace, nil)
 	if err == nil || !strings.Contains(err.Error(), "no socket at") {
 		t.Fatalf("err = %v", err)
 	}
@@ -121,13 +119,13 @@ func TestStartTimesOutWithoutASocket(t *testing.T) {
 func TestStartWithoutWaitAndABadCommand(t *testing.T) {
 	t.Parallel()
 	s := spec(t, "nowait", false)
-	g, err := Start(context.Background(), []Spec{s}, grace)
+	g, err := Start(context.Background(), []Spec{s}, grace, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	g.Stop(grace)
 	s.Path = filepath.Join(t.TempDir(), "missing")
-	if _, err := Start(context.Background(), []Spec{s}, grace); err == nil || !strings.Contains(err.Error(), "start:") {
+	if _, err := Start(context.Background(), []Spec{s}, grace, nil); err == nil || !strings.Contains(err.Error(), "start:") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -138,7 +136,7 @@ func TestStopKillsAfterGrace(t *testing.T) {
 	// for its socket is a wait for the handler too.
 	s := spec(t, "stubborn", true)
 	s.Env = append(s.Env, testmcp.StubbornVar+"=1")
-	g, err := Start(context.Background(), []Spec{s}, grace)
+	g, err := Start(context.Background(), []Spec{s}, grace, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

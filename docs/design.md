@@ -437,6 +437,8 @@ The runner:
    `BindReadOnlyPaths` for everything outside the claim.
 5. Creates a socketpair, gives one end to the unit as `StandardInputFileDescriptor` and
    `StandardOutputFileDescriptor`, and sends the other end to the gateway with `SCM_RIGHTS`. This is the stdio bridge.
+6. Starts each sidecar of a session in a unit of its own, with the same settings as the server's unit. The units of a
+   session share the session's socket folder. The runner stops a sidecar's unit when the gateway's connection closes.
 
 ## 7. Implementation stack
 

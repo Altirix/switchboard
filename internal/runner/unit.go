@@ -2,11 +2,14 @@ package runner
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"net"
 	"path/filepath"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/child"
+	"github.com/Altirix/switchboard/internal/sidecar"
 )
 
 // signalTimeout bounds one signal request to the runner.
@@ -21,6 +24,45 @@ func Start(ctx context.Context, socket string, req Request, spec child.Spec) (*c
 	}
 	u := &remote{conn: conn, socket: socket, unit: unit}
 	return child.Attach(u, conn, conn, spec), nil
+}
+
+// StartSidecar asks the runner at socket to spawn the sidecar that req names. Its output goes to out. It is done when
+// its unit ends: the runner closes the connection then.
+func StartSidecar(ctx context.Context, socket string, req Request, out io.Writer) (sidecar.Process, error) {
+	conn, unit, err := Spawn(ctx, socket, req)
+	if err != nil {
+		return nil, err
+	}
+	// The connection stays open both ways: when it closes, the runner stops the unit.
+	if out == nil {
+		out = io.Discard
+	}
+	sc := &remoteSidecar{remote: remote{conn: conn, socket: socket, unit: unit}, done: make(chan struct{})}
+	go func() {
+		_, _ = io.Copy(out, conn)
+		_ = conn.Close()
+		close(sc.done)
+	}()
+	return sc, nil
+}
+
+// remoteSidecar is a sidecar in a unit that the runner started.
+type remoteSidecar struct {
+	remote
+	done chan struct{}
+}
+
+func (r *remoteSidecar) Done() <-chan struct{} { return r.done }
+func (r *remoteSidecar) Err() error            { return fmt.Errorf("its unit %s ended", r.unit) }
+
+// Signal sends SIGTERM or SIGKILL to the unit. After SIGKILL it also closes the connection, so the sidecar is done
+// even when the runner cannot be reached.
+func (r *remoteSidecar) Signal(kill bool) {
+	if kill {
+		r.Kill()
+		return
+	}
+	r.Terminate()
 }
 
 // remote is a server in a unit that the runner started.

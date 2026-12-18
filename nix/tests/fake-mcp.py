@@ -1,9 +1,11 @@
 """A small MCP server for the VM tests. "write" writes a file in the work directory. "look" gives the user, the
-working directory and the names in a folder, or null when the folder cannot be read."""
+working directory and the names in a folder, or null when the folder cannot be read. "dial" gives what the sidecar
+"engine" answers on its socket."""
 
 import json
 import os
 import pwd
+import socket
 import sys
 
 TOOLS = [
@@ -21,7 +23,18 @@ TOOLS = [
         "description": "Give the user, the working directory and the names in a folder.",
         "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
     },
+    {
+        "name": "dial",
+        "description": "Give what the sidecar engine answers on its socket.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
+
+
+def dial():
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.connect(os.environ["SWITCHBOARD_SIDECAR_ENGINE"])
+        return s.makefile().readline().strip()
 
 
 def look(path):
@@ -53,6 +66,8 @@ def answer(msg):
     if method == "tools/call" and params.get("name") == "look":
         text = json.dumps(look((params.get("arguments") or {})["path"]))
         return {"content": [{"type": "text", "text": text}]}
+    if method == "tools/call" and params.get("name") == "dial":
+        return {"content": [{"type": "text", "text": dial()}]}
     if method == "ping":
         return {}
     return None

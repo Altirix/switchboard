@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -35,12 +36,16 @@ func (s *Session) inWorkdir(rel string) (string, bool) {
 	return p, strings.HasPrefix(p, work+string(filepath.Separator))
 }
 
-// SetWritable makes paths of the work directory writable again for the server, or read only, while it runs. The
-// paths are relative to the work directory. Without the runner, or before the server starts, it does nothing: the
-// Lockers give the paths at the start.
+// SetWritable makes paths of the work directory writable again for the server and the sidecars, or read only, while
+// they run. The paths are relative to the work directory. Without the runner, or before the server starts, it does
+// nothing: the Lockers give the paths at the start.
 func (s *Session) SetWritable(ctx context.Context, paths []string, writable bool) error {
 	if s.srv.cfg.Runner == nil || s.State() != StateBound {
 		return nil
+	}
+	units := []string{runner.SessionUnit(s.id)}
+	for _, name := range slices.Sorted(maps.Keys(s.project.kind.Sidecars)) {
+		units = append(units, runner.SidecarUnit(s.id, name))
 	}
 	var errs []error
 	for _, rel := range paths {
@@ -48,7 +53,9 @@ func (s *Session) SetWritable(ctx context.Context, paths []string, writable bool
 		if !ok {
 			continue
 		}
-		errs = append(errs, runner.Bind(ctx, s.srv.cfg.Runner.Socket, runner.SessionUnit(s.id), p, !writable))
+		for _, unit := range units {
+			errs = append(errs, runner.Bind(ctx, s.srv.cfg.Runner.Socket, unit, p, !writable))
+		}
 	}
 	return errors.Join(errs...)
 }
