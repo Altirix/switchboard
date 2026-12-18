@@ -172,6 +172,7 @@ func New(cfg Config, opt Options) (*Server, error) {
 		return nil, err
 	}
 	s.edge = edge
+	warn(opt.Log, cfg.Warnings())
 	for _, name := range cfg.KindNames() {
 		k, err := s.newKind(name, cfg.Kinds[name])
 		if err != nil {
@@ -192,6 +193,13 @@ func New(cfg Config, opt Options) (*Server, error) {
 		}
 	}
 	return s, nil
+}
+
+// warn logs the weak parts of the config at start.
+func warn(log *slog.Logger, warnings []string) {
+	for _, w := range warnings {
+		log.Warn("weak config", "warning", w)
+	}
 }
 
 func (s *Server) newKind(name string, k Kind) (*kindState, error) {
