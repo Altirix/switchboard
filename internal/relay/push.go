@@ -1,16 +1,14 @@
 package relay
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
+	"net/http"
 	"net/url"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -186,8 +184,7 @@ func (r *Relay) push(ctx context.Context, p gateway.RelayProject, branch string)
 	}
 	var pol gate.Policy
 	if err := r.getJSON(ctx, "/v1/policy?project="+url.QueryEscape(p.Name)+"&branch="+url.QueryEscape(branch), &pol); err != nil {
-		var se *StatusError
-		if errors.As(err, &se) && se.Status == 403 {
+		if se, ok := errors.AsType[*StatusError](err); ok && se.Status == http.StatusForbidden {
 			return commit, se.Body, nil
 		}
 		return commit, "", err
@@ -253,7 +250,12 @@ func (r *Relay) forkPoint(ctx context.Context, dir string, p gateway.RelayProjec
 			return "", err
 		}
 	}
-	out, err := r.git.RunInput(ctx, dir, nil, strings.NewReader(""), "hash-object", "-t", "tree", "--stdin")
+	return r.emptyTree(ctx, dir)
+}
+
+// emptyTree writes the empty tree and gives its id.
+func (r *Relay) emptyTree(ctx context.Context, dir string) (string, error) {
+	out, err := r.git.RunInput(ctx, dir, nil, strings.NewReader(""), "mktree")
 	return strings.TrimSpace(out), err
 }
 
@@ -311,38 +313,31 @@ func (r *Relay) symlink(ctx context.Context, dir, path, id string) (gate.Symlink
 // blobs lists the blobs that commit brings and the remote does not have, with their sizes and object ids. The
 // sha256 sums are not read yet.
 func (r *Relay) blobs(ctx context.Context, dir, commit string) ([]gate.Blob, []string, error) {
-	out, err := r.git.Run(ctx, dir, "rev-list", "--objects", commit, "--not", "--glob="+upstreamRefs+"*")
-	if err != nil {
+	objects, err := r.git.Run(ctx, dir, "rev-list", "--objects", commit, "--not", "--glob="+upstreamRefs+"*")
+	if err != nil || objects == "" {
 		return nil, nil, err
 	}
-	paths := map[string]string{}
-	var ids strings.Builder
-	for line := range strings.Lines(out) {
-		id, path, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
-		paths[id] = path
-		ids.WriteString(id + "\n")
-	}
-	if ids.Len() == 0 {
-		return nil, nil, nil
-	}
-	check, err := r.git.RunInput(ctx, dir, nil, strings.NewReader(ids.String()), "cat-file", "--batch-check=%(objecttype) %(objectname) %(objectsize)")
+	// Each line of rev-list is an object id and its path, which %(rest) gives back.
+	check, err := r.git.RunInput(ctx, dir, nil, strings.NewReader(objects), "cat-file", "--batch-check=%(objecttype) %(objectname) %(objectsize) %(rest)")
 	if err != nil {
 		return nil, nil, err
 	}
 	var blobs []gate.Blob
-	var blobIDs []string
+	var ids []string
 	for line := range strings.Lines(check) {
-		var typ, id string
-		var size int64
-		if _, err := fmt.Sscan(line, &typ, &id, &size); err != nil {
+		typ, rest, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
+		id, rest, _ := strings.Cut(rest, " ")
+		sizeText, path, _ := strings.Cut(rest, " ")
+		size, err := strconv.ParseInt(sizeText, 10, 64)
+		if err != nil {
 			return nil, nil, fmt.Errorf("cat-file %q: %w", line, err)
 		}
 		if typ == "blob" {
-			blobs = append(blobs, gate.Blob{Path: paths[id], Size: size})
-			blobIDs = append(blobIDs, id)
+			blobs = append(blobs, gate.Blob{Path: path, Size: size})
+			ids = append(ids, id)
 		}
 	}
-	return blobs, blobIDs, nil
+	return blobs, ids, nil
 }
 
 // blobHashes reads the sha256 of each blob's content, when the policy lists sample hashes. Blobs over the size limit
@@ -352,30 +347,11 @@ func (r *Relay) blobHashes(ctx context.Context, dir string, pol gate.Policy, blo
 		return nil
 	}
 	for i, id := range ids {
-		sum, err := r.hashBlob(ctx, dir, id)
-		if err != nil {
+		h := sha256.New()
+		if err := r.git.Stream(ctx, dir, h, "cat-file", "blob", id); err != nil {
 			return err
 		}
-		blobs[i].SHA256 = sum
+		blobs[i].SHA256 = hex.EncodeToString(h.Sum(nil))
 	}
 	return nil
-}
-
-func (r *Relay) hashBlob(ctx context.Context, dir, id string) (string, error) {
-	cmd := exec.CommandContext(ctx, r.git.Executable(), gitx.Args("cat-file", "blob", id)...) //nolint:gosec // G204: the relay builds the arguments.
-	cmd.Dir = dir
-	cmd.Env = r.git.Env()
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return "", err
-	}
-	if err := cmd.Start(); err != nil {
-		return "", err
-	}
-	h := sha256.New()
-	_, copyErr := io.Copy(h, bufio.NewReader(out))
-	if err := errors.Join(copyErr, cmd.Wait()); err != nil {
-		return "", fmt.Errorf("cat-file blob %s: %w", id, err)
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }

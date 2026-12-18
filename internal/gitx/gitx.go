@@ -51,12 +51,8 @@ func (g Git) checkRepo() error {
 		return nil
 	}
 	for _, dir := range []string{g.gitDir, g.workTree} {
-		fi, err := os.Lstat(dir)
-		if err != nil {
-			return fmt.Errorf("%s: %w: %w", dir, ErrNotAFolder, err)
-		}
-		if !fi.IsDir() {
-			return fmt.Errorf("%s: %w", dir, ErrNotAFolder)
+		if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+			return fmt.Errorf("%s: %w", dir, errors.Join(ErrNotAFolder, err))
 		}
 	}
 	return nil
@@ -128,6 +124,11 @@ func (g Git) RunInput(ctx context.Context, dir string, extra []string, stdin io.
 	var out bytes.Buffer
 	err := g.run(ctx, dir, extra, stdin, &out, args)
 	return out.String(), err
+}
+
+// Stream runs git in dir and writes its standard output to stdout, for output too large to hold, such as a blob.
+func (g Git) Stream(ctx context.Context, dir string, stdout io.Writer, args ...string) error {
+	return g.run(ctx, dir, nil, nil, stdout, args)
 }
 
 // run runs one git command. git runs in its own process group: when ctx ends, the whole group is killed, so a child

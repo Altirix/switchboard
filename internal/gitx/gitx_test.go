@@ -317,3 +317,24 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 		<-time.After(10 * time.Millisecond)
 	}
 }
+
+func TestStreamWritesTheOutput(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	g := Git{}
+	if _, err := g.Run(ctx, dir, "init", "--quiet"); err != nil {
+		t.Fatal(err)
+	}
+	id, err := g.RunInput(ctx, dir, nil, strings.NewReader("content\n"), "hash-object", "-w", "--stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+
+	err = g.Stream(ctx, dir, &out, "cat-file", "blob", strings.TrimSpace(id))
+
+	if err != nil || out.String() != "content\n" {
+		t.Errorf("Stream = %q, %v", out.String(), err)
+	}
+}

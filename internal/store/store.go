@@ -181,13 +181,7 @@ func writeAtomic(path string, b []byte) error {
 	}
 	defer func() { _ = os.Remove(f.Name()) }()
 	_, err = f.Write(b)
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
+	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return err
 	}
 	return os.Rename(f.Name(), path)
@@ -321,12 +315,7 @@ func (s *Store) spool(r io.Reader) (path, sum string, n int64, err error) {
 	}
 	h := sha256.New()
 	n, err = io.Copy(io.MultiWriter(f, h), io.LimitReader(r, s.MaxFile+1))
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
+	err = errors.Join(err, f.Sync(), f.Close())
 	if err == nil && n > s.MaxFile {
 		err = ErrTooLarge
 	}
@@ -359,10 +348,8 @@ func (s *Store) link(project, name, tmp, sum string) (string, error) {
 
 // Update sets the tags and notes of a sample. A nil value keeps what is there.
 func (s *Store) Update(project, name string, tags []string, notes *string) (Sample, error) {
-	for _, t := range tags {
-		if !validTag(t) {
-			return Sample{}, ErrBadTags
-		}
+	if slices.ContainsFunc(tags, func(t string) bool { return !validTag(t) }) {
+		return Sample{}, ErrBadTags
 	}
 	if notes != nil && utf8.RuneCountInString(*notes) > 4000 {
 		return Sample{}, ErrNotesSize

@@ -451,3 +451,43 @@ func TestValidSum(t *testing.T) {
 		}
 	}
 }
+
+// A sample whose file is gone from the project's folder cannot be verified.
+func TestVerifyFailsWhenTheFileIsGone(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	x, _, err := s.Put("app", "fw.bin", "", strings.NewReader("good"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(x.Path); err != nil {
+		t.Fatal(err)
+	}
+
+	ok, err := s.Verify("app", "fw.bin")
+
+	if ok || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Verify = %v, %v", ok, err)
+	}
+}
+
+// A project whose blob is already gone from the store is removed, and nothing goes to the trash.
+func TestRemoveProjectWithAMissingBlob(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	x, _, err := s.Put("app", "fw.bin", "", strings.NewReader("good"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{x.Path, s.blobPath(x.SHA256)} {
+		if err := os.Remove(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	err = s.RemoveProject("app")
+
+	if _, statErr := os.Stat(filepath.Join(s.root, "trash")); err != nil || !os.IsNotExist(statErr) {
+		t.Errorf("RemoveProject = %v, trash: %v", err, statErr)
+	}
+}
