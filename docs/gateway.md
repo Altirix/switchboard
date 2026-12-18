@@ -324,6 +324,8 @@ A project is user data, not setup. The gateway keeps projects in `<stateDir>/pro
 | `maxSessions` | The kind's limit | It can lower the kind's limit, but not raise it |
 | `memoryMax` | The kind's limit | The memory of each unit of a session, in bytes. It can lower the kind's limit. It cannot be over the cap that Nix sets. It needs the runner. For a kind on a remote runner, the cap comes when the runner connects. A session then gets the lower of the two. |
 
+The gateway sets `added`, the time when the owner added the project. A project from before 0.5 has none.
+
 A project cannot use the name of another project or of a kind. You cannot remove a project while it has sessions.
 On the hub, a new project also gets a scope of its own, with a key. See section 10.4.
 When the portal removes a project, it also removes the project's samples. Thus a new project with the same name starts empty.
@@ -544,10 +546,10 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 |---|---|
 | `/` | The overview, and what needs you |
 | `/<host>/sessions` and `/<host>/sessions/<id>` | Sessions. You can end, restart or discard a session. |
-| `/<host>/projects` and `/<host>/projects/new` | Projects. You can add, change and remove a project. See section 5.1. |
+| `/<host>/projects` and `/<host>/projects/new` | Projects. You can add, change and remove a project. See section 5.1. The list shows when each project was added, its analysis caches, and the relay's state. |
 | `/<host>/kinds` | Kinds, read-only, with where each kind runs: `local` or the name of its remote runner |
-| `/<host>/samples` | Samples, when a kind has the `store` capability. A sample's page shows its cache, with Analyse and Purge. |
-| `/<host>/audit` | The audit log |
+| `/<host>/samples` | Samples, when a kind has the `store` capability. The list and a sample's page show its cache. A sample's page has Analyse and Purge. |
+| `/<host>/audit` | The audit log. The head counts the entries that the filters keep. "Refused only" keeps the refused entries, also in the API as `?refused=1`. |
 | `/<host>/drain` | Drain the host before a reset. See section 12. |
 | `/<host>/projects/<name>/drain` | Drain one project. See section 12. |
 | `/api/v1/...` | The same data as JSON. `/api/v1/events` is a stream of server-sent events. `/<host>/api/v1/...` is the same. |
@@ -560,7 +562,7 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/<host>/views`, `/<host>/views/<kind>` and `/<host>/views/<kind>/<session>` | The display or the renders of each kind with a view, and the display of each session. See section 10.3. |
 | `/scopes` and `/scopes/<name>` | The scopes and their keys. Only on the hub. See section 10.4. |
 | `/_scope/check` | The edge's check of a scope key. Only on the hub, only from `portal.trustedProxies`, with no signed-in user. See section 10.4. |
-| `/<host>/units` | Units and their holders, when a kind has the `units` capability. You can break a claim, and mark a ready unit as reviewed. With `records`, it also shows the record conflicts, and you can pick a winner. |
+| `/<host>/units` | Units, their holders and the shared units that each one depends on, when a kind has the `units` capability. You can break a claim, and mark a ready unit as reviewed. With `records`, it also shows the record conflicts, and you can pick a winner. |
 
 A project whose kind uses the relay has a deploy key panel on its page. It shows the public key that the relay made, and its fingerprint. It links to the deploy keys page on GitHub. "Check access" asks the relay to check the key. The result is OK, Read only or Refused, with the reason. The API is `GET /api/v1/projects/<p>/deploy-key` and `POST /api/v1/projects/<p>/access-check`. Each check is in the audit as `project.access_check`.
 
@@ -568,7 +570,7 @@ A project whose kind uses the relay has a deploy key panel on its page. It shows
 
 The project's page has a form to change the project (section 5.1). The API is `PATCH /api/v1/projects/<p>` with a JSON body. It changes only the fields that the body names: `repo`, `baseBranch`, `protected`, `maxSessions` and `memoryMax`. The body may hold `name` and `kind` as `GET` gives them, but they must not change. A change while sessions block it gives HTTP 409. Each change is in the audit as `project.update`, with the names of the changed fields.
 
-The branches page reads the project's cache, not GitHub. It shows no pull request state. A branch without a session, with a last commit older than 14 days, shows "Old". The `?filter=old` query shows only these. The portal deletes no branch. The API is `GET /api/v1/projects/<p>/branches`.
+The branches page reads the project's cache, not GitHub. It shows no pull request state. A branch without a session, with a last commit older than 14 days, shows "Old". The filter chips count and keep the live, the parked and the old branches, with `?filter=live`, `parked` or `old`. The portal deletes no branch. The API is `GET /api/v1/projects/<p>/branches`.
 
 The evidence page also reads the cache, at the base branch. Its folders are the records folder and the paths of the sample units. A folder with `{sample}`, `{sha8}` or `{name}` needs a sample. A sample's page links to its evidence. The API is `GET /api/v1/projects/<p>/evidence?sample=<sha256>`. Each file has a `download` address. The download sends only a file of the list. The page shows no merged.jsonl over 8 MiB, but you can still download it.
 

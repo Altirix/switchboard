@@ -105,6 +105,8 @@ type Server struct {
 	// nanoseconds, or 0.
 	ready     *readyBook
 	relaySeen atomic.Int64
+	// relays is the relay's state of each project, from its reports.
+	relays relayBook
 	// runners are the remote runners, or nil when the config has none.
 	runners *remoteRunners
 	// scopes are the scopes that hold each project, from the hub. They have their own lock.

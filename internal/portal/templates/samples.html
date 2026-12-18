@@ -17,12 +17,13 @@
 {{if $d.Samples}}
 <div class="card"><table class="list" data-cards>
   <caption class="sr-only">Samples of {{$d.Project}}</caption>
-  <thead><tr><th scope="col">Name</th><th scope="col">sha256</th><th scope="col" class="right">Size</th><th scope="col">Tags</th><th scope="col">Uploaded</th></tr></thead>
-  <tbody>{{range $d.Samples}}<tr>
+  <thead><tr><th scope="col">Name</th><th scope="col">sha256</th><th scope="col" class="right">Size</th><th scope="col">Tags</th><th scope="col">Cache</th><th scope="col">Uploaded</th></tr></thead>
+  <tbody>{{range $x := $d.Samples}}<tr>
     <td data-label="Name" class="clip"><a href="/{{$v.Host}}/samples/{{.SHA256}}?project={{$d.Project}}&amp;name={{.Name}}" title="{{.Name}}">{{.Name}}</a></td>
     <td data-label="sha256" class="mono" title="{{.SHA256}}">{{short .SHA256}}</td>
     <td data-label="Size" class="right">{{size .Size}}</td>
     <td data-label="Tags">{{range .Tags}}<span class="tag">{{.}}</span> {{end}}</td>
+    <td data-label="Cache">{{with $d.Caches}}{{template "cache-state" index . $x.Name}}{{else}}-{{end}}</td>
     <td data-label="Uploaded"><time datetime="{{iso .Uploaded}}" title="{{when .Uploaded}}">{{ago .Uploaded $v.Now}}</time> by {{.UploadedBy}}</td>
   </tr>{{end}}</tbody>
 </table></div>

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/logtext"
@@ -30,6 +31,8 @@ type Project struct {
 	Protected []string `json:"protected,omitempty"`
 	// MaxSessions may lower the kind's limit, never raise it.
 	MaxSessions int `json:"maxSessions,omitempty"`
+	// Added is when the owner added the project. The gateway sets it; a project from before 0.5 has none.
+	Added time.Time `json:"added,omitzero"`
 	// MemoryMax, in bytes, may lower the memory of each unit of a session below the kind's limit, never raise it
 	// over the cap that Nix sets. 0 takes the kind's limit. It needs the runner.
 	MemoryMax int64 `json:"memoryMax,omitempty"`
@@ -192,6 +195,7 @@ func (s *Server) addProject(p Project) (Project, error) {
 
 // AddProject adds a project and saves projects.json. The project is live at once (docs/design.md, section 14b).
 func (s *Server) AddProject(p Project) (Project, error) {
+	p.Added = s.opt.Now().UTC().Truncate(time.Second)
 	added, err := s.addProject(p)
 	if err != nil {
 		return Project{}, err
@@ -231,6 +235,7 @@ func (s *Server) RemoveProject(name string) error {
 		return err
 	}
 	s.forgetDeployKey(p.Name)
+	s.relays.forget(p.Name)
 	if err := s.scopes.forget(p.Name); err != nil {
 		s.opt.Log.Error("scopes of a removed project", "project", logtext.Clean(p.Name), "error", logtext.Clean(err.Error()))
 	}
