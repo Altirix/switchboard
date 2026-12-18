@@ -539,7 +539,8 @@ Gate checks, in this order, for every ref update:
 2. Refuse the protected branches (default: the default branch). Refuse delete. Refuse non-fast-forward.
 3. The branch equals the session's allowed branch.
 4. Every path changed between the old and new tip is in the allowed path set (claim paths, owned shared files,
-   the session's evidence or notes directory, and a short allowlist like `.gitattributes`).
+   the session's evidence or notes directory, and a short allowlist like `.gitattributes`). The same check applies
+   to each new commit against its parents. So a later commit cannot hide a change.
 5. Blob policy: refuse any blob above a size limit (default 1 MiB) and any blob whose sha256 matches a registered sample.
    This is best effort. It stops accidents, not a determined agent that hex-encodes a sample.
 6. Pass the push on to GitHub, never forced.
@@ -570,7 +571,8 @@ Pull relay details:
 1. The REA gateway serves git smart HTTP for the cache on an internal port, and a long-poll event stream
    (`GET /v1/events?since=N`).
 2. The relay long-polls events. On `branch_updated` it fetches `refs/heads/agent/*` into a quarantine repo on its own VM.
-3. It runs `git fsck`, the blob policy of 8.3, and a path check against the claim data from the API.
+3. It runs `git fsck`, the blob policy of 8.3, and a path check against the claim data from the API. The path
+   check applies to the branch and to each new commit.
 4. It pushes through the gate to GitHub. It acks the commit id to the gateway.
 5. It also pushes the project's default branch from GitHub into the REA cache, so new sessions start from current main.
 
