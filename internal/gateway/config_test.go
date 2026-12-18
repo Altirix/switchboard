@@ -16,7 +16,7 @@ func TestParseConfigDefaults(t *testing.T) {
 		"kinds":{"rea":{"server":{"command":["/bin/rea","--stdio"]}}}}`))
 	must(t, err)
 	p := c.Kinds["rea"]
-	if c.MaxBody != DefaultMaxBody || c.Git != "git" || time.Duration(p.IdleTimeout) != DefaultIdleTimeout || time.Duration(p.CallTimeout) != DefaultCallTimeout ||
+	if c.MaxBody != DefaultMaxBody || c.MinFreeSpace != DefaultMinFreeSpace || c.Git != "git" || time.Duration(p.IdleTimeout) != DefaultIdleTimeout || time.Duration(p.CallTimeout) != DefaultCallTimeout ||
 		time.Duration(p.StopGrace) != DefaultStopGrace || p.MaxSessions != DefaultMaxSessions {
 		t.Errorf("defaults: %+v", c)
 	}

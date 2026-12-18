@@ -1,15 +1,18 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"math"
 	"net"
 	"net/http"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -55,7 +58,7 @@ func checkNames(rd Readiness) []string {
 
 func TestReadyzPassesOnAHealthyGateway(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, func(c *Config, _ *Options) { c.MinFreeSpace = 1 })
+	e := newEnv(t, func(c *Config, _ *Options) { c.MinFreeSpace = 1 << 20 })
 
 	status, rd, _ := readyz(t, e, "")
 
@@ -69,7 +72,7 @@ func TestReadyzPassesOnAHealthyGateway(t *testing.T) {
 
 func TestReadyzLeavesOutTheChecksThatTheConfigDoesNotNeed(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, func(c *Config, _ *Options) { c.MinFreeSpace = 1 })
+	e := newEnv(t, func(c *Config, _ *Options) { c.MinFreeSpace = 1 << 20 })
 
 	_, rd, _ := readyz(t, e, "")
 
@@ -80,7 +83,7 @@ func TestReadyzLeavesOutTheChecksThatTheConfigDoesNotNeed(t *testing.T) {
 
 func TestReadyzFailsWhileTheHostDrains(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, func(c *Config, _ *Options) { c.MinFreeSpace = 1 })
+	e := newEnv(t, func(c *Config, _ *Options) { c.MinFreeSpace = 1 << 20 })
 	must(t, e.srv.Drain(""))
 
 	status, rd, _ := readyz(t, e, "")
@@ -92,7 +95,7 @@ func TestReadyzFailsWhileTheHostDrains(t *testing.T) {
 
 func TestReadyzPassesAgainAfterAResume(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, func(c *Config, _ *Options) { c.MinFreeSpace = 1 })
+	e := newEnv(t, func(c *Config, _ *Options) { c.MinFreeSpace = 1 << 20 })
 	must(t, e.srv.Drain(""))
 	readyz(t, e, "")
 	e.srv.Resume("")
@@ -106,7 +109,7 @@ func TestReadyzPassesAgainAfterAResume(t *testing.T) {
 
 func TestReadyzIgnoresTheDrainOfOneProject(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, func(c *Config, _ *Options) { c.MinFreeSpace = 1 })
+	e := newEnv(t, func(c *Config, _ *Options) { c.MinFreeSpace = 1 << 20 })
 	must(t, e.srv.Drain("p"))
 
 	status, _, _ := readyz(t, e, "")
@@ -118,7 +121,7 @@ func TestReadyzIgnoresTheDrainOfOneProject(t *testing.T) {
 
 func TestReadyzFailsWhenTheStateFolderIsGone(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, func(c *Config, _ *Options) { c.MinFreeSpace = 1 })
+	e := newEnv(t, func(c *Config, _ *Options) { c.MinFreeSpace = 1 << 20 })
 	must(t, os.RemoveAll(e.cfg.StateDir))
 
 	status, rd, _ := readyz(t, e, "")
@@ -141,7 +144,7 @@ func TestReadyzFailsBelowTheFreeSpace(t *testing.T) {
 
 func TestReadyzKeepsTheSlowResultsForAFewSeconds(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, func(c *Config, _ *Options) { c.MinFreeSpace = 1 })
+	e := newEnv(t, func(c *Config, _ *Options) { c.MinFreeSpace = 1 << 20 })
 	readyz(t, e, "")
 	must(t, os.RemoveAll(e.cfg.StateDir))
 
@@ -174,7 +177,7 @@ func TestReadyzGivesReasonsOnlyWhenVerbose(t *testing.T) {
 
 func TestReadyzAnswersOnlyGetAndHead(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, func(c *Config, _ *Options) { c.MinFreeSpace = 1 })
+	e := newEnv(t, func(c *Config, _ *Options) { c.MinFreeSpace = 1 << 20 })
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, e.http.URL+ReadyPath, nil)
 	must(t, err)
 
@@ -190,7 +193,7 @@ func TestReadyzAnswersOnlyGetAndHead(t *testing.T) {
 func TestReadyzPassesWhenTheRunnerAnswers(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *Config, _ *Options) {
-		c.StateDir, c.MinFreeSpace = shortDir(t), 1
+		c.StateDir, c.MinFreeSpace = shortDir(t), 1<<20
 		withRunner(t, c)
 	})
 
@@ -204,7 +207,7 @@ func TestReadyzPassesWhenTheRunnerAnswers(t *testing.T) {
 func TestReadyzFailsWhenTheRunnerIsGone(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *Config, _ *Options) {
-		c.StateDir, c.MinFreeSpace = shortDir(t), 1
+		c.StateDir, c.MinFreeSpace = shortDir(t), 1<<20
 		withRunner(t, c)
 	})
 	must(t, os.Remove(e.cfg.Runner.Socket))
@@ -219,7 +222,7 @@ func TestReadyzFailsWhenTheRunnerIsGone(t *testing.T) {
 func TestReadyzDoesNotWaitForARunnerThatHangs(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *Config, o *Options) {
-		c.StateDir, c.MinFreeSpace = shortDir(t), 1
+		c.StateDir, c.MinFreeSpace = shortDir(t), 1<<20
 		o.ReadyTimeout = 50 * time.Millisecond
 		withRunner(t, c)
 	})
@@ -281,5 +284,78 @@ func TestReadyzFailsWhenTheRelayStaysAway(t *testing.T) {
 
 	if checkOf(t, rd, CheckRelay).OK {
 		t.Fatalf("%+v", rd)
+	}
+}
+
+func TestReadyzAnswersAsSoonAsEachCheckAnswers(t *testing.T) {
+	t.Parallel()
+	// The time limit is far above the test's own timeout, so a probe that waits for it never answers.
+	e := newEnv(t, func(c *Config, o *Options) {
+		c.StateDir, c.MinFreeSpace = shortDir(t), 1<<20
+		o.ReadyTimeout = 24 * time.Hour
+		withRunner(t, c)
+	})
+
+	status, _, _ := readyz(t, e, "")
+
+	if status != http.StatusOK {
+		t.Fatalf("status %d", status)
+	}
+}
+
+func TestReadyzPassesTheRelayCheckUpToRelayStaleAfterACall(t *testing.T) {
+	t.Parallel()
+	e, ts := relayEnv(t)
+	relayDo(t, ts, http.MethodGet, "/v1/projects", "", testSecret)
+	e.clock.Add(RelayStale)
+
+	_, rd, _ := readyz(t, e, "")
+
+	if !checkOf(t, rd, CheckRelay).OK {
+		t.Fatalf("%+v", rd)
+	}
+}
+
+// syncBuffer is a log that tests read while the gateway writes it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestReadyzLogsAFailureOnceAndTheRecovery(t *testing.T) {
+	t.Parallel()
+	var log syncBuffer
+	e := newEnv(t, func(c *Config, o *Options) {
+		c.MinFreeSpace = 1 << 20
+		o.Log = slog.New(slog.NewTextHandler(&log, nil))
+	})
+	state := e.cfg.StateDir
+	must(t, os.Rename(state, state+".away"))
+	readyz(t, e, "")
+	e.clock.Add(readyCache)
+	readyz(t, e, "")
+	must(t, os.Rename(state+".away", state))
+	e.clock.Add(readyCache)
+
+	readyz(t, e, "")
+
+	text := log.String()
+	if n := strings.Count(text, `msg="not ready" check=state`); n != 1 {
+		t.Errorf("the failure of the state check is logged %d times:\n%s", n, text)
+	}
+	if !strings.Contains(text, `msg="ready again" check=state`) {
+		t.Errorf("the recovery is not logged:\n%s", text)
 	}
 }
