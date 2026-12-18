@@ -163,6 +163,8 @@ type ProjectInfo struct {
 	gateway.Project
 	Live       int    `json:"live"`
 	MCPAddress string `json:"mcpAddress"`
+	// Endpoints are the addresses of the kind's named endpoints, by name.
+	Endpoints map[string]string `json:"endpoints,omitempty"`
 }
 
 func (p *Portal) project(name string) (gateway.Project, error) {
@@ -178,7 +180,7 @@ func (p *Portal) apiProjects(w http.ResponseWriter, _ *http.Request) {
 	projects := p.srv.Projects()
 	out := make([]ProjectInfo, 0, len(projects))
 	for _, pr := range projects {
-		out = append(out, ProjectInfo{Project: pr, Live: p.srv.Live(pr.Name), MCPAddress: p.mcpAddress(pr.Name)})
+		out = append(out, ProjectInfo{Project: pr, Live: p.srv.Live(pr.Name), MCPAddress: p.mcpAddress(pr.Name), Endpoints: p.endpointAddresses(pr)})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

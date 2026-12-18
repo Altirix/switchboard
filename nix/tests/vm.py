@@ -17,7 +17,7 @@ def portal(method, path, body=None):
     )
 
 
-def open_session(branch):
+def open_session(branch, mcp=MCP):
     body = {
         "jsonrpc": "2.0",
         "id": 0,
@@ -25,7 +25,7 @@ def open_session(branch):
         "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "vm-test", "version": "1"}},
     }
     out = machine.succeed(
-        f"curl -sf -D - -o /dev/null {HEADERS} -d {shlex.quote(json.dumps(body))} '{MCP}?branch={branch}'"
+        f"curl -sf -D - -o /dev/null {HEADERS} -d {shlex.quote(json.dumps(body))} '{mcp}?branch={branch}'"
     )
     for line in out.splitlines():
         if line.lower().startswith("mcp-session-id:"):
@@ -33,11 +33,16 @@ def open_session(branch):
     raise Exception("no session id in: " + out)
 
 
-def call(sid, tool, args):
-    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}
-    out = machine.succeed(f"curl -sf {HEADERS} -H 'Mcp-Session-Id: {sid}' -d {shlex.quote(json.dumps(body))} {MCP}")
-    reply = json.loads(out)
-    assert "result" in reply and not reply["result"].get("isError"), out
+def rpc(sid, method, params, mcp=MCP):
+    body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    return json.loads(
+        machine.succeed(f"curl -sf {HEADERS} -H 'Mcp-Session-Id: {sid}' -d {shlex.quote(json.dumps(body))} {mcp}")
+    )
+
+
+def call(sid, tool, args, mcp=MCP):
+    reply = rpc(sid, "tools/call", {"name": tool, "arguments": args}, mcp)
+    assert "result" in reply and not reply["result"].get("isError"), reply
     return reply["result"]["content"][0]["text"]
 
 
@@ -139,6 +144,23 @@ if RUNNER:
         assert memory.isdigit(), memory
         tasks = machine.succeed("systemctl show -p TasksMax --value switchboard.slice").strip()
         assert tasks == "4096", tasks
+
+with subtest("an endpoint of the project: its own server, only its listed tools, its own workspace"):
+    cli = "http://127.0.0.1:8411/app/cli/mcp"
+    cli_sid = open_session("agent/cli", cli)
+    names = [t["name"] for t in rpc(cli_sid, "tools/list", {}, cli)["result"]["tools"]]
+    assert "look" in names and "write" not in names, names
+    refused = rpc(cli_sid, "tools/call", {"name": "write", "arguments": {"path": "x", "content": "x"}}, cli)
+    assert refused["error"]["code"] == -32602, refused
+    seen = json.loads(call(cli_sid, "look", {"path": "."}, cli))
+    assert seen["cwd"].endswith(f"/sessions/{cli_sid}/work"), seen
+    if RUNNER:
+        assert seen["user"] == "switchboard-server", seen
+        machine.succeed(f"systemctl is-active switchboard-{cli_sid.lower()}.service")
+        machine.succeed("journalctl -u switchboard-probe-code_cli.service | grep -q .")
+    sessions = json.loads(portal("GET", "/api/v1/projects/app/sessions"))
+    assert any(s["session"] == cli_sid and s.get("endpoint") == "cli" for s in sessions), sessions
+    machine.succeed(f"curl -sf -X DELETE -H 'Mcp-Session-Id: {cli_sid}' {cli}")
 
 with subtest("a crash: the restarted gateway pushes the orphan's work"):
     call(sid, "write", {"path": "b.txt", "content": "two"})

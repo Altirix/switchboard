@@ -17,7 +17,6 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -106,11 +105,12 @@ type Server struct {
 // kindState is a kind with what the gateway made for it: the probe result, its capabilities and its tools.
 type kindState struct {
 	Kind
-	name     string
-	probe    probeResult
-	caps     []Capability
-	tools    map[string]Tool
-	toolDefs []json.RawMessage
+	name string
+	// endpoints are the MCP addresses of each project of the kind. The key "" is the project's own.
+	endpoints map[string]*endpoint
+	caps      []Capability
+	tools     map[string]Tool
+	toolDefs  []json.RawMessage
 }
 
 // New makes a server: it checks the files of the host that the config names, builds each kind's capabilities and
@@ -200,7 +200,7 @@ func (s *Server) newKind(name string, k Kind) (*kindState, error) {
 		ks.tools[t.Name()] = t
 		ks.toolDefs = append(ks.toolDefs, t.Definition)
 	}
-	return ks, nil
+	return ks, ks.newEndpoints()
 }
 
 // session gives a live session, or nil.
@@ -208,15 +208,14 @@ func (s *Server) session(id string) *Session {
 	return locked(&s.mu, func() *Session { return s.sessions[id] })
 }
 
-// ServeHTTP routes /<project>/mcp and the readiness probe.
+// ServeHTTP routes /<project>/mcp, /<project>/<endpoint>/mcp and the readiness probe.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == ReadyPath {
 		s.serveReady(w, r)
 		return
 	}
-	name, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/"), "/mcp")
-	p := s.project(name)
-	if !ok || p == nil {
+	p, ep := s.route(r.URL.Path)
+	if p == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -230,18 +229,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodPost:
-		s.post(w, r, p)
+		s.post(w, r, p, ep)
 	case http.MethodGet:
-		s.get(w, r, p)
+		s.get(w, r, p, ep)
 	case http.MethodDelete:
-		s.deleteSession(w, r, p)
+		s.deleteSession(w, r, p, ep)
 	default:
 		w.Header().Set("Allow", "GET, POST, DELETE")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
 }
 
-func (s *Server) post(w http.ResponseWriter, r *http.Request, p *project) {
+func (s *Server) post(w http.ResponseWriter, r *http.Request, p *project, ep *endpoint) {
 	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
 		http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
 		return
@@ -271,10 +270,10 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request, p *project) {
 			badRequest(w, "initialize must be a single message without "+HeaderSession)
 			return
 		}
-		s.initialize(w, r, p, msgs[0])
+		s.initialize(w, r, p, ep, msgs[0])
 		return
 	}
-	sess, status := s.lookup(sid, p)
+	sess, status := s.lookup(sid, p, ep)
 	if sess == nil {
 		badStatus(w, status)
 		return
@@ -287,8 +286,9 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request, p *project) {
 	writeMessages(w, http.StatusOK, replies, batch)
 }
 
-// lookup finds the session of a request, or gives the HTTP status for a missing (400) or unknown (404) id.
-func (s *Server) lookup(sid string, p *project) (*Session, int) {
+// lookup finds the session of a request, or gives the HTTP status for a missing (400) or unknown (404) id. A
+// session is known only at the address of its project and endpoint.
+func (s *Server) lookup(sid string, p *project, ep *endpoint) (*Session, int) {
 	if sid == "" {
 		return nil, http.StatusBadRequest
 	}
@@ -296,7 +296,7 @@ func (s *Server) lookup(sid string, p *project) (*Session, int) {
 	s.mu.Lock()
 	sess := s.sessions[sid]
 	s.mu.Unlock()
-	if sess == nil || sess.project != p {
+	if sess == nil || sess.project != p || sess.endpoint != ep {
 		return nil, http.StatusNotFound
 	}
 	return sess, http.StatusOK
@@ -330,6 +330,7 @@ func writeBody(w http.ResponseWriter, status int, b []byte, err error) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	_, _ = w.Write(b)
 }
@@ -350,7 +351,7 @@ func negotiate(v string) string {
 }
 
 // initialize answers initialize without the server process (docs/design.md, section 5.1, step 1).
-func (s *Server) initialize(w http.ResponseWriter, r *http.Request, p *project, m jsonrpc.Message) {
+func (s *Server) initialize(w http.ResponseWriter, r *http.Request, p *project, ep *endpoint, m jsonrpc.Message) {
 	var params initializeParams
 	if m.Kind() != jsonrpc.Request || json.Unmarshal(m.Params, &params) != nil {
 		badRequest(w, "initialize must be a request with params")
@@ -358,6 +359,7 @@ func (s *Server) initialize(w http.ResponseWriter, r *http.Request, p *project, 
 	}
 	version := negotiate(params.ProtocolVersion)
 	sess := newSession(s, p, s.opt.NewID(), params.ClientInfo.Name, version, m.Params)
+	sess.endpoint = ep
 	if name := r.Header.Get(HeaderClient); name != "" && FromPrefixes(r, s.edge) {
 		sess.client, sess.named = bounded(name, maxClient), true
 	}
@@ -369,11 +371,11 @@ func (s *Server) initialize(w http.ResponseWriter, r *http.Request, p *project, 
 		writeError(w, http.StatusBadRequest, m.ID, jsonrpc.CodeInvalidParams, err.Error())
 		return
 	}
-	s.opt.Log.Info("session start", "session", sess.id, "project", p.Name, "client", logtext.Clean(sess.client), "version", logtext.Clean(version))
+	s.opt.Log.Info("session start", "session", sess.id, "project", p.Name, "endpoint", ep.name, "client", logtext.Clean(sess.client), "version", logtext.Clean(version))
 	sess.Emit(Event{Type: EventSessionStart, Detail: sess.client})
-	s.Audit(AuditEntry{Actor: sess.actor(), Project: p.Name, Session: sess.id, Action: "session.start"})
+	s.Audit(AuditEntry{Actor: sess.actor(), Project: p.Name, Session: sess.id, Action: "session.start", Target: ep.name})
 
-	probe := p.kind.probe
+	probe := ep.probe
 	res := map[string]any{"protocolVersion": version, "capabilities": probe.Capabilities, "serverInfo": probe.ServerInfo}
 	if probe.Instructions != "" {
 		res["instructions"] = probe.Instructions
@@ -394,8 +396,8 @@ func (s *Server) open(sess *Session, query url.Values) error {
 	return nil
 }
 
-func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request, p *project) {
-	sess, status := s.lookup(r.Header.Get(HeaderSession), p)
+func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request, p *project, ep *endpoint) {
+	sess, status := s.lookup(r.Header.Get(HeaderSession), p, ep)
 	if sess == nil {
 		badStatus(w, status)
 		return

@@ -21,12 +21,14 @@ const parkedFile = "parked.json"
 
 // sessionRecord is what the gateway needs to run the end path of a session after a restart.
 type sessionRecord struct {
-	ID      string    `json:"id"`
-	Project string    `json:"project"`
-	Client  string    `json:"client"`
-	Version string    `json:"version"`
-	Created time.Time `json:"created"`
-	Workdir string    `json:"workdir,omitempty"`
+	ID      string `json:"id"`
+	Project string `json:"project"`
+	// Endpoint is the session's endpoint, or "" for the project's own.
+	Endpoint string    `json:"endpoint,omitempty"`
+	Client   string    `json:"client"`
+	Version  string    `json:"version"`
+	Created  time.Time `json:"created"`
+	Workdir  string    `json:"workdir,omitempty"`
 }
 
 // PrivateDir is the gateway's own directory for a session: <project>/private/<id>. It is outside the session's
@@ -109,6 +111,10 @@ func (s *Server) recoverOne(dir string) (bool, error) {
 	}
 	sess := newSession(s, p, rec.ID, rec.Client, rec.Version, nil)
 	sess.created, sess.workdir, sess.prepared = rec.Created, rec.Workdir, true
+	// An endpoint that the config no longer has leaves the project's own: the end path starts no server.
+	if ep, ok := p.kind.endpoints[rec.Endpoint]; ok {
+		sess.endpoint = ep
+	}
 	for name, r := range hooks[Recoverer](p.kind.caps) {
 		if err := r.Recover(sess); err != nil {
 			s.park(sess, "orphaned", fmt.Errorf("%s: %w", name, err))

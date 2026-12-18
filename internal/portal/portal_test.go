@@ -604,3 +604,40 @@ func TestAPortalWithNoStore(t *testing.T) {
 		t.Errorf("the samples API exists with no store: %s", body)
 	}
 }
+
+func TestSessionOfAnEndpointShowsItsEndpoint(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addProject("app", "code")
+	sid := e.mcp.Open("app/cli", "")
+	e.mcp.OK("app/cli", sid, "whoami", `{}`)
+
+	list := e.get("/local/sessions", http.StatusOK)
+	page := e.get("/local/sessions/"+sid, http.StatusOK)
+	drain := e.get("/local/projects/app/drain", http.StatusOK)
+
+	contains(t, list, sid, "/ cli")
+	contains(t, page, "endpoint cli")
+	contains(t, drain, "/ cli")
+}
+
+func TestProjectShowsTheAddressOfEachEndpoint(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addProject("app", "code")
+
+	page := e.get("/local/projects/app", http.StatusOK)
+	var api []ProjectInfo
+	err := json.Unmarshal([]byte(e.get("/api/v1/projects", http.StatusOK)), &api)
+
+	contains(t, page, "Endpoint cli", "https://edge.example/lab/app/cli/mcp")
+	if err != nil || len(api) < 2 {
+		t.Fatalf("projects = %+v, %v", api, err)
+	}
+	for _, pr := range api {
+		want := map[string]string{"app": "https://edge.example/lab/app/cli/mcp"}[pr.Name]
+		if pr.Endpoints["cli"] != want || (want == "" && pr.Endpoints != nil) {
+			t.Errorf("%s endpoints = %v", pr.Name, pr.Endpoints)
+		}
+	}
+}

@@ -121,6 +121,11 @@ linters:
       # In a test, a wrong type assertion fails the test, and a slice that grows costs nothing that matters.
       - path: _test\.go
         linters: [forcetypeassert, prealloc]
+      # The MCP listener writes JSON-RPC as application/json with nosniff, which a browser does not render as HTML.
+      # gosec's taint search stops at a depth limit, so it reports this write in some runs and not in others.
+      - path: internal/gateway/server\.go
+        linters: [gosec]
+        text: G705
 
 formatters:
   enable:
