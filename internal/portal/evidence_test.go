@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/store"
 )
 
@@ -163,4 +164,20 @@ func TestTheEvidenceKindSelectListsTheKindsOfTheRecords(t *testing.T) {
 
 	// Assert
 	contains(t, body, `<option value="">all</option><option value="name">name</option><option value="type" selected>type</option>`)
+}
+
+func TestACacheWithoutItsBaseBranchHasNoEvidenceYet(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	if _, err := e.srv.AddProject(gateway.Project{Name: "rea", Kind: "rec", BaseBranch: "dev"}); err != nil {
+		t.Fatal(err)
+	}
+	e.seedRepo("rea", map[string]string{"notes/a.jsonl": "{}\n"}, nil)
+
+	body := e.get("/api/v1/projects/rea/evidence", http.StatusOK)
+
+	var view evidenceView
+	if err := json.Unmarshal([]byte(body), &view); err != nil || view.Commit != "" || len(view.Files) != 0 {
+		t.Errorf("view = %s, want no commit and no files", body)
+	}
 }

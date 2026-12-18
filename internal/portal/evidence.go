@@ -161,7 +161,7 @@ func (p *Portal) evidenceOf(ctx context.Context, name, sha, sampleName string) (
 	ctx, cancel := context.WithTimeout(ctx, branchTimeout)
 	defer cancel()
 	cache := workspace.CacheDir(gateway.ProjectDir(p.stateDir, pr.Name))
-	if view.Commit, err = p.git.RevParse(ctx, cache, "refs/heads/"+pr.BaseBranch); err != nil {
+	if view.Commit, err = p.git.RevParse(ctx, cache, "refs/heads/"+pr.BaseBranch); err != nil || view.Commit == "" {
 		return view, nil // A project without a cache, or without its base branch, has no evidence yet.
 	}
 	if view.Files, err = p.evidenceFiles(ctx, cache, view.Commit, folders); err != nil {
