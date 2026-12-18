@@ -12,6 +12,7 @@ import (
 	"github.com/Altirix/switchboard/internal/cap/cache"
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
 	"github.com/Altirix/switchboard/internal/mcptest"
 	"github.com/Altirix/switchboard/internal/testcmd"
 	"github.com/Altirix/switchboard/internal/testmcp"
@@ -46,7 +47,7 @@ func TestTools(t *testing.T) {
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	t.Cleanup(srv.Shutdown)
-	c := &mcptest.Client{T: t, Base: ts.URL, HTTP: ts.Client()}
+	c := &mcptest.Client{T: t, Base: ts.URL, HTTP: gatewaytest.Client(ts.Client())}
 	sid := c.Open("app", "")
 	lookup := func() cache.Entry {
 		var got cache.Entry

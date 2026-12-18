@@ -37,6 +37,11 @@ func (s *Server) admit(sess *Session) (int, error) {
 	for {
 		code, scope := s.overLimit(sess)
 		if code == 0 {
+			if _, used := s.parked[sess.id]; used || s.sessions[sess.id] != nil {
+				s.mu.Unlock()
+				return CodeSessionLimit, errors.New("the new session's handle is in use: initialize again")
+			}
+			sess.secret = newSecret(sess.id)
 			s.sessions[sess.id] = sess
 			s.mu.Unlock()
 			return 0, nil

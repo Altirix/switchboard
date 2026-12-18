@@ -2,11 +2,14 @@ package gateway
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"iter"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -44,8 +47,12 @@ type Session struct {
 	project *project
 	// endpoint is the project's endpoint that the session was opened at. It gives the server and its tools.
 	endpoint *endpoint
-	id       string
-	client   string
+	// id is the public handle. It names the session in folders, commits, records, events, the audit and the portal.
+	id string
+	// secret is the Mcp-Session-Id: the handle, a dot and random bits. Only the transport reads it. A recovered
+	// session has none, so no request reaches it.
+	secret string
+	client string
 	// edge is the caller that the edge named when the session opened. Each request must come with the same.
 	edge     caller
 	version  string
@@ -88,8 +95,31 @@ func newSession(srv *Server, p *project, id, client, version string, init json.R
 
 func (s *Session) grace() time.Duration { return time.Duration(s.project.kind.StopGrace) }
 
-// ID is the session id.
+// ID is the session's public handle. It is safe to show and to write anywhere. It does not open the session: the
+// secret Mcp-Session-Id does, and no capability sees that.
 func (s *Session) ID() string { return s.id }
+
+// opens reports whether sid is the session's secret id, in constant time. A recovered session has no secret, and
+// lookup refuses an empty sid first, so nothing opens it.
+func (s *Session) opens(sid string) bool {
+	return subtle.ConstantTimeCompare([]byte(s.secret), []byte(sid)) == 1
+}
+
+// handleLen is the length of a new handle: 80 random bits in base32.
+const handleLen = 16
+
+// newHandle makes a public handle.
+func newHandle() string { return rand.Text()[:handleLen] }
+
+// newSecret makes the secret id of the session with the handle id. The handle in front lets the transport find the
+// session with one map read. The 128 random bits after it are the secret.
+func newSecret(id string) string { return id + "." + rand.Text() }
+
+// handleOf gives the public handle in a secret session id. A string without a dot gives itself.
+func handleOf(sid string) string {
+	h, _, _ := strings.Cut(sid, ".")
+	return h
+}
 
 // Client is the client's name, made safe by bounded: from the edge's X-MCP-Client header, else from clientInfo.
 func (s *Session) Client() string { return s.client }

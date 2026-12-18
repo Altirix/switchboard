@@ -15,6 +15,7 @@ import (
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
 	"github.com/Altirix/switchboard/internal/mcptest"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
@@ -73,7 +74,7 @@ func newEnv(t *testing.T) *env {
 	if _, err := st.Update("app", "fw.bin", []string{"firmware"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	return &env{cfg: cfg, srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: ts.Client()}, state: state}
+	return &env{cfg: cfg, srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: gatewaytest.Client(ts.Client())}, state: state}
 }
 
 func (e *env) samples() string { return filepath.Join(e.state, "projects", "app", "samples") }
