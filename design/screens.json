@@ -473,16 +473,6 @@
   ],
   "gaps": [
     {
-      "route": "/scopes",
-      "state": "all",
-      "needs": "Boards for Scopes and the page that shows a new key once (portal.md, PF16). Built in 0.5 before its board; the owner approves the boards"
-    },
-    {
-      "route": "/scopes/<name>",
-      "state": "all",
-      "needs": "A board for Scope details (portal.md, PF16). Built in 0.5 before its board; the owner approves the board"
-    },
-    {
       "route": "all",
       "state": "empty, loading, error for the screens without a state board",
       "needs": "Covered by the UX rules in docs/portal.md section 10 and by the shared parts (empty state, banner); draw a board only when a screen's state differs from those rules"

@@ -289,7 +289,7 @@ func TestAScopeHoldsSeveralProjectsAndProfiles(t *testing.T) {
 		checkIs(t, e.check(key, path), http.StatusOK)
 	}
 	checkIs(t, e.check(key, "/web/x"), http.StatusForbidden)
-	contains(t, e.get("/scopes/widget", http.StatusOK), `value="local/board" checked`, `value="parts" checked`)
+	contains(t, e.get("/scopes/widget", http.StatusOK), `value="local/board" checked`, `value="parts" checked`, "local/board, local/fw, docs, parts")
 	if info := e.get("/api/v1/scopes/widget", http.StatusOK); strings.Contains(info, "problem") {
 		t.Errorf("a scope that keeps the rule shows a problem: %s", info)
 	}
@@ -459,6 +459,7 @@ func TestAnOwnersScopeStaysWhenItsLastProjectGoes(t *testing.T) {
 	e.apiTo(http.StatusNoContent, http.MethodDelete, "/api/v1/projects/app", "")
 
 	contains(t, e.get("/api/v1/scopes/mine", http.StatusOK), `"members":[]`)
+	contains(t, e.get("/scopes/mine", http.StatusOK), "<dt>Opens</dt><dd class=\"mono\">Nothing</dd>")
 }
 
 func TestANewProjectsScopeTakesTheHostsNameWhenItsOwnIsTaken(t *testing.T) {
@@ -535,8 +536,10 @@ func TestScopesThroughThePages(t *testing.T) {
 	}
 	e.formTo("/scopes/pair?msg=scope-updated", "/scopes/pair/edit", url.Values{"member": {"local/app"}})
 	e.formTo("/scopes/pair?msg=name-mismatch", "/scopes/pair/rotate", url.Values{"confirm": {"wrong"}})
-	if status, _ := e.form("/scopes/pair/rotate", url.Values{"confirm": {"pair"}}); status != http.StatusOK {
-		t.Errorf("rotate = %d, want the page with the new key", status)
+	if rotated := e.do(http.MethodPost, "/scopes/pair/rotate", strings.NewReader(url.Values{
+		"csrf": {e.portal.token("owner")}, "confirm": {"pair"},
+	}.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded"}); rotated.StatusCode != http.StatusOK || !strings.Contains(rotated.Body, "A new key for pair.") {
+		t.Errorf("rotate = %d, want the page with the new key", rotated.StatusCode)
 	}
 	e.formTo("/scopes/pair?msg=name-mismatch", "/scopes/pair/remove", url.Values{"confirm": {"wrong"}})
 	e.formTo("/scopes?msg=scope-removed", "/scopes/pair/remove", url.Values{"confirm": {"pair"}})

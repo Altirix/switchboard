@@ -11,7 +11,7 @@
     <td data-label="Profiles" class="mono">{{with .Profiles}}{{join . ", "}}{{else}}-{{end}}</td>
     <td data-label="Key made"><time datetime="{{iso .Created}}" title="{{when .Created}}">{{ago .Created $v.Now}}</time></td>
     <td data-label="Last used">{{if .LastUsed.IsZero}}Never{{else}}<time datetime="{{iso .LastUsed}}" title="{{when .LastUsed}}">{{ago .LastUsed $v.Now}}</time>{{end}}</td>
-    <td data-label="State">{{if .Problem}}<span class="status tone-danger"><span aria-hidden="true">⚠</span> Profiles closed</span>{{else}}<span class="status tone-ok"><span aria-hidden="true">✔</span> OK</span>{{end}}</td>
+    <td data-label="State">{{if .Problem}}<span class="badge tone-danger"><span aria-hidden="true">⚠</span> Profiles closed</span>{{else}}<span class="badge tone-ok"><span aria-hidden="true">✔</span> OK</span>{{end}}</td>
   </tr>{{end}}</tbody>
 </table></div>
 {{else}}
@@ -19,12 +19,12 @@
 {{end}}
 <section aria-labelledby="add-h">
 <div class="section-head"><h2 id="add-h">Add a scope</h2></div>
-<form class="card form" method="post" action="/scopes">{{template "csrf" .CSRF}}
+<div class="two"><form class="card form" method="post" action="/scopes">{{template "csrf" .CSRF}}
   <div class="field"><label for="scope-name">Name</label>
     <input type="text" id="scope-name" name="name" required pattern="[a-z0-9][a-z0-9\-]{0,62}" maxlength="63" value="{{$d.Form.Name}}" autocomplete="off" aria-describedby="scope-name-hint">
     <p class="hint" id="scope-name-hint">Lower case, a-z 0-9 and -. The audit names the scope's agents <code>scope:&lt;name&gt;</code>.</p></div>
   {{template "scopechoices" $d}}
   <div class="form-actions"><button class="btn primary" type="submit">Add scope</button></div>
-</form>
+</form></div>
 </section>
 {{end}}

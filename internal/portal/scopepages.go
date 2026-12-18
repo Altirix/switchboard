@@ -142,8 +142,14 @@ func (p *Portal) scopePage(w http.ResponseWriter, r *http.Request) {
 
 func (p *Portal) renderScope(w http.ResponseWriter, r *http.Request, status int, sc storedScope, form scopeForm) {
 	members, profiles := p.choices()
+	info := p.info(sc)
+	opens := make([]string, 0, len(info.Members)+len(info.Granted))
+	for _, m := range info.Members {
+		opens = append(opens, m.String())
+	}
+	opens = append(opens, info.Granted...)
 	p.render(w, r, status, "scope", sc.Name, "scopes", map[string]any{
-		"S": p.info(sc), "Members": members, "Profiles": profiles, "Form": form,
+		"S": info, "Opens": opens, "Members": members, "Profiles": profiles, "Form": form,
 		"Recent": p.srv.AuditTail(10, func(e gateway.AuditEntry) bool {
 			return strings.HasPrefix(e.Action, "scope.") && e.Target == sc.Name || e.Actor == gateway.ScopePrefix+sc.Name
 		}),
@@ -176,7 +182,7 @@ func (p *Portal) rotateScopeForm(w http.ResponseWriter, r *http.Request) {
 		p.redirect(w, r, "/scopes", "not-found")
 		return
 	}
-	p.showKey(w, r, ns, "The scope has a new key. The old key stopped working.")
+	p.showKey(w, r, ns, "A new key for "+ns.Scope.Name+".")
 }
 
 func (p *Portal) removeScopeForm(w http.ResponseWriter, r *http.Request) {

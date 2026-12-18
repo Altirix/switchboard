@@ -3,12 +3,14 @@
 <div class="page-head"><div><h1>{{$s.Name}}</h1><p class="sub">{{if $s.Own}}Made with its first project.{{else}}Added on the Scopes page.{{end}}</p></div></div>
 {{with $s.Problem}}<div class="banner tone-danger" role="alert"><strong>The check does not open all profiles of this scope.</strong> <span>{{.}}</span></div>{{end}}
 {{with $d.Form.Problem}}<div class="banner tone-danger" role="alert"><strong>The scope was not changed.</strong> <span>{{.}}</span></div>{{end}}
+<div class="two">
+<div class="stack">
 <section aria-labelledby="key-h">
   <div class="section-head"><h2 id="key-h">Key</h2></div>
   <div class="card"><dl class="kv">
     <div><dt>Made</dt><dd><time datetime="{{iso $s.Created}}">{{when $s.Created}}</time></dd></div>
     <div><dt>Last used</dt><dd>{{if $s.LastUsed.IsZero}}Never{{else}}<time datetime="{{iso $s.LastUsed}}">{{when $s.LastUsed}}</time>{{end}}</dd></div>
-    <div><dt>Opens</dt><dd class="mono">{{range $i, $m := $s.Members}}{{if $i}}, {{end}}{{$m.Host}}/{{$m.Project}}{{end}}{{range $s.Granted}}, {{.}}{{end}}</dd></div>
+    <div><dt>Opens</dt><dd class="mono">{{with $d.Opens}}{{join . ", "}}{{else}}Nothing{{end}}</dd></div>
   </dl></div>
 </section>
 <section aria-labelledby="edit-h">
@@ -18,6 +20,7 @@
   <div class="form-actions"><button class="btn primary" type="submit">Save</button></div>
 </form>
 </section>
+</div>
 <section aria-labelledby="recent-h">
   <div class="section-head"><h2 id="recent-h">Recent</h2><a href="/{{.Host}}/audit?actor=scope:{{$s.Name}}">Audit</a></div>
   {{if $d.Recent}}
@@ -26,6 +29,7 @@
   </tbody></table></div>
   {{else}}{{template "empty" (dict "Title" "Nothing yet.")}}{{end}}
 </section>
+</div>
 <div class="danger-zone">
   <div><strong>New key</strong><p>Makes a new key and shows it once. The old key stops at once on the hub, and at the edge when its cache time ends. Type <code>{{$s.Name}}</code> to confirm.</p></div>
   <form method="post" action="/scopes/{{$s.Name}}/rotate">{{template "csrf" .CSRF}}
