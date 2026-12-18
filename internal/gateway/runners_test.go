@@ -91,6 +91,12 @@ func (e *remoteEnv) runnerConfig(t *testing.T) remote.Config {
 // startRunner runs a runner with cfg until the test ends, or until the stop that it gives.
 func startRunner(t *testing.T, cfg remote.Config) (stop func()) {
 	t.Helper()
+	return startRunnerWith(t, cfg, nil)
+}
+
+// startRunnerWith is startRunner, with edit to set the runner's fields before it runs.
+func startRunnerWith(t *testing.T, cfg remote.Config, edit func(*remote.Agent)) (stop func()) {
+	t.Helper()
 	b, err := json.Marshal(cfg)
 	must(t, err)
 	cfg, err = remote.ParseConfig(b)
@@ -98,6 +104,9 @@ func startRunner(t *testing.T, cfg remote.Config) (stop func()) {
 	a, err := remote.New(cfg, "test", nil)
 	must(t, err)
 	a.Retry = 20 * time.Millisecond
+	if edit != nil {
+		edit(a)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ran := make(chan struct{})
 	go func() {
@@ -595,5 +604,47 @@ func TestDialSidecarOfARemoteSessionWhoseRunnerIsAwayIsRefused(t *testing.T) {
 
 	if !errors.Is(err, errRunnerAway) {
 		t.Fatalf("err = %v, want the retryable error of a runner that is away", err)
+	}
+}
+
+func TestRunnerInfoCountsTheUseOfItsSessions(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+	cgroups := t.TempDir()
+	startRunnerWith(t, e.runnerConfig(t), func(a *remote.Agent) { a.CgroupRoot = cgroups })
+	sid := e.openWhenReady(t)
+	e.tool(sid, "whoami")
+	unit := filepath.Join(cgroups, "switchboard-"+strings.ToLower(sid)+".service")
+	must(t, os.MkdirAll(unit, 0o700))
+	writeFile(t, filepath.Join(unit, "memory.current"), "4096\n")
+	writeFile(t, filepath.Join(unit, "cpu.stat"), "usage_usec 1000\n")
+
+	e.srv.Sample()
+
+	info := e.srv.Runners()[0]
+	if info.Sessions != 1 || info.Memory != 4096 {
+		t.Fatalf("runner = %+v, want one session of 4096 bytes", info)
+	}
+}
+
+func TestRunnerInfoCountsTheCPUOfItsSessionsBetweenSamples(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+	cgroups := t.TempDir()
+	startRunnerWith(t, e.runnerConfig(t), func(a *remote.Agent) { a.CgroupRoot = cgroups })
+	sid := e.openWhenReady(t)
+	e.tool(sid, "whoami")
+	unit := filepath.Join(cgroups, "switchboard-"+strings.ToLower(sid)+".service")
+	must(t, os.MkdirAll(unit, 0o700))
+	writeFile(t, filepath.Join(unit, "memory.current"), "4096\n")
+	writeFile(t, filepath.Join(unit, "cpu.stat"), "usage_usec 1000000\n")
+	e.srv.Sample()
+	e.clock.Add(2 * time.Second)
+	writeFile(t, filepath.Join(unit, "cpu.stat"), "usage_usec 2000000\n")
+
+	e.srv.Sample()
+
+	if got := e.srv.Runners()[0].CPU; got != 0.5 {
+		t.Fatalf("runner CPU = %v cores, want 0.5 (one second of CPU over two seconds)", got)
 	}
 }

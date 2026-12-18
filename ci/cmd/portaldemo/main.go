@@ -155,6 +155,10 @@ func run(ctx context.Context, d demo, ready func(addr string)) error {
 	if err != nil {
 		return err
 	}
+	// The remote runner "cloud" of the kind sandbox never connects: the Hosts page shows it as not connected.
+	if err := os.WriteFile(filepath.Join(state, "runner-cloud"), []byte("a-demo-runner-token-of-enough-characters\n"), 0o600); err != nil {
+		return err
+	}
 	cfg, err := gateway.ParseConfig([]byte(config(state, self, d.listen, "http://"+screen+"/vnc.html")))
 	if err != nil {
 		return err
@@ -287,8 +291,8 @@ func demoMetrics() http.Handler {
 }
 
 // config is the gateway config of the demo: a scratch kind with samples and a second endpoint, a git kind with units
-// that holds data, a kind with a view at the display address, and a kind with a display for each session. Two
-// profiles let a scope show the rule of web and data.
+// that holds data, a kind with a view at the display address, a kind with a display for each session, and a kind on the
+// remote runner "cloud". Two profiles let a scope show the rule of web and data.
 func config(state, self, listen, display string) string {
 	server := fmt.Sprintf(`"server":{"command":[%q],"env":{%q:"serve"}}`, self, testmcp.EnvVar)
 	return fmt.Sprintf(`{"listen":"127.0.0.1:0","stateDir":%q,
@@ -301,7 +305,11 @@ func config(state, self, listen, display string) string {
 				"view":{"type":"render","command":[%q,"{src}","{out}"],"env":{%q:"1"}},%s},
 			"browser":{"capabilities":["view"],"view":{"type":"vnc","url":%q},%s},
 			"screen":{"capabilities":["view"],"view":{"type":"vnc","url":%q},%s},
-			"notes":{%s}}}`, state, listen, server, self, renderEnv, server, display, server, display+"?session={session}", server, server)
+			"notes":{%s},
+			"sandbox":{}},
+		"runners":{"listen":"127.0.0.1:0","insecure":true,
+			"remote":{"cloud":{"tokenFile":%q,"kinds":["sandbox"]}}}}`, state, listen, server, self, renderEnv, server, display, server,
+		display+"?session={session}", server, server, filepath.Join(state, "runner-cloud"))
 }
 
 // serve serves h on addr until ctx ends. servers is done when the server is closed.

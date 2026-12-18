@@ -71,6 +71,8 @@ type HostInfo struct {
 	// list. Scopes are the scopes that hold each project, as the hub last sent them.
 	Projects []HostProject       `json:"projects"`
 	Scopes   map[string][]string `json:"scopes,omitempty"`
+	// Runners are the gateway's remote runners. An older gateway gives none.
+	Runners []gateway.RunnerInfo `json:"runners,omitempty"`
 }
 
 // hubAuth is, on a peer, the hub that may call this portal.
@@ -368,7 +370,7 @@ func (p *Portal) hostInfo() HostInfo {
 	ready := p.srv.Ready()
 	info := HostInfo{
 		VersionInfo: p.versionInfo(), Budget: p.budget, Cores: runtime.NumCPU(),
-		Draining: d.Draining, Live: d.Live, Parked: d.Parked, Ready: &ready,
+		Draining: d.Draining, Live: d.Live, Parked: d.Parked, Ready: &ready, Runners: p.srv.Runners(),
 		MCPBase: p.cfg.MCPBase, Projects: p.localProjects(), Scopes: p.srv.HeldScopes(),
 	}
 	for _, k := range p.srv.Kinds() {
