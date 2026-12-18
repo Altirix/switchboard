@@ -1,7 +1,7 @@
 // The portal shows its text only in its own fonts: Inter, and JetBrains Mono for code (docs/portal.md, section 9).
 // Chromium tells, through the DevTools protocol, which font drew the glyphs of each node. A system font fails.
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
-import { formPages, linkedPages, open, pages } from './support';
+import { follow as followLink, formPages, linkedPages, open, pages } from './support';
 
 /** The families of the portal's @font-face rules. */
 const families = ['Inter', 'JetBrains Mono'];
@@ -60,8 +60,7 @@ async function show(page: Page, name: string, path: string, follow?: string): Pr
     await open(page, path);
   }
   if (follow !== undefined) {
-    await page.locator(follow).first().click();
-    await expect(page.locator('h1')).toBeVisible();
+    await followLink(page, follow);
   }
   await page.evaluate(async () => {
     document.querySelectorAll('details').forEach((d) => d.setAttribute('open', ''));
