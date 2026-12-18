@@ -3,6 +3,7 @@ package gateway
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -81,6 +82,11 @@ const sessionIDLen = 26
 // maxSocketPath: a session's own folder holds the project's name and can be too long.
 func SocketDir(stateDir, session string) string { return runner.SocketDir(stateDir, session) }
 
+// SidecarSocket is the path of the socket of a session's sidecar.
+func SidecarSocket(stateDir, session, name string) string {
+	return socketPath(SocketDir(stateDir, session), name)
+}
+
 // socketPath is the path of a sidecar's socket in dir.
 func socketPath(dir, name string) string { return filepath.Join(dir, name+".sock") }
 
@@ -131,8 +137,15 @@ type ViewConfig struct {
 	// Type is ViewVNC or ViewRender.
 	Type string `json:"type"`
 	// URL is the display's address through the edge, such as "https://edge.example/novnc/vnc.html?path=chromium".
-	// Only a vnc view has it.
+	// Its path and query may hold {session} and {project}: the view is then one display for each session. Only a
+	// vnc view has it, in place of Sidecar.
 	URL string `json:"url,omitempty"`
+	// Sidecar names the kind's sidecar that serves each session's display over HTTP on its socket. The portal passes
+	// the display's requests on to it. Only a vnc view has it, in place of URL.
+	Sidecar string `json:"sidecar,omitempty"`
+	// Path is the display's page in the sidecar, relative to the sidecar's root. It may hold {display}: the portal's
+	// path of that root, without the first slash. The default is DefaultViewPath. Only a view with Sidecar has it.
+	Path string `json:"path,omitempty"`
 	// Command is the render builder's absolute path, then its arguments. They may hold {src} (the work tree at the
 	// commit), {out} (the folder to fill with images) and {commit}. Only a render view has it.
 	Command []string          `json:"command,omitempty"`
@@ -145,21 +158,51 @@ type ViewConfig struct {
 	MaxBytes int64 `json:"maxBytes,omitempty"`
 }
 
-func (v *ViewConfig) complete(workspace string) error {
+// DefaultViewPath is the default ViewConfig.Path: noVNC's page, which connects at once to the WebSocket of
+// websockify at the sidecar's root.
+const DefaultViewPath = "vnc.html?autoconnect=1&resize=remote&path={display}/websockify"
+
+// PerSession reports whether the view is one display for each session, not one for the whole kind.
+func (v *ViewConfig) PerSession() bool {
+	return v.Sidecar != "" || strings.Contains(v.URL, "{session}") || strings.Contains(v.URL, "{project}")
+}
+
+// SessionURL gives URL with the templates filled in for a session. Each value is escaped, so that it is one part
+// of the path or the query.
+func (v *ViewConfig) SessionURL(project, session string) string {
+	return strings.NewReplacer("{session}", escapeAll(session), "{project}", escapeAll(project)).Replace(v.URL)
+}
+
+// Page gives Path with {display} filled in.
+func (v *ViewConfig) Page(display string) string {
+	return strings.ReplaceAll(v.Path, "{display}", display)
+}
+
+// escapeAll escapes each byte of s that is not unreserved in a URL (RFC 3986, section 2.3).
+func escapeAll(s string) string {
+	var b strings.Builder
+	for _, c := range []byte(s) {
+		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-._~", c) >= 0 {
+			b.WriteByte(c)
+			continue
+		}
+		fmt.Fprintf(&b, "%%%02X", c)
+	}
+	return b.String()
+}
+
+func (v *ViewConfig) complete(k *Kind) error {
 	switch v.Type {
 	case ViewVNC:
-		if !httpURL(v.URL) {
-			return errors.New("view.url must be an http or https address")
-		}
 		if len(v.Command) > 0 || len(v.Env) > 0 || v.Version != "" || v.Timeout != 0 || v.MaxBytes != 0 {
-			return errors.New("a vnc view has only a url")
+			return errors.New("a vnc view has only a url, or a sidecar and a path")
 		}
-		return nil
+		return v.completeVNC(k)
 	case ViewRender:
 		switch {
-		case v.URL != "":
-			return errors.New("a render view has no url")
-		case workspace != "git":
+		case v.URL != "" || v.Sidecar != "" || v.Path != "":
+			return errors.New("a render view has no url, sidecar or path")
+		case k.Workspace != "git":
 			return errors.New("a render view needs workspace git: it renders a project's commits")
 		case len(v.Command) == 0 || !filepath.IsAbs(v.Command[0]):
 			return errors.New("view.command must start with an absolute path")
@@ -175,6 +218,37 @@ func (v *ViewConfig) complete(workspace string) error {
 		return nil
 	}
 	return fmt.Errorf("view type %q: use vnc or render", v.Type)
+}
+
+// completeVNC checks the display of a vnc view: an address, or a sidecar of the kind and a page in it.
+func (v *ViewConfig) completeVNC(k *Kind) error {
+	switch {
+	case v.URL != "" && v.Sidecar != "":
+		return errors.New("view.url and view.sidecar exclude each other: use one")
+	case v.Sidecar != "":
+		if _, ok := k.Sidecars[v.Sidecar]; !ok {
+			return fmt.Errorf("view.sidecar %q is not a sidecar of the kind", v.Sidecar)
+		}
+		if v.Path == "" {
+			v.Path = DefaultViewPath
+		}
+		if u, err := url.Parse(v.Page("display")); err != nil || u.Scheme != "" || u.Host != "" || strings.HasPrefix(v.Path, "/") {
+			return fmt.Errorf("view.path %q must be a path relative to the sidecar's root", v.Path)
+		}
+		return nil
+	case v.Path != "":
+		return errors.New("view.path needs view.sidecar")
+	case v.URL == "":
+		return errors.New("a vnc view needs view.url or view.sidecar")
+	}
+	if !httpURL(v.SessionURL("p", "s")) {
+		return errors.New("view.url must be an http or https address")
+	}
+	// A template in the host is not a valid host, so the address does not parse.
+	if _, err := url.Parse(v.URL); err != nil {
+		return errors.New("view.url may hold {session} and {project} only in its path and query")
+	}
+	return nil
 }
 
 // completeKind completes a kind, and checks it against the rest of the config.
@@ -295,7 +369,7 @@ func (k *Kind) completeView() error {
 	case !k.Has("view") && k.View != nil:
 		return errors.New("view is set, but the view capability is not")
 	case k.View != nil:
-		return k.View.complete(k.Workspace)
+		return k.View.complete(k)
 	}
 	return nil
 }

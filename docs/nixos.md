@@ -129,6 +129,8 @@ The gateway sets `UMask` to `0007` with the runner. The gateway and the servers 
 
 With the runner, each sidecar also runs in a unit of its own, as the servers' user. See docs/gateway.md, section 15.
 
+A sidecar can serve a session's display to the portal on its socket (docs/gateway.md, section 10.3). The module needs nothing more for it. The socket folder belongs to the group `switchboard`, and the unit's `UMask` lets the group connect to the socket.
+
 ## 5. Secrets
 
 The module writes each config to the Nix store. Every user of the host can read the Nix store, so put no secret in `settings`. The module loads each secret file as a systemd credential. The config then names the credential's path in `/run/credentials`. A secret file must not be in the Nix store: the module refuses it.

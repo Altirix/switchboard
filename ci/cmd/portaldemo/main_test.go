@@ -55,10 +55,11 @@ func TestDemo(t *testing.T) {
 		t.Fatalf("run ended before ready: %v", err)
 	}
 	for path, want := range map[string]string{
-		"/local/projects": "controller",
-		"/local/sessions": "Demo Agent",
-		"/local/samples":  "firmware-1.2.bin",
-		"/local/units":    "Held",
+		"/local/projects":     "controller",
+		"/local/sessions":     "Demo Agent",
+		"/local/samples":      "firmware-1.2.bin",
+		"/local/units":        "Held",
+		"/local/views/screen": "Open display",
 	} {
 		if body := get(t, base+path); !strings.Contains(body, want) {
 			t.Errorf("%s does not hold %q", path, want)

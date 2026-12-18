@@ -1007,7 +1007,7 @@ The portal replaces the lab's separate browsers page. Two kinds of view, one per
 
 | Kind | Used by | What the owner sees | How |
 |------|---------|---------------------|-----|
-| `vnc` | playwright-chromium, playwright-firefox | The live display, to watch an agent or solve a challenge | The portal page embeds the existing noVNC view through the edge, behind the same SSO. The view services stay on their VM. |
+| `vnc` | playwright-chromium, playwright-firefox | The live display, to watch an agent or solve a challenge | The portal page embeds the existing noVNC view through the edge, behind the same SSO. The view services stay on their VM. A display can also be one per session (below). |
 | `render` | KiCad | Per session or unit: schematic sheets and board images at the last commit, with a diff to the default branch | A `render` command in the adapter (`kicad-cli sch export svg`, `pcb export svg` or `pcb render`). It runs after each WIP push, in the session's slice. Images are cached by commit id. |
 
 No live desktop for REA or KiCad:
@@ -1019,6 +1019,13 @@ No live desktop for REA or KiCad:
    adds attack surface. The evidence and notes pages show what the agent found. For a deep look, the owner downloads
    the sample and the session's evidence and uses Ghidra on a workstation.
 3. The other endpoints (fetch, searxng, docs servers) have no display. Their view is the Endpoints row.
+
+A headed browser with a display for each session keeps the agents apart: one agent's window does not hide another's. The display is then one per session, in one of two ways:
+
+1. The view address holds `{session}`. The edge or another host serves each session's display at its own address.
+2. A sidecar of the session runs the display: Xvnc, and websockify with noVNC on the sidecar's unix socket. The server, the browser, draws on that Xvnc. The portal passes the display's requests and its WebSocket on to the socket of the session. No TCP port is open, and the socket folder is shared only through the gateway's group.
+
+With a sidecar, the display is part of the portal's own site. The portal checks the owner, the session, and the Origin of the WebSocket. It sets its own security headers on the display. The display's files run as the portal's site, so the sidecar serves only trusted files, such as noVNC.
 
 `view` is a capability like the others in section 3. A project or endpoint names its kind. The Endpoints page shows a
 view link where one exists.

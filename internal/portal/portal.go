@@ -222,9 +222,8 @@ func (p *Portal) checkChange(r *http.Request, u string) error {
 		src = r.Header.Get("Referer")
 	}
 	if src != "" {
-		o, err := url.Parse(src)
-		if err != nil || o.Host != r.Host {
-			return fmt.Errorf("the request came from another site (%s)", src)
+		if err := sameSite(r, src); err != nil {
+			return err
 		}
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
@@ -239,6 +238,14 @@ func (p *Portal) checkChange(r *http.Request, u string) error {
 	}
 	if !hmac.Equal([]byte(tok), []byte(p.token(u))) {
 		return errors.New("the form is old or from another site. Reload the page and try again")
+	}
+	return nil
+}
+
+// sameSite checks that src, an Origin or a Referer, names the host of the request: the portal's own page.
+func sameSite(r *http.Request, src string) error {
+	if o, err := url.Parse(src); err != nil || o.Host != r.Host {
+		return fmt.Errorf("the request came from another site (%s)", src)
 	}
 	return nil
 }
