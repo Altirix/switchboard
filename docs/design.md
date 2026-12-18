@@ -295,8 +295,8 @@ Idle means no JSON-RPC request and no running call. An open GET stream does not 
 3. Adapter hook `before_commit`: KiCad saves nothing more (the server already saves after each call). REA writes its
    last evidence export if the child can still do it (best effort, the gateway also calls the adapter's export step when the
    child is alive).
-4. WIP commit: `git add -A` with the project's ignore rules. Message `WIP: session <id> (<reason>)`. Trailers record
-   the session id, client name and unit. Skipped when the tree is clean.
+4. WIP commit: `git add -A` with the project's ignore rules. Message `WIP: session <handle> (<reason>)`. Trailers
+   record the session's handle, client name and unit. Skipped when the tree is clean.
 5. Push the branch through the push gate (section 8). Wait for the relay's ack.
 6. On success: release claims, delete the session directory, stop the units, write the audit entry.
 7. On failure: state `parked`. Keep the directory. Retry with back-off. The portal shows a red flag and a retry
@@ -1010,6 +1010,14 @@ The edge's `sso` site pattern: SSO sign-in at the edge, then the upstream gets `
 
 Edge uploads: 1 GiB bodies need `proxy_request_buffering off` and a body limit on the portal site
 (`maxBodySize` in `modules/services/web`). Check that the sso check does not buffer the body.
+
+The session id is a credential (0.6, after an audit). Other agents of a project read its commits and records. So a
+session has a public handle for those, and a secret id for the transport only:
+
+1. The handle names the session in folders, commits, records, claims, notices, events, the audit, the log and the portal.
+2. The `Mcp-Session-Id` is the handle, a dot and 128 random bits. Only the transport reads it. No file holds it.
+3. A request with only the handle gets 404. The gateway compares the secret part in constant time.
+4. The full id of an older session is its handle. Thus old records, claims and parked sessions still match.
 
 The edge adds a client name header for MCP (`X-MCP-Client`) from the token name (`config/token-map.conf` already maps token
 to client). The gateway uses it as `client` in the session table and the audit. Without it the gateway falls back to
