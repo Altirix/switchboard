@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Format, tidy, lint, dead code, known vulnerabilities, docs and the design map.
+  # Format, tidy, lint, dead code, known vulnerabilities, docs, the lint suppression count and the design map.
   static:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -45,6 +45,8 @@ jobs:
         run: make vuln
       - name: Docs
         run: make docs
+      - name: Lint suppressions only go down
+        run: make nolint
       - name: Design map
         run: make design
       - name: Workflows

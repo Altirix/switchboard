@@ -1,5 +1,5 @@
 # Lint and format rules (docs/developer-guide.md, section 4). Run: make lint. Fix formatting: make fmt.
-# New code must pass. Do not add a nolint comment without the reason after it.
+# New code must pass. Do not add a nolint comment without the reason after it. make nolint counts them: the count only goes down.
 version: "2"
 
 linters:

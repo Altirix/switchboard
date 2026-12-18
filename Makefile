@@ -39,7 +39,7 @@ ZIZMOR_FLAGS ?=
 NIX_FILES := flake.nix $(wildcard nix/*.nix nix/*/*.nix)
 
 .DEFAULT_GOAL := fast
-.PHONY: help fast fmt fmt-check tidy-check lint test floor cover deadcode vuln docs design workflows shell check \
+.PHONY: help fast fmt fmt-check tidy-check lint nolint test floor cover deadcode vuln docs design workflows shell check \
 	diff-cover mutation-changed mutation mutation-shard mutation-merge bench bench-compare load badges screenshots design-review e2e-deps e2e-types e2e lighthouse fuzz fuzz-changed stress stress-changed props nix \
 	audit nix-lint audit-workflows secrets osv release-check
 
@@ -62,6 +62,9 @@ tidy-check: ## Fail when go.mod or tools/go.mod is not tidy.
 
 lint: ## Lint rules of .golangci.yml.
 	$(TOOL) golangci-lint run
+
+nolint: ## Fail when the count of lint suppressions is not the maximum of ci/nolint.json. It may only go down.
+	$(GO) run ./ci/cmd/nolintcheck
 
 test: ## All tests, with the race detector, in random order, with coverage.
 	@mkdir -p coverage
@@ -87,7 +90,7 @@ design: ## Every board in design/screens.json has its picture, and each element 
 design-review: ## Review sheets of the design screens in design-review/: Before, After and Board (design/README.md).
 	$(GO) run ./ci/cmd/designreview $(ARGS)
 
-check: fmt-check tidy-check lint cover deadcode vuln docs design workflows shell ## Every pull request check, except diff-cover.
+check: fmt-check tidy-check lint nolint cover deadcode vuln docs design workflows shell ## Every pull request check, except diff-cover.
 
 diff-cover: ## Coverage of the lines changed since BASE. Run after make test.
 	@$(GO) run ./ci/cmd/covercheck diff -profile $(COVER) -base $(BASE)
