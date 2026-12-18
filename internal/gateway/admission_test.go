@@ -103,6 +103,27 @@ func TestMemoryBudget(t *testing.T) {
 	}
 }
 
+// An agent may be in no scope of another project. A refusal must not name the clients or branches of that project.
+func TestARefusalDoesNotNameTheSessionsOfAnotherProject(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *Config, _ *Options) {
+		c.MemoryBudget = 1 << 20
+		editKind(c, func(k *Kind) { k.MemoryReserve = 1 << 20 })
+		c.Kinds["q"] = c.Kinds["p"]
+	})
+	e.url = e.http.URL + "/q/mcp"
+	if r := e.do(http.MethodPost, "", strings.Replace(initBody, `"name":"tester"`, `"name":"secret-agent"`, 1)); r.status != http.StatusOK {
+		t.Fatalf("initialize in q = %d %s", r.status, r.body)
+	}
+	e.url = e.http.URL + "/p/mcp"
+
+	msg := e.refused(CodeNoMemory)
+
+	if strings.Contains(msg, "secret-agent") || !strings.Contains(msg, "Live: 1 of other projects.") {
+		t.Errorf("refusal %q, want only a count of the session in q", msg)
+	}
+}
+
 // A reserve above the whole budget never fits. The gateway refuses at once and ends no idle session for it. A
 // config that LoadConfig reads cannot hold such a kind, but New takes a Config as it is.
 func TestReserveOverBudgetEvictsNothing(t *testing.T) {

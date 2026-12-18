@@ -117,10 +117,19 @@ func (s *Server) refusal(code int, start *Session, scope []*Session) error {
 	slices.SortFunc(scope, func(a, b *Session) int { return cmp.Compare(a.idleFor(now), b.idleFor(now)) })
 	live := make([]string, 0, len(scope))
 	retry := time.Duration(math.MaxInt64)
+	others := 0
 	for _, sess := range scope {
 		idle := sess.idleFor(now)
-		live = append(live, fmt.Sprintf("%s on %s (idle %s)", sess.client, cmp.Or(sess.info().Branch(), sess.project.Name), idle.Round(time.Second)))
 		retry = min(retry, time.Duration(sess.project.kind.EvictAfterIdle)-idle)
+		// The agent may name the sessions of its project and its own. Another project may be in no scope of the agent.
+		if sess.project.Name != p.Name && !start.sameClient(sess) {
+			others++
+			continue
+		}
+		live = append(live, fmt.Sprintf("%s on %s (idle %s)", sess.client, cmp.Or(sess.info().Branch(), sess.project.Name), idle.Round(time.Second)))
+	}
+	if others > 0 {
+		live = append(live, fmt.Sprintf("%d of other projects", others))
 	}
 	var what string
 	switch code {
