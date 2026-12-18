@@ -57,6 +57,9 @@ func fakeSystemctl(args []string) int {
 		}
 		return 0
 	}
+	if len(args) == 4 && args[0] == "stop" {
+		args = []string{"kill", "--signal=SIGTERM", "--", args[3]} // As systemd does first.
+	}
 	if len(args) != 4 || args[0] != "kill" || args[2] != "--" {
 		return fail(fmt.Errorf("bad arguments %v", args))
 	}

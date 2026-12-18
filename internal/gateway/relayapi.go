@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/cgi" //nolint:gosec // G504: the httpoxy fix is in every Go version that builds this module.
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -74,14 +73,16 @@ type RelayProject struct {
 
 // Report is what the relay posts to /v1/reports.
 type Report struct {
-	// Type is EventSynced, EventBranchPushed, EventPushRefused, EventDeployKey or EventAccessChecked.
+	// Type is EventSynced, EventBranchPushed, EventPushRefused, EventDeployKey, EventAccessChecked or
+	// EventKeyRotationFailed.
 	Type    string `json:"type"`
 	Project string `json:"project"`
 	Branch  string `json:"branch,omitempty"`
 	Commit  string `json:"commit,omitempty"`
 	Detail  string `json:"detail,omitempty"`
 	// Answers is the seq of the sync_requested event that a synced report answers, or of the
-	// access_check_requested event that an access_checked report answers. A sync that no session asked for has 0.
+	// access_check_requested event that an access_checked report answers, or of the key_rotation_requested event that
+	// a deploy_key or key_rotation_failed report answers. A sync that no session asked for has 0.
 	Answers int64 `json:"answers,omitempty"`
 }
 
@@ -197,6 +198,8 @@ func (a *RelayAPI) report(w http.ResponseWriter, r *http.Request) {
 		err = a.srv.setDeployKey(project, rep.Detail)
 	case EventAccessChecked:
 		err = a.srv.setAccessCheck(project, rep.Answers, rep.Detail)
+	case EventKeyRotationFailed:
+		err = a.srv.setRotationFailed(project, rep.Answers, rep.Detail)
 	default:
 		err = errors.New("unknown type")
 	}
@@ -224,8 +227,13 @@ func (a *RelayAPI) git(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := pr.Name // The stored name, so that no request value builds the path.
+	if receivePack(r, tail) && r.Header.Get(HeaderRemote) != RemoteID(pr.Repo) {
+		// A sync that read the old remote must not fill the new cache.
+		http.Error(w, "the project's repo changed: sync from the new repo", http.StatusConflict)
+		return
+	}
 	g := gitx.Git{Path: a.srv.cfg.Git}
-	if err := gitx.EnsureBare(r.Context(), g, filepath.Join(a.srv.cfg.StateDir, "projects", name, "cache.git")); err != nil {
+	if err := gitx.EnsureBare(r.Context(), g, cacheDir(a.srv.cfg.StateDir, name)); err != nil {
 		a.srv.opt.Log.Error("cannot make the cache", "project", name, "error", err.Error())
 		http.Error(w, "cannot make the cache", http.StatusInternalServerError)
 		return
@@ -242,4 +250,9 @@ func (a *RelayAPI) git(w http.ResponseWriter, r *http.Request) {
 		Logger: slog.NewLogLogger(a.srv.opt.Log.Handler(), slog.LevelError),
 	}
 	h.ServeHTTP(w, r)
+}
+
+// receivePack reports whether a git request writes to the cache: the ref list for a push, or the push itself.
+func receivePack(r *http.Request, tail string) bool {
+	return strings.HasSuffix(tail, "/git-receive-pack") || r.URL.Query().Get("service") == "git-receive-pack"
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -151,9 +152,9 @@ func (s *Server) handle(c net.Conn) {
 	}
 	dir := filepath.Clean(req.Dir)
 	if req.Probe || req.Build {
-		dir = "" // only a session's server takes a bind
+		dir = "" // only a session's server and sidecars take a bind
 	}
-	s.run(uc, req.unitName(), dir, args)
+	s.run(uc, req.unitName(), dir, args, req.Sidecar != "")
 }
 
 func (s *Server) answer(c net.Conn, resp Response, err error) {
@@ -164,8 +165,9 @@ func (s *Server) answer(c net.Conn, resp Response, err error) {
 	_ = writeResponse(bufio.NewWriter(c), resp)
 }
 
-// run starts systemd-run with the connection as its standard input and output, and waits for it.
-func (s *Server) run(c *net.UnixConn, unit, dir string, args []string) {
+// run starts systemd-run with the connection as its standard input and output, and waits for it. A sidecar reads
+// nothing: its input is empty, and the runner watches the connection in its place.
+func (s *Server) run(c *net.UnixConn, unit, dir string, args []string, sidecar bool) {
 	defer func() { _ = c.Close() }()
 	if !s.claim(unit, dir) {
 		s.answer(c, Response{}, fmt.Errorf("unit %s runs already", unit))
@@ -183,12 +185,22 @@ func (s *Server) run(c *net.UnixConn, unit, dir string, args []string) {
 	cmd := exec.Command(s.cfg.SystemdRun, args...)
 	cmd.Stderr = &logWriter{log: s.log, unit: unit}
 	build := slices.Contains(args, "--wait")
-	if !build {
+	switch {
+	case sidecar:
+		cmd.Stdout = f
+		go s.stopWhenClosed(c, unit)
+	case !build:
 		cmd.Stdin, cmd.Stdout = f, f
 	}
 	s.log.Info("unit start", "unit", unit)
 	err = cmd.Run()
 	s.log.Info("unit end", "unit", unit, "result", fmt.Sprint(err))
+	if sidecar {
+		// c.File made the connection blocking, so Close would wait for the watcher's read. A shutdown wakes it, and
+		// the unit is released first, so the watcher does not stop it.
+		s.unclaim(unit)
+		_ = c.CloseRead()
+	}
 	if build {
 		// The build's output is in the journal. The runner, not the build, says how it ended.
 		code := 0
@@ -199,6 +211,20 @@ func (s *Server) run(c *net.UnixConn, unit, dir string, args []string) {
 			}
 		}
 		_ = writeResponse(bufio.NewWriter(c), Response{Unit: unit, Exit: &code})
+	}
+}
+
+// stopWhenClosed stops a sidecar's unit when the gateway closes the connection, or dies. A server sees its input
+// end then, but a sidecar reads nothing, so without this it would outlive the gateway.
+func (s *Server) stopWhenClosed(c *net.UnixConn, unit string) {
+	_, _ = io.Copy(io.Discard, c) // The gateway sends nothing: this returns when the connection closes.
+	if _, ok := s.unitDir(unit); !ok {
+		return // The unit has ended, and run closed the connection.
+	}
+	s.log.Info("the gateway closed the connection; stopping the unit", "unit", unit)
+	//nolint:gosec,noctx // G204: the unit is one that this runner started. --no-block returns at once.
+	if out, err := exec.Command(s.cfg.Systemctl, "stop", "--no-block", "--", unit).CombinedOutput(); err != nil {
+		s.log.Warn("cannot stop the unit", "unit", unit, "error", err.Error(), "output", strings.TrimSpace(string(out)))
 	}
 }
 
@@ -278,11 +304,13 @@ func (s *Server) spawnArgs(r *Request) ([]string, error) {
 	}
 	project := filepath.Join(s.cfg.StateDir, "projects", r.Project)
 	dir := filepath.Join(project, "sessions", r.Session)
-	var ro []string
+	var ro, rw []string
+	sockets := SocketDir(s.cfg.StateDir, r.Session)
 	switch {
 	case r.Probe:
-		dir = filepath.Join(s.cfg.StateDir, "probe", r.Kind)
+		dir, sockets = filepath.Join(s.cfg.StateDir, "probe", r.Kind), SocketDir(s.cfg.StateDir, "probe")
 	case r.Build:
+		sockets = ""
 		dir = BuildDir(project, r.Session)
 		ro = append(ro, filepath.Join(project, "samples"))
 	default:
@@ -290,6 +318,10 @@ func (s *Server) spawnArgs(r *Request) ([]string, error) {
 	}
 	if err := realDir(dir); err != nil {
 		return nil, err
+	}
+	// The gateway makes the socket folder only for a kind with sidecars.
+	if sockets != "" && realDir(sockets) == nil {
+		rw = append(rw, sockets)
 	}
 	work := filepath.Clean(r.Dir)
 	if work != dir && !strings.HasPrefix(work, dir+"/") {
@@ -301,7 +333,7 @@ func (s *Server) spawnArgs(r *Request) ([]string, error) {
 	ro = append(ro, s.lockable(work, r.Locked)...)
 	return UnitArgs(UnitSpec{
 		Unit: r.unitName(), User: k.User, Group: s.cfg.Group, MemoryMax: k.MemoryMax, TasksMax: k.TasksMax,
-		StateDir: s.cfg.StateDir, SessionDir: dir, ReadOnly: ro, Workdir: work, Grace: r.Grace, Env: r.Env, Command: r.Command,
+		StateDir: s.cfg.StateDir, SessionDir: dir, ReadOnly: ro, Writable: rw, Workdir: work, Grace: r.Grace, Env: r.Env, Command: r.Command,
 		Build: r.Build,
 	}), nil
 }
@@ -349,8 +381,10 @@ type UnitSpec struct {
 	Unit, User, Group, MemoryMax, TasksMax string
 	StateDir, SessionDir, Workdir          string
 	ReadOnly                               []string
-	Grace                                  time.Duration
-	Env, Command                           []string
+	// Writable are more folders bound in writable, such as the session's socket folder.
+	Writable     []string
+	Grace        time.Duration
+	Env, Command []string
 	// Build runs the unit with --wait in place of --pipe, and gives it no network but loopback.
 	Build bool
 }
@@ -372,6 +406,9 @@ func UnitArgs(u UnitSpec) []string {
 		"--property=User=" + u.User, "--property=Group=" + u.Group,
 		"--property=TemporaryFileSystem=" + u.StateDir, "--property=BindPaths=" + u.SessionDir,
 		"--property=ReadWritePaths=" + u.SessionDir,
+	}
+	for _, p := range u.Writable {
+		args = append(args, "--property=BindPaths="+p, "--property=ReadWritePaths="+p)
 	}
 	for _, p := range u.ReadOnly {
 		args = append(args, "--property=BindReadOnlyPaths=-"+p)

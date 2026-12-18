@@ -371,6 +371,7 @@ func Sidecar(path string) int {
 		_, _ = fmt.Fprintln(os.Stderr, "sidecar:", err)
 		return 4
 	}
+	_, _ = fmt.Println("sidecar listening on", path)
 	go func() {
 		for {
 			c, err := l.Accept()

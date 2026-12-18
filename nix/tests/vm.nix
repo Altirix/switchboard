@@ -1,6 +1,7 @@
 # The VM test of the NixOS module (docs/nixos.md, section 7). One machine runs the gateway, the relay and a bare
-# repository that stands in for GitHub. A small MCP server writes files. With `runner`, the runner starts each
-# server in a unit of its own, and the script checks what the server can see.
+# repository that stands in for GitHub. A small MCP server writes files, and a small sidecar answers on its socket.
+# With `runner`, the runner starts each server and sidecar in a unit of its own, and the script checks what they can
+# see.
 {
   pkgs,
   module,
@@ -9,6 +10,7 @@
 
 let
   fakeMcp = pkgs.writeText "fake-mcp.py" (builtins.readFile ./fake-mcp.py);
+  fakeSidecar = pkgs.writeText "fake-sidecar.py" (builtins.readFile ./fake-sidecar.py);
 in
 pkgs.testers.runNixOSTest {
   name = if runner then "switchboard-runner" else "switchboard";
@@ -35,6 +37,7 @@ pkgs.testers.runNixOSTest {
               capabilities = [
                 "workspace"
                 "relay"
+                "sidecars"
               ];
               workspace = "git";
               projects = true;
@@ -44,6 +47,14 @@ pkgs.testers.runNixOSTest {
                   "${fakeMcp}"
                 ];
                 env.HOME = "{home}";
+              };
+              sidecars.engine = {
+                command = [
+                  (lib.getExe pkgs.python3)
+                  "${fakeSidecar}"
+                ];
+                env.SOCK = "{sidecar.engine.socket}";
+                ready = "socket";
               };
             };
           };

@@ -34,11 +34,40 @@ type Spec struct {
 // pollEvery is how often Start looks for the socket.
 const pollEvery = 20 * time.Millisecond
 
+// Process is a sidecar that runs.
+type Process interface {
+	// Done is closed when the sidecar has exited.
+	Done() <-chan struct{}
+	// Err is why it exited, once Done is closed.
+	Err() error
+	// Signal sends SIGTERM, or SIGKILL when kill is set, to the sidecar and its children.
+	Signal(kill bool)
+}
+
+// Starter starts one sidecar.
+type Starter func(ctx context.Context, s Spec) (Process, error)
+
 type proc struct {
 	name string
+	Process
+}
+
+// local is a sidecar that is a child process of the gateway, in a process group of its own.
+type local struct {
 	cmd  *exec.Cmd
 	done chan struct{}
 	err  error
+}
+
+func (l *local) Done() <-chan struct{} { return l.done }
+func (l *local) Err() error            { return l.err }
+
+func (l *local) Signal(kill bool) {
+	sig := syscall.SIGTERM
+	if kill {
+		sig = syscall.SIGKILL
+	}
+	_ = syscall.Kill(-l.cmd.Process.Pid, sig)
 }
 
 // Group is the running sidecars of one session.
@@ -52,12 +81,15 @@ type Status struct {
 	Running bool   `json:"running"`
 }
 
-// Start starts each sidecar in order and waits for its socket when it should. When one fails, Start stops the ones
-// that run, so it leaves no process behind.
-func Start(ctx context.Context, specs []Spec, grace time.Duration) (*Group, error) {
+// Start starts each sidecar in order with start, or as a child process when start is nil, and waits for its socket
+// when it should. When one fails, Start stops the ones that run, so it leaves no process behind.
+func Start(ctx context.Context, specs []Spec, grace time.Duration, start Starter) (*Group, error) {
+	if start == nil {
+		start = Local
+	}
 	g := &Group{}
 	for _, s := range specs {
-		p, err := start(s)
+		p, err := startOne(ctx, s, start)
 		if err == nil {
 			g.procs = append(g.procs, p)
 			if s.WaitSocket {
@@ -72,13 +104,22 @@ func Start(ctx context.Context, specs []Spec, grace time.Duration) (*Group, erro
 	return g, nil
 }
 
-func start(s Spec) (*proc, error) {
+func startOne(ctx context.Context, s Spec, start Starter) (*proc, error) {
 	// An old socket from a crash would make the wait end at once, or make the sidecar fail to listen.
 	if s.Socket != "" {
 		if err := os.Remove(s.Socket); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("old socket: %w", err)
 		}
 	}
+	p, err := start(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	return &proc{name: s.Name, Process: p}, nil
+}
+
+// Local starts a sidecar as a child process of the gateway.
+func Local(_ context.Context, s Spec) (Process, error) {
 	//nolint:gosec,noctx // G204: the command comes from the gateway's config, never from a client. The sidecar outlives any request: Stop ends it.
 	cmd := exec.Command(s.Path, s.Args...)
 	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = s.Dir, s.Env, s.Stderr, s.Stderr
@@ -86,12 +127,12 @@ func start(s Spec) (*proc, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start: %w", err)
 	}
-	p := &proc{name: s.Name, cmd: cmd, done: make(chan struct{})}
+	l := &local{cmd: cmd, done: make(chan struct{})}
 	go func() {
-		p.err = cmd.Wait()
-		close(p.done)
+		l.err = cmd.Wait()
+		close(l.done)
 	}()
-	return p, nil
+	return l, nil
 }
 
 // waitSocket waits until the socket takes a connection, the process exits, ctx ends or timeout passes.
@@ -107,8 +148,8 @@ func (p *proc) waitSocket(ctx context.Context, path string, timeout time.Duratio
 			return nil
 		}
 		select {
-		case <-p.done:
-			return fmt.Errorf("it exited before it listened on its socket: %w", exitErr(p.err))
+		case <-p.Done():
+			return fmt.Errorf("it exited before it listened on its socket: %w", exitErr(p.Err()))
 		case <-ctx.Done():
 			return fmt.Errorf("no socket at %s: %w", path, context.Cause(ctx))
 		case <-tick.C:
@@ -144,7 +185,7 @@ func (g *Group) Status() []Status {
 
 func (p *proc) running() bool {
 	select {
-	case <-p.done:
+	case <-p.Done():
 		return false
 	default:
 		return true
@@ -163,12 +204,12 @@ func (p *proc) stop(grace time.Duration) {
 	if !p.running() {
 		return
 	}
-	_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGTERM)
+	p.Signal(false)
 	select {
-	case <-p.done:
+	case <-p.Done():
 		return
 	case <-time.After(grace):
 	}
-	_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
-	<-p.done
+	p.Signal(true)
+	<-p.Done()
 }

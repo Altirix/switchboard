@@ -9,6 +9,9 @@ TOOL     := $(GO) tool -modfile=tools/go.mod
 BASE     ?= origin/main
 COVER    := coverage/cover.out
 MUTATE   := ./internal/... ./cmd/...
+# MUTATE_SKIP are the test support packages that .gremlins.yaml's exclude-files lists. gremlins matches that list
+# against paths in the module, so it misses them when it is given packages: mutation-changed leaves them out here.
+MUTATE_SKIP := \./internal/(testmcp|mcptest|testcmd|runnertest|gittest)
 FUZZTIME ?= 5m
 # One fuzz target, as "package target", for make fuzz. Empty means every target.
 FUZZ_TARGET ?=
@@ -90,7 +93,7 @@ mutation-changed: ## Mutation testing of the lines changed since BASE. Nothing t
 	@if git diff --quiet $(BASE) -- 'internal/*.go' 'cmd/*.go' ':!*_test.go'; then \
 		echo "No product Go file changed since $(BASE): no mutants."; \
 	else \
-		$(TOOL) gremlins unleash --diff $(BASE) $$(ci/changed-packages.sh $(BASE) internal cmd); \
+		$(TOOL) gremlins unleash --diff $(BASE) $$(ci/changed-packages.sh $(BASE) internal cmd | tr ' ' '\n' | grep -v -x -E '$(MUTATE_SKIP)'); \
 	fi
 
 bench: ## Benchmarks of this tree. The output is coverage/bench.txt.

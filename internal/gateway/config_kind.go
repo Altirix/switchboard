@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/runner"
 )
 
 // This file is the kind part of the config: the server, its capabilities, sidecars and view.
@@ -74,7 +76,7 @@ const sessionIDLen = 26
 
 // SocketDir is the folder of a session's sidecar sockets. It is short, because a socket's path must fit in
 // maxSocketPath: a session's own folder holds the project's name and can be too long.
-func SocketDir(stateDir, session string) string { return filepath.Join(stateDir, "sock", session) }
+func SocketDir(stateDir, session string) string { return runner.SocketDir(stateDir, session) }
 
 // socketPath is the path of a sidecar's socket in dir.
 func socketPath(dir, name string) string { return filepath.Join(dir, name+".sock") }
@@ -186,9 +188,6 @@ func (c *Config) completeKind(name string, k *Kind) error {
 	}
 	if k.Has("relay") && c.Relay == nil {
 		return errors.New("capability relay needs the relay listener")
-	}
-	if c.Runner != nil && len(k.Sidecars) > 0 {
-		return errors.New("sidecars do not work with the runner in this version")
 	}
 	return nil
 }

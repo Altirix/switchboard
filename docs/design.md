@@ -437,6 +437,8 @@ The runner:
    `BindReadOnlyPaths` for everything outside the claim.
 5. Creates a socketpair, gives one end to the unit as `StandardInputFileDescriptor` and
    `StandardOutputFileDescriptor`, and sends the other end to the gateway with `SCM_RIGHTS`. This is the stdio bridge.
+6. Starts each sidecar of a session in a unit of its own, with the same settings as the server's unit. The units of a
+   session share the session's socket folder. The runner stops a sidecar's unit when the gateway's connection closes.
 
 ## 7. Implementation stack
 
@@ -1228,7 +1230,11 @@ How each part stops being per project:
      folder after every change, so a backup always holds a readable list.
    - Portal "Export" and "Import" move the list as JSON, for a rebuild. Import recreates the projects and asks the relay
      for new keys, or reuses the keys from a restored state folder.
-6. **Remove a project.** Portal "Archive": refuses new sessions, ends live ones with a push, keeps the cache and samples
+6. **Change a project.** The portal changes the repo URL, the base branch, the protected branches and the caps. The
+   name and the kind cannot change. A new repo or base branch waits until the project has no session, live or
+   parked. A new repo moves the cache aside, so no branch of the old remote reaches the new one. "New key" asks the
+   relay to delete the deploy key and make a new one. The owner then replaces the key on GitHub.
+7. **Remove a project.** Portal "Archive": refuses new sessions, ends live ones with a push, keeps the cache and samples
    for the retention, then deletes them. The deploy key is deleted, and the portal reminds you to remove it on GitHub.
 
 Limits: a project kind that needs a new server or new tools is still a Nix change (a new kind), and so is a new VM.
