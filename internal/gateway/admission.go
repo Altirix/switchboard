@@ -84,7 +84,7 @@ func (s *Server) overLimit(start *Session) (int, []*Session) {
 // sameClient reports whether other is a session of the same client as s, as named by the edge. A name from clientInfo
 // is the agent's choice, so it never counts: an agent could take another client's name and fill its limit.
 func (s *Session) sameClient(other *Session) bool {
-	return s.named && other.named && s.client == other.client
+	return s.edge.named() && other.edge.named() && s.client == other.client
 }
 
 // holding lists the sessions that are not leaving and that keep accepts. It needs s.mu.

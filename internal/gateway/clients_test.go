@@ -138,3 +138,51 @@ func TestAClientAtItsLimitEndsItsIdlestSession(t *testing.T) {
 		t.Error("the new session must stay")
 	}
 }
+
+// A session's id can leak, such as in the trailer of a commit that another agent reads. The id alone must not let
+// another client use the session.
+func TestASessionAnswersOnlyTheClientThatOpenedIt(t *testing.T) {
+	t.Parallel()
+	for name, headers := range map[string][]string{
+		"another client": {HeaderClient, "review-bot"},
+		"no client":      nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := clientLimit(t, asEdge, 0)
+			sid := e.openAs("ci-bot")
+
+			r := e.do(http.MethodPost, sid, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, headers...)
+
+			if r.status != http.StatusNotFound {
+				t.Errorf("a request of %s = %d %s, want 404", name, r.status, r.body)
+			}
+		})
+	}
+}
+
+// An edge that adds its header, and does not replace the one that the agent sent, passes two values on. The first
+// may be the agent's own, so the gateway trusts neither.
+func TestAnEdgeHeaderThatComesTwiceIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, header := range []string{HeaderClient, HeaderScope} {
+		t.Run(header, func(t *testing.T) {
+			t.Parallel()
+			e := clientLimit(t, asEdge, 0)
+			must(t, e.srv.SetHeldScopes(map[string][]string{"p": {"board", "lab"}}))
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, e.url, strings.NewReader(initBody))
+			must(t, err)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Add(header, "lab")
+			req.Header.Add(header, "board")
+
+			resp, err := e.http.Client().Do(req)
+
+			must(t, err)
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Errorf("initialize with %s twice = %d, want 400", header, resp.StatusCode)
+			}
+		})
+	}
+}

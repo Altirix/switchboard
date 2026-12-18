@@ -33,9 +33,6 @@ const (
 // ScopePrefix starts the client name and the audit actor of a session that a scope opened.
 const ScopePrefix = "scope:"
 
-// scopeContext is the context key of the request's scope.
-type scopeContext struct{}
-
 // errScope is the refusal of a request whose scope does not hold the project.
 var errScope = errors.New("this project needs a scope from the edge that holds it")
 
@@ -111,7 +108,7 @@ func (s *Server) SetHeldScopes(held map[string][]string) error {
 		return err
 	}
 	for _, sess := range s.all() {
-		if sess.scope == "" || s.holds(sess.project.Name, sess.scope) {
+		if sess.edge.scope == "" || s.holds(sess.project.Name, sess.edge.scope) {
 			continue
 		}
 		// The session is ending when SetHeldScopes returns, and its process stops in the background.
@@ -154,25 +151,45 @@ func (s *Server) holds(project, scope string) bool {
 	return slices.Contains(b.held[project], scope)
 }
 
-// scopeOf checks the scope of a request to a project. It gives the scope, or "" for a request without one when
-// scopes are optional. A request for a session must come with the scope that opened the session.
-func (s *Server) scopeOf(r *http.Request, p *project) (string, error) {
-	scope := ""
-	if v := r.Header.Get(HeaderScope); v != "" && FromPrefixes(r, s.edge) {
-		scope = v
+// caller is who the edge says sends a request: the scope of X-Switchboard-Scope and the client of X-MCP-Client.
+// Each is "" when the request has none, or when it does not come from trustedProxies.
+type caller struct {
+	scope, client string
+}
+
+// named reports whether the edge named the caller. Only such a name counts for maxSessionsPerClient.
+func (c caller) named() bool { return c != caller{} }
+
+// callerOf reads the edge's headers of a request. A header that the edge sets must come once: a second value may be
+// the agent's own, which an edge that adds its value and does not replace the agent's would pass on.
+func (s *Server) callerOf(r *http.Request) (caller, error) {
+	if !FromPrefixes(r, s.edge) {
+		return caller{}, nil
 	}
-	switch {
-	case scope == "" && s.cfg.Scopes == ScopesRequired:
-		return "", errScope
-	case scope != "" && !s.holds(p.Name, scope):
-		return "", errScope
-	}
-	if sid := r.Header.Get(HeaderSession); sid != "" {
-		if sess := s.session(sid); sess != nil && sess.scope != scope {
-			return "", errScope
+	var c caller
+	for _, h := range []struct {
+		name string
+		to   *string
+	}{{HeaderScope, &c.scope}, {HeaderClient, &c.client}} {
+		switch v := r.Header.Values(h.name); len(v) {
+		case 0:
+		case 1:
+			*h.to = v[0]
+		default:
+			return caller{}, fmt.Errorf("the header %s comes more than once", h.name)
 		}
 	}
-	return scope, nil
+	c.client = bounded(c.client, maxClient)
+	return c, nil
+}
+
+// admits reports whether the caller's scope lets it reach the project: a scope must hold the project, and a request
+// without one passes only when scopes are optional.
+func (s *Server) admits(c caller, p *project) bool {
+	if c.scope == "" {
+		return s.cfg.Scopes != ScopesRequired
+	}
+	return s.holds(p.Name, c.scope)
 }
 
 // refuseScope answers a request whose scope does not hold the project. It says the same for each cause.
