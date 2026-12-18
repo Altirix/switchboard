@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/remote"
+	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/runnertest"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
@@ -378,4 +379,25 @@ func TestReadyzPassesTheRunnersCheckOnceTheRunnerIsConnected(t *testing.T) {
 		_, rd, _ := readyz(t, e.env, "")
 		return checkOf(t, rd, CheckRunners).OK
 	})
+}
+
+func TestARemoteProjectsMemoryPerSessionReachesItsSessionsUnitOnTheRunner(t *testing.T) {
+	t.Parallel()
+	// Arrange: the runner caps the kind at 1G, and the project asks for 256M.
+	e := newRemoteEnv(t, `{"stopGrace":"5s","projects":true}`)
+	cfg := e.runnerConfig(t)
+	fake := filepath.Dir(cfg.SystemdRun)
+	startRunner(t, cfg)
+	e.addProject(Project{Name: "app", Kind: "p", MemoryMax: 256 << 20})
+	q := e.inApp()
+
+	// Act
+	sid := q.openWhenReady(t)
+	q.tool(sid, "whoami")
+
+	// Assert
+	args := readFile(t, filepath.Join(fake, runner.SessionUnit(sid)+".args"))
+	if !strings.Contains(args, "--property=MemoryMax=268435456") {
+		t.Errorf("the session's unit on the runner does not have the project's memory:\n%s", args)
+	}
 }

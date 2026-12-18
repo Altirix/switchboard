@@ -279,7 +279,7 @@ func (s *Session) startRemote(ctx context.Context, spec child.Spec) (*child.Proc
 		return nil, err
 	}
 	req := remote.StartRequest{
-		Kind: k.name, Project: s.project.Name, Session: s.id, Client: s.client, Limits: s.srv.spawnLimits(k.name),
+		Kind: k.name, Project: s.project.Name, Session: s.id, Client: s.client, Limits: s.srv.spawnLimits(s.project.Project),
 		Grace: s.grace(),
 	}
 	if s.srv.runners.ownServer(k.runner, k.name, s.endpoint.name) {

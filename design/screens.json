@@ -218,7 +218,7 @@
         {"role": "heading", "level": 2, "name": "/^Project$/i"},
         {"text": "/^Kind \\S+ on host /"},
         {"role": "heading", "level": 2, "name": "/^Change the project$/i"},
-        {"role": "heading", "level": 2, "name": "/^Samples quota$/i", "drift": "No Samples quota card."},
+        {"role": "heading", "level": 2, "name": "/^Samples quota$/i"},
         {"role": "heading", "level": 2, "name": "/^Recent$/i"},
         {"role": "link", "name": "Drain…"},
         {"role": "button", "name": "Remove…"}
@@ -240,7 +240,7 @@
         {"role": "textbox", "name": "Repository"},
         {"role": "textbox", "name": "Base branch"},
         {"text": "Sessions"},
-        {"text": "Memory per session", "drift": "No Memory per session field."},
+        {"text": "Memory per session"},
         {"role": "button", "name": "Create"},
         {"role": "link", "name": "Cancel"}
       ]

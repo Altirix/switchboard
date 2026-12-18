@@ -138,7 +138,7 @@ func (s *Session) spawn(ctx context.Context, spec child.Spec) (*child.Process, e
 	if err := s.startSidecars(ctx, expand); err != nil {
 		return nil, err
 	}
-	req := runner.Request{Kind: s.project.Kind, Project: s.project.Name, Session: s.id, Locked: s.locked(ctx), Limits: s.srv.spawnLimits(s.project.Kind)}
+	req := runner.Request{Kind: s.project.Kind, Project: s.project.Name, Session: s.id, Locked: s.locked(ctx), Limits: s.srv.spawnLimits(s.project.Project)}
 	spec.Path, spec.Args, spec.Dir, spec.Env = s.endpoint.server.Command[0], s.endpoint.args(expand), s.Workdir(), s.env(expand)
 	return s.srv.startServer(ctx, req, spec, s.grace())
 }
