@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -68,6 +69,13 @@ func TestDemo(t *testing.T) {
 		if body := get(t, base+path); !strings.Contains(body, want) {
 			t.Errorf("%s does not hold %q", path, want)
 		}
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := get(t, base+"/local/kinds"); strings.Contains(body, filepath.Dir(self)) {
+		t.Errorf("the Kinds page shows the folder of this build, %s: it differs on each machine", filepath.Dir(self))
 	}
 	cancel()
 	if err := <-done; err != nil {

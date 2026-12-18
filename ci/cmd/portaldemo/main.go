@@ -140,7 +140,7 @@ func run(ctx context.Context, d demo, ready func(addr string)) error {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(state) }()
-	self, err := os.Executable()
+	self, err := selfCommand()
 	if err != nil {
 		return err
 	}
@@ -310,6 +310,16 @@ func config(state, self, listen, display string) string {
 		"runners":{"listen":"127.0.0.1:0","insecure":true,
 			"remote":{"cloud":{"tokenFile":%q,"kinds":["sandbox"]}}}}`, state, listen, server, self, renderEnv, server, display, server,
 		display+"?session={session}", server, server, filepath.Join(state, "runner-cloud"))
+}
+
+// selfCommand is how the demo runs itself as a fake server. /proc/self/exe is the same on each Linux host, so the
+// Kinds page shows the same command on each run. Without /proc, it is the program's own path.
+func selfCommand() (string, error) {
+	const proc = "/proc/self/exe"
+	if _, err := os.Stat(proc); err == nil {
+		return proc, nil
+	}
+	return os.Executable()
 }
 
 // serve serves h on addr until ctx ends. servers is done when the server is closed.

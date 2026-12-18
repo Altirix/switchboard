@@ -205,7 +205,8 @@ fieldset.field legend { font-weight: 500; padding: 0; margin-bottom: 6px; }
   table[data-cards] thead { display: none; }
   table[data-cards] tr { display: block; border-bottom: 1px solid var(--border); padding: 8px 0; }
   table[data-cards] td { display: grid; grid-template-columns: 110px minmax(0, 1fr); border: 0; padding: 4px 16px; }
-  table[data-cards] td[data-label]::before { content: attr(data-label); color: var(--muted); }
+  table[data-cards] td[data-label]::before { content: attr(data-label); color: var(--muted); font-family: Inter, "JetBrains Mono"; font-size: 14px; }
+  table[data-cards] td > .badge { justify-self: start; }
   table[data-cards] td:not([data-label]) { display: block; }
   table[data-cards] td.right { text-align: left; }
   table[data-cards] td.w-badge { width: auto; }
