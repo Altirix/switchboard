@@ -153,10 +153,10 @@
         {"role": "columnheader", "name": "State"},
         {"role": "columnheader", "name": "Idle"},
         {"role": "columnheader", "name": "Actions"},
-        {"role": "heading", "level": 2, "name": "/^All hosts/i", "drift": "No All hosts head with host chips. The page shows one host; the State select filters it."},
-        {"role": "columnheader", "name": "Host", "drift": "No Host column: the page lists the sessions of one host."},
-        {"role": "columnheader", "name": "Unit", "drift": "No Unit column."},
-        {"role": "columnheader", "name": "Mem", "drift": "No Mem column. The app shows Last call in its place."}
+        {"role": "heading", "level": 2, "name": "/^All hosts/i"},
+        {"role": "columnheader", "name": "Host"},
+        {"role": "columnheader", "name": "Unit"},
+        {"role": "columnheader", "name": "Mem"}
       ]
     },
     {

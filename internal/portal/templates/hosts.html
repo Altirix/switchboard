@@ -2,7 +2,7 @@
 <div class="page-head"><div><h1>Hosts</h1><p class="sub">Hosts come from <code>portal.peers</code> in the Nix config, or from this page.</p></div></div>
 {{with $d.Form.Problem}}<div class="banner tone-danger" role="alert"><strong>{{if $d.Form.Host}}Host {{$d.Form.Host}} was not changed.{{else}}The host was not added.{{end}}</strong> <span>{{.}}</span></div>{{end}}
 <section aria-labelledby="gateways-h">
-<div class="section-head"><h2 id="gateways-h">Gateways <span class="count">{{len $d.Rows}}</span></h2></div>
+<div class="section-head"><h2 id="gateways-h">Gateways <span class="count tone-neutral">{{len $d.Rows}}</span></h2></div>
 <div class="card"><table class="list" data-cards>
   <caption class="sr-only">Gateways</caption>
   <thead><tr><th scope="col">Host</th><th scope="col">Kinds</th><th scope="col">Sessions</th><th scope="col">Memory</th><th scope="col">CPU cores</th><th scope="col">Gateway</th><th scope="col">Last contact</th><th scope="col">State</th><th scope="col" class="right"><span class="sr-only">Actions</span></th></tr></thead>

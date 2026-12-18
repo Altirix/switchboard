@@ -15,6 +15,7 @@ export const pages: [string, string][] = [
   ['Hosts', '/hosts'],
   ['Peer sessions, through the hub', '/lab2/sessions'],
   ['Endpoints', '/endpoints'],
+  ['Sessions on all hosts', '/sessions'],
   ['Scopes', '/scopes'],
   ['Scope', '/scopes/controller'],
   ['Sessions', `/${host}/sessions`],

@@ -6,7 +6,7 @@
   "shots": [
     { "name": "overview", "path": "/" },
     { "name": "overview-dark", "path": "/", "colorScheme": "dark" },
-    { "name": "sessions", "path": "/local/sessions" },
+    { "name": "sessions", "path": "/sessions" },
     { "name": "session", "path": "/local/sessions", "follow": "table a[href*=\"/sessions/\"]" },
     { "name": "projects", "path": "/local/projects" },
     { "name": "project", "path": "/local/projects/controller" },
@@ -23,7 +23,7 @@
     { "name": "endpoints", "path": "/endpoints" },
     { "name": "audit", "path": "/local/audit" },
     { "name": "phone-overview", "path": "/", "device": "iPhone 17" },
-    { "name": "phone-sessions", "path": "/local/sessions", "device": "iPhone 17" },
+    { "name": "phone-sessions", "path": "/sessions", "device": "iPhone 17" },
     { "name": "phone-session", "path": "/local/sessions", "follow": "table a[href*=\"/sessions/\"]", "device": "iPhone 17" },
     { "name": "phone-project", "path": "/local/projects/controller", "device": "iPhone 17", "colorScheme": "dark" }
   ]

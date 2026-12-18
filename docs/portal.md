@@ -232,8 +232,8 @@ Order of the needs-you list: host down, endpoint down, parked session, browser c
 
 | # | Element | Purpose |
 |---|---|---|
-| 1 | Filter bar | Text filter and selects. Values go into the URL (PD14). |
-| 2 | Table | Sorted by state (parked first), then last activity. Idle counts down to the idle timeout. A lead has a "Lead" tag. A session of a named endpoint shows the endpoint after the project, such as "fw / cli". |
+| 1 | Filter bar | A section head "All hosts" with the count, host chips and the State select. "All hosts" opens `/sessions`, and a host chip opens `/<host>/sessions`. A project filter from a link shows as a chip that clears it. Values go into the URL (PD14). |
+| 2 | Table | Host, project, client, branch, unit, state, idle and memory. Each host's sessions are sorted by state (parked first), then last activity. The unit column names the units that the session holds, or "(none)". The sessions of a peer are as the hub last read them. A peer that does not answer shows them as "last known". The row menu of a peer's session has only Details: its actions are on the peer's own page. Idle counts down to the idle timeout. A lead has a "Lead" tag. A session of a named endpoint shows the endpoint after the project, such as "fw / cli". |
 | 3 | Row menu | Actions in safe order (PD07). "End without push" is last, separated, and opens a confirm dialog. |
 
 States and their marks:

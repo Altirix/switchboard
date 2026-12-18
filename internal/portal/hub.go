@@ -73,6 +73,15 @@ type HostInfo struct {
 	Scopes   map[string][]string `json:"scopes,omitempty"`
 	// Runners are the gateway's remote runners. An older gateway gives none.
 	Runners []gateway.RunnerInfo `json:"runners,omitempty"`
+	// Sessions are the gateway's live and parked sessions, parked first, without their calls and notices, for the
+	// Sessions page of all hosts. An older gateway gives none.
+	Sessions []HostSession `json:"sessions,omitempty"`
+}
+
+// HostSession is a session of a host, with the memory that its servers use now, in bytes.
+type HostSession struct {
+	gateway.SessionInfo
+	Memory int64 `json:"memory"`
 }
 
 // hubAuth is, on a peer, the hub that may call this portal.
@@ -383,6 +392,7 @@ func (p *Portal) hostInfo() HostInfo {
 		info.Memory += u.Memory
 		info.CPU += u.CPU
 	}
+	info.Sessions = p.hostSessions()
 	return info
 }
 

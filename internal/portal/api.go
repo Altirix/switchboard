@@ -73,9 +73,14 @@ func (p *Portal) coreRoutes(m *http.ServeMux, h string) {
 	m.HandleFunc("GET /api/v1/events", p.apiEvents)
 	m.HandleFunc("GET /static/{file...}", p.static)
 	m.HandleFunc("GET /{$}", p.overview)
-	m.HandleFunc("GET /sessions", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, h+"/sessions?"+r.URL.RawQuery, http.StatusSeeOther) //nolint:gosec // The path is the portal's own; only the query is the client's.
-	})
+	if p.hosts.open {
+		m.HandleFunc("GET /sessions", p.allSessionsPage)
+	} else {
+		// A peer shows only its own host: the hub has the page of all hosts.
+		m.HandleFunc("GET /sessions", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, h+"/sessions?"+r.URL.RawQuery, http.StatusSeeOther) //nolint:gosec // The path is the portal's own; only the query is the client's.
+		})
+	}
 	m.HandleFunc("GET "+h+"/{$}", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/", http.StatusSeeOther) })
 	m.HandleFunc("GET "+h+"/sessions", p.sessionsPage)
 	m.HandleFunc("GET "+h+"/sessions/{id}", p.sessionPage)

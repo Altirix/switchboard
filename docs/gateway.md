@@ -593,6 +593,8 @@ The Hosts page has one row for each host. It shows the sessions, memory, CPU, ga
 
 The overview adds up the sessions of all hosts. Its Hosts card shows each host with its kinds, sessions, memory, gateway version and state. Its Projects card lists the projects of every host, with the host, the sessions and the relay state. `GET /api/v1/host` gives these in `projects`: `live`, `parked`, `max`, `relay` and `relayKnown`. An older gateway gives none of them, and the card shows `-`.
 
+The Sessions page at `/sessions` lists the sessions of all hosts, with the host, unit and memory of each. `GET /api/v1/host` gives them in `sessions`, without their calls and notices. An older gateway gives none. A peer sends `/sessions` to its own `/<peer>/sessions`.
+
 A peer with an older gateway shows "Older gateway". A peer whose `portal.host` is not its name in `portal.peers` shows "Calls itself" and that name. Its pages do not work through the hub until you fix the name.
 
 The host list at the top of each page names every host of the hub. `GET /api/v1/version` gives the host, the version and the capabilities of the gateway's kinds.

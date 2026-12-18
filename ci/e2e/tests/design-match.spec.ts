@@ -14,7 +14,7 @@ const reach: Record<string, Reach> = {
   overview: '/',
   hosts: '/hosts',
   endpoints: '/endpoints',
-  sessions: `/${host}/sessions`,
+  sessions: '/sessions',
   'session-details': { path: `/${host}/sessions`, follow: 'table a[href*="/sessions/"]' },
   projects: `/${host}/projects`,
   'project-details': `/${host}/projects/controller`,

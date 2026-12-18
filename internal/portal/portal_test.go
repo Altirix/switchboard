@@ -163,9 +163,7 @@ func TestSessions(t *testing.T) {
 	page := e.get("/local/sessions/"+sid, http.StatusOK)
 	contains(t, page, "whoami", "nope", "failed", "Idle end after")
 	e.get("/local/sessions/none", http.StatusNotFound)
-	if loc := e.do(http.MethodGet, "/sessions?project=app", nil, nil).Header.Get("Location"); loc != "/local/sessions?project=app" {
-		t.Errorf("the lab sessions page = %s", loc)
-	}
+	contains(t, e.get("/sessions?project=app", http.StatusOK), sid, "All hosts")
 	if loc := e.do(http.MethodGet, "/local/", nil, nil).Header.Get("Location"); loc != "/" {
 		t.Errorf("the host root = %s", loc)
 	}

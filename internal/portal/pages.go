@@ -291,22 +291,6 @@ func labOf(rows []hostRow) labSum {
 	return lab
 }
 
-func (p *Portal) sessionsPage(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	project, state := q.Get("project"), q.Get("state")
-	all := p.srv.Sessions(project)
-	var list []gateway.SessionInfo
-	for _, s := range all {
-		if state == "" || uiState(s, p.opt.Now()).Key == state {
-			list = append(list, s)
-		}
-	}
-	p.render(w, r, http.StatusOK, "sessions", "Sessions", "sessions", map[string]any{
-		"Sessions": list, "Projects": p.srv.Projects(), "Project": project, "State": state, "Total": len(all),
-		"States": []string{"starting", "active", "idle", "broken", "ending", "parked"},
-	})
-}
-
 func (p *Portal) sessionPage(w http.ResponseWriter, r *http.Request) {
 	s, err := p.srv.SessionByID(r.PathValue("id"))
 	if err != nil {
