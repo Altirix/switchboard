@@ -1023,9 +1023,9 @@ No live desktop for REA or KiCad:
 A headed browser with a display for each session keeps the agents apart: one agent's window does not hide another's. The display is then one per session, in one of two ways:
 
 1. The view address holds `{session}`. The edge or another host serves each session's display at its own address.
-2. A sidecar of the session runs the display: Xvnc, and websockify with noVNC on the sidecar's unix socket. The server, the browser, draws on that Xvnc. The portal passes the display's requests and its WebSocket on to the socket of the session. No TCP port is open, and the socket folder is shared only through the gateway's group.
+2. A sidecar of the session runs the display: Xvnc, and websockify on the sidecar's unix socket. The server, the browser, draws on that Xvnc. The portal passes the display's WebSocket on to the socket of the session. No TCP port is open, and the socket folder is shared only through the gateway's group.
 
-With a sidecar, the display is part of the portal's own site. The portal checks the owner, the session, and the Origin of the WebSocket. It sets its own security headers on the display. The display's files run as the portal's site, so the sidecar serves only trusted files, such as noVNC.
+With a sidecar, the display is part of the portal's own site. But a session's server and its sidecar run as one user, and both can write the socket folder. Agent code in the server can thus replace the sidecar's socket. A page from that socket would run as the portal's site, with the owner's sign-in. It could call the portal's API. So the portal trusts only the bytes of the WebSocket from the sidecar. It serves noVNC's page and files itself, from a folder of the gateway's config (`view.web`). It checks the owner, the session, and the Origin of the WebSocket. It sets its own security headers on the display.
 
 `view` is a capability like the others in section 3. A project or endpoint names its kind. The Endpoints page shows a
 view link where one exists.

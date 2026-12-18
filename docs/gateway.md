@@ -527,7 +527,7 @@ A view shows the display of a kind's servers, such as a browser that an agent dr
 
 1. One display for the kind. It runs on its own host, behind the edge. The portal embeds it in a frame.
 2. One display for each session, at an address that holds the session. See "A display for each session".
-3. One display for each session, in a sidecar of the session. The portal passes the requests on to it. See "A display in a sidecar".
+3. One display for each session, from a sidecar of the session. The portal serves the page and passes the WebSocket on to the sidecar. See "A display in a sidecar".
 
 ```json
 "browser": {
@@ -541,8 +541,9 @@ A view shows the display of a kind's servers, such as a browser that an agent dr
 |---|---|---|
 | `view.type` | Required | `vnc` or `render` |
 | `view.url` | `vnc` needs `url` or `sidecar` | The `http` or `https` address of the display page, such as noVNC. Its path and query can hold `{session}` and `{project}`. |
-| `view.sidecar` | `vnc` needs `url` or `sidecar` | The name of the kind's sidecar that serves the display. Do not set it with `url`. |
-| `view.path` | `vnc.html?autoconnect=1&resize=remote&path={display}/websockify` | The display page in the sidecar, relative to its root. Only with `sidecar`. |
+| `view.sidecar` | `vnc` needs `url` or `sidecar` | The name of the kind's sidecar that serves the display's WebSocket. Do not set it with `url`. |
+| `view.web` | Required with `sidecar` | The absolute path of the folder of the display's page and files, such as noVNC's |
+| `view.path` | `vnc.html?autoconnect=1&resize=remote&path={display}/websockify` | The display page in `view.web`. Only with `sidecar`. |
 | `view.command` | Required for `render` | An absolute path, then the arguments. They can hold `{src}`, `{out}` and `{commit}`. |
 | `view.env` | None | The whole environment of the render command |
 | `view.version` | None | The versions of the render tools. A new version or command makes new renders. |
@@ -565,7 +566,7 @@ The Views page then lists the live sessions of the kind. Each one links to `/<ho
 
 #### A display in a sidecar
 
-With `view.sidecar`, a sidecar of each session serves its display. The sidecar is an HTTP server on its socket, `{sidecar.<name>.socket}`. For example, websockify serves the files of noVNC and the WebSocket on one socket:
+With `view.sidecar`, a sidecar of each session gives the session's display. The sidecar takes a WebSocket on its socket, `{sidecar.<name>.socket}`, such as websockify does. The portal serves the display's page and files itself, from `view.web`:
 
 ```json
 "capabilities": ["sidecars", "view"],
@@ -574,22 +575,33 @@ With `view.sidecar`, a sidecar of each session serves its display. The sidecar i
     "command": ["/run/current-system/sw/bin/display-sidecar", "{sidecar.display.socket}"]
   }
 },
-"view": { "type": "vnc", "sidecar": "display" }
+"view": { "type": "vnc", "sidecar": "display", "web": "/nix/store/...-novnc-1.7.0/share/webapps/novnc" }
 ```
 
-Here `display-sidecar` is a script of your own. It starts Xvnc on a display of the session, then `websockify --web <noVNC folder> --unix-listen <socket> --unix-target <Xvnc socket>`. Use a version of websockify that can listen on a unix socket.
+In NixOS, set `view.web = "${pkgs.novnc}/share/webapps/novnc"`. Here `display-sidecar` is a script of your own. It starts Xvnc on a display of the session, then this command:
 
-The portal passes each request of `/<host>/views/<kind>/<session>/display/` on to the socket of that session. The page of the session embeds `view.path` under that folder. In `view.path`, `{display}` is the portal's path of the folder, without the first slash. noVNC needs it to find its WebSocket.
+```bash
+websockify --unix-listen=<socket> --unix-listen-mode=0660 --unix-target=<Xvnc socket>
+```
 
-The portal protects the display like its own pages:
+websockify needs no `--web`, because the portal serves the files. Its socket mode is 0600 by default. Set 0660, so that the gateway's group can connect.
+
+The portal serves the folder `/<host>/views/<kind>/<session>/display/` of each session:
+
+- `display/websockify` is the WebSocket. The portal passes it on to the socket of that session. A request to this path without `Upgrade: websocket` is not found.
+- Each other path is a file of `view.web`. A folder or a missing file is not found. The portal serves only `GET` and `HEAD`.
+- The page of the session embeds `view.path` in that folder. In `view.path`, `{display}` is the portal's path of the folder, without the first slash. noVNC needs it to find its WebSocket.
+
+The portal trusts only the bytes of the WebSocket from the sidecar. The server of a session runs as the same user as its sidecar, and both can write the socket folder. So the server can replace the sidecar's socket. A page from that socket would run as the portal's site, with the owner's sign-in. Thus the portal never shows a page or a header from the sidecar. The portal also protects the display like its own pages:
 
 - Only the signed-in owner gets through the edge to the portal.
 - The portal refuses a session that is not of the kind, or that ended. The path picks the socket of that session only.
-- A WebSocket must have the `Origin` header of the portal's own site. The portal passes on only reads.
-- The portal removes the owner's headers and cookies from the request, and the sidecar's cookies from the response.
-- The portal sets its own Content-Security-Policy on the display. Only the portal's pages can frame it. The display's scripts run as the portal's site, so serve only files that you trust, such as noVNC.
+- A WebSocket must have the `Origin` header of the portal's own site.
+- The portal removes the owner's headers and cookies from the request. It removes the sidecar's cookies from the response.
+- When the sidecar does not switch to the WebSocket, the portal gives "Bad Gateway" with its own text.
+- The portal sets its own Content-Security-Policy on the files. Only the portal's pages can frame them. A page of `view.web` can run its own inline scripts, by their hashes, and no other inline script.
 
-With the runner, the sidecar runs as the servers' user, in the group of the gateway. Its unit has `UMask=0007`, so its socket lets the group connect. Without the runner, the sidecar runs as the gateway's user. When the sidecar does not answer, the display page shows "Bad Gateway".
+With the runner, the sidecar runs as the servers' user, in the group of the gateway. Without the runner, the sidecar runs as the gateway's user. When the sidecar does not answer, the WebSocket gets "Bad Gateway".
 
 #### Render views
 

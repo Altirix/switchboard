@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -140,11 +141,16 @@ type ViewConfig struct {
 	// Its path and query may hold {session} and {project}: the view is then one display for each session. Only a
 	// vnc view has it, in place of Sidecar.
 	URL string `json:"url,omitempty"`
-	// Sidecar names the kind's sidecar that serves each session's display over HTTP on its socket. The portal passes
-	// the display's requests on to it. Only a vnc view has it, in place of URL.
+	// Sidecar names the kind's sidecar that serves each session's display as a WebSocket on its socket, such as
+	// websockify. The portal passes only the WebSocket on to it. Only a vnc view has it, in place of URL.
 	Sidecar string `json:"sidecar,omitempty"`
-	// Path is the display's page in the sidecar, relative to the sidecar's root. It may hold {display}: the portal's
-	// path of that root, without the first slash. The default is DefaultViewPath. Only a view with Sidecar has it.
+	// Web is the absolute path of the folder of the display's page and files, such as noVNC's. The portal serves
+	// them itself: the server of a session can change the sidecar's socket, so no page comes from the sidecar. A
+	// view with Sidecar needs it.
+	Web string `json:"web,omitempty"`
+	// Path is the display's page in Web. It may hold {display}: the portal's path of the display's folder, without
+	// the first slash. The WebSocket is {display}/websockify. The default is DefaultViewPath. Only a view with
+	// Sidecar has it.
 	Path string `json:"path,omitempty"`
 	// Command is the render builder's absolute path, then its arguments. They may hold {src} (the work tree at the
 	// commit), {out} (the folder to fill with images) and {commit}. Only a render view has it.
@@ -158,8 +164,7 @@ type ViewConfig struct {
 	MaxBytes int64 `json:"maxBytes,omitempty"`
 }
 
-// DefaultViewPath is the default ViewConfig.Path: noVNC's page, which connects at once to the WebSocket of
-// websockify at the sidecar's root.
+// DefaultViewPath is the default ViewConfig.Path: noVNC's page, which connects at once to the display's WebSocket.
 const DefaultViewPath = "vnc.html?autoconnect=1&resize=remote&path={display}/websockify"
 
 // PerSession reports whether the view is one display for each session, not one for the whole kind.
@@ -188,13 +193,13 @@ func (v *ViewConfig) complete(k *Kind) error {
 	switch v.Type {
 	case ViewVNC:
 		if len(v.Command) > 0 || len(v.Env) > 0 || v.Version != "" || v.Timeout != 0 || v.MaxBytes != 0 {
-			return errors.New("a vnc view has only a url, or a sidecar and a path")
+			return errors.New("a vnc view has only a url, or a sidecar, web and path")
 		}
 		return v.completeVNC(k)
 	case ViewRender:
 		switch {
-		case v.URL != "" || v.Sidecar != "" || v.Path != "":
-			return errors.New("a render view has no url, sidecar or path")
+		case v.URL != "" || v.Sidecar != "" || v.Web != "" || v.Path != "":
+			return errors.New("a render view has no url, sidecar, web or path")
 		case k.Workspace != "git":
 			return errors.New("a render view needs workspace git: it renders a project's commits")
 		case len(v.Command) == 0 || !filepath.IsAbs(v.Command[0]):
@@ -222,16 +227,22 @@ func (v *ViewConfig) completeVNC(k *Kind) error {
 		if _, ok := k.Sidecars[v.Sidecar]; !ok {
 			return fmt.Errorf("view.sidecar %q is not a sidecar of the kind", v.Sidecar)
 		}
+		if !filepath.IsAbs(v.Web) {
+			return errors.New("view.web must be the absolute path of the display's files, such as noVNC's")
+		}
+		if fi, err := os.Stat(v.Web); err != nil || !fi.IsDir() {
+			return fmt.Errorf("view.web %s is not a folder", v.Web)
+		}
 		if v.Path == "" {
 			v.Path = DefaultViewPath
 		}
 		// A path that starts with a slash may name another host: "//host/".
 		if u, err := url.Parse(v.Page("display")); err != nil || u.IsAbs() || strings.HasPrefix(v.Path, "/") {
-			return fmt.Errorf("view.path %q must be a path relative to the sidecar's root", v.Path)
+			return fmt.Errorf("view.path %q must be a path relative to view.web", v.Path)
 		}
 		return nil
-	case v.Path != "":
-		return errors.New("view.path needs view.sidecar")
+	case v.Path != "" || v.Web != "":
+		return errors.New("view.path and view.web need view.sidecar")
 	case v.URL == "":
 		return errors.New("a vnc view needs view.url or view.sidecar")
 	}

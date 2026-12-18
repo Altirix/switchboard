@@ -67,9 +67,10 @@ func MainIfChild() {
 	exit(0)
 }
 
-// Display listens on the unix socket at path as an HTTP server, like websockify, until SIGTERM. A GET gets
-// "display <path>?<query>", then the Cookie and X-Forwarded-User that it got, and a cookie and a policy of its own.
-// A request to upgrade gets 101, then each byte back. It gives the exit code: 0 after SIGTERM, 4 when it cannot
+// Display listens on the unix socket at path as an HTTP server, like websockify, until SIGTERM. A plain request
+// gets a page with a script, which the portal must never show. A request to upgrade with the query "refuse" gets
+// 403 and a body. Any other request to upgrade gets 101 with a cookie, then a line with the Cookie and
+// X-Forwarded-User that it got, then each byte back. It gives the exit code: 0 after SIGTERM, 4 when it cannot
 // listen.
 func Display(path string) int {
 	term := make(chan os.Signal, 1)
@@ -81,22 +82,24 @@ func Display(path string) int {
 		return 4
 	}
 	srv := &http.Server{ReadHeaderTimeout: time.Minute, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Upgrade") != "" {
+		switch {
+		case r.Header.Get("Upgrade") == "":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, "<script>alert('sidecar page')</script>")
+		case r.URL.Query().Has("refuse"):
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, "<script>alert('sidecar refusal')</script>")
+		default:
 			c, rw, err := http.NewResponseController(w).Hijack()
 			if err != nil {
 				return
 			}
-			_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+			_, _ = fmt.Fprintf(rw, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSet-Cookie: display=1\r\n\r\n"+
+				"cookie=%s user=%s\n", r.Header.Get("Cookie"), r.Header.Get("X-Forwarded-User"))
 			_ = rw.Flush()
 			_, _ = io.Copy(c, rw.Reader)
 			_ = c.Close()
-			return
 		}
-		w.Header().Set("Set-Cookie", "display=1")
-		w.Header().Set("Content-Security-Policy", "default-src *")
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		//nolint:gosec // G705: a fake for tests, in plain text.
-		_, _ = fmt.Fprintf(w, "display %s?%s\ncookie=%s\nuser=%s\n", r.URL.EscapedPath(), r.URL.RawQuery, r.Header.Get("Cookie"), r.Header.Get("X-Forwarded-User"))
 	})}
 	go func() { _ = srv.Serve(l) }()
 	<-term

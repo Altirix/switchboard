@@ -129,7 +129,7 @@ The gateway sets `UMask` to `0007` with the runner. The gateway and the servers 
 
 With the runner, each sidecar also runs in a unit of its own, as the servers' user. See docs/gateway.md, section 15.
 
-A sidecar can serve a session's display to the portal on its socket (docs/gateway.md, section 10.3). The module needs nothing more for it. The socket folder belongs to the group `switchboard`, and the unit's `UMask` lets the group connect to the socket.
+A sidecar can give a session's display to the portal on its socket (docs/gateway.md, section 10.3). The module needs nothing more for it. Set `view.web` to the noVNC folder, `"${pkgs.novnc}/share/webapps/novnc"`. The socket folder belongs to the group `switchboard`. Give websockify `--unix-listen-mode=0660`, so that the group can connect to the socket.
 
 ## 5. Secrets
 

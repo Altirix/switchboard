@@ -1,11 +1,7 @@
 package portal
 
 import (
-	"context"
-	"errors"
-	"net"
 	"net/http"
-	"net/http/httputil"
 	"net/url"
 	"slices"
 	"strings"
@@ -15,7 +11,7 @@ import (
 
 // This file is the Views pages: the live display of a kind's servers (docs/design.md, section 12.6). A display runs
 // on its own host, behind the edge, and the portal embeds it. A display may also be one for each session: at an
-// address with the session in it, or in a sidecar of the session, which the portal passes the requests on to.
+// address with the session in it, or from a sidecar of the session: see display.go.
 
 // viewRow is a card of the Views page.
 type viewRow struct {
@@ -25,11 +21,6 @@ type viewRow struct {
 	// Live holds the sessions that have a display, when the view is one for each session.
 	Live []gateway.SessionInfo
 }
-
-// displayCSP is the Content-Security-Policy of a sidecar's display. noVNC sets styles of its own, loads images from
-// data and blob addresses, and opens a WebSocket to the portal. Only the portal's own pages may frame it.
-const displayCSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; " +
-	"connect-src 'self'; frame-ancestors 'self'; form-action 'none'; base-uri 'self'"
 
 // hasDisplay reports whether a session can have a display: it did not start to end.
 func hasDisplay(s gateway.SessionInfo) bool {
@@ -146,65 +137,6 @@ func (p *Portal) sessionViewPage(w http.ResponseWriter, r *http.Request) {
 		src = root + "/" + v.Page(strings.TrimPrefix(root, "/"))
 	}
 	p.render(w, r, http.StatusOK, "display", v.Kind+" · "+s.Client, "views", map[string]any{"View": v, "S": s, "URL": src})
-}
-
-// display passes a request of a session's display on to the socket of the session's sidecar. The WebSocket of the
-// display must come from the portal's own page, as a change must.
-func (p *Portal) display(w http.ResponseWriter, r *http.Request) {
-	v, s, ok := p.sessionView(r.PathValue("kind"), r.PathValue("session"))
-	root := p.displayRoot(v.Kind, s.Session)
-	rest, under := strings.CutPrefix(r.URL.EscapedPath(), root)
-	if !ok || v.Sidecar == "" || !under || !strings.HasPrefix(rest, "/") {
-		p.notFoundView(w, r)
-		return
-	}
-	if r.Header.Get("Upgrade") != "" {
-		origin := r.Header.Get("Origin")
-		if origin == "" {
-			http.Error(w, "Refused: a WebSocket to a display needs the Origin header.", http.StatusForbidden)
-			return
-		}
-		if err := sameSite(r, origin); err != nil {
-			http.Error(w, "Refused: "+err.Error(), http.StatusForbidden)
-			return
-		}
-	}
-	target, _ := url.Parse("http://display" + rest) // rest is a part of the request's own path, which parsed.
-	sock := gateway.SidecarSocket(p.stateDir, s.Session, v.Sidecar)
-	proxy := &httputil.ReverseProxy{
-		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.Out.URL.Scheme, pr.Out.URL.Host = "http", "display"
-			pr.Out.URL.Path, pr.Out.URL.RawPath = target.Path, target.RawPath
-			pr.Out.Host = "localhost"
-			// The sidecar needs nothing of who the owner is, or of the hub.
-			for _, h := range []string{"Cookie", "Authorization", HeaderUser, HeaderHub, HeaderHosts, HeaderRequest} {
-				pr.Out.Header.Del(h)
-			}
-		},
-		Transport: &http.Transport{
-			DisableKeepAlives: true,
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				var d net.Dialer
-				return d.DialContext(ctx, "unix", sock)
-			},
-		},
-		ModifyResponse: func(resp *http.Response) error {
-			// The portal sets the headers that protect its origin. A sidecar sets no cookie on it.
-			for _, h := range []string{"Content-Security-Policy", "X-Frame-Options", "X-Content-Type-Options", "Referrer-Policy", "Set-Cookie"} {
-				resp.Header.Del(h)
-			}
-			return nil
-		},
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
-			if !errors.Is(err, context.Canceled) {
-				p.opt.Log.Warn("portal display", "session", s.Session, "sidecar", v.Sidecar, "error", err.Error())
-			}
-			http.Error(w, "The display does not answer. Its sidecar may not run yet.", http.StatusBadGateway)
-		},
-	}
-	w.Header().Set("Content-Security-Policy", displayCSP)
-	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-	proxy.ServeHTTP(w, r)
 }
 
 func (p *Portal) viewRoutes(m *http.ServeMux, h string) {
