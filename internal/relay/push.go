@@ -1,18 +1,18 @@
 package relay
 
 import (
-	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
+	"net/http"
 	"net/url"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -31,14 +31,53 @@ func (r *Relay) repo(ctx context.Context, p gateway.RelayProject) (string, error
 	return dir, gitx.EnsureBare(ctx, r.git, dir)
 }
 
-// remote runs git against the project's remote, with the project's ssh command.
-func (r *Relay) remote(ctx context.Context, dir string, p gateway.RelayProject, args ...string) (string, error) {
-	ssh := r.sshCommand(p.Name)
-	pre := []string{"-c", "protocol.ssh.allow=always", "-c", "protocol.https.allow=always"}
-	if ssh != "" {
-		pre = append(pre, "-c", "core.sshCommand="+ssh)
+// remoteTimeout is the longest time of one git command against a remote, so a remote that does not answer cannot
+// stop the relay for every project.
+const remoteTimeout = time.Hour
+
+// remote runs git against the project's remote, with the project's ssh command: the options, then the remote, then
+// the refspecs. It refuses a repo that would make git read the relay's own state.
+func (r *Relay) remote(ctx context.Context, dir string, p gateway.RelayProject, opts []string, specs ...string) error {
+	if err := r.checkRepo(p.Repo); err != nil {
+		return err
 	}
-	return r.git.Run(ctx, dir, append(pre, args...)...)
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(r.remoteWait, remoteTimeout))
+	defer cancel()
+	args := []string{"-c", "protocol.ssh.allow=always", "-c", "protocol.https.allow=always"}
+	if ssh := r.sshCommand(p.Name); ssh != "" {
+		args = append(args, "-c", "core.sshCommand="+ssh)
+	}
+	args = append(append(args, opts...), "--end-of-options", p.Repo)
+	_, err := r.git.Run(ctx, dir, append(args, specs...)...)
+	return err
+}
+
+// checkRepo refuses an empty repo, and a repo on this host that is not a plain absolute path or that is in the relay's
+// state folder, where a project could read another project's quarantine repository. As git tells them apart, a repo
+// is on this host when it is a file:// address, or has no "://" and no "host:" before its first "/".
+func (r *Relay) checkRepo(repo string) error {
+	path, file := strings.CutPrefix(repo, "file://")
+	colon, slash := strings.IndexByte(repo, ':'), strings.IndexByte(repo, '/')
+	switch {
+	case repo == "":
+		return errors.New("the project has no repo")
+	case !file && (strings.Contains(repo, "://") || colon > 0 && (slash < 0 || colon < slash)):
+		return nil
+	case !filepath.IsAbs(path) || strings.Contains(path, "%"):
+		return fmt.Errorf("repo %q: a repo on this host must be a plain absolute path", repo)
+	}
+	if rel, _ := filepath.Rel(realPath(r.cfg.StateDir), realPath(path)); rel != ".." && !strings.HasPrefix(rel, "../") {
+		return fmt.Errorf("repo %q is in the relay's state folder", repo)
+	}
+	return nil
+}
+
+// realPath is path with its symbolic links resolved, or path when it does not exist.
+func realPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return filepath.Clean(path)
 }
 
 // gatewayGit runs git against the gateway's git endpoint of the project. The secret goes in the environment, not on
@@ -89,11 +128,7 @@ func (r *Relay) sync(ctx context.Context, p gateway.RelayProject) (string, error
 }
 
 func (r *Relay) fetchRemote(ctx context.Context, dir string, p gateway.RelayProject) error {
-	if p.Repo == "" {
-		return errors.New("the project has no repo")
-	}
-	_, err := r.remote(ctx, dir, p, "fetch", "--quiet", "--no-tags", "--prune", "--end-of-options", p.Repo, "+refs/heads/*:"+upstreamRefs+"*")
-	return err
+	return r.remote(ctx, dir, p, []string{"fetch", "--quiet", "--no-tags", "--prune"}, "+refs/heads/*:"+upstreamRefs+"*")
 }
 
 // sessionBranches lists the session branches in the gateway's cache.
@@ -149,8 +184,7 @@ func (r *Relay) push(ctx context.Context, p gateway.RelayProject, branch string)
 	}
 	var pol gate.Policy
 	if err := r.getJSON(ctx, "/v1/policy?project="+url.QueryEscape(p.Name)+"&branch="+url.QueryEscape(branch), &pol); err != nil {
-		var se *StatusError
-		if errors.As(err, &se) && se.Status == 403 {
+		if se, ok := errors.AsType[*StatusError](err); ok && se.Status == http.StatusForbidden {
 			return commit, se.Body, nil
 		}
 		return commit, "", err
@@ -164,7 +198,7 @@ func (r *Relay) push(ctx context.Context, p gateway.RelayProject, branch string)
 	if refusal := gate.Check(pol, u); refusal != nil {
 		return commit, refusal.String(), nil
 	}
-	if _, err := r.remote(ctx, dir, p, "push", "--quiet", "--no-verify", "--end-of-options", p.Repo, commit+":refs/heads/"+branch); err != nil {
+	if err := r.remote(ctx, dir, p, []string{"push", "--quiet", "--no-verify"}, commit+":refs/heads/"+branch); err != nil {
 		return commit, "", err
 	}
 	_, err = r.git.Run(ctx, dir, "update-ref", upstreamRefs+branch, commit)
@@ -216,7 +250,12 @@ func (r *Relay) forkPoint(ctx context.Context, dir string, p gateway.RelayProjec
 			return "", err
 		}
 	}
-	out, err := r.git.RunInput(ctx, dir, nil, strings.NewReader(""), "hash-object", "-t", "tree", "--stdin")
+	return r.emptyTree(ctx, dir)
+}
+
+// emptyTree writes the empty tree and gives its id.
+func (r *Relay) emptyTree(ctx context.Context, dir string) (string, error) {
+	out, err := r.git.RunInput(ctx, dir, nil, strings.NewReader(""), "mktree")
 	return strings.TrimSpace(out), err
 }
 
@@ -274,38 +313,31 @@ func (r *Relay) symlink(ctx context.Context, dir, path, id string) (gate.Symlink
 // blobs lists the blobs that commit brings and the remote does not have, with their sizes and object ids. The
 // sha256 sums are not read yet.
 func (r *Relay) blobs(ctx context.Context, dir, commit string) ([]gate.Blob, []string, error) {
-	out, err := r.git.Run(ctx, dir, "rev-list", "--objects", commit, "--not", "--glob="+upstreamRefs+"*")
-	if err != nil {
+	objects, err := r.git.Run(ctx, dir, "rev-list", "--objects", commit, "--not", "--glob="+upstreamRefs+"*")
+	if err != nil || objects == "" {
 		return nil, nil, err
 	}
-	paths := map[string]string{}
-	var ids strings.Builder
-	for line := range strings.Lines(out) {
-		id, path, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
-		paths[id] = path
-		ids.WriteString(id + "\n")
-	}
-	if ids.Len() == 0 {
-		return nil, nil, nil
-	}
-	check, err := r.git.RunInput(ctx, dir, nil, strings.NewReader(ids.String()), "cat-file", "--batch-check=%(objecttype) %(objectname) %(objectsize)")
+	// Each line of rev-list is an object id and its path, which %(rest) gives back.
+	check, err := r.git.RunInput(ctx, dir, nil, strings.NewReader(objects), "cat-file", "--batch-check=%(objecttype) %(objectname) %(objectsize) %(rest)")
 	if err != nil {
 		return nil, nil, err
 	}
 	var blobs []gate.Blob
-	var blobIDs []string
+	var ids []string
 	for line := range strings.Lines(check) {
-		var typ, id string
-		var size int64
-		if _, err := fmt.Sscan(line, &typ, &id, &size); err != nil {
+		typ, rest, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
+		id, rest, _ := strings.Cut(rest, " ")
+		sizeText, path, _ := strings.Cut(rest, " ")
+		size, err := strconv.ParseInt(sizeText, 10, 64)
+		if err != nil {
 			return nil, nil, fmt.Errorf("cat-file %q: %w", line, err)
 		}
 		if typ == "blob" {
-			blobs = append(blobs, gate.Blob{Path: paths[id], Size: size})
-			blobIDs = append(blobIDs, id)
+			blobs = append(blobs, gate.Blob{Path: path, Size: size})
+			ids = append(ids, id)
 		}
 	}
-	return blobs, blobIDs, nil
+	return blobs, ids, nil
 }
 
 // blobHashes reads the sha256 of each blob's content, when the policy lists sample hashes. Blobs over the size limit
@@ -315,30 +347,11 @@ func (r *Relay) blobHashes(ctx context.Context, dir string, pol gate.Policy, blo
 		return nil
 	}
 	for i, id := range ids {
-		sum, err := r.hashBlob(ctx, dir, id)
-		if err != nil {
+		h := sha256.New()
+		if err := r.git.Stream(ctx, dir, h, "cat-file", "blob", id); err != nil {
 			return err
 		}
-		blobs[i].SHA256 = sum
+		blobs[i].SHA256 = hex.EncodeToString(h.Sum(nil))
 	}
 	return nil
-}
-
-func (r *Relay) hashBlob(ctx context.Context, dir, id string) (string, error) {
-	cmd := exec.CommandContext(ctx, r.git.Executable(), gitx.Args("cat-file", "blob", id)...) //nolint:gosec // G204: the relay builds the arguments.
-	cmd.Dir = dir
-	cmd.Env = r.git.Env()
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return "", err
-	}
-	if err := cmd.Start(); err != nil {
-		return "", err
-	}
-	h := sha256.New()
-	_, copyErr := io.Copy(h, bufio.NewReader(out))
-	if err := errors.Join(copyErr, cmd.Wait()); err != nil {
-		return "", fmt.Errorf("cat-file blob %s: %w", id, err)
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }

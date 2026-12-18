@@ -19,7 +19,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"syscall"
+	"time"
 )
 
 // Git runs one git executable.
@@ -48,12 +51,8 @@ func (g Git) checkRepo() error {
 		return nil
 	}
 	for _, dir := range []string{g.gitDir, g.workTree} {
-		fi, err := os.Lstat(dir)
-		if err != nil {
-			return fmt.Errorf("%s: %w: %w", dir, ErrNotAFolder, err)
-		}
-		if !fi.IsDir() {
-			return fmt.Errorf("%s: %w", dir, ErrNotAFolder)
+		if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+			return fmt.Errorf("%s: %w", dir, errors.Join(ErrNotAFolder, err))
 		}
 	}
 	return nil
@@ -89,10 +88,26 @@ func (e *Error) Error() string {
 	if len(msg) > 2000 {
 		msg = msg[:2000] + "..."
 	}
-	return fmt.Sprintf("git %s: %v: %s", strings.Join(e.Args, " "), e.Err, msg)
+	return redact(fmt.Sprintf("git %s: %v: %s", strings.Join(e.Args, " "), e.Err, msg))
 }
 
 func (e *Error) Unwrap() error { return e.Err }
+
+// Reason gives what git wrote to standard error for a failed command, such as a remote's own message, or the error
+// when git wrote nothing.
+func Reason(err error) string {
+	if ge, ok := errors.AsType[*Error](err); ok && strings.TrimSpace(ge.Stderr) != "" {
+		return redact(strings.TrimSpace(ge.Stderr))
+	}
+	return err.Error()
+}
+
+// userinfo matches the user and password of an http or https address, such as a token in a remote's address.
+var userinfo = regexp.MustCompile(`(?i)(https?://)[^/@\s]+@`)
+
+// redact removes the user and password from each http or https address in s, so that an error does not show a
+// token to a log or a client.
+func redact(s string) string { return userinfo.ReplaceAllString(s, "$1") }
 
 // Run runs git in dir and returns its standard output.
 func (g Git) Run(ctx context.Context, dir string, args ...string) (string, error) {
@@ -106,20 +121,39 @@ func (g Git) RunEnv(ctx context.Context, dir string, extra []string, args ...str
 
 // RunInput is RunEnv with standard input, such as object ids for cat-file --batch-check.
 func (g Git) RunInput(ctx context.Context, dir string, extra []string, stdin io.Reader, args ...string) (string, error) {
+	var out bytes.Buffer
+	err := g.run(ctx, dir, extra, stdin, &out, args)
+	return out.String(), err
+}
+
+// Stream runs git in dir and writes its standard output to stdout, for output too large to hold, such as a blob.
+func (g Git) Stream(ctx context.Context, dir string, stdout io.Writer, args ...string) error {
+	return g.run(ctx, dir, nil, nil, stdout, args)
+}
+
+// run runs one git command. git runs in its own process group: when ctx ends, the whole group is killed, so a child
+// of git, such as ssh to a remote that does not answer, does not hold the command open. A child that left the group
+// gets 5 seconds to close git's output.
+func (g Git) run(ctx context.Context, dir string, extra []string, stdin io.Reader, stdout io.Writer, args []string) error {
 	if err := g.checkRepo(); err != nil {
-		return "", &Error{Args: args, Err: err}
+		return &Error{Args: args, Err: err}
 	}
-	path := g.Executable()
-	cmd := exec.CommandContext(ctx, path, Args(args...)...) //nolint:gosec // G204: the gateway builds the arguments; see the package comment.
+	cmd := exec.CommandContext(ctx, g.Executable(), Args(args...)...) //nolint:gosec // G204: the gateway builds the arguments; see the package comment.
 	cmd.Dir = dir
 	cmd.Env = append(g.Env(), extra...)
-	cmd.Stdin = stdin
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := cmd.Run(); err != nil {
-		return out.String(), &Error{Args: args, Stderr: errb.String(), Err: err}
+	cmd.Stdin, cmd.Stdout = stdin, stdout
+	var errb bytes.Buffer
+	cmd.Stderr = &errb
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		return cmd.Process.Kill()
 	}
-	return out.String(), nil
+	cmd.WaitDelay = 5 * time.Second
+	if err := cmd.Run(); err != nil {
+		return &Error{Args: args, Stderr: errb.String(), Err: err}
+	}
+	return nil
 }
 
 // RunSteps runs git commands in dir one after the other. It stops at the first error.

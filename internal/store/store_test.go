@@ -326,6 +326,29 @@ func TestAListFromASessionStaysInItsFolder(t *testing.T) {
 	}
 }
 
+// An entry of samples.json from a session with a negative size is dropped: it would lower the project's use, so an
+// upload could pass the quota.
+func TestAListEntryWithANegativeSizeDoesNotLowerTheUse(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	s.Quota = 10
+	x, _, err := s.Put("app", "a.bin", "", strings.NewReader("12345"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := `[{"name":"a.bin","sha256":"` + x.SHA256 + `","size":5},
+		{"name":"neg.bin","sha256":"` + strings.Repeat("0", 64) + `","size":-1000}]`
+	if err := os.WriteFile(s.listPath("app"), []byte(list), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, err = s.Put("app", "b.bin", "", strings.NewReader("12345678"))
+
+	if !errors.Is(err, ErrQuota) {
+		t.Errorf("Put over the quota = %v, want ErrQuota", err)
+	}
+}
+
 func TestRemoveProject(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)
@@ -426,5 +449,45 @@ func TestValidSum(t *testing.T) {
 		if got := validSum(sum); got != want {
 			t.Errorf("validSum(%q) = %v, want %v", sum, got, want)
 		}
+	}
+}
+
+// A sample whose file is gone from the project's folder cannot be verified.
+func TestVerifyFailsWhenTheFileIsGone(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	x, _, err := s.Put("app", "fw.bin", "", strings.NewReader("good"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(x.Path); err != nil {
+		t.Fatal(err)
+	}
+
+	ok, err := s.Verify("app", "fw.bin")
+
+	if ok || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Verify = %v, %v", ok, err)
+	}
+}
+
+// A project whose blob is already gone from the store is removed, and nothing goes to the trash.
+func TestRemoveProjectWithAMissingBlob(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	x, _, err := s.Put("app", "fw.bin", "", strings.NewReader("good"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{x.Path, s.blobPath(x.SHA256)} {
+		if err := os.Remove(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	err = s.RemoveProject("app")
+
+	if _, statErr := os.Stat(filepath.Join(s.root, "trash")); err != nil || !os.IsNotExist(statErr) {
+		t.Errorf("RemoveProject = %v, trash: %v", err, statErr)
 	}
 }

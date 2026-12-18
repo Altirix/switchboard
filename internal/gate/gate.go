@@ -9,7 +9,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"unicode/utf8"
 )
 
 // DefaultMaxBlobSize is the blob size limit when a Policy sets none: 1 MiB (docs/design.md, section 12.8).
@@ -117,14 +116,9 @@ func (p Policy) Validate() error {
 	if slices.Contains(p.Protected, p.AllowedBranch) {
 		return fmt.Errorf("allowed branch %q is protected", p.AllowedBranch)
 	}
-	for _, entry := range p.AllowedPaths {
-		if !ValidEntry(entry) {
-			return fmt.Errorf("allowed path %q is not a clean relative path", entry)
-		}
-	}
-	for _, entry := range p.DeniedPaths {
-		if !ValidEntry(entry) {
-			return fmt.Errorf("denied path %q is not a clean relative path", entry)
+	for i, entries := range [][]string{p.AllowedPaths, p.DeniedPaths} {
+		if j := slices.IndexFunc(entries, func(e string) bool { return !ValidEntry(e) }); j >= 0 {
+			return fmt.Errorf("%s path %q is not a clean relative path", []string{"allowed", "denied"}[i], entries[j])
 		}
 	}
 	return nil
@@ -170,7 +164,7 @@ func checkPaths(p Policy, u Update) *Refusal {
 		if !validPath(changed) {
 			return &Refusal{BadPath, fmt.Sprintf("%q is not a clean relative path", changed)}
 		}
-		if id, ok := p.Shared[changed]; ok && id != "" && foldEqual(id, u.IDs[changed]) {
+		if id, ok := p.Shared[changed]; ok && id != "" && strings.EqualFold(id, u.IDs[changed]) {
 			continue
 		}
 		if Covered(p.DeniedPaths, changed) {
@@ -206,42 +200,19 @@ func checkBlobs(p Policy, blobs []Blob) *Refusal {
 		if b.Size > limit {
 			return &Refusal{BlobTooLarge, fmt.Sprintf("%q is %d bytes, the limit is %d", b.Path, b.Size, limit)}
 		}
-		if slices.ContainsFunc(p.SampleHashes, func(h string) bool { return foldEqual(h, b.SHA256) }) {
+		if slices.ContainsFunc(p.SampleHashes, func(h string) bool { return strings.EqualFold(h, b.SHA256) }) {
 			return &Refusal{BlobIsSample, fmt.Sprintf("%q is a registered sample", b.Path)}
 		}
 	}
 	return nil
 }
 
-// foldEqual is strings.EqualFold, with a quick refusal when the first bytes differ. Two ASCII characters are equal
-// by EqualFold only when their lower cases are equal. Sums in hex differ in the first byte almost always.
-func foldEqual(a, b string) bool {
-	if a != "" && b != "" && (a[0]|b[0])&utf8.RuneSelf == 0 && lower(a[0]) != lower(b[0]) {
-		return false
-	}
-	return strings.EqualFold(a, b)
-}
-
-func lower(c byte) byte {
-	if 'A' <= c && c <= 'Z' {
-		return c + 'a' - 'A'
-	}
-	return c
-}
-
 // Covered reports whether a path is in a list of entries. An entry that ends in "/" covers the folder and everything
 // below it. Any other entry covers that one file.
 func Covered(entries []string, changed string) bool {
-	for _, entry := range entries {
-		if strings.HasSuffix(entry, "/") {
-			if strings.HasPrefix(changed, entry) {
-				return true
-			}
-		} else if changed == entry {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(entries, func(e string) bool {
+		return e == changed || strings.HasSuffix(e, "/") && strings.HasPrefix(changed, e)
+	})
 }
 
 // ValidEntry reports whether e may be an entry of AllowedPaths or DeniedPaths: a clean relative path, with a "/" at
@@ -263,7 +234,7 @@ func isZeroID(id string) bool {
 // safe as a single command argument.
 func ValidBranch(b string) bool {
 	if b == "" || len(b) > MaxBranchLen || strings.HasPrefix(b, "-") || strings.HasPrefix(b, "/") || strings.HasSuffix(b, "/") ||
-		strings.HasSuffix(b, ".") || strings.HasSuffix(b, ".lock") || strings.Contains(b, "..") ||
+		strings.HasSuffix(b, ".") || strings.HasSuffix(b, ".lock") || strings.Contains(b, ".lock/") || strings.Contains(b, "..") ||
 		strings.Contains(b, "//") || strings.Contains(b, "@{") || b == "@" ||
 		strings.HasPrefix(b, ".") || strings.Contains(b, "/.") { // No part may start with a dot.
 		return false

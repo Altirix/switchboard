@@ -223,23 +223,10 @@ func TestValidBranch(t *testing.T) {
 		"": false, strings.Repeat("x", 201): false, "-x": false, "/x": false, "x/": false, "x.": false, "x.lock": false,
 		"a..b": false, "a//b": false, "a@{b": false, "@": false, "a b": false, "a\x7f": false, "a\tb": false,
 		"a~b": false, "a^b": false, "a:b": false, "a?b": false, "a*b": false, "a[b": false, "a\\b": false,
-		"a/.b": false, ".a": false, "a!b": true,
+		"a/.b": false, ".a": false, "a!b": true, "agent/x.lock/y": false, "agent/x.locks/y": true,
 	} {
 		if got := ValidBranch(b); got != want {
 			t.Errorf("ValidBranch(%q) = %v, want %v", b, got, want)
-		}
-	}
-}
-
-// foldEqual gives the answer of strings.EqualFold for every pair of ASCII characters.
-func TestFoldEqualOnAllASCII(t *testing.T) {
-	t.Parallel()
-	for a := range 128 {
-		for b := range 128 {
-			x, y := string(rune(a))+"0", string(rune(b))+"0"
-			if got, want := foldEqual(x, y), strings.EqualFold(x, y); got != want {
-				t.Errorf("foldEqual(%q, %q) = %v, want %v", x, y, got, want)
-			}
 		}
 	}
 }

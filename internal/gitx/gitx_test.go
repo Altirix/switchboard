@@ -4,16 +4,20 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/Altirix/switchboard/internal/testcmd"
 )
 
 func TestMain(m *testing.M) {
-	testcmd.Main(testcmd.Tools, testcmd.Commands{"pre-commit": preCommit})
+	testcmd.Main(testcmd.Tools, testcmd.Commands{"pre-commit": preCommit, "silent": silent})
 	os.Exit(m.Run())
 }
 
@@ -22,6 +26,17 @@ func preCommit([]string) int {
 	if err := os.WriteFile(filepath.Join(filepath.Dir(os.Args[0]), "ran"), nil, 0o600); err != nil { //nolint:gosec // G703: the folder of the test's hook.
 		return 1
 	}
+	return 0
+}
+
+// silent is a remote that answers nothing: silent FILE writes its process id to FILE, then waits for SIGTERM.
+func silent(args []string) int {
+	if err := os.WriteFile(args[0], []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		return 1
+	}
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGTERM)
+	<-c
 	return 0
 }
 
@@ -226,5 +241,100 @@ func TestRepoIgnoresAGitFolderInTheWorkTree(t *testing.T) {
 	file := filepath.Join(work, "f")
 	if _, err := g.Repo(gitDir, file).Run(ctx, work, "status"); !errors.Is(err, ErrNotAFolder) {
 		t.Errorf("a file as the work tree: %v", err)
+	}
+}
+
+func TestAnErrorHidesTheTokenInAnAddress(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+
+	// The safety options allow no https, so git fails at once and names the address.
+	_, err := Git{}.Run(context.Background(), dir, "ls-remote", "--end-of-options", "https://user:s3cret-token@example.invalid/x.git")
+
+	if err == nil {
+		t.Fatal("ls-remote of a refused transport must fail")
+	}
+	for _, text := range []string{err.Error(), Reason(err)} {
+		if strings.Contains(text, "s3cret-token") || strings.Contains(text, "user:") {
+			t.Errorf("the error shows the token: %s", text)
+		}
+	}
+	if !strings.Contains(err.Error(), "https://example.invalid/x.git") {
+		t.Errorf("the error no longer names the address: %s", err)
+	}
+}
+
+func TestReasonIsTheErrorWhenGitWroteNothing(t *testing.T) {
+	t.Parallel()
+	err := errors.New("boom")
+
+	reason := Reason(err)
+
+	if reason != "boom" {
+		t.Errorf("Reason = %q", reason)
+	}
+}
+
+func TestACancelledCommandEndsTheRemoteItStarted(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		waitUntil(t, "the remote to start", func() bool { _, err := os.Stat(pidFile); return err == nil })
+		cancel()
+	}()
+
+	_, err := Git{}.Run(ctx, dir, "-c", "protocol.ssh.allow=always", "-c", "core.sshCommand="+shell(testcmd.Command(t, "silent", pidFile)),
+		"ls-remote", "--end-of-options", "ssh://example.invalid/x.git")
+
+	if err == nil {
+		t.Fatal("a cancelled command must fail")
+	}
+	b, _ := os.ReadFile(pidFile) //nolint:gosec // G304: a file of the test.
+	waitUntil(t, "the remote to end", func() bool { return ended(string(b)) })
+}
+
+// ended reports whether the process pid has ended: it is gone, or a zombie that waits for its parent.
+func ended(pid string) bool {
+	stat, err := os.ReadFile("/proc/" + pid + "/stat") //nolint:gosec // G304: the process file of the test's remote.
+	if err != nil {
+		return true
+	}
+	_, after, _ := strings.Cut(string(stat), ") ")
+	return strings.HasPrefix(after, "Z")
+}
+
+func waitUntil(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Errorf("timed out waiting for %s", what)
+			return
+		}
+		<-time.After(10 * time.Millisecond)
+	}
+}
+
+func TestStreamWritesTheOutput(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	g := Git{}
+	if _, err := g.Run(ctx, dir, "init", "--quiet"); err != nil {
+		t.Fatal(err)
+	}
+	id, err := g.RunInput(ctx, dir, nil, strings.NewReader("content\n"), "hash-object", "-w", "--stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+
+	err = g.Stream(ctx, dir, &out, "cat-file", "blob", strings.TrimSpace(id))
+
+	if err != nil || out.String() != "content\n" {
+		t.Errorf("Stream = %q, %v", out.String(), err)
 	}
 }
