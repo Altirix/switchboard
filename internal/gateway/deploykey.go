@@ -45,11 +45,11 @@ const (
 	RotationFailed = "failed"
 )
 
-// KeyRotation is one request for a new deploy key.
-type KeyRotation struct {
+// AccessCheck is one request to the relay: a check of the deploy key's access to the remote, or a new key.
+type AccessCheck struct {
 	Requested time.Time `json:"requested"`
 	Done      time.Time `json:"done,omitzero"`
-	// Result is RotationWaiting until the relay answers.
+	// Result is AccessWaiting (RotationWaiting) until the relay answers.
 	Result string `json:"result"`
 	Detail string `json:"detail,omitempty"`
 	// Epoch and Seq name the request event, so that only its answer counts.
@@ -57,17 +57,8 @@ type KeyRotation struct {
 	Seq   int64  `json:"seq"`
 }
 
-// AccessCheck is one check of the deploy key's access to the remote.
-type AccessCheck struct {
-	Requested time.Time `json:"requested"`
-	Done      time.Time `json:"done,omitzero"`
-	// Result is AccessWaiting until the relay answers.
-	Result string `json:"result"`
-	Detail string `json:"detail,omitempty"`
-	// Epoch and Seq name the request event, so that only its answer counts.
-	Epoch string `json:"epoch"`
-	Seq   int64  `json:"seq"`
-}
+// KeyRotation is one request for a new deploy key. It has the fields of an access check.
+type KeyRotation = AccessCheck
 
 // ErrNoRelay says that the project's kind does not use the relay, so it has no deploy key.
 var ErrNoRelay = errors.New("the project's kind does not use the relay")
@@ -163,15 +154,31 @@ func (s *Server) setDeployKey(project, line string) error {
 // RequestKeyRotation asks the relay to delete the project's deploy key and make a new one. The new key comes later.
 // Until the owner puts it on the git host, the relay cannot reach the remote.
 func (s *Server) RequestKeyRotation(name string) (DeployKey, error) {
+	return s.askRelay(name, EventKeyRotationRequested, func(k *DeployKey) **AccessCheck { return &k.Rotation })
+}
+
+// RequestAccessCheck asks the relay to check the project's deploy key. The answer comes later.
+func (s *Server) RequestAccessCheck(name string) (DeployKey, error) {
+	return s.askRelay(name, EventAccessCheckRequested, func(k *DeployKey) **AccessCheck { return &k.Check })
+}
+
+// askRelay emits a request to the relay of a project whose kind uses it, and keeps it in the field of the deploy key
+// that field gives, to wait for the answer.
+func (s *Server) askRelay(name, event string, field func(*DeployKey) **AccessCheck) (DeployKey, error) {
 	project, err := s.relayProject(name)
 	if err != nil {
 		return DeployKey{}, err
 	}
-	e := s.Emit(Event{Type: EventKeyRotationRequested, Project: project})
+	e := s.Emit(Event{Type: event, Project: project})
 	return s.updateDeployKey(project, func(k *DeployKey) bool {
-		k.Rotation = &KeyRotation{Requested: e.Time, Result: RotationWaiting, Epoch: s.epoch, Seq: e.Seq}
+		*field(k) = &AccessCheck{Requested: e.Time, Result: AccessWaiting, Epoch: s.epoch, Seq: e.Seq}
 		return true
 	})
+}
+
+// answers reports whether the relay's answer with the seq answers is for the request r of this gateway run.
+func (s *Server) answers(r *AccessCheck, answers int64) bool {
+	return r != nil && r.Seq == answers && r.Epoch == s.epoch
 }
 
 // setRotationFailed stores the relay's refusal of the rotation with the seq answers. A refusal of an older request,
@@ -179,26 +186,13 @@ func (s *Server) RequestKeyRotation(name string) (DeployKey, error) {
 func (s *Server) setRotationFailed(project string, answers int64, detail string) error {
 	_, err := s.updateDeployKey(project, func(k *DeployKey) bool {
 		r := k.Rotation
-		if r == nil || r.Seq != answers || r.Epoch != s.epoch || r.Result != RotationWaiting {
+		if !s.answers(r, answers) || r.Result != RotationWaiting {
 			return false
 		}
 		r.Result, r.Detail, r.Done = RotationFailed, strings.TrimSpace(detail), s.opt.Now().UTC()
 		return true
 	})
 	return err
-}
-
-// RequestAccessCheck asks the relay to check the project's deploy key. The answer comes later.
-func (s *Server) RequestAccessCheck(name string) (DeployKey, error) {
-	project, err := s.relayProject(name)
-	if err != nil {
-		return DeployKey{}, err
-	}
-	e := s.Emit(Event{Type: EventAccessCheckRequested, Project: project})
-	return s.updateDeployKey(project, func(k *DeployKey) bool {
-		k.Check = &AccessCheck{Requested: e.Time, Result: AccessWaiting, Epoch: s.epoch, Seq: e.Seq}
-		return true
-	})
 }
 
 // setAccessCheck stores the relay's answer to the check with the seq answers. An answer to an older check, or to a
@@ -211,7 +205,7 @@ func (s *Server) setAccessCheck(project string, answers int64, detail string) er
 		return fmt.Errorf("access result %q: use ok, read_only or refused", result)
 	}
 	_, err := s.updateDeployKey(project, func(k *DeployKey) bool {
-		if k.Check == nil || k.Check.Seq != answers || k.Check.Epoch != s.epoch {
+		if !s.answers(k.Check, answers) {
 			return false
 		}
 		k.Check.Result, k.Check.Detail, k.Check.Done = result, strings.TrimSpace(reason), s.opt.Now().UTC()

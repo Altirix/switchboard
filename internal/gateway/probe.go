@@ -98,7 +98,7 @@ func (s *Server) probeEndpoint(ctx context.Context, k *kindState, ep *endpoint) 
 		env = append(env, key+"="+expand(v))
 	}
 	proc, err := s.startServer(ctx, req, child.Spec{
-		Path: ep.server.Command[0], Args: ep.args(expand), Dir: work, Env: env,
+		Path: ep.server.Command[0], Args: expandAll(expand, ep.server.Command[1:]), Dir: work, Env: env,
 		Stderr: &logWriter{log: s.opt.Log, session: "probe-" + k.name},
 	}, time.Duration(k.StopGrace))
 	if err != nil {

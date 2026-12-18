@@ -74,30 +74,22 @@ func (s *Server) Sample() {
 		points[sess.project.Name] = pt
 	}
 	s.meter.cpu, s.meter.now = cpu, now
+	// Only the projects of now keep a history, so that the history of a removed project goes.
+	history := make(map[string][]UsePoint, len(points))
 	for name, pt := range points {
-		s.meter.history[name] = append(s.meter.history[name], pt)
 		h := s.meter.history[name]
+		h = append(h, pt)
 		i := 0
 		for i < len(h) && at.Sub(h[i].At) > historyKeep {
 			i++
 		}
-		s.meter.history[name] = h[i:]
+		history[name] = h[i:]
 	}
+	s.meter.history = history
 }
 
 // RunMeter samples every interval until ctx ends.
-func (s *Server) RunMeter(ctx context.Context, every time.Duration) {
-	t := time.NewTicker(every)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			s.Sample()
-		}
-	}
-}
+func (s *Server) RunMeter(ctx context.Context, every time.Duration) { tick(ctx, every, s.Sample) }
 
 // Use gives what each live server used at the last sample.
 func (s *Server) Use() []SessionUse {

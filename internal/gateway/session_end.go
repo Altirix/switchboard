@@ -16,13 +16,18 @@ const endTimeout = 10 * time.Minute
 
 // end runs the end path (docs/design.md, section 5.5): stop the server, run the capabilities' end steps, then
 // delete the session's directory. When an end step fails, the session is parked and its directory stays.
-func (s *Session) end(reason string) {
+func (s *Session) end(reason string) { s.endParked(reason, nil) }
+
+// endLater marks the session as ending at once, and runs the rest of its end path in the background. Shutdown waits
+// for it.
+func (s *Session) endLater(reason string) {
 	if proc, stream, ok := s.startEnd(reason); ok {
-		s.finishEnd(reason, proc, stream, nil)
+		s.srv.ending.Go(func() { s.finishEnd(reason, proc, stream, nil) })
 	}
 }
 
-// endParked runs the end path, and parks the session even when every end step works: cause says why.
+// endParked runs the end path, and parks the session even when every end step works: cause says why. A nil cause
+// parks only when an end step fails.
 func (s *Session) endParked(reason string, cause error) {
 	if proc, stream, ok := s.startEnd(reason); ok {
 		s.finishEnd(reason, proc, stream, cause)

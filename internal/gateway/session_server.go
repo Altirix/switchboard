@@ -139,7 +139,7 @@ func (s *Session) spawn(ctx context.Context, spec child.Spec) (*child.Process, e
 		return nil, err
 	}
 	req := runner.Request{Kind: s.project.Kind, Project: s.project.Name, Session: s.id, Locked: s.locked(ctx), Limits: s.srv.spawnLimits(s.project.Project)}
-	spec.Path, spec.Args, spec.Dir, spec.Env = s.endpoint.server.Command[0], s.endpoint.args(expand), s.Workdir(), s.env(expand)
+	spec.Path, spec.Args, spec.Dir, spec.Env = s.endpoint.server.Command[0], expandAll(expand, s.endpoint.server.Command[1:]), s.Workdir(), s.env(expand)
 	return s.srv.startServer(ctx, req, spec, s.grace())
 }
 
@@ -176,13 +176,13 @@ func templates(session, project, work, home string, sockets map[string]string) f
 	return strings.NewReplacer(pairs...).Replace
 }
 
-// args are the server's arguments, with the templates replaced.
-func (e *endpoint) args(expand func(string) string) []string {
-	args := make([]string, 0, len(e.server.Command))
-	for _, a := range e.server.Command[1:] {
-		args = append(args, expand(a))
+// expandAll gives each string of list with the templates replaced.
+func expandAll(expand func(string) string, list []string) []string {
+	out := make([]string, 0, len(list))
+	for _, a := range list {
+		out = append(out, expand(a))
 	}
-	return args
+	return out
 }
 
 // env is the endpoint's environment, with templates replaced, and the session's variables, sorted so the order does

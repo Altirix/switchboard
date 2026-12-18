@@ -625,7 +625,8 @@ func TestDialSidecarRefusesANameThatLeavesTheSessionsSockets(t *testing.T) {
 	sid := e.open()
 	other := filepath.Join(e.cfg.StateDir, "sock", "other.sock")
 	must(t, os.MkdirAll(filepath.Dir(other), 0o700))
-	l, err := net.Listen("unix", other)
+	var lc net.ListenConfig
+	l, err := lc.Listen(t.Context(), "unix", other)
 	must(t, err)
 	t.Cleanup(func() { _ = l.Close() })
 
