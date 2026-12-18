@@ -73,7 +73,7 @@ with subtest("a host's token file: the gateway's file in a folder of root is tak
         "curl -s -X POST -H 'X-Forwarded-User: owner' -H 'X-Portal-Request: 1' -H 'Content-Type: application/json' "
         f"""-d '{{"name":"kicad","url":"http://192.0.2.15:8102","tokenFile":"of-root"}}' {PORTAL}/api/v1/hosts"""
     )
-    assert "user 0 owns it" in reply, reply
+    assert "token file of-root: cannot open it" in reply, reply
 
 if RUNNER:
     with subtest("the owner sets a limit below the cap of Nix"):
