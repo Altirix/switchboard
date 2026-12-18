@@ -16,7 +16,9 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Altirix/switchboard/internal/logtext"
 	"github.com/Altirix/switchboard/internal/runner"
@@ -190,6 +192,8 @@ func (r *StartRequest) check() error {
 		return errors.New("a project and a session id are required")
 	case len(r.Client) > maxClient:
 		return fmt.Errorf("the client's name is longer than %d bytes", maxClient)
+	case strings.ContainsFunc(r.Client, unicode.IsControl):
+		return errors.New("the client's name holds a control character")
 	case r.Grace < 0:
 		return errors.New("grace is below zero")
 	}

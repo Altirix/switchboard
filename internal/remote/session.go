@@ -323,6 +323,10 @@ type lineWriter struct {
 // maxSidecarLine is the longest line of a sidecar that is passed on whole. A longer one is cut.
 const maxSidecarLine = 4096
 
+// maxLogLine is the longest line of a log stream: a SidecarLine in JSON, which may write each byte of the line as a
+// six-byte escape.
+const maxLogLine = 8 * maxSidecarLine
+
 func (w *lineWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

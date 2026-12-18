@@ -170,6 +170,7 @@ func TestBadStartRequestIsRefused(t *testing.T) {
 		{"bad session", `{"kind":"web","project":"app","session":"../x"}`},
 		{"bad project", `{"kind":"web","project":"-app","session":"S1"}`},
 		{"long client", `{"kind":"web","project":"app","session":"S1","client":"` + strings.Repeat("c", maxClient+1) + `"}`},
+		{"client with a line end", `{"kind":"web","project":"app","session":"S1","client":"a\nb"}`},
 		{"negative grace", `{"kind":"web","project":"app","session":"S1","grace":-1}`},
 		{"negative limit", `{"kind":"web","project":"app","session":"S1","limits":{"memoryMax":-1}}`},
 		{"env", `{"kind":"web","project":"app","session":"S1","env":["A=b"]}`},

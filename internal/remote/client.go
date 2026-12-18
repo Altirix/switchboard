@@ -26,7 +26,7 @@ var ErrRefused = errors.New("runner refused")
 
 // Accept reads a runner's Hello on a new connection, which TLS already protects when the gateway has a certificate.
 // check decides whether the runner may come in; its error goes back to the runner. On success the connection
-// carries HTTP/2 to the runner, and the Client calls it.
+// carries HTTP/2 to the runner, and the Client calls it. The Hello that Accept gives has no token.
 func Accept(ctx context.Context, c net.Conn, check func(Hello) error) (*Client, Hello, error) {
 	br := bufio.NewReader(c)
 	_ = c.SetDeadline(time.Now().Add(greetTimeout))
@@ -35,7 +35,9 @@ func Accept(ctx context.Context, c net.Conn, check func(Hello) error) (*Client, 
 		_ = c.Close()
 		return nil, Hello{}, fmt.Errorf("greeting: %w", err)
 	}
-	if err := check(h); err != nil {
+	err := check(h)
+	h.Token = "" // The check has used it: the caller keeps the Hello, and must not keep the secret.
+	if err != nil {
 		_ = writeJSONLine(c, Welcome{Error: err.Error()})
 		_ = c.Close()
 		return nil, h, fmt.Errorf("%w: %w", ErrRefused, err)
@@ -143,7 +145,7 @@ func (c *Client) Logs(ctx context.Context, r StartRequest) (iter.Seq[SidecarLine
 	return func(yield func(SidecarLine) bool) {
 		defer func() { _ = resp.Body.Close() }()
 		sc := bufio.NewScanner(resp.Body)
-		sc.Buffer(nil, 2*maxSidecarLine)
+		sc.Buffer(nil, maxLogLine)
 		for sc.Scan() {
 			var l SidecarLine
 			if json.Unmarshal(sc.Bytes(), &l) == nil && !yield(l) {
@@ -262,26 +264,16 @@ func (p *stdio) open(ctx context.Context, c *Client, path string) error {
 // inLoop passes each whole line that the child process writes to the stream. While no stream carries the server,
 // the line waits. When the child process closes its input, the stream's body ends.
 func (p *stdio) inLoop() {
-	br := bufio.NewReaderSize(p.pump, 64<<10)
-	var line []byte
-	for {
-		chunk, err := br.ReadSlice('\n')
-		line = append(line, chunk...)
-		switch {
-		case err == nil:
-			p.send(line)
-			line = nil
-		case errors.Is(err, bufio.ErrBufferFull):
-		default:
-			p.mu.Lock()
-			p.inputClosed = true
-			if p.body != nil {
-				_ = p.body.Close()
-			}
-			p.mu.Unlock()
-			return
-		}
+	_ = eachLine(p.pump, func(line []byte) error {
+		p.send(line)
+		return nil
+	})
+	p.mu.Lock()
+	p.inputClosed = true
+	if p.body != nil {
+		_ = p.body.Close()
 	}
+	p.mu.Unlock()
 }
 
 // send writes one line to the stream, once there is one. A stream that breaks in the write loses the line.
@@ -301,29 +293,22 @@ func (p *stdio) send(line []byte) {
 	}
 }
 
-// outLoop passes each whole line of one stream to the child process. When the stream ends, the server has ended:
-// its output ends. When the stream breaks, the server waits on the runner for a new stream.
+// outLoop passes each whole line of one stream to the child process. A line over maxLineBytes goes, as on the
+// runner. When the stream ends, the server has ended: its output ends. When the stream breaks, the server waits on
+// the runner for a new stream.
 func (p *stdio) outLoop(body io.ReadCloser, mine *io.PipeWriter) {
 	defer func() { _ = body.Close() }()
-	br := bufio.NewReaderSize(body, 64<<10)
-	var line []byte
-	for {
-		chunk, err := br.ReadSlice('\n')
-		line = append(line, chunk...)
-		switch {
-		case err == nil:
-			if _, err := p.outW.Write(line); err != nil {
-				return
-			}
-			line = nil
-		case errors.Is(err, bufio.ErrBufferFull):
-		case errors.Is(err, io.EOF):
-			_ = p.outW.Close()
-			return
-		default:
-			p.detach(mine)
-			return
-		}
+	var werr error
+	err := eachLine(body, func(line []byte) error {
+		_, werr = p.outW.Write(line)
+		return werr
+	})
+	switch {
+	case werr != nil:
+	case err == nil:
+		_ = p.outW.Close()
+	default:
+		p.detach(mine)
 	}
 }
 
