@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/child"
@@ -152,19 +153,75 @@ func (c *Client) Logs(ctx context.Context, r StartRequest) (iter.Seq[SidecarLine
 
 // Start asks the runner to start a session's server, or a probe, and speaks to it as a child process. spec's
 // OnMessage, OnBadLine, MaxMessage and WriteTimeout apply. ctx bounds the start only: the server lives on until it
-// stops.
-func (c *Client) Start(ctx context.Context, r StartRequest, spec child.Spec) (*child.Process, error) {
-	hdr, err := json.Marshal(r)
-	if err != nil {
-		return nil, err
+// stops. When the stream breaks, the server waits on the runner: Reattach takes it again.
+func (c *Client) Start(ctx context.Context, r StartRequest, spec child.Spec) (*Server, error) {
+	p := newStdio(r)
+	if err := p.open(ctx, c, PathStart); err != nil {
+		p.close()
+		return nil, fmt.Errorf("runner: start: %w", err)
 	}
-	// The server's input: the child writes in, with a write deadline, and the request's body reads it out.
-	in, body := net.Pipe()
+	return &Server{Process: child.Attach(p, p.in, p.outR, spec), io: p}, nil
+}
+
+// Server is a server on a remote runner, as the gateway speaks to it.
+type Server struct {
+	*child.Process
+	io *stdio
+}
+
+// Reattach takes the server again on c, a new connection of its runner, after the old one broke. The calls that
+// were in flight are lost: the gateway answered them with an error.
+func (s *Server) Reattach(ctx context.Context, c *Client) error {
+	if err := s.io.open(ctx, c, PathAttach); err != nil {
+		return fmt.Errorf("runner: attach: %w", err)
+	}
+	return nil
+}
+
+// Lose ends the server's output: its runner is gone for good. The process is done then.
+func (s *Server) Lose() { s.io.lose() }
+
+// stdio is a server's standard input and output on the gateway. They outlive one stream.
+type stdio struct {
+	req StartRequest
+	// in is what the child process writes. pump is its other end: inLoop passes each whole line on to the stream.
+	in, pump net.Conn
+	// outR is what the child process reads. Each stream writes its whole lines to outW.
+	outR *io.PipeReader
+	outW *io.PipeWriter
+
+	mu sync.Mutex
+	// c, unit, body and cancel are the stream's. body is nil while no stream carries the server.
+	c      *Client
+	unit   string
+	body   *io.PipeWriter
+	cancel context.CancelFunc
+	// changed is closed when the stream changes.
+	changed chan struct{}
+	// inputClosed is set when the child process closed its input, and gone when the runner is gone for good.
+	inputClosed, gone bool
+}
+
+func newStdio(r StartRequest) *stdio {
+	in, pump := net.Pipe()
+	outR, outW := io.Pipe()
+	p := &stdio{req: r, in: in, pump: pump, outR: outR, outW: outW, changed: make(chan struct{})}
+	go p.inLoop()
+	return p
+}
+
+// open opens a stream at path and makes it the server's stream.
+func (p *stdio) open(ctx context.Context, c *Client, path string) error {
+	hdr, err := json.Marshal(p.req)
+	if err != nil {
+		return err
+	}
+	bodyR, bodyW := io.Pipe()
 	stream, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	req, err := http.NewRequestWithContext(stream, http.MethodPost, "http://runner"+PathStart, body)
+	req, err := http.NewRequestWithContext(stream, http.MethodPost, "http://runner"+path, bodyR)
 	if err != nil {
 		cancel()
-		return nil, err
+		return err
 	}
 	req.Header.Set(HeaderStart, string(hdr))
 	stop := context.AfterFunc(ctx, cancel)
@@ -180,46 +237,164 @@ func (c *Client) Start(ctx context.Context, r StartRequest, spec child.Spec) (*c
 			_ = resp.Body.Close()
 		}
 		cancel()
-		_ = in.Close()
-		return nil, fmt.Errorf("runner: start: %w", err)
+		return err
 	}
-	p := &stdio{c: c, unit: resp.Header.Get(HeaderUnit), in: in, cancel: cancel}
-	return child.Attach(p, in, resp.Body, spec), nil
+	p.mu.Lock()
+	old := p.cancel
+	p.c, p.unit, p.body, p.cancel = c, resp.Header.Get(HeaderUnit), bodyW, cancel
+	if p.inputClosed {
+		_ = bodyW.Close()
+	}
+	if !p.gone {
+		close(p.changed)
+		p.changed = make(chan struct{})
+	}
+	p.mu.Unlock()
+	if old != nil {
+		old()
+	}
+	go p.outLoop(resp.Body, bodyW)
+	return nil
 }
 
-// stdio is a server in a unit of a remote runner, as the gateway's child.Process sees it.
-type stdio struct {
-	c      *Client
-	unit   string
-	in     net.Conn
-	cancel context.CancelFunc
+// inLoop passes each whole line that the child process writes to the stream. While no stream carries the server,
+// the line waits. When the child process closes its input, the stream's body ends.
+func (p *stdio) inLoop() {
+	br := bufio.NewReaderSize(p.pump, 64<<10)
+	var line []byte
+	for {
+		chunk, err := br.ReadSlice('\n')
+		line = append(line, chunk...)
+		switch {
+		case err == nil:
+			p.send(line)
+			line = nil
+		case errors.Is(err, bufio.ErrBufferFull):
+		default:
+			p.mu.Lock()
+			p.inputClosed = true
+			if p.body != nil {
+				_ = p.body.Close()
+			}
+			p.mu.Unlock()
+			return
+		}
+	}
+}
+
+// send writes one line to the stream, once there is one. A stream that breaks in the write loses the line.
+func (p *stdio) send(line []byte) {
+	for {
+		p.mu.Lock()
+		body, changed, gone := p.body, p.changed, p.gone
+		p.mu.Unlock()
+		if gone {
+			return
+		}
+		if body != nil {
+			_, _ = body.Write(line)
+			return
+		}
+		<-changed
+	}
+}
+
+// outLoop passes each whole line of one stream to the child process. When the stream ends, the server has ended:
+// its output ends. When the stream breaks, the server waits on the runner for a new stream.
+func (p *stdio) outLoop(body io.ReadCloser, mine *io.PipeWriter) {
+	defer func() { _ = body.Close() }()
+	br := bufio.NewReaderSize(body, 64<<10)
+	var line []byte
+	for {
+		chunk, err := br.ReadSlice('\n')
+		line = append(line, chunk...)
+		switch {
+		case err == nil:
+			if _, err := p.outW.Write(line); err != nil {
+				return
+			}
+			line = nil
+		case errors.Is(err, bufio.ErrBufferFull):
+		case errors.Is(err, io.EOF):
+			_ = p.outW.Close()
+			return
+		default:
+			p.detach(mine)
+			return
+		}
+	}
+}
+
+// detach forgets a stream that broke, unless a newer one has taken its place.
+func (p *stdio) detach(body *io.PipeWriter) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.body == body {
+		p.body = nil
+		p.cancel()
+	}
+}
+
+// lose ends the output for good, and the stream with it.
+func (p *stdio) lose() {
+	p.mu.Lock()
+	if !p.gone {
+		p.gone = true
+		close(p.changed)
+	}
+	p.mu.Unlock()
+	_ = p.outW.CloseWithError(errors.New("the runner is gone"))
+	p.close()
+}
+
+// close ends the stream and the input.
+func (p *stdio) close() {
+	p.mu.Lock()
+	cancel := p.cancel
+	p.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	_ = p.pump.Close()
+}
+
+// stream gives the client and the unit of the current stream.
+func (p *stdio) stream() (*Client, string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.c, p.unit
 }
 
 func (p *stdio) CloseInput() error { return p.in.Close() }
 func (p *stdio) Terminate()        { p.signal("TERM") }
 
-// Kill sends SIGKILL to the unit, and ends the stream: the runner stops the unit when its stream ends, even when the
-// signal does not reach it.
+// Kill sends SIGKILL to the unit, and ends the output: the runner stops the unit when no stream takes it again,
+// even when the signal does not reach it.
 func (p *stdio) Kill() {
 	p.signal("KILL")
-	p.cancel()
+	p.lose()
 }
 
 // Wait ends the stream. The runner ends it first when the unit has exited.
 func (p *stdio) Wait() error {
-	p.cancel()
+	p.close()
 	return nil
 }
 
 func (p *stdio) signal(sig string) {
+	c, unit := p.stream()
+	if c == nil {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
-	_ = p.c.Signal(ctx, p.unit, sig)
+	_ = c.Signal(ctx, unit, sig)
 }
 
 // Usage reads the unit's memory and CPU on the runner's host.
 func (p *stdio) Usage() (child.Usage, error) {
+	c, unit := p.stream()
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
-	return p.c.Usage(ctx, p.unit)
+	return c.Usage(ctx, unit)
 }

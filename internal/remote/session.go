@@ -238,7 +238,7 @@ func (a *Agent) sidecarStarter(s *session, limits runner.Limits, grace time.Dura
 		unit := sidecarUnit(s, sc.Name)
 		spec := a.unitSpec(s, unit, limits, grace, append([]string{sc.Path}, sc.Args...), sc.Env)
 		out := &lineWriter{emit: func(line string) { s.publish(SidecarLine{Sidecar: sc.Name, Line: line}) }}
-		u, err := a.startUnit(s.id, spec, nil, out, out)
+		u, _, err := a.startUnit(s.id, spec, false, out, out)
 		if err != nil {
 			return nil, err
 		}

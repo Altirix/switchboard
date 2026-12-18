@@ -57,6 +57,8 @@ func ctx(t *testing.T) context.Context {
 // rig is a runner that has dialled a test gateway, and the gateway's client of it.
 type rig struct {
 	t      *testing.T
+	ln     net.Listener
+	check  func(Hello) error
 	cfg    Config
 	agent  *Agent
 	client *Client
@@ -103,7 +105,7 @@ func newRig(t *testing.T, edit func(*Config)) *rig {
 	logs := &syncBuffer{}
 	a, err := New(cfg, "test", slog.New(slog.NewTextHandler(logs, nil)))
 	must(t, err)
-	a.Retry = time.Hour // A test that wants a second dial makes a new rig.
+	a.Retry = 20 * time.Millisecond
 	runCtx, stop := context.WithCancel(context.Background())
 	ran := make(chan struct{})
 	go func() {
@@ -123,17 +125,33 @@ func newRig(t *testing.T, edit func(*Config)) *rig {
 	c, err := ln.Accept()
 	must(t, err)
 	client, hello, err := Accept(ctx(t), c, check)
-	r := &rig{t: t, cfg: cfg, agent: a, client: client, hello: hello, fake: filepath.Dir(cfg.SystemdRun), logs: logs}
+	r := &rig{t: t, ln: ln, check: check, cfg: cfg, agent: a, client: client, hello: hello, fake: filepath.Dir(cfg.SystemdRun), logs: logs}
 	if err == nil {
 		t.Cleanup(func() { _ = client.Close() })
 	}
 	return r
 }
 
+// reconnect drops the runner's connection, and lets in its next one.
+func (r *rig) reconnect() *Client {
+	r.t.Helper()
+	_ = r.client.Close()
+	c, err := r.ln.Accept()
+	must(r.t, err)
+	client, _, err := Accept(ctx(r.t), c, r.check)
+	must(r.t, err)
+	r.t.Cleanup(func() { _ = client.Close() })
+	return client
+}
+
 // start starts the kind's server for session S1 of project app.
 func (r *rig) start(req StartRequest) (*child.Process, error) {
 	r.t.Helper()
-	return r.client.Start(ctx(r.t), req, child.Spec{})
+	s, err := r.client.Start(ctx(r.t), req, child.Spec{})
+	if err != nil {
+		return nil, err
+	}
+	return s.Process, nil
 }
 
 func sessionReq(kind string) StartRequest {

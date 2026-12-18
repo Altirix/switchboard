@@ -145,10 +145,16 @@ func (s *Session) forward(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 		delete(s.inflight, key)
 		s.mu.Unlock()
 	}()
+	if err := s.srv.kindReady(s.project.kind, s.endpoint); err != nil {
+		return jsonrpc.NewError(m.ID, CodeRunnerAway, err.Error())
+	}
 	proc, err := s.bind(ctx)
 	if err != nil {
 		if re, ok := errors.AsType[*jsonrpc.Error](err); ok {
 			return replyError(m.ID, re)
+		}
+		if errors.Is(err, errRunnerAway) {
+			return jsonrpc.NewError(m.ID, CodeRunnerAway, err.Error())
 		}
 		return jsonrpc.NewError(m.ID, CodeServerStart, "the server did not start: "+err.Error())
 	}
@@ -180,6 +186,9 @@ func (s *Session) cancelled(ctx context.Context, id json.RawMessage) jsonrpc.Mes
 	}
 	if errors.Is(cause, errEnding) {
 		return jsonrpc.NewError(id, CodeSessionEnding, "the call was cancelled: "+cause.Error()+"; initialize a new one")
+	}
+	if errors.Is(cause, errRunnerAway) {
+		return jsonrpc.NewError(id, CodeRunnerAway, "the call was cancelled: "+cause.Error())
 	}
 	return jsonrpc.NewError(id, jsonrpc.CodeInternalError, "the call was cancelled: "+cause.Error())
 }

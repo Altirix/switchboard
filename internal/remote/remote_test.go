@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -226,6 +227,7 @@ func TestUsageWithoutACgroupIsAnError(t *testing.T) {
 }
 
 // sidecarRig is a runner whose kind has the sidecar "engine": the test sidecar, on its socket.
+
 func sidecarRig(t *testing.T) *rig {
 	t.Helper()
 	return newRig(t, func(c *Config) {
@@ -320,17 +322,17 @@ func TestLogsOfAProbeAreRefused(t *testing.T) {
 	}
 }
 
-func TestLostConnectionEndsTheRunnersSessions(t *testing.T) {
+func TestLostConnectionEndsTheRunnersSessionsAfterTheGrace(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, nil)
+	r := newRig(t, func(c *Config) { c.ReconnectGrace = Duration(50 * time.Millisecond) })
 	p, err := r.start(sessionReq("web"))
 	must(t, err)
 	whoami(t, p)
 
 	_ = r.client.Close()
 
-	<-p.Done()
 	waitFor(t, "the session's folder to go", func() bool { return !exists(filepath.Join(r.cfg.StateDir, "sessions", "S1")) })
+	waitFor(t, "the server's unit to end", func() bool { return !runsServer(r.agent) })
 }
 
 func TestWrongTokenIsRefusedAndTheRunnerHearsWhy(t *testing.T) {
@@ -506,5 +508,91 @@ func TestSessionThatRunsForAnotherEndpointIsRefused(t *testing.T) {
 
 	if err == nil || !strings.Contains(err.Error(), "runs already") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestServerGoesOnWhenTheRunnersNextConnectionTakesItWithinTheGrace(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	srv, err := r.client.Start(ctx(t), sessionReq("web"), child.Spec{})
+	must(t, err)
+	whoami(t, srv.Process)
+	next := r.reconnect()
+
+	must(t, srv.Reattach(ctx(t), next))
+
+	if w := whoami(t, srv.Process); w.Inits != 2 {
+		t.Fatalf("inits = %d: want the same server, initialized twice", w.Inits)
+	}
+}
+
+func TestServerWhoseStreamBrokeStopsAfterTheGrace(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, func(c *Config) { c.ReconnectGrace = Duration(50 * time.Millisecond) })
+	srv, err := r.client.Start(ctx(t), sessionReq("web"), child.Spec{})
+	must(t, err)
+	whoami(t, srv.Process)
+
+	_ = r.client.Close()
+
+	waitFor(t, "the unit to stop", func() bool { return !runsServer(r.agent) })
+}
+
+func TestAttachOfASessionWithoutAServerIsRefused(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	srv, err := r.client.Start(ctx(t), sessionReq("web"), child.Spec{})
+	must(t, err)
+	whoami(t, srv.Process)
+	srv.Stop(wait)
+	waitFor(t, "the unit to end", func() bool { return !runsServer(r.agent) })
+
+	err = srv.Reattach(ctx(t), r.client)
+
+	if err == nil || !strings.Contains(err.Error(), "no server") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAttachOfAServerThatAStreamHasIsRefused(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	srv, err := r.client.Start(ctx(t), sessionReq("web"), child.Spec{})
+	must(t, err)
+	whoami(t, srv.Process)
+
+	err = srv.Reattach(ctx(t), r.client)
+
+	if err == nil || !strings.Contains(err.Error(), "has the server already") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAttachOfAProbeIsRefused(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	srv, err := r.client.Start(ctx(t), StartRequest{Kind: "web", Probe: true}, child.Spec{})
+	must(t, err)
+	defer srv.Stop(wait)
+
+	err = srv.Reattach(ctx(t), r.client)
+
+	if err == nil || !strings.Contains(err.Error(), "probe") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLostServerIsDone(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	srv, err := r.client.Start(ctx(t), sessionReq("web"), child.Spec{})
+	must(t, err)
+	whoami(t, srv.Process)
+
+	srv.Lose()
+
+	<-srv.Done()
+	if _, err := srv.Call(ctx(t), "tools/list", json.RawMessage(`{}`)); err == nil {
+		t.Fatal("a lost server answered")
 	}
 }

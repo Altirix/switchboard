@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"log/slog"
 	"math/big"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -85,8 +87,8 @@ func (e *remoteEnv) runnerConfig(t *testing.T) remote.Config {
 	}
 }
 
-// startRunner runs a runner with cfg until the test ends.
-func startRunner(t *testing.T, cfg remote.Config) {
+// startRunner runs a runner with cfg until the test ends, or until the stop that it gives.
+func startRunner(t *testing.T, cfg remote.Config) (stop func()) {
 	t.Helper()
 	b, err := json.Marshal(cfg)
 	must(t, err)
@@ -101,10 +103,12 @@ func startRunner(t *testing.T, cfg remote.Config) {
 		_ = a.Run(ctx)
 		close(ran)
 	}()
-	t.Cleanup(func() {
+	stop = func() {
 		cancel()
 		<-ran
-	})
+	}
+	t.Cleanup(stop)
+	return stop
 }
 
 // openWhenReady initializes a session as soon as the runner has connected and its probe has finished.
@@ -399,5 +403,169 @@ func TestARemoteProjectsMemoryPerSessionReachesItsSessionsUnitOnTheRunner(t *tes
 	args := readFile(t, filepath.Join(fake, runner.SessionUnit(sid)+".args"))
 	if !strings.Contains(args, "--property=MemoryMax=268435456") {
 		t.Errorf("the session's unit on the runner does not have the project's memory:\n%s", args)
+	}
+}
+
+// cutLink passes a runner's connections on to the gateway's listener, until a test cuts them. While it is cut, it
+// closes each new connection at once: the runner cannot reach the gateway.
+type cutLink struct {
+	ln     net.Listener
+	target string
+	mu     sync.Mutex
+	down   bool
+	conns  []net.Conn
+}
+
+func newCutLink(t *testing.T, target string) *cutLink {
+	t.Helper()
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	must(t, err)
+	l := &cutLink{ln: ln, target: target}
+	go l.accept()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		l.cut()
+	})
+	return l
+}
+
+func (l *cutLink) accept() {
+	for {
+		c, err := l.ln.Accept()
+		if err != nil {
+			return
+		}
+		var d net.Dialer
+		up, err := d.DialContext(context.Background(), "tcp", l.target)
+		l.mu.Lock()
+		if l.down || err != nil {
+			l.mu.Unlock()
+			_ = c.Close()
+			if up != nil {
+				_ = up.Close()
+			}
+			continue
+		}
+		l.conns = append(l.conns, c, up)
+		l.mu.Unlock()
+		go func() { _, _ = io.Copy(up, c); _ = up.Close() }()
+		go func() { _, _ = io.Copy(c, up); _ = c.Close() }()
+	}
+}
+
+// cut closes each connection, and keeps the runner out until mend.
+func (l *cutLink) cut() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.down = true
+	for _, c := range l.conns {
+		_ = c.Close()
+	}
+	l.conns = nil
+}
+
+func (l *cutLink) mend() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.down = false
+}
+
+// startRunnerThrough runs a runner with cfg and grace that reaches the gateway through a cutLink.
+func (e *remoteEnv) startRunnerThrough(t *testing.T, grace time.Duration) (*cutLink, remote.Config) {
+	t.Helper()
+	l := newCutLink(t, e.ln.Addr().String())
+	rc := e.runnerConfig(t)
+	rc.Gateway = "http://" + l.ln.Addr().String()
+	rc.ReconnectGrace = remote.Duration(grace)
+	_ = startRunner(t, rc)
+	return l, rc
+}
+
+// serverPid is the process id of a session's server unit, from the runner's fake systemd-run.
+func serverPid(t *testing.T, rc remote.Config, sid string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(rc.SystemdRun), "switchboard-"+strings.ToLower(sid)+".service.pid"))
+	must(t, err)
+	return string(b)
+}
+
+func TestSessionGoesOnWhenItsRunnerComesBackWithinTheGrace(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+	l, rc := e.startRunnerThrough(t, time.Minute)
+	sid := e.openWhenReady(t)
+	e.tool(sid, "whoami")
+	pid := serverPid(t, rc, sid)
+
+	l.cut()
+	away := e.call(sid, "tools/list", `{}`)
+	l.mend()
+
+	if away.Error == nil || away.Error.Code != CodeRunnerAway {
+		t.Fatalf("a call while the runner is away: %+v, want code %d", away, CodeRunnerAway)
+	}
+	waitFor(t, "the session to answer again", func() bool { return e.call(sid, "tools/list", `{}`).Error == nil })
+	e.tool(sid, "whoami")
+	if got := serverPid(t, rc, sid); got != pid {
+		t.Fatalf("the server is %s after the drop, want the same server %s", got, pid)
+	}
+	if info, err := e.srv.SessionByID(sid); err != nil || info.State == StateParked {
+		t.Fatalf("session = %+v, %v", info, err)
+	}
+}
+
+func TestSessionIsParkedWhenItsRunnerStaysAwayPastTheGrace(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+	l, _ := e.startRunnerThrough(t, 50*time.Millisecond)
+	sid := e.openWhenReady(t)
+	e.tool(sid, "whoami")
+
+	l.cut()
+
+	waitFor(t, "the session to be parked", func() bool {
+		info, err := e.srv.SessionByID(sid)
+		return err == nil && info.State == StateParked
+	})
+	info, err := e.srv.SessionByID(sid)
+	must(t, err)
+	if info.Reason != "runner lost" {
+		t.Fatalf("parked = %+v, want the reason runner lost", info)
+	}
+}
+
+func TestRunnerThatStopsEndsItsSessionsAtOnce(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+	stop := startRunner(t, e.runnerConfig(t))
+	sid := e.openWhenReady(t)
+	e.tool(sid, "whoami")
+
+	stop()
+
+	waitFor(t, "the session to lose its server", func() bool {
+		info, err := e.srv.SessionByID(sid)
+		return err == nil && info.State == StateBroken
+	})
+}
+
+func TestReadyzFailsWhileARunnerIsAwayWithinItsGraceAndPassesWhenItIsBack(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+	l, _ := e.startRunnerThrough(t, time.Minute)
+	sid := e.openWhenReady(t)
+	runnersOK := func() bool {
+		_, rd, _ := readyz(t, e.env, "")
+		return checkOf(t, rd, CheckRunners).OK
+	}
+
+	l.cut()
+	waitFor(t, "the runners check to fail", func() bool { return !runnersOK() })
+	l.mend()
+
+	waitFor(t, "the runners check to pass again", runnersOK)
+	if info, err := e.srv.SessionByID(sid); err != nil || info.State == StateParked {
+		t.Fatalf("session = %+v, %v", info, err)
 	}
 }

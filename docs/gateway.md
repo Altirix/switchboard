@@ -445,7 +445,7 @@ To stop a server, the gateway closes its input and waits for `stopGrace`. Then i
 | -32007 | The gateway or the project drains before a reset |
 | -32008 | The replies of the POST passed 16 MiB, so this request did not run |
 | -32009 | The client has `maxSessionsPerClient` sessions |
-| -32010 | The kind's remote runner is not connected, or its probe has not finished. Try again later. |
+| -32010 | The kind's remote runner is not connected, or its probe has not finished. Try again later. Also each call of a session while its runner is away (section 16.2). |
 
 ## 9. Samples
 
@@ -1370,6 +1370,7 @@ After the check, the connection carries HTTP/2, with the gateway as the client. 
 | Stream | Carries |
 |---|---|
 | `POST /v1/start` | A session's server, or a probe: the request's body is the standard input, the response's body the standard output |
+| `POST /v1/attach` | A session's server again, on a new connection after a drop |
 | `POST /v1/signal` | TERM or KILL to a unit that the runner started |
 | `POST /v1/end` | The end of a session's sidecars. At the end of the session, the runner also deletes its folders. |
 | `GET /v1/usage` | The memory and CPU of a unit, for the Resources page |
@@ -1377,9 +1378,20 @@ After the check, the connection carries HTTP/2, with the gateway as the client. 
 
 A start names only the kind, the project, the session, the client and the owner's limits. The runner refuses a start with any other field, such as a command. Thus a gateway that is taken over cannot run another command on the runner's host. The runner's cap wins over a higher limit of the owner.
 
-When the connection drops, the runner ends its sessions in this version. A later change keeps them for `reconnectGrace`.
+### 16.2 When the connection drops
 
-### 16.2 What a remote kind can have
+The runner keeps its sessions for `reconnectGrace`. Their servers and sidecars go on. The runner dials the gateway again.
+
+| Time | The gateway | The runner |
+|---|---|---|
+| The drop | Ends each call in flight of the runner's sessions with code -32010 | Keeps the output of each server, up to 256 lines. Then the server waits. |
+| Within the grace | Answers each call of the runner's sessions with code -32010 | Dials again |
+| The runner is back | Takes each server again with `POST /v1/attach`. The sessions go on. | Passes on the output that waited |
+| Past the grace | Parks each session of the runner, with the reason `runner lost` | Stops each server and its sidecars, and deletes the sessions' folders |
+
+A call in flight at the drop is lost. The client can send it again. A runner that stops, such as for an update, first stops its servers. The gateway then sees the server end, as for a local server.
+
+### 16.3 What a remote kind can have
 
 | Part | On a remote runner |
 |---|---|

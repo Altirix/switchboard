@@ -47,7 +47,7 @@ func (s *Server) admit(sess *Session) (int, error) {
 			return code, s.refusal(code, sess, scope)
 		}
 		if proc, stream, ok := victim.startEnd("evicted"); ok {
-			s.ending.Go(func() { victim.finishEnd("evicted", proc, stream) })
+			s.ending.Go(func() { victim.finishEnd("evicted", proc, stream, nil) })
 		}
 	}
 }
@@ -179,7 +179,7 @@ func (s *Server) Drain(project string) error {
 			continue
 		}
 		if proc, stream, ok := sess.startEnd("drain"); ok {
-			s.ending.Go(func() { sess.finishEnd("drain", proc, stream) })
+			s.ending.Go(func() { sess.finishEnd("drain", proc, stream, nil) })
 		}
 	}
 	return nil

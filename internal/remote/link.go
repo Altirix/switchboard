@@ -60,11 +60,15 @@ func (l *link) Close() error {
 	return l.Conn.Close()
 }
 
-// oneListener gives one connection, then waits until that connection closes.
+// oneListener gives one connection, then waits until that connection closes or the listener closes.
 type oneListener struct {
-	l    *link
-	once sync.Once
+	l      *link
+	once   sync.Once
+	closed chan struct{}
+	stop   sync.Once
 }
+
+func newOneListener(l *link) *oneListener { return &oneListener{l: l, closed: make(chan struct{})} }
 
 func (o *oneListener) Accept() (net.Conn, error) {
 	var c net.Conn
@@ -72,21 +76,44 @@ func (o *oneListener) Accept() (net.Conn, error) {
 	if c != nil {
 		return c, nil
 	}
-	<-o.l.done
+	select {
+	case <-o.l.done:
+	case <-o.closed:
+	}
 	return nil, net.ErrClosed
 }
 
-// Close closes the connection: the server stops with it.
-func (o *oneListener) Close() error   { return o.l.Close() }
+// Close stops Accept. It leaves the connection to the server: a graceful shutdown lets its streams end first.
+func (o *oneListener) Close() error {
+	o.stop.Do(func() { close(o.closed) })
+	return nil
+}
+
 func (o *oneListener) Addr() net.Addr { return o.l.LocalAddr() }
+
+// shutdownGrace is how long a side that stops waits for its streams to end before it closes the connection.
+const shutdownGrace = 2 * time.Second
 
 // serveLink serves h on the connection until it closes or ctx ends.
 func serveLink(ctx context.Context, c net.Conn, h http.Handler) error {
 	l := newLink(c)
 	srv := &http.Server{Handler: h, Protocols: protocols(), HTTP2: h2Config(), ReadHeaderTimeout: greetTimeout}
-	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
-	defer stop()
-	err := srv.Serve(&oneListener{l: l})
+	shutDown := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(shutDown)
+		// The streams that end now, such as those of the servers that the runner stopped, send their end first. ctx
+		// has ended: the wait has its own time.
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+		_ = srv.Close()
+	})
+	err := srv.Serve(newOneListener(l))
+	if !stop() {
+		// Serve returns as soon as the shutdown starts. The connection closes only when the shutdown is done, or the
+		// ends of the last streams are lost.
+		<-shutDown
+	}
 	_ = l.Close()
 	if errors.Is(err, net.ErrClosed) || errors.Is(err, http.ErrServerClosed) {
 		return nil
