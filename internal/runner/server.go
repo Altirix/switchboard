@@ -434,7 +434,8 @@ var hardening = []string{
 // session folder bound in, writable, and the read-only folders bound in when they exist.
 func UnitArgs(u UnitSpec) []string {
 	args := []string{
-		"--pipe", "--quiet", "--collect", "--service-type=exec", "--unit=" + u.Unit, "--working-directory=" + u.Workdir,
+		"--pipe", "--quiet", "--collect", "--service-type=exec", "--unit=" + u.Unit, "--slice=" + Slice,
+		"--working-directory=" + u.Workdir,
 		"--property=User=" + u.User, "--property=Group=" + u.Group,
 		"--property=TemporaryFileSystem=" + u.StateDir, "--property=BindPaths=" + u.SessionDir,
 		"--property=ReadWritePaths=" + u.SessionDir,

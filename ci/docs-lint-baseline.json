@@ -25,7 +25,6 @@
     "docs/design.md: sentence: \"A project's code holds hardlinks, so one project\"...",
     "docs/design.md: sentence: \"A cache builder job runs headless Ghidra once\"...",
     "docs/design.md: sentence: \"If it cannot, the cache serves the derived\"...",
-    "docs/design.md: sentence: \"An OOM kill of one session by the\"...",
     "docs/design.md: sentence: \"up or down, tool count and probe time\"...",
     "docs/design.md: sentence: \"One JSON object per event, append-only file plus\"...",
     "docs/design.md: sentence: \"session start, bind, claim, release, break, end (reason),\"...",

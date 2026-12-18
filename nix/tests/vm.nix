@@ -68,6 +68,7 @@ pkgs.testers.runNixOSTest {
         runner = {
           enable = runner;
           kinds.code.tasksMax = "512";
+          slice.tasksMax = "4096";
         };
         relay = {
           enable = true;

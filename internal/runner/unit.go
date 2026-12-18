@@ -94,8 +94,12 @@ func (u *remote) signal(sig string) {
 	_ = Signal(ctx, u.socket, u.unit, sig)
 }
 
-// CgroupRoot is the cgroup folder of the units that the runner starts: systemd-run puts them in system.slice.
-var CgroupRoot = "/sys/fs/cgroup/system.slice"
+// Slice is the systemd slice of every unit that the runner starts. The NixOS module sets its total limits, so all
+// the units together cannot take the whole machine.
+const Slice = "switchboard.slice"
+
+// CgroupRoot is the cgroup folder of the units that the runner starts: the folder of Slice.
+var CgroupRoot = filepath.Join("/sys/fs/cgroup", Slice)
 
 // Usage reads the memory and CPU of the unit's cgroup.
 func (u *remote) Usage() (child.Usage, error) {

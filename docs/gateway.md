@@ -466,7 +466,7 @@ The branches page reads the project's cache, not GitHub. It shows no pull reques
 
 The evidence page also reads the cache, at the base branch. Its folders are the records folder and the paths of the sample units. A folder with `{sample}`, `{sha8}` or `{name}` needs a sample. A sample's page links to its evidence. The API is `GET /api/v1/projects/<p>/evidence?sample=<sha256>`. Each file has a `download` address. The download sends only a file of the list. The page shows no merged.jsonl over 8 MiB, but you can still download it.
 
-The gateway samples the servers of the live sessions each minute. It keeps 24 hours of samples in memory, so a restart clears them. A server in a runner unit gives the memory and CPU of its cgroup, under `/sys/fs/cgroup/system.slice`. A server that the gateway starts itself gives its own process only, from `/proc`. The memory of its child processes is not in it. The API is `GET /api/v1/resources?range=1h`, `6h` or `24h`. The chart draws 8 projects at most. It adds the rest into "Other". The Resources page has no link to a longer history.
+The gateway samples the servers of the live sessions each minute. It keeps 24 hours of samples in memory, so a restart clears them. A server in a runner unit gives the memory and CPU of its cgroup, under `/sys/fs/cgroup/switchboard.slice`. A server that the gateway starts itself gives its own process only, from `/proc`. The memory of its child processes is not in it. The API is `GET /api/v1/resources?range=1h`, `6h` or `24h`. The chart draws 8 projects at most. It adds the rest into "Other". The Resources page has no link to a longer history.
 
 ### 10.1 Several hosts: the hub
 
@@ -1056,3 +1056,22 @@ The gateway makes the socket folder `sock/<session>` with mode `0770`. The runne
 The gateway makes a locked path read only in the server's unit and in each sidecar's unit. Thus a sidecar cannot change a unit that the session does not hold.
 
 A sidecar reads no input, so it cannot see that the gateway stopped. The runner watches the gateway's connection in its place. When the connection closes, the runner stops the sidecar's unit.
+
+### 15.2 One slice for all units
+
+The runner puts each unit in `switchboard.slice`, with `systemd-run --slice`. This is true for servers, sidecars, the probe and the cache builds. A build or a probe uses the same tools as a session. Thus it counts in the same total. The slice is not in `system.slice`. The gateway, the relay and the runner stay in `system.slice`, outside the total.
+
+The NixOS module makes the slice and sets its limits from `runner.slice` (see [nixos.md](nixos.md), section 4). The default `MemoryMax` is 80% of the machine's memory. The portal does not show or change the slice's limits. Without the module, systemd makes the slice with no limits.
+
+| Limit | Applies to |
+|---|---|
+| The kind's cap, or the owner's lower limit (15.1) | Each unit |
+| `runner.slice` | All the units together |
+
+At the slice's `MemoryMax`, the kernel first takes back cache. When that is not sufficient, it kills a process in the slice. That process can be in a session that did not grow. systemd then stops the unit of that process, and `systemd-run` ends. Thus the gateway sees the same thing as when the server exits:
+
+- A killed server makes its session broken. Calls get error -32002. `workspace_restart` starts a new server in a new unit.
+- A killed sidecar stays stopped until the session's server starts again. Then it starts again too.
+- A killed build gives a `failed` cache entry. A killed probe stops the gateway's start (section 2).
+
+The journal has the kernel's message and the name of the unit, such as with `journalctl -k -g oom`.

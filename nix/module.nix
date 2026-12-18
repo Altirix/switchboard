@@ -213,6 +213,36 @@ in
         description = "Limits for each kind of the gateway, by name.";
         apply = lib.mapAttrs (_: k: lib.filterAttrs (_: v: v != null) k);
       };
+
+      slice = {
+        memoryMax = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = "80%";
+          example = "16G";
+          description = ''
+            The MemoryMax of `switchboard.slice`, as systemd writes it. All the runner's units together get no more.
+            At the limit, the kernel kills a process in the slice. null sets no limit.
+          '';
+        };
+        tasksMax = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          example = "4096";
+          description = "The TasksMax of `switchboard.slice`: the processes and threads of all the runner's units together.";
+        };
+        cpuWeight = lib.mkOption {
+          type = lib.types.nullOr lib.types.ints.positive;
+          default = null;
+          example = 50;
+          description = "The CPUWeight of `switchboard.slice`, against the other slices of the machine.";
+        };
+        cpuQuota = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          example = "400%";
+          description = "The CPUQuota of `switchboard.slice`. 100% is one CPU.";
+        };
+      };
     };
 
     relay = {
@@ -342,6 +372,18 @@ in
       users.users.${cfg.runner.user} = {
         isSystemUser = true;
         group = "switchboard";
+      };
+
+      # Each unit of the runner runs in this slice (internal/runner: Slice). Its limits are for all the units
+      # together. Each unit has its own limits below them.
+      systemd.slices.switchboard = {
+        description = "Switchboard sessions, sidecars, probes and cache builds";
+        sliceConfig = lib.filterAttrs (_: v: v != null) {
+          MemoryMax = cfg.runner.slice.memoryMax;
+          TasksMax = cfg.runner.slice.tasksMax;
+          CPUWeight = cfg.runner.slice.cpuWeight;
+          CPUQuota = cfg.runner.slice.cpuQuota;
+        };
       };
 
       # The runner runs as root, so it can start units as another user. It takes requests only from the group
