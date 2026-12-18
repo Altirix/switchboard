@@ -27,43 +27,36 @@ type unit struct {
 	err  error
 }
 
-// startUnit runs systemd-run for spec. stdin may be nil. The unit is the runner's until it ends.
-func (a *Agent) startUnit(session string, spec runner.UnitSpec, stdin io.Reader, stdout, stderr io.Writer) (*unit, error) {
+// startUnit runs systemd-run for spec. With withStdin, it gives the unit's standard input; else the unit reads
+// nothing. The unit is the runner's until it ends.
+func (a *Agent) startUnit(session string, spec runner.UnitSpec, withStdin bool, stdout, stderr io.Writer) (*unit, io.WriteCloser, error) {
 	if !a.claim(spec.Unit, session) {
-		return nil, fmt.Errorf("unit %s runs already", spec.Unit)
+		return nil, nil, fmt.Errorf("unit %s runs already", spec.Unit)
 	}
 	//nolint:gosec,noctx // G204: the arguments come from the runner's own config. The unit outlives the request.
 	cmd := exec.Command(a.cfg.SystemdRun, runner.UnitArgs(spec)...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	// A pipe of its own, not cmd.Stdin: Wait would wait for a read of stdin that may never end.
-	var sink io.WriteCloser
+	var stdin io.WriteCloser
 	var err error
-	if stdin != nil {
-		sink, err = cmd.StdinPipe()
+	if withStdin {
+		stdin, err = cmd.StdinPipe()
 	}
 	if err == nil {
 		err = cmd.Start()
 	}
 	if err != nil {
 		a.unclaim(spec.Unit)
-		return nil, fmt.Errorf("systemd-run: %w", err)
+		return nil, nil, fmt.Errorf("systemd-run: %w", err)
 	}
 	u := &unit{a: a, name: spec.Unit, cmd: cmd, done: make(chan struct{})}
 	a.log.Info("unit start", "unit", spec.Unit)
-	if stdin != nil {
-		go func() {
-			// The end of stdin closes the server's input.
-			_, _ = io.Copy(sink, stdin)
-			_ = sink.Close()
-		}()
-	}
 	go func() {
 		u.err = cmd.Wait()
 		a.unclaim(spec.Unit)
 		a.log.Info("unit end", "unit", spec.Unit, "result", fmt.Sprint(u.err))
 		close(u.done)
 	}()
-	return u, nil
+	return u, stdin, nil
 }
 
 func (u *unit) Done() <-chan struct{} { return u.done }
@@ -167,47 +160,77 @@ func (a *Agent) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	argv, env := command(s.server.Command, s.server.Env, s.expand(), s.vars(req.Client, req.Probe))
-	out := &flushWriter{w: w, rc: http.NewResponseController(w), ready: make(chan struct{})}
+	stdout, out := io.Pipe()
 	name := serverUnit(s, req.Probe)
-	u, err := a.startUnit(s.id, a.unitSpec(s, name, limits, req.Grace, argv, env), r.Body, out,
+	u, stdin, err := a.startUnit(s.id, a.unitSpec(s, name, limits, req.Grace, argv, env), true, out,
 		&lineWriter{emit: func(line string) { a.log.Info("unit stderr", "unit", name, "line", line) }})
 	if err != nil {
 		a.refuse(w, http.StatusConflict, err)
 		return
 	}
-	w.Header().Set(HeaderUnit, u.name)
-	w.WriteHeader(http.StatusOK)
-	_ = out.rc.Flush()
-	close(out.ready)
-	select {
-	case <-u.done:
-	case <-r.Context().Done():
-		// The stream or the connection is gone: nobody reads the server any more.
-		a.stopUnit(u.name)
-		<-u.done
+	sio := &serverIO{unit: u, stdin: stdin, out: make(chan []byte, outLines)}
+	go readLines(stdout, sio.out)
+	go func() {
+		<-u.done // Wait has copied all of the output.
+		// The server goes first: once the gateway sees the output end, no stream can take the server again.
+		a.mu.Lock()
+		if a.servers[s.id] == sio {
+			delete(a.servers, s.id)
+		}
+		a.mu.Unlock()
+		_ = out.Close()
+	}()
+	grace := time.Duration(a.cfg.ReconnectGrace)
+	if req.Probe {
+		grace = 0 // Nobody takes a probe again.
+	} else {
+		a.mu.Lock()
+		a.servers[s.id] = sio
+		a.mu.Unlock()
 	}
+	sio.take()
+	a.serveIO(w, r, sio, grace)
+}
+
+// serveIO carries a server on a stream. When the stream breaks, the server waits for the grace for a new stream.
+func (a *Agent) serveIO(w http.ResponseWriter, r *http.Request, sio *serverIO, grace time.Duration) {
+	if sio.serve(w, r) {
+		a.log.Warn("a server's stream broke; the server waits for a new one", "unit", sio.unit.name, "grace", grace.String())
+		sio.release(grace, func() { a.stopUnit(sio.unit.name) })
+		return
+	}
+	<-sio.unit.done
+}
+
+// attach takes a server that waits after its stream broke, on a new stream.
+func (a *Agent) attach(w http.ResponseWriter, r *http.Request) {
+	req, err := ParseStart([]byte(r.Header.Get(HeaderStart)))
+	if err == nil && req.Probe {
+		err = errors.New("a probe cannot be taken again")
+	}
+	if err != nil {
+		a.refuse(w, http.StatusBadRequest, err)
+		return
+	}
+	a.mu.Lock()
+	sio := a.servers[req.Session]
+	s := a.sessions[req.Session]
+	a.mu.Unlock()
+	switch {
+	case sio == nil || s == nil || s.kind != req.Kind || s.project != req.Project:
+		a.refuse(w, http.StatusNotFound, errors.New("the session has no server on this runner"))
+		return
+	case !sio.take():
+		a.refuse(w, http.StatusConflict, errors.New("a stream has the server already"))
+		return
+	}
+	a.serveIO(w, r, sio, time.Duration(a.cfg.ReconnectGrace))
 }
 
 // mustCap gives a kind's cap. The config check parsed it.
 func mustCap(k Kind) runner.Limits {
 	c, _ := k.cap()
 	return c
-}
-
-// flushWriter sends each write at once, once ready is closed: the response's header goes first.
-type flushWriter struct {
-	w     io.Writer
-	rc    *http.ResponseController
-	ready chan struct{}
-}
-
-func (f *flushWriter) Write(p []byte) (int, error) {
-	<-f.ready
-	n, err := f.w.Write(p)
-	if err == nil {
-		err = f.rc.Flush()
-	}
-	return n, err
 }
 
 // signal sends a signal to a unit that the runner started.

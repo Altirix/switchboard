@@ -479,7 +479,10 @@ Threat model:
 | The network between | Stop the connection | Read or change it, when TLS and the pin or the CA hold. |
 | A session's server on the runner | What a local server can, in its unit | Reach the runner's token or the gateway's port, when the host's firewall holds. |
 
-The runner keeps its sessions only while it is connected in this version. Section 16 of gateway.md has the protocol.
+When the connection drops, the runner keeps its sessions for `reconnectGrace`, 2 minutes by default. Each server goes
+on, and its output waits on the runner. A call in the meantime gets a retryable error. When the runner is back, the
+gateway takes each server again on a new stream. Past the grace, the runner ends the sessions and the gateway parks them
+with the reason `runner lost`. Section 16 of gateway.md has the protocol.
 
 ## 7. Implementation stack
 

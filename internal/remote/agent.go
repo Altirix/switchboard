@@ -40,6 +40,10 @@ type Agent struct {
 	sessions map[string]*session
 	// units are the units that run now, by name.
 	units map[string]ownUnit
+	// servers are the servers of the sessions, by session, so a new stream can take one again.
+	servers map[string]*serverIO
+	// lost ends every session when the gateway does not come back within the grace.
+	lost *time.Timer
 }
 
 // New makes a remote runner. It reads the token file and the CA file.
@@ -57,7 +61,7 @@ func New(cfg Config, version string, log *slog.Logger) (*Agent, error) {
 	}
 	return &Agent{
 		cfg: cfg, token: token, tls: tc, log: log, version: version, Retry: 2 * time.Second, CgroupRoot: runner.CgroupRoot,
-		sessions: map[string]*session{}, units: map[string]ownUnit{},
+		sessions: map[string]*session{}, units: map[string]ownUnit{}, servers: map[string]*serverIO{},
 	}, nil
 }
 
@@ -95,10 +99,13 @@ func (a *Agent) connect(ctx context.Context) error {
 		Grace: time.Duration(a.cfg.ReconnectGrace), Kinds: a.cfg.offers(),
 	}
 	var welcome Welcome
+	// The runner stops: it does not wait for the greeting's deadline.
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	err = writeJSONLine(c, hello)
 	if err == nil {
 		err = readJSONLine(br, &welcome)
 	}
+	stop()
 	_ = c.SetDeadline(time.Time{})
 	if err == nil && welcome.Error != "" {
 		err = fmt.Errorf("the gateway refused the runner: %s", welcome.Error)
@@ -108,12 +115,61 @@ func (a *Agent) connect(ctx context.Context) error {
 		return err
 	}
 	a.log.Info("connected to the gateway", "gateway", a.cfg.Gateway)
+	a.found()
 	a.notify(true)
-	err = serveLink(ctx, &bufConn{Conn: c, r: br}, a.handler())
+	// When the runner stops, it ends its servers and sessions first. Their streams end, and the gateway sees each
+	// session end, not a lost runner.
+	link, cancelLink := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelLink()
+	ending := context.AfterFunc(ctx, func() {
+		a.stopServers()
+		a.dropAll()
+		cancelLink()
+	})
+	defer ending()
+	err = serveLink(link, &bufConn{Conn: c, r: br}, a.handler())
 	a.notify(false)
-	a.log.Warn("the connection to the gateway ended")
-	a.dropAll()
+	grace := time.Duration(a.cfg.ReconnectGrace)
+	a.log.Warn("the connection to the gateway ended; the sessions wait for it", "grace", grace.String())
+	a.mu.Lock()
+	a.lost = time.AfterFunc(grace, func() {
+		a.log.Warn("the gateway did not come back; ending every session")
+		a.dropAll()
+	})
+	a.mu.Unlock()
 	return err
+}
+
+// stopServers stops the unit of each server, and waits up to endGrace for them to end.
+func (a *Agent) stopServers() {
+	a.mu.Lock()
+	units := make([]*unit, 0, len(a.servers))
+	for _, sio := range a.servers {
+		units = append(units, sio.unit)
+	}
+	a.mu.Unlock()
+	for _, u := range units {
+		a.stopUnit(u.name)
+	}
+	timeout := time.NewTimer(endGrace)
+	defer timeout.Stop()
+	for _, u := range units {
+		select {
+		case <-u.done:
+		case <-timeout.C:
+			return
+		}
+	}
+}
+
+// found stops the wait for the gateway: it is back within the grace, and its sessions go on.
+func (a *Agent) found() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.lost != nil {
+		a.lost.Stop()
+		a.lost = nil
+	}
 }
 
 func (a *Agent) notify(up bool) {
@@ -147,6 +203,7 @@ func (a *Agent) dial(ctx context.Context) (net.Conn, error) {
 func (a *Agent) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+PathStart, a.start)
+	mux.HandleFunc("POST "+PathAttach, a.attach)
 	mux.HandleFunc("POST "+PathSignal, a.signal)
 	mux.HandleFunc("POST "+PathEnd, a.end)
 	mux.HandleFunc("GET "+PathUsage, a.usage)

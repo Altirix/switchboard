@@ -30,6 +30,9 @@ const (
 	// PathStart starts a session's server, or a probe. The header HeaderStart holds the StartRequest. The request's
 	// body is the server's standard input, and the response's body is its standard output.
 	PathStart = "/v1/start"
+	// PathAttach takes a session's server again, on a new stream, after its stream broke. The header HeaderStart
+	// holds the session's StartRequest.
+	PathAttach = "/v1/attach"
 	// PathSignal sends a signal to a unit that the runner started. The body is a SignalRequest.
 	PathSignal = "/v1/signal"
 	// PathEnd stops a session's sidecars. With EndRequest.Remove, it also deletes the session's folders.

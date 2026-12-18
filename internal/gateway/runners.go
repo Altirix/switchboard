@@ -44,6 +44,10 @@ type runnerState struct {
 	since  time.Time
 	// refused is why the gateway refused the runner's last try, if it did.
 	refused string
+	// servers are the servers that run on the runner, by session. They outlive a broken connection.
+	servers map[string]*remote.Server
+	// lost parks the runner's sessions when it does not come back within its grace.
+	lost *time.Timer
 }
 
 // newRemoteRunners reads the runners' tokens and the listener's certificate. It gives nil when the config has no
@@ -60,7 +64,7 @@ func newRemoteRunners(s *Server) (*remoteRunners, error) {
 			return nil, fmt.Errorf("runner %s: %w", name, err)
 		}
 		r.tokens[name] = t
-		r.state[name] = &runnerState{}
+		r.state[name] = &runnerState{servers: map[string]*remote.Server{}}
 	}
 	if !rc.Insecure {
 		cert, err := tls.LoadX509KeyPair(rc.CertFile, rc.KeyFile)
@@ -114,7 +118,7 @@ func (r *remoteRunners) serve(ctx context.Context, c net.Conn) {
 		r.refused(c.RemoteAddr().String(), hello.Name, err)
 		return
 	}
-	r.connected(hello, client)
+	r.connected(ctx, hello, client)
 	r.srv.probeRemote(ctx, hello, client)
 	select {
 	case <-client.Done():
@@ -159,32 +163,112 @@ func (r *remoteRunners) refused(addr, name string, err error) {
 	r.srv.Audit(AuditEntry{Actor: "runner:" + name, Action: "runner.connect", Target: addr, Result: "refused", Detail: err.Error()})
 }
 
-// connected keeps the runner's new connection. A runner that connects again replaces its old connection.
-func (r *remoteRunners) connected(h remote.Hello, c *remote.Client) {
+// connected keeps the runner's new connection. A runner that connects again replaces its old connection, and takes
+// its servers again: within its grace, they wait on the runner.
+func (r *remoteRunners) connected(ctx context.Context, h remote.Hello, c *remote.Client) {
 	r.mu.Lock()
 	st := r.state[h.Name]
 	old := st.client
 	st.client, st.hello, st.since, st.refused = c, h, r.srv.opt.Now(), ""
+	if st.lost != nil {
+		st.lost.Stop()
+		st.lost = nil
+	}
+	servers := maps.Clone(st.servers)
 	r.mu.Unlock()
 	if old != nil {
 		_ = old.Close()
 	}
-	r.srv.opt.Log.Info("runner connected", "runner", h.Name, "version", logtext.Clean(h.Version))
+	r.srv.opt.Log.Info("runner connected", "runner", h.Name, "version", logtext.Clean(h.Version), "servers", len(servers))
 	r.srv.Audit(AuditEntry{Actor: "runner:" + h.Name, Action: "runner.connect", Detail: "version " + h.Version})
+	for id, srv := range servers {
+		if err := srv.Reattach(ctx, c); err != nil {
+			r.srv.opt.Log.Warn("the runner did not give the server back", "runner", h.Name, "session", id, "error", err.Error())
+			srv.Lose()
+		}
+	}
 }
 
-// disconnected forgets the runner's connection, unless a newer one has replaced it.
+// disconnected forgets the runner's connection, unless a newer one has replaced it. The calls of its sessions end
+// with a retryable error. When the runner does not come back within its grace, its sessions are parked.
 func (r *remoteRunners) disconnected(name string, c *remote.Client) {
 	r.mu.Lock()
 	st := r.state[name]
 	gone := st.client == c
 	if gone {
 		st.client = nil
+		st.lost = time.AfterFunc(st.hello.Grace, func() { r.lose(name) })
 	}
 	r.mu.Unlock()
-	if gone {
-		r.srv.opt.Log.Warn("runner disconnected", "runner", name)
+	if !gone {
+		return
 	}
+	r.srv.opt.Log.Warn("runner disconnected; its sessions wait for it", "runner", name, "grace", st.hello.Grace.String())
+	for _, sess := range r.sessionsOf(name) {
+		sess.cancelCalls(errRunnerAway)
+	}
+}
+
+// cancelCalls cancels the calls that the session's server runs now, with cause.
+func (s *Session) cancelCalls(cause error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, cancel := range s.inflight {
+		cancel(cause)
+	}
+}
+
+// lose parks the sessions of a runner that did not come back within its grace. The runner has ended them.
+func (r *remoteRunners) lose(name string) {
+	r.mu.Lock()
+	st := r.state[name]
+	back := st.client != nil
+	servers := maps.Clone(st.servers)
+	if !back {
+		st.lost = nil
+	}
+	r.mu.Unlock()
+	if back {
+		return
+	}
+	for _, srv := range servers {
+		srv.Lose()
+	}
+	for _, sess := range r.sessionsOf(name) {
+		go sess.endParked(reasonRunnerLost, errRunnerLost)
+	}
+}
+
+// reasonRunnerLost is the reason of a session that its runner lost.
+const reasonRunnerLost = "runner lost"
+
+// errRunnerLost parks a session whose runner did not come back within its grace.
+var errRunnerLost = errors.New("the remote runner did not come back within its grace, and ended the session")
+
+// sessionsOf gives the live sessions of the runner's kinds.
+func (r *remoteRunners) sessionsOf(name string) []*Session {
+	var out []*Session
+	for _, sess := range r.srv.all() {
+		if sess.project.kind.runner == name {
+			out = append(out, sess)
+		}
+	}
+	return out
+}
+
+// keep keeps a session's server, so the runner's next connection takes it again, until it is done.
+func (r *remoteRunners) keep(name, session string, srv *remote.Server) {
+	r.mu.Lock()
+	r.state[name].servers[session] = srv
+	r.mu.Unlock()
+	go func() {
+		<-srv.Done()
+		r.mu.Lock()
+		if r.state[name].servers[session] == srv {
+			delete(r.state[name].servers, session)
+		}
+		r.mu.Unlock()
+	}()
 }
 
 // client gives the connection of a runner, or errRunnerAway.
@@ -244,7 +328,7 @@ func remoteProbe(ctx context.Context, c *remote.Client, k *kindState, endpoint s
 		return probeResult{}, err
 	}
 	defer proc.Stop(grace)
-	return probeCalls(ctx, proc)
+	return probeCalls(ctx, proc.Process)
 }
 
 // ownServer reports whether the kind's endpoint runs a server of its own on the kind's runner, as the runner said when
@@ -288,7 +372,12 @@ func (s *Session) startRemote(ctx context.Context, spec child.Spec) (*child.Proc
 	if k.Has("sidecars") {
 		s.followSidecars(ctx, c, req)
 	}
-	return c.Start(ctx, req, spec)
+	srv, err := c.Start(ctx, req, spec)
+	if err != nil {
+		return nil, err
+	}
+	s.srv.runners.keep(k.runner, s.id, srv)
+	return srv.Process, nil
 }
 
 // followSidecars passes the lines of the session's sidecars on the runner to the gateway's log. It opens the stream
