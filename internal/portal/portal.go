@@ -85,8 +85,9 @@ type Portal struct {
 	stores map[string]bool
 	// caches holds the cache config of each kind with the cache capability.
 	caches map[string]*gateway.CacheConfig
-	// csp is the Content-Security-Policy of each answer. It lets a page frame the views' origins only.
-	csp string
+	// csp is the Content-Security-Policy of each answer. It lets a page frame the views' origins only: frames.
+	csp    string
+	frames []string
 	// views is true when a kind has a view.
 	views bool
 	// renders makes the images of the render views, or is nil when no kind has one.
@@ -169,10 +170,8 @@ func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) 
 			p.renders.Log, p.renders.Now = opt.Log, opt.Now
 		}
 	}
-	p.csp = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
-	if frames := frameSources(cfg); frames != "" {
-		p.csp += "; frame-src " + frames
-	}
+	p.frames = strings.Fields(frameSources(cfg))
+	p.csp = pageCSP(p.frames)
 	if err := p.initScopes(cfg); err != nil {
 		return nil, err
 	}
@@ -248,6 +247,18 @@ func (p *Portal) secure(h http.Header) {
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "same-origin")
 	h.Set("Content-Security-Policy", p.csp)
+}
+
+// pageCSP is the Content-Security-Policy of a page, of this portal or of a peer through the hub. Script, style and
+// fonts come only from the portal's origin, where only the files of /static have a type that runs: no inline
+// script, no eval, no worker and no plugin. A page may frame only the origins of frames, or else its own.
+func pageCSP(frames []string) string {
+	csp := "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; object-src 'none'; worker-src 'none'; " +
+		"frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
+	if len(frames) > 0 {
+		csp += "; frame-src " + strings.Join(frames, " ")
+	}
+	return csp
 }
 
 func (p *Portal) fromEdge(r *http.Request) bool { return gateway.FromPrefixes(r, p.trusted) }
