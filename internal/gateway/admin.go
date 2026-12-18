@@ -190,6 +190,8 @@ type KindInfo struct {
 	Live  int `json:"live"`
 	// Limits are the limits of the kind's units, when the gateway has the runner.
 	Limits *KindLimits `json:"limits,omitempty"`
+	// Runner is the remote runner of the kind, or empty when the kind runs on the gateway's host.
+	Runner string `json:"runner,omitempty"`
 }
 
 // Kinds gives every kind, sorted by name.
@@ -201,7 +203,7 @@ func (s *Server) Kinds() []KindInfo {
 	out := make([]KindInfo, 0, len(s.kinds))
 	for _, name := range s.cfg.KindNames() {
 		k := s.kinds[name]
-		info := KindInfo{Name: name, Kind: k.Kind, Tools: len(k.main().listed), Live: live[name]}
+		info := KindInfo{Name: name, Kind: k.Kind, Tools: len(k.main().listedTools()), Live: live[name], Runner: k.runner}
 		if l, ok := s.KindLimits(name); ok {
 			info.Limits = &l
 		}

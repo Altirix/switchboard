@@ -23,6 +23,27 @@
     <td data-label="Actions" class="right">{{if and .Known (not .Down) (not .Other)}}<a class="btn" href="/{{.Name}}/drain">Drain…</a>{{end}}</td>
   </tr>{{end}}</tbody>
 </table></div>
+{{$runners := false}}{{range $d.Rows}}{{if .Info.Runners}}{{$runners = true}}{{end}}{{end}}
+{{if $runners}}<section aria-labelledby="runners-h">
+<div class="section-head"><h2 id="runners-h">Remote runners</h2></div>
+<div class="card"><table class="list" data-cards>
+  <caption class="sr-only">Remote runners</caption>
+  <thead><tr><th scope="col">Runner</th><th scope="col">Gateway</th><th scope="col">Kinds</th><th scope="col">Sessions</th><th scope="col">Memory</th><th scope="col">CPU cores</th><th scope="col">Version</th><th scope="col">State</th></tr></thead>
+  <tbody>{{range $d.Rows}}{{$host := .Name}}{{range .Info.Runners}}<tr{{if not .Connected}} class="row-warn"{{end}}>
+    <td data-label="Runner" class="mono"><strong>{{.Name}}</strong></td>
+    <td data-label="Gateway" class="mono">{{$host}}</td>
+    <td data-label="Kinds">{{join .Kinds ", "}}</td>
+    <td data-label="Sessions">{{.Sessions}}</td>
+    <td data-label="Memory">{{size .Memory}}</td>
+    <td data-label="CPU">{{printf "%.1f" .CPU}}</td>
+    <td data-label="Version" class="mono">{{or .Version "-"}}</td>
+    <td data-label="State">{{if .Connected}}<span class="badge tone-ok"><span aria-hidden="true">●</span> Connected</span><br><span class="muted small">since <time datetime="{{iso .Since}}" title="{{when .Since}}">{{ago .Since $v.Now}}</time></span>
+      {{else if .Refused}}<span class="badge tone-danger"><span aria-hidden="true">⚠</span> Refused</span><br><span class="muted small">{{.Refused}}</span>
+      {{else}}<span class="badge tone-warn"><span aria-hidden="true">⚠</span> Not connected</span>{{end}}</td>
+  </tr>{{end}}{{end}}</tbody>
+  <tfoot><tr><td colspan="8" class="muted">A remote runner runs the kinds of a gateway on another host. It dials the gateway. They come from <code>runners.remote</code> in the gateway's Nix config.</td></tr></tfoot>
+</table></div>
+</section>{{end}}
 {{$added := false}}{{range $d.Rows}}{{if not .Nix}}{{$added = true}}{{end}}{{end}}
 {{if $added}}<section aria-labelledby="added-h">
 <div class="section-head"><h2 id="added-h">Added in the portal</h2></div>

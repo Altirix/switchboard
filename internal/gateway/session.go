@@ -76,6 +76,8 @@ type Session struct {
 	calls       []Call
 	// notices wait for the next tools/call result (notices.go).
 	notices []string
+	// following is set while the gateway reads the lines of the session's sidecars on a remote runner.
+	following bool
 }
 
 func newSession(srv *Server, p *project, id, client, version string, init json.RawMessage) *Session {

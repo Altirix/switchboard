@@ -25,6 +25,8 @@ const (
 	CheckRunner = "runner"
 	CheckRelay  = "relay"
 	CheckDrain  = "drain"
+	// CheckRunners is the check of the remote runners.
+	CheckRunners = "runners"
 )
 
 const (
@@ -118,7 +120,8 @@ func (s *Server) newReadyBook() *readyBook {
 
 // Ready runs the readiness checks. The slow checks come from the last run when it is newer than a few seconds. The
 // relay and drain checks are read each time, so a drain shows at once. The relay is a warning: without it, a new
-// session still starts, and its work waits in the end path.
+// session still starts, and its work waits in the end path. The runners check is read each time too: it reads only
+// the gateway's memory.
 func (s *Server) Ready() Readiness {
 	checks := s.ready.results(s)
 	var warnings []Check
@@ -130,6 +133,9 @@ func (s *Server) Ready() Readiness {
 		d.Reason = "the host drains"
 	}
 	checks = append(checks, d)
+	if s.runners != nil {
+		checks = append(checks, s.runners.readiness())
+	}
 	return Readiness{Ready: len(failed(checks)) == 0, Checks: checks, Warnings: warnings}
 }
 

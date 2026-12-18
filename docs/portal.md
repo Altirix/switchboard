@@ -78,8 +78,8 @@ IDs: decisions PD01 to PD25, features PF01 to PF16, open questions PO1 to PO12.
 | PF11 | Resources | `transport` | Should |
 | PF12 | Audit | `transport` | Must |
 | PF13 | New project and archive (design.md 14b) | `transport`, `relay` | Must |
-| PF14 | Kinds: what can run behind the gateway, and the limits of its units below the cap of Nix | `transport` | Should |
-| PF15 | Hosts: every gateway, its state, version and load. Add, change and remove hosts. | none (hub) | Must |
+| PF14 | Kinds: what can run behind the gateway, and where. The limits of its units below the cap of Nix. | `transport` | Should |
+| PF15 | Hosts: every gateway, its state, version and load. Add, change and remove hosts. The remote runners of each gateway, with their state, version and load. | none (hub) | Must |
 | PF16 | Scopes: a key for a set of projects and profiles. Add, change, new key and remove. | none (hub) | Must |
 
 A page shows only when a project on the host has its capability (design.md section 3, rule 5).

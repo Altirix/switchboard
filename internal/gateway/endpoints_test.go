@@ -187,7 +187,10 @@ func TestProbeOfAnEndpointThatCannotStartStopsTheGateway(t *testing.T) {
 func TestEndpointAnswersInitializeFromItsOwnProbe(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, withEndpoint(EndpointConfig{Server: ownServer(testmcp.ModePaged)}))
-	e.srv.kinds["p"].endpoints["cli"].probe.Instructions = "Use the command line."
+	cliEndpoint := e.srv.kinds["p"].endpoints["cli"]
+	probe := cliEndpoint.probed()
+	probe.Instructions = "Use the command line."
+	cliEndpoint.setProbe(probe)
 
 	own := e.at("").do(http.MethodPost, "", initBody)
 	cli := e.at("cli").do(http.MethodPost, "", initBody)

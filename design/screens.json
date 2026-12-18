@@ -261,7 +261,7 @@
         {"role": "heading", "level": 2, "name": "/^Kinds on all hosts/i", "drift": "No Kinds on all hosts head with a count."},
         {"role": "columnheader", "name": "Host", "drift": "No Host column."},
         {"role": "columnheader", "name": "Preset", "drift": "No Preset column."},
-        {"role": "columnheader", "name": "Runs on", "drift": "No Runs on column."},
+        {"role": "columnheader", "name": "Runs on"},
         {"role": "columnheader", "name": "Projects", "drift": "No Projects column. The app shows Workspace, Tools and Limit columns."},
         {"role": "heading", "level": 2, "name": "/^Details: /i", "drift": "No Details card for one kind."}
       ]

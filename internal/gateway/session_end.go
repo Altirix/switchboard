@@ -18,7 +18,14 @@ const endTimeout = 10 * time.Minute
 // delete the session's directory. When an end step fails, the session is parked and its directory stays.
 func (s *Session) end(reason string) {
 	if proc, stream, ok := s.startEnd(reason); ok {
-		s.finishEnd(reason, proc, stream)
+		s.finishEnd(reason, proc, stream, nil)
+	}
+}
+
+// endParked runs the end path, and parks the session even when every end step works: cause says why.
+func (s *Session) endParked(reason string, cause error) {
+	if proc, stream, ok := s.startEnd(reason); ok {
+		s.finishEnd(reason, proc, stream, cause)
 	}
 }
 
@@ -42,8 +49,8 @@ func (s *Session) startEnd(reason string) (*child.Process, chan []byte, bool) {
 	return proc, stream, true
 }
 
-// finishEnd stops the process and runs the rest of the end path.
-func (s *Session) finishEnd(reason string, proc *child.Process, stream chan []byte) {
+// finishEnd stops the process and runs the rest of the end path. A park cause parks the session.
+func (s *Session) finishEnd(reason string, proc *child.Process, stream chan []byte, park error) {
 	if stream != nil {
 		close(stream)
 	}
@@ -56,7 +63,7 @@ func (s *Session) finishEnd(reason string, proc *child.Process, stream chan []by
 	// The sidecars stop before the end steps, so the files that they write are complete in the WIP commit.
 	s.stopSidecars()
 	final := StateEnded
-	if err := s.runEnders(reason); err != nil {
+	if err := errors.Join(park, s.runEnders(reason)); err != nil {
 		final = StateParked
 		s.Log().Error("session parked: an end step failed; the directory stays", "reason", reason, "error", err.Error())
 		s.srv.park(s, reason, err)
@@ -69,7 +76,7 @@ func (s *Session) finishEnd(reason string, proc *child.Process, stream chan []by
 	s.mu.Unlock()
 	s.srv.remove(s.id)
 	s.Emit(Event{Type: EventSessionEnd, Detail: string(final) + ": " + reason})
-	entry := AuditEntry{Actor: s.actor(), Project: s.project.Name, Session: s.id, Action: "session.end", Detail: reason}
+	entry := AuditEntry{Actor: s.actor(), Project: s.project.Name, Session: s.id, Action: "session.end", Target: s.auditTarget(), Detail: reason}
 	if final == StateParked {
 		entry.Result = "parked"
 	}

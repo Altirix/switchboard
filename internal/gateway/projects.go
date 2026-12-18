@@ -72,17 +72,20 @@ func (p *Project) complete(cfg *Config) error {
 }
 
 // checkMemory refuses a memory per session that is negative, that has no runner to apply it, or that is over the
-// kind's cap.
+// kind's cap. A remote kind's cap is known only when its runner connects, so the config check leaves it to the start.
 func (p *Project) checkMemory(cfg *Config) error {
 	switch {
 	case p.MemoryMax < 0:
 		return fmt.Errorf("project %s: memory per session %d is below 0", p.Name, p.MemoryMax)
 	case p.MemoryMax == 0:
 		return nil
+	case cfg.Kinds[p.Kind].runner != "":
+		// A remote runner says its cap when it connects. spawnLimits keeps each session under it.
+		return nil
 	case cfg.Runner == nil:
 		return fmt.Errorf("project %s: memory per session needs the runner", p.Name)
 	}
-	if err := cfg.capOf(p.Kind).Allows(runner.Limits{MemoryMax: p.MemoryMax}); err != nil {
+	if err := cfg.Runner.caps[p.Kind].Allows(runner.Limits{MemoryMax: p.MemoryMax}); err != nil {
 		return fmt.Errorf("project %s: memory per session: %w", p.Name, err)
 	}
 	return nil
