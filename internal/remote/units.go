@@ -28,8 +28,8 @@ type unit struct {
 
 // startUnit runs systemd-run for spec. With withStdin, it gives the unit's standard input; else the unit reads
 // nothing. The unit is the runner's until it ends.
-func (a *Agent) startUnit(session string, spec runner.UnitSpec, withStdin bool, stdout, stderr io.Writer) (*unit, io.WriteCloser, error) {
-	if !a.claim(spec.Unit, session) {
+func (a *Agent) startUnit(spec runner.UnitSpec, withStdin bool, stdout, stderr io.Writer) (*unit, io.WriteCloser, error) {
+	if !a.claim(spec.Unit) {
 		return nil, nil, fmt.Errorf("unit %s runs already", spec.Unit)
 	}
 	//nolint:gosec,noctx // G204: the arguments come from the runner's own config. The unit outlives the request.
@@ -72,18 +72,13 @@ func (u *unit) Signal(kill bool) {
 	}
 }
 
-// ownUnit is a unit that the runner started: the name that it gave the unit, and the session that the unit belongs to.
-type ownUnit struct {
-	name, session string
-}
-
-func (a *Agent) claim(unit, session string) bool {
+func (a *Agent) claim(unit string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if _, ok := a.units[unit]; ok {
 		return false
 	}
-	a.units[unit] = ownUnit{name: unit, session: session}
+	a.units[unit] = unit
 	return true
 }
 
@@ -98,8 +93,8 @@ func (a *Agent) unclaim(unit string) {
 func (a *Agent) own(unit string) (string, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	u, ok := a.units[unit]
-	return u.name, ok
+	name, ok := a.units[unit]
+	return name, ok
 }
 
 // kill sends a signal to a unit that this runner started.
@@ -155,7 +150,7 @@ func (a *Agent) start(w http.ResponseWriter, r *http.Request) {
 	argv, env := command(s.server.Command, s.server.Env, s.expand(), s.vars(req.Client, req.Probe))
 	stdout, out := io.Pipe()
 	name := serverUnit(s, req.Probe)
-	u, stdin, err := a.startUnit(s.id, a.unitSpec(s, name, limits, req.Grace, argv, env), true, out,
+	u, stdin, err := a.startUnit(a.unitSpec(s, name, limits, req.Grace, argv, env), true, out,
 		&lineWriter{emit: func(line string) { a.log.Info("unit stderr", "unit", name, "line", line) }})
 	if err != nil {
 		a.refuse(w, http.StatusConflict, err)
