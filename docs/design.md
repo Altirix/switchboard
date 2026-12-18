@@ -1130,19 +1130,35 @@ portal for all hosts. It is the hub. The others are its peers.
 2. The hub reads each peer's host API (`GET /api/v1/host`) for the Hosts page. It passes each request under
    `/<peer>/` on to that peer: the pages, their API under `/<peer>/api/v1/` and the event stream. So the peer makes its
    own pages, and the hub copies none of them. It writes nothing of its own about a peer: a peer's data stays on the peer.
-3. Peer trust: each peer names the hub's address in `portal.hub` and needs the hub's token (sops, one per peer). A request
+3. A peer runs no script on the portal's site. A peer may run hostile samples or web pages. Its own script on the
+   hub's site would have the owner's sign-in. It could call the hub's API, read other hosts' pages, and add scopes or
+   keys. All hosts run the same binary, so the pages need only the hub's own files. The hub thus does these things:
+   - It keeps only a short list of the peer's headers, such as the type, the length and the cache. So a peer sets no
+     cookie, no security header, no CORS header and no service worker scope.
+   - It sets its own security headers on each answer, with `nosniff`. A page gets the hub's Content-Security-Policy:
+     script, style and fonts from the portal's site only, no inline script, no eval, no worker and no plugin. A peer's
+     page frames only the hub's views, the peer's sidecar displays and the plain origins of its view addresses.
+   - It passes on only a page, JSON, the event stream, plain text, an image and a download. Each one that is not a
+     page gets a `sandbox` policy that runs no script. A download has `Content-Disposition: attachment`. The hub
+     refuses any other type, such as a script or a style sheet, with "Bad Gateway". It refuses a redirect to another
+     site too.
+   - It serves `/static` itself and never asks a peer for `/<peer>/static/`.
+   - A peer's sidecar display (12.6) gets its page and files from the hub's own `view.web`: the first kind of the hub
+     with one. Only the display's WebSocket goes on to the peer, with the `Origin` of the portal's page. A hub with
+     no `view.web` shows no sidecar display of a peer.
+4. Peer trust: each peer names the hub's address in `portal.hub` and needs the hub's token (sops, one per peer). A request
    from that address without the token gets HTTP 403. The hub forwards the owner's name from the edge, so the peer's
    audit log names the owner, not the hub.
-4. Owner actions on a peer (end a session, drain) go to that peer's API. The peer checks and audits them as if the owner
+5. Owner actions on a peer (end a session, drain) go to that peer's API. The peer checks and audits them as if the owner
    called it.
-5. A peer that does not answer: the hub keeps its last answer with a time, shows it as last known, and turns that peer's
+6. A peer that does not answer: the hub keeps its last answer with a time, shows it as last known, and turns that peer's
    actions off. It retries with backoff. Sessions on the peer go on running; only the view is lost.
-6. Versions: each peer reports its version and capabilities (`GET /api/v1/version`). A peer makes its own pages, so it
+7. Versions: each peer reports its version and capabilities (`GET /api/v1/version`). A peer makes its own pages, so it
    shows only the pages it has. Hosts with an older gateway are flagged on the Hosts page.
-7. Placement: the hub must be able to reach its peers, and it holds a token for each. In the lab it runs on `kicad`: `rea`
+8. Placement: the hub must be able to reach its peers, and it holds a token for each. In the lab it runs on `kicad`: `rea`
    has no egress, and `tools` runs untrusted web pages. The edge routes the portal site to the hub only.
-8. MCP traffic does not go through the hub. Each project keeps its own MCP address on its own host.
-9. Hosts added on the Hosts page are user data, as projects are (section 14a). The hub keeps them in
+9. MCP traffic does not go through the hub. Each project keeps its own MCP address on its own host.
+10. Hosts added on the Hosts page are user data, as projects are (section 14a). The hub keeps them in
    `<stateDir>/hosts.json`: the name, the address and the name of a token file. The tokens are not user data. Each one
    is a file in `portal.hostTokenDir`, outside the portal's data. The owner or a secrets tool writes it. The hub reads
    the file each time it calls the host. The file may be a link, as a secrets tool makes. The hub refuses a file that
@@ -1216,6 +1232,7 @@ systemd properties do the work.
 | Token leak | A token reaches only MCP. The portal needs sign-in. A leaked token can create sessions, not upload or delete samples, and not break claims. |
 | Session spam | `maxSessions`, eviction rules, and the per-client count from `X-MCP-Client`. |
 | Portal CSRF or XSS | Header and origin checks (12.3), escaped templates, a strict Content-Security-Policy, no inline JavaScript. |
+| A hostile peer serves script through the hub | The hub sets its own security headers and passes on no type that runs. It serves the static files and a peer's display files itself (12.7). |
 | Claim spoofing | Claims live in the gateway. A session cannot edit the database. Tool, mount and gate checks agree on one claim. |
 | Path tricks (`..`, symlinks) | The runner validates paths. Mounts bind real paths. The gate looks at git paths, not working tree paths. Clones set `core.symlinks` as default. The relay reads each new or changed link from git. The gate refuses a target that is absolute or has a `..` part. |
 

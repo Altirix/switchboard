@@ -737,6 +737,12 @@ The portal trusts only the bytes of the WebSocket from the sidecar. The server o
 - When the sidecar does not switch to the WebSocket, the portal gives "Bad Gateway" with its own text.
 - The portal sets its own Content-Security-Policy on the files. Only the portal's pages can frame them. A page of `view.web` can run its own inline scripts, by their hashes, and no other inline script.
 
+On the hub, the display of a peer's session has the same paths under `/<peer>/`. The hub serves its page and files
+from its own `view.web`, never from the peer: a peer must not run its own script on the portal's site (docs/design.md,
+section 12.7). The hub uses the `view.web` of its first kind that has one. Only the WebSocket goes on to the peer.
+To show the sidecar displays of its peers, the hub thus needs a kind with a sidecar display. Without one,
+a peer's display page says so.
+
 With the runner, the sidecar runs as the servers' user, in the group of the gateway. Without the runner, the sidecar runs as the gateway's user. When the sidecar does not answer, the WebSocket gets "Bad Gateway".
 
 #### Render views
