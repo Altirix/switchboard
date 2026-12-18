@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/child"
@@ -109,12 +108,7 @@ func (a *Agent) kill(name, sig string) error {
 	if !ok {
 		return errNoUnit
 	}
-	//nolint:gosec,noctx // G204: the unit is one that this runner started, and the signal is from a fixed list.
-	out, err := exec.Command(a.cfg.Systemctl, "kill", "--signal=SIG"+sig, "--", unit).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("systemctl kill: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return runner.Systemctl(a.cfg.Systemctl, "kill", "--signal=SIG"+sig, "--", unit)
 }
 
 // stopUnit stops a unit without waiting, such as when its stream ends before the unit.
@@ -123,9 +117,8 @@ func (a *Agent) stopUnit(name string) {
 	if !ok {
 		return
 	}
-	//nolint:gosec,noctx // G204: the unit is one that this runner started. --no-block returns at once.
-	if out, err := exec.Command(a.cfg.Systemctl, "stop", "--no-block", "--", unit).CombinedOutput(); err != nil {
-		a.log.Warn("cannot stop the unit", "unit", unit, "error", err.Error(), "output", strings.TrimSpace(string(out)))
+	if err := runner.Systemctl(a.cfg.Systemctl, "stop", "--no-block", "--", unit); err != nil {
+		a.log.Warn("cannot stop the unit", "unit", unit, "error", err.Error())
 	}
 }
 
@@ -329,7 +322,5 @@ const maxBody = 1 << 16
 
 // decodeBody reads a small JSON body strictly.
 func decodeBody(r *http.Request, v any) error {
-	d := json.NewDecoder(io.LimitReader(r.Body, maxBody))
-	d.DisallowUnknownFields()
-	return d.Decode(v)
+	return decodeStrict(io.LimitReader(r.Body, maxBody), v)
 }

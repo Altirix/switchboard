@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,7 +56,7 @@ func LoadConfig(path string) (Config, error) {
 		return Config{}, fmt.Errorf("config: %w", err)
 	}
 	var c Config
-	dec := json.NewDecoder(strings.NewReader(string(b)))
+	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
@@ -233,9 +234,8 @@ func (s *Server) stopWhenClosed(c *net.UnixConn, unit string) {
 		return // The unit has ended, and run closed the connection.
 	}
 	s.log.Info("the gateway closed the connection; stopping the unit", "unit", unit)
-	//nolint:gosec,noctx // G204: the unit is one that this runner started. --no-block returns at once.
-	if out, err := exec.Command(s.cfg.Systemctl, "stop", "--no-block", "--", unit).CombinedOutput(); err != nil {
-		s.log.Warn("cannot stop the unit", "unit", unit, "error", err.Error(), "output", strings.TrimSpace(string(out)))
+	if err := Systemctl(s.cfg.Systemctl, "stop", "--no-block", "--", unit); err != nil {
+		s.log.Warn("cannot stop the unit", "unit", unit, "error", err.Error())
 	}
 }
 
@@ -259,12 +259,7 @@ func (s *Server) signal(unit, signal string) error {
 	if _, ok := s.unitDir(unit); !ok {
 		return fmt.Errorf("unit %s was not started by this runner, or has ended", unit)
 	}
-	//nolint:gosec,noctx // G204: the unit and the signal are checked against fixed lists. systemctl kill returns at once.
-	out, err := exec.Command(s.cfg.Systemctl, "kill", "--signal=SIG"+signal, "--", unit).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("systemctl kill: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return Systemctl(s.cfg.Systemctl, "kill", "--signal=SIG"+signal, "--", unit)
 }
 
 // bind makes path read only in a live unit, or writable again, with systemctl bind. The path must be in the unit's
@@ -290,10 +285,16 @@ func (s *Server) bind(unit, path string, readOnly bool) error {
 	if readOnly {
 		args = append(args, "--read-only")
 	}
-	//nolint:gosec,noctx // G204: the unit and the path are checked above. systemctl bind returns at once.
-	out, err := exec.Command(s.cfg.Systemctl, append(args, "--", unit, path, path)...).CombinedOutput()
+	return Systemctl(s.cfg.Systemctl, append(args, "--", unit, path, path)...)
+}
+
+// Systemctl runs the systemctl at path, and gives its output in its error. The caller checks the unit: one that the
+// runner started, after "--".
+func Systemctl(path string, args ...string) error {
+	//nolint:gosec,noctx // G204: the verb is the caller's own, and the unit one that the runner started. It returns at once.
+	out, err := exec.Command(path, args...).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("systemctl bind: %w: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("systemctl %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

@@ -104,6 +104,41 @@ func refusal(resp *http.Response) error {
 	return fmt.Errorf("runner: %s", logtext.Clean(strings.TrimSpace(string(b))))
 }
 
+// stream opens a stream at path, with the header key that holds v as JSON, and body as the request's body. ctx bounds
+// the open only: after it, the stream lives until cancel.
+func (c *Client) stream(ctx context.Context, path, key string, v any, body io.Reader) (*http.Response, context.CancelFunc, error) {
+	if err := context.Cause(ctx); err != nil {
+		return nil, nil, err
+	}
+	hdr, err := json.Marshal(v)
+	if err != nil {
+		return nil, nil, err
+	}
+	stream, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	req, err := http.NewRequestWithContext(stream, http.MethodPost, "http://runner"+path, body)
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	req.Header.Set(key, string(hdr))
+	stop := context.AfterFunc(ctx, cancel)
+	resp, err := c.cc.RoundTrip(req)
+	if !stop() && err == nil {
+		err = context.Cause(ctx)
+	}
+	if err == nil && resp.StatusCode != http.StatusOK {
+		err = refusal(resp)
+	}
+	if err != nil {
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		cancel()
+		return nil, nil, err
+	}
+	return resp, cancel, nil
+}
+
 // Signal sends TERM or KILL to a unit that the runner started.
 func (c *Client) Signal(ctx context.Context, unit, sig string) error {
 	resp, err := c.call(ctx, http.MethodPost, PathSignal, SignalRequest{Unit: unit, Signal: sig})
@@ -218,31 +253,9 @@ func newStdio(r StartRequest) *stdio {
 
 // open opens a stream at path and makes it the server's stream.
 func (p *stdio) open(ctx context.Context, c *Client, path string) error {
-	hdr, err := json.Marshal(p.req)
-	if err != nil {
-		return err
-	}
 	bodyR, bodyW := io.Pipe()
-	stream, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	req, err := http.NewRequestWithContext(stream, http.MethodPost, "http://runner"+path, bodyR)
+	resp, cancel, err := c.stream(ctx, path, HeaderStart, p.req, bodyR) //nolint:bodyclose // outLoop closes it.
 	if err != nil {
-		cancel()
-		return err
-	}
-	req.Header.Set(HeaderStart, string(hdr))
-	stop := context.AfterFunc(ctx, cancel)
-	resp, err := c.cc.RoundTrip(req)
-	if !stop() && err == nil {
-		err = context.Cause(ctx)
-	}
-	if err == nil && resp.StatusCode != http.StatusOK {
-		err = refusal(resp)
-	}
-	if err != nil {
-		if resp != nil {
-			_ = resp.Body.Close()
-		}
-		cancel()
 		return err
 	}
 	p.mu.Lock()
