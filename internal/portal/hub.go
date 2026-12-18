@@ -76,6 +76,9 @@ type HostInfo struct {
 	// Sessions are the gateway's live and parked sessions, parked first, without their calls and notices, for the
 	// Sessions page of all hosts. An older gateway gives none.
 	Sessions []HostSession `json:"sessions,omitempty"`
+	// KindDetails are the gateway's kinds as GET /api/v1/kinds gives them, for the Kinds and Views pages of all
+	// hosts. An older gateway gives none.
+	KindDetails []gateway.KindInfo `json:"kindDetails,omitempty"`
 }
 
 // HostSession is a session of a host, with the memory that its servers use now, in bytes.
@@ -382,7 +385,8 @@ func (p *Portal) hostInfo() HostInfo {
 		Draining: d.Draining, Live: d.Live, Parked: d.Parked, Ready: &ready, Runners: p.srv.Runners(),
 		MCPBase: p.cfg.MCPBase, Projects: p.hostProjects(), Scopes: p.srv.HeldScopes(),
 	}
-	for _, k := range p.srv.Kinds() {
+	info.KindDetails = p.srv.Kinds()
+	for _, k := range info.KindDetails {
 		info.Kinds = append(info.Kinds, k.Name)
 	}
 	for _, pr := range p.srv.Projects() {

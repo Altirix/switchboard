@@ -46,6 +46,8 @@ type Endpoint struct {
 	// Dashboard and Sessions are links, or empty.
 	Dashboard string `json:"dashboard,omitempty"`
 	Sessions  string `json:"sessions,omitempty"`
+	// Gateway is the host whose gateway runs the target, as a project or a kind without projects, or empty.
+	Gateway string `json:"gateway,omitempty"`
 }
 
 // endpointsRead is one read of the metrics store.
@@ -96,7 +98,7 @@ func (p *Portal) readEndpoints(ctx context.Context) ([]Endpoint, error) {
 		}
 		rows[target] = &Endpoint{
 			Target: target, Profile: s.Metric["profile"], Up: s.Value == 1, Tools: -1, Seconds: -1, Calls: -1, Errors: -1,
-			Dashboard: dashboard(cfg.DashboardURL, target), Sessions: p.sessionsOf(target),
+			Dashboard: dashboard(cfg.DashboardURL, target),
 		}
 	}
 	fill := []struct {
@@ -197,30 +199,43 @@ func dashboard(tmpl, target string) string {
 	return strings.ReplaceAll(tmpl, "{target}", url.QueryEscape(target))
 }
 
-// sessionsOf links an endpoint that this gateway runs to its sessions: a project, or a kind without projects.
-func (p *Portal) sessionsOf(target string) string {
-	if _, err := p.project(target); err == nil {
-		return p.link("/sessions?project=" + url.QueryEscape(target))
-	}
-	for _, k := range p.srv.Kinds() {
-		if k.Name == target && !k.Projects {
-			return p.link("/sessions?project=" + url.QueryEscape(target))
+// withGateways gives a copy of a read whose rows name the host that runs each target, and link to its sessions. A
+// target is a project of a host, or a kind without projects, which the host lists as a project too.
+func (p *Portal) withGateways(read endpointsRead) endpointsRead {
+	hosts, _ := p.labHosts()
+	runs := map[string]string{}
+	for _, h := range hosts {
+		for _, hp := range h.Info.Projects {
+			if _, ok := runs[hp.Name]; !ok {
+				runs[hp.Name] = h.Name
+			}
 		}
 	}
-	return ""
+	read.List = slices.Clone(read.List)
+	for i := range read.List {
+		e := &read.List[i]
+		if host, ok := runs[e.Target]; ok {
+			e.Gateway, e.Sessions = host, "/"+host+"/sessions?project="+url.QueryEscape(e.Target)
+		}
+	}
+	return read
 }
 
 func (p *Portal) apiEndpoints(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, p.endpoints(r.Context()))
+	writeJSON(w, http.StatusOK, p.withGateways(p.endpoints(r.Context())))
 }
 
 func (p *Portal) endpointsPage(w http.ResponseWriter, r *http.Request) {
-	read := p.endpoints(r.Context())
+	read := p.withGateways(p.endpoints(r.Context()))
 	q := r.URL.Query()
 	profile, state := q.Get("profile"), q.Get("state")
 	var profiles []string
 	var shown []Endpoint
+	down := 0
 	for _, e := range read.List {
+		if !e.Up {
+			down++
+		}
 		if e.Profile != "" && !slices.Contains(profiles, e.Profile) {
 			profiles = append(profiles, e.Profile)
 		}
@@ -231,7 +246,7 @@ func (p *Portal) endpointsPage(w http.ResponseWriter, r *http.Request) {
 	slices.Sort(profiles)
 	p.render(w, r, http.StatusOK, "endpoints", "Endpoints", "endpoints", map[string]any{
 		"Read": read, "Shown": shown, "Profiles": profiles, "Profile": profile, "State": state,
-		"Calls": p.cfg.Endpoints.CallsQuery != "", "Errors": p.cfg.Endpoints.ErrorsQuery != "",
+		"Calls": p.cfg.Endpoints.CallsQuery != "", "Errors": p.cfg.Endpoints.ErrorsQuery != "", "Down": down,
 	})
 }
 

@@ -470,10 +470,6 @@ func (p *Portal) removeProject(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (p *Portal) kindsPage(w http.ResponseWriter, r *http.Request) {
-	p.render(w, r, http.StatusOK, "kinds", "Kinds", "kinds", map[string]any{"Kinds": p.srv.Kinds()})
-}
-
 // auditShown is how many audit entries the Audit page shows.
 const auditShown = 200
 

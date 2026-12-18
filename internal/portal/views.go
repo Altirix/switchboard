@@ -82,7 +82,10 @@ func frameSources(cfg gateway.Config) string {
 }
 
 func (p *Portal) viewsPage(w http.ResponseWriter, r *http.Request) {
-	p.render(w, r, http.StatusOK, "views", "Views", "views", map[string]any{"Views": p.viewKinds()})
+	hosts, all := p.labHosts()
+	p.render(w, r, http.StatusOK, "views", "Views", "views", map[string]any{
+		"Views": labViews(hosts), "All": all, "Hub": hubOfContext(r.Context()).Hub,
+	})
 }
 
 func (p *Portal) viewPage(w http.ResponseWriter, r *http.Request) {

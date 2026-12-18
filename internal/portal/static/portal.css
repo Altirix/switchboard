@@ -53,6 +53,7 @@ main { padding: 24px 32px 48px; max-width: 1180px; display: grid; grid-template-
 .section-head h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0; font-weight: 600; display: flex; gap: 8px; align-items: center; }
 .count { background: var(--warn-soft); color: var(--warn); border-radius: 999px; padding: 0 8px; font-size: 12px; }
 .count.tone-neutral { background: var(--neutral-soft); color: var(--muted); }
+.count.tone-danger { background: var(--danger-soft); color: var(--danger); }
 .chip[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 button.chip { font: inherit; cursor: pointer; }
 

@@ -129,8 +129,8 @@
         {"role": "columnheader", "name": "Calls/h"},
         {"role": "columnheader", "name": "Profile"},
         {"role": "columnheader", "name": "Links"},
-        {"role": "heading", "level": 2, "name": "/^Endpoints/i", "drift": "No Endpoints section head with a count. The filters sit above the table."},
-        {"role": "columnheader", "name": "Gateway", "drift": "No Gateway column."},
+        {"role": "heading", "level": 2, "name": "/^Endpoints/i"},
+        {"role": "columnheader", "name": "Gateway"},
         {"role": "columnheader", "name": "Errors/h"},
         {"role": "combobox", "name": "State"}
       ]
@@ -257,13 +257,13 @@
         {"role": "columnheader", "name": "Capabilities"},
         {"role": "columnheader", "name": "Address"},
         {"role": "columnheader", "name": "Live"},
-        {"role": "heading", "level": 1, "name": "Kinds", "drift": "The title is Kinds · <host>: the page lists the kinds of one host."},
-        {"role": "heading", "level": 2, "name": "/^Kinds on all hosts/i", "drift": "No Kinds on all hosts head with a count."},
-        {"role": "columnheader", "name": "Host", "drift": "No Host column."},
+        {"role": "heading", "level": 1, "name": "Kinds"},
+        {"role": "heading", "level": 2, "name": "/^Kinds on all hosts/i"},
+        {"role": "columnheader", "name": "Host"},
         {"role": "columnheader", "name": "Preset", "drift": "No Preset column."},
         {"role": "columnheader", "name": "Runs on"},
-        {"role": "columnheader", "name": "Projects", "drift": "No Projects column. The app shows Workspace, Tools and Limit columns."},
-        {"role": "heading", "level": 2, "name": "/^Details: /i", "drift": "No Details card for one kind."}
+        {"role": "columnheader", "name": "Projects"},
+        {"role": "heading", "level": 2, "name": "/^Details: /i"}
       ]
     },
     {
@@ -386,11 +386,11 @@
         {"role": "columnheader", "name": "Type"},
         {"role": "columnheader", "name": "Sessions"},
         {"role": "columnheader", "name": "Open"},
-        {"role": "heading", "level": 2, "name": "/^Views on all hosts/i", "drift": "The title is Views · <host>: the page lists the views of one host."},
+        {"role": "heading", "level": 2, "name": "/^Views on all hosts/i"},
         {"role": "columnheader", "name": "Kind"},
-        {"role": "columnheader", "name": "Host", "drift": "No Host column."},
+        {"role": "columnheader", "name": "Host"},
         {"role": "columnheader", "name": "Displays"},
-        {"role": "columnheader", "name": "State", "drift": "No State column."}
+        {"role": "columnheader", "name": "State"}
       ]
     },
     {
