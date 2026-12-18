@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -275,12 +276,30 @@ func TestATokenFileWithAProblemShowsOnTheHostsPageWithoutACall(t *testing.T) {
 			t.Helper()
 			mustDo(t, os.WriteFile(path, []byte("short\n"), 0o600))
 		}, "use at least 16 characters"},
-		"a link outside": {func(t *testing.T, path string) {
+		"a link to a file the group may read": {func(t *testing.T, path string) {
 			t.Helper()
 			outside := hubToken(t, reaToken)
-			mustDo(t, os.Remove(path))
-			mustDo(t, os.Symlink(outside, path))
-		}, "a link to a file outside"},
+			setMode(t, outside, 0o640)
+			linkTo(t, outside, path)
+		}, "lets the group or other users use it"},
+		"a link to a named pipe": {func(t *testing.T, path string) {
+			t.Helper()
+			pipe := filepath.Join(t.TempDir(), "pipe")
+			mustDo(t, syscall.Mkfifo(pipe, 0o600))
+			linkTo(t, pipe, path)
+		}, "not a regular file"},
+		"a link to a folder": {func(t *testing.T, path string) {
+			t.Helper()
+			linkTo(t, t.TempDir(), path)
+		}, "not a regular file"},
+		"a link to no file": {func(t *testing.T, path string) {
+			t.Helper()
+			linkTo(t, filepath.Join(t.TempDir(), "gone"), path)
+		}, "its link points to no file"},
+		"a folder the group may write to": {func(t *testing.T, path string) {
+			t.Helper()
+			setMode(t, filepath.Dir(path), 0o770)
+		}, "lets the group or other users write to it"},
 		"a folder": {func(t *testing.T, path string) {
 			t.Helper()
 			mustDo(t, os.Remove(path))
@@ -340,18 +359,34 @@ func TestAHostWithABadTokenFileAsksTheOwnerToFixIt(t *testing.T) {
 	}
 }
 
-func TestATokenFileMayBeALinkToAFileInTheFolder(t *testing.T) {
+func TestATokenFileMayBeALink(t *testing.T) {
 	t.Parallel()
-	hub := newEnv(t)
-	base, reads := fakePeer(t, reaToken)
-	putToken(t, hub, "rea-2026", reaToken)
-	mustDo(t, os.Symlink("rea-2026", filepath.Join(hub.cfg.Portal.HostTokenDir, "rea")))
+	for name, target := range map[string]func(t *testing.T, hub *env) string{
+		"to a file in the folder": func(t *testing.T, hub *env) string {
+			t.Helper()
+			putToken(t, hub, "rea-2026", reaToken)
+			return "rea-2026"
+		},
+		// A secrets tool such as sops-nix puts a link to its own folder.
+		"to a file outside the folder": func(t *testing.T, _ *env) string {
+			t.Helper()
+			return hubToken(t, reaToken)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			hub := bareHub(t)
+			base, reads := fakePeer(t, reaToken)
+			putToken(t, hub, "other", otherToken)
+			linkTo(t, target(t, hub), filepath.Join(hub.cfg.Portal.HostTokenDir, "rea"))
 
-	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: base, TokenFile: "rea"}))
-	hub.portal.PollPeers(t.Context())
+			hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: base, TokenFile: "rea"}))
+			hub.portal.PollPeers(t.Context())
 
-	if len(reads) != 1 {
-		t.Errorf("the peer got %d reads through the link", len(reads))
+			if len(reads) != 1 {
+				t.Errorf("the peer got %d reads through the link", len(reads))
+			}
+		})
 	}
 }
 
@@ -363,13 +398,11 @@ func TestAnAddWithABadTokenFileIsRefusedWithTheReason(t *testing.T) {
 	setMode(t, filepath.Join(dir, "open"), 0o604)
 	putToken(t, hub, "spaced", "a token of enough characters")
 	putToken(t, hub, "long", strings.Repeat("t", maxToken+1))
-	mustDo(t, os.Symlink(hubToken(t, reaToken), filepath.Join(dir, "outside")))
 	for name, c := range map[string]struct{ file, reason string }{
 		"no such file":         {"gone", "there is no such file"},
 		"readable by others":   {"open", "mode 0604"},
 		"a space in the token": {"spaced", "no spaces"},
 		"a token over limit":   {"long", "at most"},
-		"a link outside":       {"outside", "a link to a file outside"},
 		"a path":               {"../hosts.json", "give a file name"},
 		"a dot first":          {".rea", "give a file name"},
 		"upper case":           {"Rea", "give a file name"},
@@ -796,4 +829,11 @@ func mustDo(t *testing.T, err error) {
 func setMode(t *testing.T, path string, mode os.FileMode) {
 	t.Helper()
 	mustDo(t, os.Chmod(path, mode))
+}
+
+// linkTo puts a link at path, in the place of what was there, to target.
+func linkTo(t *testing.T, target, path string) {
+	t.Helper()
+	mustDo(t, os.RemoveAll(path))
+	mustDo(t, os.Symlink(target, path))
 }

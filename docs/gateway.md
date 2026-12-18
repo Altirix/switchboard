@@ -490,7 +490,8 @@ openssl rand -hex 32 > /var/lib/switchboard-host-tokens/tools
 | Where | `<stateDir>/hosts.json`, one file for all hosts the portal added. It has mode 0600, and the gateway's user owns it. It holds the name, the address and the token file of each host, but no token. |
 | The token file | A file name in `portal.hostTokenDir`: 1 to 64 of a-z, 0-9, `-`, `_` and `.`, with no dot first. |
 | The token | One token in the file, at least 16 characters, with no spaces. White space at the ends is ignored. No page, API answer, log, event or audit entry holds it. |
-| File checks | The file must be a regular file. The group and other users must have no access: use mode 0600 or 0400. A link must point to a file in the folder, with a relative path. |
+| The folder | The gateway's user or root must own it. The group and other users must not write to it: use mode 0700. Then only its owner can put a file or a link in it. |
+| File checks | The file may be a link, also to a file outside the folder, as a secrets tool makes. The hub follows the link. The file at its end must be a regular file, and the gateway's user or root must own it. The group and other users must have no access: use mode 0600 or 0400. |
 | Reads | The hub reads the file each time it calls the host: every 15 seconds and for each request it passes on. A new token in the file is used at once. |
 | A bad file | The add or the change is refused with the reason. A file that goes bad later shows "Token file" and the reason on the Hosts page and the overview. The hub then does not call the host. |
 | The name | The peer's `portal.host`. Not the name of a Nix peer, not this host's own, and not `api`, `static`, `hosts` or `endpoints`. |

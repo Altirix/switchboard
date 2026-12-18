@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
@@ -36,27 +37,23 @@ func tokenProblem(name, format string, args ...any) error {
 	return fmt.Errorf("%w: %w %s: %s", errBadRequest, errTokenFile, name, fmt.Sprintf(format, args...))
 }
 
-// readTokenFile reads the token file name in dir. The file must be a regular file in dir: a link may point only to a
-// file in dir. The group and other users must have no access to it. It gives the token, trimmed.
+// readTokenFile reads the token file name in dir. The folder must be the gateway's or root's, and only its owner may
+// write to it. The file may be a link, also to a file outside the folder, as a secrets tool makes. The file that it
+// names must be a regular file of the gateway's user or root, and the group and other users must have no access to
+// it. It gives the token, trimmed.
 func readTokenFile(dir, name string) ([]byte, error) {
 	if err := checkTokenName(name); err != nil {
 		return nil, err
 	}
-	root, err := os.OpenRoot(dir)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return nil, tokenProblem(name, "there is no token folder %s", dir)
-	case err != nil:
-		return nil, tokenProblem(name, "cannot open the token folder %s", dir)
+	if err := checkTokenDir(dir, name); err != nil {
+		return nil, err
 	}
-	defer func() { _ = root.Close() }()
-	// O_NONBLOCK keeps a named pipe in the folder from stopping the read. The mode check below refuses it.
-	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	// The name has no "/" and no dot first, so the path stays in dir. O_NONBLOCK keeps a named pipe from stopping
+	// the read. The checks below refuse it.
+	f, err := os.OpenFile(filepath.Join(dir, name), os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: a checked name.
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return nil, tokenProblem(name, "there is no such file in %s", dir)
-	case err != nil && strings.Contains(err.Error(), "escapes"):
-		return nil, tokenProblem(name, "it is a link to a file outside %s", dir)
+		return nil, tokenProblem(name, "there is no such file in %s, or its link points to no file", dir)
 	case err != nil:
 		var pathErr *fs.PathError
 		if errors.As(err, &pathErr) {
@@ -66,13 +63,17 @@ func readTokenFile(dir, name string) ([]byte, error) {
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
-	switch {
-	case err != nil:
+	if err != nil {
 		return nil, tokenProblem(name, "cannot read it")
+	}
+	uid, mine := ownedByGateway(info)
+	switch {
 	case !info.Mode().IsRegular():
 		return nil, tokenProblem(name, "it is not a regular file")
 	case info.Mode().Perm()&0o077 != 0:
 		return nil, tokenProblem(name, "its mode %04o lets the group or other users use it: use 0600 or 0400", info.Mode().Perm())
+	case !mine:
+		return nil, tokenProblem(name, "user %d owns it: the gateway's user or root must own it", uid)
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxToken+2))
 	if err != nil {
@@ -83,6 +84,38 @@ func readTokenFile(dir, name string) ([]byte, error) {
 		return nil, tokenProblem(name, "%s", problemText(err))
 	}
 	return token, nil
+}
+
+// checkTokenDir checks the token folder: a folder of the gateway's user or root, which the group and other users
+// cannot write to. Then only its owner can put a file or a link in it.
+func checkTokenDir(dir, name string) error {
+	info, err := os.Stat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return tokenProblem(name, "there is no token folder %s", dir)
+	}
+	if err != nil {
+		return tokenProblem(name, "cannot read the token folder %s", dir)
+	}
+	uid, mine := ownedByGateway(info)
+	switch {
+	case !info.IsDir():
+		return tokenProblem(name, "the token folder %s is not a folder", dir)
+	case info.Mode().Perm()&0o022 != 0:
+		return tokenProblem(name, "the token folder %s has mode %04o, which lets the group or other users write to it: use 0700",
+			dir, info.Mode().Perm())
+	case !mine:
+		return tokenProblem(name, "user %d owns the token folder %s: the gateway's user or root must own it", uid, dir)
+	}
+	return nil
+}
+
+// ownedByGateway gives the owner of a file, and reports whether it is the gateway's user or root.
+func ownedByGateway(info fs.FileInfo) (uint32, bool) {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return st.Uid, st.Uid == 0 || int(st.Uid) == os.Geteuid()
 }
 
 // checkToken checks a token: at least 16 characters, and no white space or control character, as it goes in a header.
@@ -102,6 +135,9 @@ func checkToken(b []byte) ([]byte, error) {
 func writeTokenFile(dir, name string, token []byte) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return tokenProblem(name, "cannot make the token folder %s", dir)
+	}
+	if err := checkTokenDir(dir, name); err != nil {
+		return err
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
