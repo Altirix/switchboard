@@ -171,6 +171,21 @@ jobs:
       - name: Short load run
         run: make load | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # The Nix package and its checks, then a second build that must give the same bytes. The flake checks include
+  # the VM tests, so a pull request needs no release run before it merges.
+  nix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Flake checks and a reproducible build
+        run: make nix
+
   # Nix lint, workflow security, secrets in the whole history, and known vulnerabilities of every dependency.
   # The tools come from the flake's audit shell, at the versions of flake.lock.
   audit:
