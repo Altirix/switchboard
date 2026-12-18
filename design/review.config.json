@@ -1,0 +1,10 @@
+{
+  "$comment": "Settings of make design-review (ci/designreview). Paths are relative to the repository root. See design/README.md.",
+  "base": "origin/main",
+  "themes": ["light", "dark"],
+  "boardDirs": [],
+  "outDir": "design-review",
+  "cacheDir": "design-review-cache",
+  "sheet": { "panelWidth": 720, "scale": 1, "highlight": "#ff2d7a" },
+  "diff": { "cell": 6, "threshold": 40, "merge": 18, "minCells": 2 }
+}

@@ -24,7 +24,7 @@ The other tools are pinned in `tools/go.mod`: golangci-lint, gremlins, deadcode 
 | `tools/go.mod` | The pinned versions of the check tools |
 | `nix/` | The Nix package, the NixOS module, its VM test and its build-time config check |
 | `docs/` | Design records and this guide |
-| `design/` | The design map of the portal |
+| `design/` | The design map of the portal: each screen with its boards and what they show, the board pictures, and the review sheet settings ([design/README.md](../design/README.md)) |
 
 ## 3. The two loops
 
@@ -126,7 +126,7 @@ A flaky test is a bug in the test or in the code. Fix it. Do not add retries.
 |---|---|
 | `static` | `make fmt-check tidy-check lint deadcode vuln docs design workflows shell` |
 | `test` | `make test floor`, and on a pull request `make diff-cover` |
-| `e2e` | `make e2e-types e2e`: the type checks and the browser checks of section 11 |
+| `e2e` | `make e2e-types e2e`: the type checks and the browser checks of section 11. On a pull request it uploads the `design-compare` pictures. |
 | `audit` | `make audit` in the flake's audit shell: the audits of section 13 |
 | `quick-mutation` | `make mutation-changed BASE=HEAD^1`: mutation testing of the changed lines, with coverage of the changed packages only |
 | `quick-stress` | `make stress-changed BASE=HEAD^1 STRESS=5`: the changed packages five times |
@@ -211,7 +211,7 @@ The shields.io badges need a public repository: shields.io cannot read a private
 
 ## 11. Browser checks
 
-The portal is a web page, so CI also checks it in a browser. `ci/cmd/portaldemo` runs a gateway and its portal with demo data: two projects, samples, two live sessions and a held unit. The checks in `ci/e2e` run against it.
+The portal is a web page, so CI also checks it in a browser. `ci/cmd/portaldemo` runs a gateway and its portal with demo data: two projects, samples, two live sessions and a held unit. The checks in `ci/e2e` run against it. With `-fixed` it shows the same pages on each run, for the review sheets.
 
 | Check | Command | Fails when |
 |---|---|---|
@@ -219,20 +219,24 @@ The portal is a web page, so CI also checks it in a browser. `ci/cmd/portaldemo`
 | HTML | `make e2e` | The HTML that the server sends for a page breaks a rule of `ci/e2e/.htmlvalidate.json` (html-validate). Trailing spaces from the templates are allowed. |
 | Types | `make e2e-types` | `tsc` finds a type error in the specs, with the strict rules of `ci/e2e/tsconfig.json` |
 | Fonts | `make e2e` | A glyph of a portal page shows in a font other than Inter or JetBrains Mono. Or a font that the page needs does not load. |
+| Design match | `make e2e` | A screen of `design/screens.json` lacks an element of its board, or shows an element with a `drift` note ([design/README.md](../design/README.md)) |
 | Owner flows | `make e2e` | An owner flow fails through the pages: a project, a host, a claim, or a drain |
 | Lighthouse | `make lighthouse` | A main page scores under 90 for performance or best practices, or under 95 for accessibility (`ci/e2e/lighthouserc.json`) |
 | Workflows | `make workflows` | actionlint finds a problem in a workflow. With shellcheck on `PATH`, it also checks the scripts in the workflows. |
 | Shell scripts | `make shell` | shellcheck finds a problem in a script of `ci/` |
 
 A new portal page gets a line in `ci/e2e/tests/support.ts`. The axe check and the font check then both cover it.
+A new screen of `design/screens.json` gets its way in, in `ci/e2e/tests/design-match.spec.ts`.
 
 The `overrides` entry of `ci/e2e/package.json` keeps the axe plugin on the Playwright version of the tests. Without it, two versions of Playwright are installed, and their types do not match.
 
-The checks need Node and the packages of `ci/e2e/package-lock.json`. Run `make e2e-deps` once. `nix develop` gives Node and shellcheck. The flows change the demo data, so they run after the page checks.
+The checks need Node and the packages of `ci/e2e/package-lock.json`. Run `make e2e-deps` once. `nix develop` gives Node and shellcheck. The flows change the demo data, so they run after the page and design checks.
 
 To run against a browser that you already have, set `CHROMIUM_PATH` for Playwright and `CHROME_PATH` for Lighthouse.
 
-`make screenshots` makes the pictures in `docs/screenshots` from the demo data. `ci/e2e/screenshots.json` lists each picture: its page, its size and its colour scheme. A phone picture names a Playwright device, such as `iPhone 17`, and shows one screen. The others are full pages at twice the scale. Run it after a change to a page, and compare the pictures with the boards before review. Each run changes the files a little: the demo data has a random folder and the time of the run.
+`make screenshots` makes the pictures in `docs/screenshots` from the demo data. `ci/e2e/screenshots.json` lists each picture: its page, its size and its colour scheme. A phone picture names a Playwright device, such as `iPhone 17`, and shows one screen. The others are full pages at twice the scale. Run it after a change to a page. Each run changes the files a little: the demo data has a random folder and the time of the run.
+
+To compare a page with its board and with the base commit, run `make design-review`. It writes one review sheet per screen in `design-review/`: Before, After and Board, in light and dark, with the changed areas outlined. Give its arguments in `ARGS`, for example `make design-review ARGS="-screens hosts,sessions"`. [design/README.md](../design/README.md) has the details.
 
 ## 12. Performance tests
 

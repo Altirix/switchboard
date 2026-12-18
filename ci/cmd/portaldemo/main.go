@@ -1,7 +1,11 @@
 // Command portaldemo runs a gateway and its portal with demo data, for the browser checks of ci/e2e: Playwright with
 // axe on each page, and Lighthouse (docs/developer-guide.md, section 11). The data is in a temporary state folder.
 //
-//	portaldemo [-listen 127.0.0.1:8413]
+//	portaldemo [-listen 127.0.0.1:8413] [-fixed]
+//
+// With -fixed, two runs show the same pages, for the pictures of make design-review (design/README.md): the clock
+// stands at a fixed time, session ids count up, the peer lab2 and the display listen on the two ports after the portal, the state
+// folder has a fixed name in the temporary folder, and each server uses a fixed amount of memory and CPU.
 //
 // The portal trusts 127.0.0.1 as its edge, so a browser on the same host sends X-Forwarded-User itself. The fake MCP
 // server of the tests (internal/testmcp) is this same binary, started as a child.
@@ -20,14 +24,17 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
+	"github.com/Altirix/switchboard/internal/child"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/portal"
 	"github.com/Altirix/switchboard/internal/testmcp"
@@ -52,19 +59,83 @@ func cli(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	f := flag.NewFlagSet("portaldemo", flag.ContinueOnError)
 	f.SetOutput(stderr)
 	listen := f.String("listen", "127.0.0.1:8413", "address of the portal")
+	fixed := f.Bool("fixed", false, "the same pages on each run: a fixed clock, ids, ports, folder and use")
 	if err := f.Parse(args); err != nil {
 		return 2
 	}
-	if err := run(ctx, *listen, func(addr string) { fmt.Fprintf(stdout, "portal ready on http://%s\n", addr) }); err != nil {
+	if err := run(ctx, demo{listen: *listen, fixed: *fixed}, func(addr string) { fmt.Fprintf(stdout, "portal ready on http://%s\n", addr) }); err != nil {
 		fmt.Fprintln(stderr, "portaldemo:", err)
 		return 1
 	}
 	return 0
 }
 
+// demo is how the demo runs: the portal's address, and whether its pages are the same on each run.
+type demo struct {
+	listen string
+	fixed  bool
+}
+
+// fixedNow is the time of the clock of a fixed demo.
+var fixedNow = time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
+
+// stateDir makes the demo's state folder: a new temporary folder, or for a fixed demo, a folder of a fixed name.
+// The port of the portal is in the name, so fixed demos on other ports do not share one.
+func (d demo) stateDir() (string, error) {
+	if !d.fixed {
+		return os.MkdirTemp("", "portaldemo-")
+	}
+	_, port, err := net.SplitHostPort(d.listen)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(os.TempDir(), "switchboard-portaldemo-"+port)
+	if err := os.RemoveAll(dir); err != nil {
+		return "", err
+	}
+	return dir, os.Mkdir(dir, 0o700)
+}
+
+// near is the address of a helper server: any free port, or for a fixed demo, the port of the portal plus offset.
+func (d demo) near(offset int) (string, error) {
+	if !d.fixed {
+		return "127.0.0.1:0", nil
+	}
+	host, port, err := net.SplitHostPort(d.listen)
+	if err != nil {
+		return "", err
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || n == 0 {
+		return "", fmt.Errorf("a fixed demo needs a fixed port, not %q", d.listen)
+	}
+	return net.JoinHostPort(host, strconv.Itoa(n+offset)), nil
+}
+
+// options are the gateway options of the demo. A fixed demo counts its session ids up, and each server uses 48 MiB
+// and a twentieth of a core.
+func (d demo) options(log *slog.Logger, clock *demoClock) gateway.Options {
+	o := gateway.Options{Log: log, Now: clock.Now, Capabilities: map[string]gateway.Factory{
+		workspace.Name: workspace.New, storecap.Name: storecap.New, unitscap.Name: unitscap.New,
+	}}
+	if d.fixed {
+		var n atomic.Int64
+		o.NewID = func() string { return fmt.Sprintf("DEMO%022d", n.Add(1)) }
+		o.Usage = func(*child.Process) (child.Usage, error) {
+			return child.Usage{Memory: 48 << 20, CPU: clock.Now().Sub(fixedNow.Add(-48*time.Hour)) / 20}, nil
+		}
+	}
+	return o
+}
+
 // run serves the demo until ctx ends. It calls ready with the portal's address once the demo data is in.
-func run(ctx context.Context, listen string, ready func(addr string)) error {
-	state, err := os.MkdirTemp("", "portaldemo-")
+func run(ctx context.Context, d demo, ready func(addr string)) error {
+	// run returns once its servers are closed, so that a next run can listen on the same ports.
+	var servers sync.WaitGroup
+	defer servers.Wait()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	state, err := d.stateDir()
 	if err != nil {
 		return err
 	}
@@ -73,19 +144,27 @@ func run(ctx context.Context, listen string, ready func(addr string)) error {
 	if err != nil {
 		return err
 	}
-	screen, err := serve(ctx, "127.0.0.1:0", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	screenAt, err := d.near(2)
+	if err != nil {
+		return err
+	}
+	screen, err := serve(ctx, &servers, screenAt, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(display)
 	}))
 	if err != nil {
 		return err
 	}
-	cfg, err := gateway.ParseConfig([]byte(config(state, self, listen, "http://"+screen+"/vnc.html")))
+	cfg, err := gateway.ParseConfig([]byte(config(state, self, d.listen, "http://"+screen+"/vnc.html")))
 	if err != nil {
 		return err
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	if cfg.Portal.Peers, err = demoPeers(ctx, state, self, log); err != nil {
+	peer, err := d.near(1)
+	if err != nil {
+		return err
+	}
+	if cfg.Portal.Peers, err = demoPeers(ctx, &servers, state, self, peer, log); err != nil {
 		return err
 	}
 	// The flows add the host lab4 with the token file "lab4" of the hub's token folder.
@@ -95,7 +174,7 @@ func run(ctx context.Context, listen string, ready func(addr string)) error {
 	if err := os.WriteFile(filepath.Join(cfg.Portal.HostTokenDir, "lab4"), []byte("a-demo-token-of-enough-characters\n"), 0o600); err != nil {
 		return err
 	}
-	metrics, err := serve(ctx, "127.0.0.1:0", demoMetrics())
+	metrics, err := serve(ctx, &servers, "127.0.0.1:0", demoMetrics())
 	if err != nil {
 		return err
 	}
@@ -103,10 +182,8 @@ func run(ctx context.Context, listen string, ready func(addr string)) error {
 		MetricsURL: "http://" + metrics, DashboardURL: "https://dashboards.example/d/mcp?var-target={target}",
 		CallsQuery: "demo_calls", ErrorsQuery: "demo_errors",
 	}
-	clock := &demoClock{}
-	srv, err := gateway.New(cfg, gateway.Options{Log: log, Now: clock.Now, Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, storecap.Name: storecap.New, unitscap.Name: unitscap.New,
-	}})
+	clock := &demoClock{fixed: d.fixed}
+	srv, err := gateway.New(cfg, d.options(log, clock))
 	if err != nil {
 		return err
 	}
@@ -114,15 +191,15 @@ func run(ctx context.Context, listen string, ready func(addr string)) error {
 	if err := srv.Probe(ctx); err != nil {
 		return err
 	}
-	pt, err := portal.New(srv, cfg, storecap.Open(&cfg), portal.Options{Log: log, Units: unitscap.Open(&cfg), Version: demoVersion})
+	pt, err := portal.New(srv, cfg, storecap.Open(&cfg), portal.Options{Log: log, Units: unitscap.Open(&cfg), Version: demoVersion, Now: clock.Now})
 	if err != nil {
 		return err
 	}
-	mcp, err := serve(ctx, "127.0.0.1:0", srv)
+	mcp, err := serve(ctx, &servers, "127.0.0.1:0", srv)
 	if err != nil {
 		return err
 	}
-	web, err := serve(ctx, listen, pt)
+	web, err := serve(ctx, &servers, d.listen, pt)
 	if err != nil {
 		return err
 	}
@@ -139,9 +216,9 @@ func run(ctx context.Context, listen string, ready func(addr string)) error {
 // demoVersion is the version that the demo's gateways report.
 const demoVersion = "0.3.0"
 
-// demoPeers starts a peer gateway, "lab2", whose hub is the demo. It gives the demo's peers: lab2, and "lab3", which
-// never answers.
-func demoPeers(ctx context.Context, state, self string, log *slog.Logger) (map[string]gateway.PortalPeer, error) {
+// demoPeers starts a peer gateway, "lab2", whose hub is the demo, with its portal on listen. It gives the demo's
+// peers: lab2, and "lab3", which never answers.
+func demoPeers(ctx context.Context, servers *sync.WaitGroup, state, self, listen string, log *slog.Logger) (map[string]gateway.PortalPeer, error) {
 	token := filepath.Join(state, "hub-token")
 	if err := os.WriteFile(token, []byte("a-demo-token-of-enough-characters"), 0o600); err != nil {
 		return nil, err
@@ -164,7 +241,7 @@ func demoPeers(ctx context.Context, state, self string, log *slog.Logger) (map[s
 	if err != nil {
 		return nil, err
 	}
-	web, err := serve(ctx, "127.0.0.1:0", pt)
+	web, err := serve(ctx, servers, listen, pt)
 	if err != nil {
 		return nil, err
 	}
@@ -225,13 +302,14 @@ func config(state, self, listen, display string) string {
 			"notes":{%s}}}`, state, listen, server, self, renderEnv, server, display, server, display+"?session={session}", server, server)
 }
 
-func serve(ctx context.Context, addr string, h http.Handler) (string, error) {
+// serve serves h on addr until ctx ends. servers is done when the server is closed.
+func serve(ctx context.Context, servers *sync.WaitGroup, addr string, h http.Handler) (string, error) {
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
 		return "", err
 	}
 	hs := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = hs.Serve(ln) }()
+	servers.Go(func() { _ = hs.Serve(ln) })
 	context.AfterFunc(ctx, func() { _ = hs.Close() })
 	return ln.Addr().String(), nil
 }
@@ -313,19 +391,23 @@ func request(ctx context.Context, method, url, body string, header map[string]st
 	return resp.Header, b, nil
 }
 
-// demoClock is the real time, unless the demo has set another to fill the history.
+// demoClock is the real time, or fixedNow in a fixed demo, unless the demo has set another to fill the history.
 type demoClock struct {
-	mu sync.Mutex
-	at time.Time
+	mu    sync.Mutex
+	at    time.Time
+	fixed bool
 }
 
 func (c *demoClock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.at.IsZero() {
-		return time.Now()
+	switch {
+	case !c.at.IsZero():
+		return c.at
+	case c.fixed:
+		return fixedNow
 	}
-	return c.at
+	return time.Now()
 }
 
 func (c *demoClock) set(t time.Time) {
@@ -336,7 +418,7 @@ func (c *demoClock) set(t time.Time) {
 
 // history fills the last 24 hours of the Resources page: a sample each 10 minutes, and a drain 3 hours ago.
 func history(srv *gateway.Server, clock *demoClock) {
-	now := time.Now()
+	now := clock.Now()
 	for t := now.Add(-24 * time.Hour); t.Before(now); t = t.Add(10 * time.Minute) {
 		clock.set(t)
 		srv.Sample()

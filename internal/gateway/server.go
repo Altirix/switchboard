@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/child"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
 
 	"github.com/Altirix/switchboard/internal/logtext"
@@ -66,6 +67,9 @@ type Options struct {
 	Capabilities map[string]Factory
 	// ReadyTimeout limits one run of the slow readiness checks. Zero means DefaultReadyTimeout.
 	ReadyTimeout time.Duration
+	// Usage reads what a session's server uses, for the meter. Nil means the server's own reading. The demo portal
+	// gives fixed values, so that its pictures do not change from one run to the next.
+	Usage func(*child.Process) (child.Usage, error)
 }
 
 // Server is the gateway. It implements http.Handler.
@@ -123,6 +127,9 @@ func New(cfg Config, opt Options) (*Server, error) {
 	if opt.NewID == nil {
 		// 128 random bits in base32: visible ASCII, as the transport asks.
 		opt.NewID = rand.Text
+	}
+	if opt.Usage == nil {
+		opt.Usage = (*child.Process).Usage
 	}
 	if opt.Heartbeat <= 0 {
 		opt.Heartbeat = 25 * time.Second

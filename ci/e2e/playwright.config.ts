@@ -2,7 +2,10 @@
 // The web server is ci/cmd/portaldemo: a gateway and its portal with demo data.
 import { defineConfig } from '@playwright/test';
 
-const port = 8413;
+// E2E_PORT moves the demo portal, so make design-review can run while another check holds the default port.
+const port = Number(process.env.E2E_PORT ?? 8413);
+// The pictures of make design-review need the same pages on each run: portaldemo -fixed (design/README.md).
+const fixed = process.env.DESIGN_SHOTS_DIR ? ' -fixed' : '';
 
 export default defineConfig({
   testDir: 'tests',
@@ -17,14 +20,15 @@ export default defineConfig({
     launchOptions: process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {},
     trace: 'retain-on-failure',
   },
-  // The flows change the demo data (a drain ends every session), so they run after the page checks.
+  // The flows change the demo data (a drain ends every session), so they run after the page and design checks.
   projects: [
     { name: 'pages', testMatch: 'pages.spec.ts' },
     { name: 'fonts', testMatch: 'fonts.spec.ts' },
-    { name: 'flows', testMatch: 'flows.spec.ts', dependencies: ['pages', 'fonts'] },
+    { name: 'design', testMatch: 'design-match.spec.ts' },
+    { name: 'flows', testMatch: 'flows.spec.ts', dependencies: ['pages', 'fonts', 'design'] },
   ],
   webServer: {
-    command: `go run ./ci/cmd/portaldemo -listen 127.0.0.1:${port}`,
+    command: `go run ./ci/cmd/portaldemo -listen 127.0.0.1:${port}${fixed}`,
     cwd: '../..',
     url: `http://127.0.0.1:${port}/`,
     timeout: 180_000,

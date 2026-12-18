@@ -61,7 +61,7 @@ func (s *Server) Sample() {
 		}
 		pt := points[sess.project.Name]
 		pt.Sessions++
-		if u, err := proc.Usage(); err == nil {
+		if u, err := s.opt.Usage(proc); err == nil {
 			use := SessionUse{Session: sess.id, Project: sess.project.Name, Memory: u.Memory}
 			if last, ok := s.meter.cpu[sess.id]; ok && at.After(last.at) {
 				use.CPU = max(0, float64(u.CPU-last.cpu)/float64(at.Sub(last.at)))
