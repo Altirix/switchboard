@@ -18,7 +18,8 @@
       "boards": {
         "desktop": "Hosts",
         "host down": "Hosts, one host down",
-        "not ready": "Hosts, not ready"
+        "not ready": "Hosts, not ready",
+        "remote runners": "Hosts, remote runners"
       }
     },
     {
