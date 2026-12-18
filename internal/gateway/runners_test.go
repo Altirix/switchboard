@@ -234,6 +234,33 @@ func TestRunnerOfAnotherNameIsRefused(t *testing.T) {
 	})
 }
 
+// A stranger must not learn from the refusal whether a runner's name is in the config.
+func TestAStrangerAndAWrongTokenGetOneRefusal(t *testing.T) {
+	t.Parallel()
+	refusal := func(change func(*remote.Config)) string {
+		e := newRemoteEnv(t, remoteKind)
+		rc := e.runnerConfig(t)
+		change(&rc)
+		startRunner(t, rc)
+		var detail string
+		waitFor(t, "the refusal in the audit", func() bool {
+			got := e.srv.AuditTail(1, func(a AuditEntry) bool { return a.Action == "runner.connect" })
+			if len(got) == 1 {
+				detail = got[0].Detail
+			}
+			return detail != ""
+		})
+		return detail
+	}
+
+	stranger := refusal(func(rc *remote.Config) { rc.Name = "stranger" })
+	wrongToken := refusal(func(rc *remote.Config) { writeFile(t, rc.TokenFile, strings.Repeat("w", 40)) })
+
+	if stranger != wrongToken {
+		t.Errorf("refusal of a stranger %q, of a wrong token %q: want one text", stranger, wrongToken)
+	}
+}
+
 func TestRunnerThatDoesNotOfferTheKindIsRefused(t *testing.T) {
 	t.Parallel()
 	e := newRemoteEnv(t, remoteKind)
@@ -588,6 +615,25 @@ func TestDialSidecarOfAnUnknownSessionIsRefused(t *testing.T) {
 
 	if !errors.Is(err, ErrNoSession) {
 		t.Fatalf("err = %v, want ErrNoSession", err)
+	}
+}
+
+// The sidecar's name builds the path of a socket. A name with ".." must not reach a socket outside the session's.
+func TestDialSidecarRefusesANameThatLeavesTheSessionsSockets(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, nil)
+	sid := e.open()
+	other := filepath.Join(e.cfg.StateDir, "sock", "other.sock")
+	must(t, os.MkdirAll(filepath.Dir(other), 0o700))
+	l, err := net.Listen("unix", other)
+	must(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+
+	c, err := e.srv.DialSidecar(t.Context(), sid, "../other")
+
+	if err == nil {
+		_ = c.Close()
+		t.Fatal("DialSidecar reached a socket outside the session's folder of sockets")
 	}
 }
 
