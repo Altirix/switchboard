@@ -25,6 +25,13 @@ func (s *Session) bind(ctx context.Context) (*child.Process, error) {
 	defer s.bindLock.Unlock()
 	s.mu.Lock()
 	st, proc := s.state, s.proc
+	if st == StateNew {
+		// The end path cancels the start through binding, so a server that hangs in initialize stops with the session.
+		var cancel context.CancelCauseFunc
+		ctx, cancel = context.WithCancelCause(ctx)
+		defer cancel(nil)
+		s.binding = cancel
+	}
 	s.mu.Unlock()
 	switch st {
 	case StateBound:
@@ -35,34 +42,23 @@ func (s *Session) bind(ctx context.Context) (*child.Process, error) {
 	default:
 		return nil, errGone
 	}
-	// The end path cancels the start through binding, so a server that hangs in initialize stops with the session.
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	s.mu.Lock()
-	if s.state != StateNew {
-		s.mu.Unlock()
-		return nil, errGone
-	}
-	s.binding = cancel
-	s.mu.Unlock()
 	proc, err := s.start(ctx)
 	s.mu.Lock()
 	s.binding = nil
-	if err == nil && s.state != StateNew {
-		s.mu.Unlock()
+	left := s.state != StateNew
+	if err == nil && !left {
+		s.state, s.proc = StateBound, proc
+	}
+	s.mu.Unlock()
+	switch {
+	case left && err == nil:
 		proc.Stop(s.grace())
 		return nil, errGone
-	}
-	if err != nil {
-		left := s.state != StateNew
-		s.mu.Unlock()
-		if left {
-			return nil, errGone
-		}
+	case left:
+		return nil, errGone
+	case err != nil:
 		return nil, err
 	}
-	s.state, s.proc = StateBound, proc
-	s.mu.Unlock()
 	go s.watch(proc)
 	s.srv.opt.Log.Info("session bind", "session", s.id, "project", s.project.Name)
 	return proc, nil
