@@ -35,7 +35,7 @@ Use the fast loop while you work. CI runs the full check on each pull request. T
 | Fast | `make fast` | Seconds | Build, vet, tests in short mode |
 | Pull request | `make check` | A few minutes | Format, lint, all tests with the race detector, coverage, dead code, vulnerabilities, docs, design map |
 | Pull request, compared with the base | `make diff-cover BASE=origin/main` | Seconds | Coverage of the changed lines |
-| Before a large change merges | `make mutation-changed bench-compare nix BASE=origin/main` | Minutes | Mutation testing of the changed lines, the benchmark gate and the Nix checks. CI runs these only in a release. |
+| Before a large change merges | `make mutation-changed bench-compare nix BASE=origin/main` | Minutes | Mutation testing of the changed lines, the benchmark gate and the Nix checks. CI runs the first and the last on each pull request. |
 | Audits | `nix develop .#audit --command make audit` | A minute | Nix lint, workflow security, secrets, known vulnerabilities of every dependency |
 | Release | `make release-check` | Hours | All of the above, then full mutation testing, benchmarks, fuzzing, stress runs, deep property tests and the Nix build |
 
@@ -132,8 +132,9 @@ A flaky test is a bug in the test or in the code. Fix it. Do not add retries.
 | `quick-stress` | `make stress-changed BASE=HEAD^1 STRESS=5`: the changed packages five times |
 | `quick-fuzz` | `make fuzz-changed BASE=HEAD^1 FUZZTIME=10s`: each fuzz target of the changed packages for ten seconds |
 | `quick-load` | `make load`: the load run of section 12 for its short default time |
+| `nix` | The flake checks, then a second build that must give the same bytes. The flake checks build the package and run its tests and the VM tests of the NixOS module. It takes a few minutes. |
 
-A pull request runs only the checks that take a few minutes or less. The `quick-` jobs are short runs of the slow release checks. They find plain faults early. The full runs, the benchmark gate and the Nix checks take longer, so only the release runs them (section 9). The `quick-` jobs do not run inside a release. Run the full checks on your machine before a large change merges.
+A pull request runs only the checks that take a few minutes or less. The `quick-` jobs are short runs of the slow release checks. They find plain faults early. The full runs and the benchmark gate take longer, so only the release runs them (section 9). A pull request merges when its own checks pass. It needs no release run. The `quick-` jobs do not run inside a release. Run the full checks on your machine before a large change merges.
 
 `.github/workflows/codeql.yml` scans the Go code and the workflows with the `security-and-quality` queries. It runs once the repository is public. Any result fails the job, also a result in code that the pull request did not change. So no alert stays open on `main`. To run the same scan locally, use the CodeQL bundle:
 
@@ -172,7 +173,6 @@ A release is a run of the Release workflow. First write its notes. Copy `docs/re
 | `props` | `make props RAPID=200000` |
 | `load` | `make load LOADTIME=10m`, the load run of section 12. The report is the `load` artifact. |
 | `bench` | `make bench-compare` against the last release tag, the benchmark gate of section 12. With no earlier release, `make bench` only. |
-| `nix` | The flake checks, then a second build that must give the same bytes. The flake checks build the package and run its tests and the VM test of the NixOS module. |
 | `draft` | Builds static Linux binaries for amd64 and arm64 with `SHA256SUMS`. Opens a draft GitHub release with them. The notes are the notes file, then GitHub's list of the merged pull requests. |
 
 Read the draft notes, then publish the draft. Publishing creates the tag `v<version>` on the commit that was checked. Tick "Run the checks only" to run every check with no draft.

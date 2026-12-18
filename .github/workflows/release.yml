@@ -308,23 +308,8 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
-  # The Nix package and its checks, then a second build that must give the same bytes.
-  nix:
-    needs: version
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-        with:
-          github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Flake checks and a reproducible build
-        run: make nix
-
   draft:
-    needs: [version, ci, codeql, alerts, mutation, lighthouse, fuzz, stress, props, load, bench, nix]
+    needs: [version, ci, codeql, alerts, mutation, lighthouse, fuzz, stress, props, load, bench]
     # A release comes only from reviewed code: a run from another branch does the checks only.
     if: ${{ !inputs.checks_only && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
