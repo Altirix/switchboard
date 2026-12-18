@@ -319,7 +319,7 @@ deploy key. The relay deletes the old key. The panel then shows the new key and 
 | # | Element | Purpose |
 |---|---|---|
 | 1 | Filter bar | By profile and state. |
-| 2 | Table | Down first. Each row links to its dashboard, and to its view or sessions where they exist. |
+| 2 | Table | Under "Endpoints" with the count and the number down. Down first. The Gateway column names the host that runs the endpoint, or `-`. Each row links to its dashboard, and to its view or sessions where they exist. |
 | 3 | Source line | Where and when the data was read. Shows "Metrics store not reachable" in its place when the query fails. |
 
 The page is hidden when `endpoints.metricsUrl` is not set.
@@ -328,7 +328,7 @@ The page is hidden when `endpoints.metricsUrl` is not set.
 
 | # | Element | Purpose |
 |---|---|---|
-| 1 | View list | One row per view: name, kind (`vnc` or `render`), sessions using it. A view with a display per session also lists a link to each live session's display. |
+| 1 | View list | "Views on all hosts": one row per view of each host: kind, host, type (`vnc` or `render`), sessions using it, displays and state. A vnc view is live when it has a session. A render view makes its images on demand. A view with a display per session also lists a link to each live session's display. |
 | 2 | Display page (`vnc`) | The noVNC view embedded, full width. A side list of the agents' windows by page title, from the sessions' last browser calls (PO3). "Open in new tab" for a full screen. |
 | 2a | Kind page with a display per session | A table of the live sessions. Each row has "Open display". |
 | 2b | Session display page (`/<host>/views/<kind>/<session>`) | The display of one session, full width, with a link to the session and "Open in new tab". The session's page links here. |
@@ -513,8 +513,7 @@ A project left at "Waiting" for 7 days is removed, with its key, and the audit s
   To add a kind: services.switchboard.kinds.<name> (design.md 14c)
 ```
 
-The kinds are read-only (PD20). With the runner, a "Unit limits" section under the table has a form for each kind: memory and tasks. Each form shows the cap from Nix and the limits that apply now. An empty field takes the cap. A value above the cap is refused, and the banner says why. Each row shows its preset (design.md 14d), for example `reverseEngineering`. Each row opens a details panel: the claim and record maps, the server command, sidecars, caps, workspace kind, the profile the
-edge gives it, and the last start error if the kind's process failed to start.
+The page lists the kinds of all hosts under "Kinds on all hosts". A row has the host, capabilities, runner, projects, address and live sessions. A peer's own page lists its kinds and links to the hub's. The kinds are read-only (PD20). With the runner, a "Unit limits" section under the table has a form for each kind: memory and tasks. Each form shows the cap from Nix and the limits that apply now. An empty field takes the cap. A value above the cap is refused, and the banner says why. The board shows each kind's preset (design.md 14d), for example `reverseEngineering`. The gateway does not know the preset yet, so the page has no Preset column. Each kind's name opens the "Details" card: host, server command, sidecars, caps, workspace, tools and endpoints. The card shows the first kind when none is picked.
 
 ### o. Hosts (PF15)
 

@@ -1,26 +1,40 @@
-{{define "content"}}{{$v := .}}
-<div class="page-head"><div><h1>Kinds · {{.Host}}</h1><p class="sub">What can run behind this gateway.</p></div><span class="tag">Managed by Nix</span></div>
+{{define "content"}}{{$v := .}}{{$d := .Data}}
+<div class="page-head"><div><h1>Kinds</h1><p class="sub">Read only. A kind is setup: add or change one in <code>services.switchboard.kinds.&lt;name&gt;</code>, then deploy that host.</p></div><span class="tag">Managed by Nix</span></div>
+<section aria-labelledby="kinds-h">
+<div class="section-head"><h2 id="kinds-h">{{if $d.All}}Kinds on all hosts{{else}}Kinds on host {{.Host}}{{end}} <span class="count tone-neutral">{{len $d.Rows}}</span></h2>{{if and (not $d.All) $d.Hub}}<a href="/{{$d.Hub}}/kinds">Kinds on all hosts</a>{{end}}</div>
 <div class="card"><table class="list" data-cards>
   <caption class="sr-only">Kinds</caption>
-  <thead><tr><th scope="col">Kind</th><th scope="col">Capabilities</th><th scope="col">Workspace</th><th scope="col">Runs on</th><th scope="col">Address</th><th scope="col">Tools</th><th scope="col">Limit</th><th scope="col">Live</th></tr></thead>
-  <tbody>{{range .Data.Kinds}}<tr>
-    <td data-label="Kind">{{.Name}}</td>
-    <td data-label="Capabilities">{{with .Capabilities}}{{join . " "}}{{else}}-{{end}}</td>
-    <td data-label="Workspace">{{.Workspace}}</td>
+  <thead><tr><th scope="col">Kind</th><th scope="col">Host</th><th scope="col">Capabilities</th><th scope="col">Runs on</th><th scope="col">Projects</th><th scope="col">Address</th><th scope="col" class="right">Live</th></tr></thead>
+  <tbody>{{range $d.Rows}}<tr>
+    <td data-label="Kind" class="mono"><a href="?host={{.Host}}&amp;kind={{.Name}}#details-h"><strong>{{.Name}}</strong></a></td>
+    <td data-label="Host" class="mono">{{.Host}}{{if .Down}}<br><span class="muted small">last known</span>{{end}}</td>
+    <td data-label="Capabilities">{{with .Capabilities}}{{join . ", "}}{{else}}-{{end}}</td>
     <td data-label="Runs on">{{with .Runner}}Runner {{.}}{{else}}<span class="muted">local</span>{{end}}</td>
-    <td data-label="Address" class="mono">{{if .Projects}}/&lt;project&gt;/mcp{{else}}/{{.Name}}/mcp{{end}}</td>
-    <td data-label="Tools">{{.Tools}}</td>
-    <td data-label="Limit">{{.MaxSessions}} sessions, idle end {{.IdleTimeout}}</td>
-    <td data-label="Live">{{.Live}}</td>
+    <td data-label="Projects">{{if .Projects}}<span class="status tone-ok">{{template "mark" "✔"}} yes</span>{{else}}<span class="muted">- no</span>{{end}}</td>
+    <td data-label="Address" class="mono">{{.Prefix}}/{{if .Projects}}&lt;project&gt;{{else}}{{.Name}}{{end}}/mcp</td>
+    <td data-label="Live" class="right">{{.Live}}</td>
   </tr>{{end}}</tbody>
 </table></div>
+</section>
+{{with $d.Picked}}<section aria-labelledby="details-h">
+<div class="section-head"><h2 id="details-h">Details: {{.Name}}</h2></div>
+<div class="card"><dl class="kv">
+  <div><dt>Host</dt><dd class="mono">{{.Host}}</dd></div>
+  <div><dt>Server command</dt><dd class="mono wrap"><span>{{join .Server.Command " "}}</span>{{range $k, $val := .Server.Env}}<br><span>with {{$k}}={{$val}}</span>{{end}}</dd></div>
+  <div><dt>Sidecars</dt><dd>{{with .Sidecars}}{{range $name, $_ := .}}{{$name}} {{end}}{{else}}none{{end}}</dd></div>
+  <div><dt>Caps</dt><dd>{{.MaxSessions}} sessions per project, idle timeout {{.IdleTimeout}}</dd></div>
+  <div><dt>Workspace</dt><dd>{{if eq .Workspace "git"}}git, a clone per session{{else if .Workspace}}{{.Workspace}}, a folder per session{{else}}none{{end}}</dd></div>
+  <div><dt>Tools</dt><dd>{{.Tools}}</dd></div>
+  {{with .Endpoints}}<div><dt>Endpoints</dt><dd class="mono">{{range $name, $_ := .}}{{$name}} {{end}}</dd></div>{{end}}
+</dl></div>
+</section>{{end}}
 <p class="muted small">To add a kind, add it to the gateway's Nix config (docs/design.md, section 14c).</p>
-{{$limited := false}}{{range .Data.Kinds}}{{if .Limits}}{{$limited = true}}{{end}}{{end}}
+{{$limited := false}}{{range $d.Kinds}}{{if .Limits}}{{$limited = true}}{{end}}{{end}}
 {{if $limited}}
 <section aria-labelledby="limits-h">
   <h2 id="limits-h">Unit limits</h2>
   <p class="sub">Each session's server and sidecars run in units with these limits. Nix sets the cap. You can set lower limits here. Units that start from now get them.</p>
-  {{range .Data.Kinds}}{{if .Limits}}{{$l := .Limits}}{{$id := printf "limits-%s" .Name}}
+  {{range $d.Kinds}}{{if .Limits}}{{$l := .Limits}}{{$id := printf "limits-%s" .Name}}
   <form class="card form" method="post" action="/{{$v.Host}}/kinds/{{.Name}}/limits" aria-labelledby="{{$id}}">
     {{template "csrf" $v.CSRF}}
     <h3 id="{{$id}}">{{.Name}}</h3>

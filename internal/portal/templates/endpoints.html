@@ -21,13 +21,16 @@
   <noscript><button class="btn" type="submit">Filter</button></noscript>
 </form>
 
+<section aria-labelledby="endpoints-h">
+<div class="section-head"><h2 id="endpoints-h">Endpoints <span class="count {{if $d.Down}}tone-danger{{else}}tone-neutral{{end}}">{{len $r.List}}{{with $d.Down}}, {{.}} down{{end}}</span></h2></div>
 {{if $r.Err}}<div class="banner tone-warn" role="status"><strong>No data.</strong> <span>{{$r.Err}}.</span></div>
 {{else if $d.Shown}}
 <div class="card"><table class="list" data-cards>
   <caption class="sr-only">Endpoints</caption>
-  <thead><tr><th scope="col">Target</th><th scope="col">State</th><th scope="col">Tools</th><th scope="col">Probe</th>{{if $d.Calls}}<th scope="col">Calls/h</th>{{end}}{{if $d.Errors}}<th scope="col">Errors/h</th>{{end}}<th scope="col">Profile</th><th scope="col" class="right"><span class="sr-only">Links</span></th></tr></thead>
+  <thead><tr><th scope="col">Target</th><th scope="col">Gateway</th><th scope="col">State</th><th scope="col">Tools</th><th scope="col">Probe</th>{{if $d.Calls}}<th scope="col">Calls/h</th>{{end}}{{if $d.Errors}}<th scope="col">Errors/h</th>{{end}}<th scope="col">Profile</th><th scope="col" class="right"><span class="sr-only">Links</span></th></tr></thead>
   <tbody>{{range $d.Shown}}<tr{{if not .Up}} class="row-warn"{{end}}>
     <td data-label="Target" class="mono">{{.Target}}</td>
+    <td data-label="Gateway" class="mono">{{or .Gateway "-"}}</td>
     <td data-label="State">{{if .Up}}<span class="status tone-ok">{{template "mark" "✔"}} Up</span>{{else}}<span class="status tone-danger">{{template "mark" "✖"}} Down</span>{{end}}</td>
     <td data-label="Tools">{{if ge .Tools 0}}{{.Tools}}{{else}}-{{end}}</td>
     <td data-label="Probe">{{if ge .Seconds 0.0}}{{printf "%.1f" .Seconds}} s{{else}}-{{end}}</td>
@@ -40,5 +43,6 @@
 {{else}}
 {{template "empty" (dict "Title" "No endpoints." "Text" "The metrics store has no probe result that matches.")}}
 {{end}}
+</section>
 <p class="muted small">Data from the metrics store, read at <time datetime="{{iso $r.At}}">{{when $r.At}}</time>. The values are as fresh as the probe's last run. History and alerts stay in the dashboards.</p>
 {{end}}

@@ -653,7 +653,7 @@ The Endpoints page shows every MCP endpoint of the lab, read-only. The portal me
 | Calls/h | `portal.endpoints.callsQuery`. Without it, the page has no such column. |
 | Errors/h | `portal.endpoints.errorsQuery`. Without it, the page has no such column. |
 
-The page shows the endpoints that are down first. You can filter them by profile and state. A row links to its dashboard, with `portal.endpoints.dashboardUrl`. It also links to its sessions when this gateway runs the endpoint: a project, or a kind without projects. The overview lists each endpoint that is down. When a query fails, the page and the overview say why. The API is `GET /api/v1/endpoints`.
+The page shows the endpoints that are down first. You can filter them by profile and state. A row links to its dashboard, with `portal.endpoints.dashboardUrl`. The Gateway column names the host that runs the endpoint: a project, or a kind without projects. The hub looks at all its hosts. Such a row also links to its sessions on that host. The head counts the endpoints and the ones that are down. The overview lists each endpoint that is down. When a query fails, the page and the overview say why. The API is `GET /api/v1/endpoints`. Each row has `gateway` and `sessions` when a host runs it.
 
 The portal cannot restart or change an endpoint. History, graphs and alerts stay in the dashboards.
 
@@ -686,7 +686,7 @@ A view shows the display of a kind's servers, such as a browser that an agent dr
 | `view.timeout` | 5m | A longer render fails |
 | `view.maxBytes` | 256 MiB | The most that the files of one render can use |
 
-The Views page shows a row for each kind with a view. A row shows the kind's sessions and links to its view. The view page has the frame and a link that opens the display in a new tab. A session's page has a View link when its kind has a view.
+The Views page shows a row for each kind with a view. On the hub, it lists the views of all hosts, with the host of each. A peer lists its own and links to the hub's page. A row shows the kind's sessions and state, and links to its view. A vnc view is live when it has a session. A render view makes its images on demand. The view page has the frame and a link that opens the display in a new tab. A session's page has a View link when its kind has a view.
 
 The portal adds the origin of each view address to the `frame-src` of its Content-Security-Policy. A frame from another origin does not load. Put the display behind the same sign-on as the portal. The display's own server must let the portal's origin frame it.
 
@@ -1418,7 +1418,7 @@ The audit names the runner of each session start and end, as `runner <name>` in 
 
 ### 16.4 In the portal
 
-The Kinds page shows where each kind runs: `local`, or `Runner <name>`.
+The Kinds page shows where each kind runs: `local`, or `Runner <name>`. On the hub, it lists the kinds of all hosts, with the host of each. A peer lists its own and links to the hub's page. A details card shows one kind: the server command, the sidecars, the caps, the workspace, the tools and the endpoints. `GET /api/v1/host` gives the kinds in `kindDetails`, as `GET /api/v1/kinds` gives them. An older gateway gives none.
 
 The Hosts page has a table of the remote runners of each host:
 
