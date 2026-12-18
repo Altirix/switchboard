@@ -56,12 +56,12 @@ type env struct {
 	cfg   Config
 }
 
-func testConfig(tb testing.TB, mode string) Config {
+func testConfig(tb testing.TB) Config {
 	tb.Helper()
 	c, err := ParseConfig([]byte(`{"listen":"127.0.0.1:0","stateDir":` + quote(tb.TempDir()) + `,
 		"allowedOrigins":["https://portal.example"],
 		"kinds":{"p":{"server":{"command":[` + quote(os.Args[0]) + `],
-			"env":{"` + testmcp.EnvVar + `":"` + mode + `","SWITCHBOARD_EXTRA":"x"}},"stopGrace":"5s"}}}`))
+			"env":{"` + testmcp.EnvVar + `":"` + testmcp.ModeServe + `","SWITCHBOARD_EXTRA":"x"}},"stopGrace":"5s"}}}`))
 	must(tb, err)
 	return c
 }
@@ -87,7 +87,7 @@ func quote(s string) string {
 
 func newEnv(tb testing.TB, change func(*Config, *Options)) *env {
 	tb.Helper()
-	cfg := testConfig(tb, testmcp.ModeServe)
+	cfg := testConfig(tb)
 	clock := &fakeClock{now: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
 	var n atomic.Int64
 	opt := Options{Now: clock.Now, NewID: func() string { return fmt.Sprintf("S%04d", n.Add(1)) }}

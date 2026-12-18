@@ -113,8 +113,8 @@ The runner starts each session's server in a transient systemd unit of its own. 
 | `runner.enable` | `false` | Runs the `switchboard-runner` service as root, and points the gateway at its socket |
 | `runner.user` | `switchboard-server` | The user of each server. The module makes it, in the group `switchboard`. |
 | `runner.kinds.<name>.user` | `runner.user` | The user of this kind's servers. You make this user, in the group `switchboard`. |
-| `runner.kinds.<name>.memoryMax` | None | `MemoryMax` of each server's unit |
-| `runner.kinds.<name>.tasksMax` | None | `TasksMax` of each server's unit |
+| `runner.kinds.<name>.memoryMax` | None | The cap of `MemoryMax` of each unit of the kind. The owner can set a lower limit in the portal. |
+| `runner.kinds.<name>.tasksMax` | None | The cap of `TasksMax` of each unit of the kind. The owner can set a lower limit in the portal. |
 
 The gateway sends a small request on a unix socket. Only the group `switchboard` can open the socket. The runner checks each request against its config. The config comes from the module, not from the gateway. The runner then starts the unit `switchboard-<session>.service`:
 

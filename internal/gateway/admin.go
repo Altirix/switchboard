@@ -188,6 +188,8 @@ type KindInfo struct {
 	// Tools is the number of tools from the probe, and Live the number of live sessions.
 	Tools int `json:"tools"`
 	Live  int `json:"live"`
+	// Limits are the limits of the kind's units, when the gateway has the runner.
+	Limits *KindLimits `json:"limits,omitempty"`
 }
 
 // Kinds gives every kind, sorted by name.
@@ -199,7 +201,11 @@ func (s *Server) Kinds() []KindInfo {
 	out := make([]KindInfo, 0, len(s.kinds))
 	for _, name := range s.cfg.KindNames() {
 		k := s.kinds[name]
-		out = append(out, KindInfo{Name: name, Kind: k.Kind, Tools: len(k.probe.Tools), Live: live[name]})
+		info := KindInfo{Name: name, Kind: k.Kind, Tools: len(k.probe.Tools), Live: live[name]}
+		if l, ok := s.KindLimits(name); ok {
+			info.Limits = &l
+		}
+		out = append(out, info)
 	}
 	return out
 }

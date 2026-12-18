@@ -14,4 +14,23 @@
   </tr>{{end}}</tbody>
 </table></div>
 <p class="muted small">To add a kind, add it to the gateway's Nix config (docs/design.md, section 14c).</p>
+{{$limited := false}}{{range .Data.Kinds}}{{if .Limits}}{{$limited = true}}{{end}}{{end}}
+{{if $limited}}
+<section aria-labelledby="limits-h">
+  <h2 id="limits-h">Unit limits</h2>
+  <p class="sub">Each session's server and sidecars run in units with these limits. Nix sets the cap. You can set lower limits here. Units that start from now get them.</p>
+  {{range .Data.Kinds}}{{if .Limits}}{{$l := .Limits}}{{$id := printf "limits-%s" .Name}}
+  <form class="card form" method="post" action="/{{$v.Host}}/kinds/{{.Name}}/limits" aria-labelledby="{{$id}}">
+    {{template "csrf" $v.CSRF}}
+    <h3 id="{{$id}}">{{.Name}}</h3>
+    <p class="hint">Cap: {{$l.Cap}}. Now: {{$l.Applied}}.</p>
+    <div class="field"><label for="{{$id}}-mem">Memory</label><input type="text" id="{{$id}}-mem" name="memoryMax" value="{{$l.Set.MemoryText}}" placeholder="{{or $l.Cap.MemoryText "no limit"}}" aria-describedby="{{$id}}-mem-hint" autocomplete="off">
+      <p class="hint" id="{{$id}}-mem-hint">A size such as 512M or 2G. Empty takes the cap.</p></div>
+    <div class="field"><label for="{{$id}}-tasks">Tasks</label><input type="text" id="{{$id}}-tasks" name="tasksMax" value="{{$l.Set.TasksText}}" placeholder="{{or $l.Cap.TasksText "no limit"}}" inputmode="numeric" aria-describedby="{{$id}}-tasks-hint" autocomplete="off">
+      <p class="hint" id="{{$id}}-tasks-hint">The most processes and threads. Empty takes the cap.</p></div>
+    <div class="form-actions"><button class="btn primary" type="submit">Save limits of {{.Name}}</button></div>
+  </form>
+  {{end}}{{end}}
+</section>
+{{end}}
 {{end}}

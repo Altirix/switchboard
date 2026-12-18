@@ -131,7 +131,7 @@ func TestSpawnRunsTheServerThroughSystemdRun(t *testing.T) {
 		"--pipe", "--property=User=switchboard-server", "--property=Group=switchboard",
 		"--property=TemporaryFileSystem=" + e.cfg.StateDir, "--property=BindPaths=" + session,
 		"--property=BindReadOnlyPaths=-" + filepath.Join(e.cfg.StateDir, "projects", "app", "samples"),
-		"--property=MemoryMax=1G", "--property=TasksMax=64", "--property=TimeoutStopSec=2000ms", "--property=NoNewPrivileges=yes",
+		"--property=MemoryMax=1073741824", "--property=TasksMax=64", "--property=TimeoutStopSec=2000ms", "--property=NoNewPrivileges=yes",
 	} {
 		if !slices.Contains(args, want) {
 			t.Errorf("no %s in %v", want, args)
@@ -395,10 +395,11 @@ func TestConfig(t *testing.T) {
 		t.Fatalf("config = %+v, %v", c, err)
 	}
 	for body, want := range map[string]string{
-		`{"socket":"r.sock","stateDir":"/s","group":"g","kinds":{"a":{"user":"u"}}}`:     "absolute socket",
-		`{"socket":"/r.sock","stateDir":"/s","group":"g"}`:                               "no kinds",
-		`{"socket":"/r.sock","stateDir":"/s","group":"g","kinds":{"a":{"user":"root"}}}`: "not root",
-		`{"socket":"/r.sock","stateDir":"/s","group":"g","kinds":{},"extra":1}`:          "unknown field",
+		`{"socket":"r.sock","stateDir":"/s","group":"g","kinds":{"a":{"user":"u"}}}`:                     "absolute socket",
+		`{"socket":"/r.sock","stateDir":"/s","group":"g"}`:                                               "no kinds",
+		`{"socket":"/r.sock","stateDir":"/s","group":"g","kinds":{"a":{"user":"root"}}}`:                 "not root",
+		`{"socket":"/r.sock","stateDir":"/s","group":"g","kinds":{"a":{"user":"u","memoryMax":"lots"}}}`: "memoryMax",
+		`{"socket":"/r.sock","stateDir":"/s","group":"g","kinds":{},"extra":1}`:                          "unknown field",
 	} {
 		if _, err := LoadConfig(write(body)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: err = %v", body, err)

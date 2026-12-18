@@ -208,7 +208,7 @@ func TestEndStepFailureParks(t *testing.T) {
 
 func TestKindErrors(t *testing.T) {
 	t.Parallel()
-	base := testConfig(t, "serve")
+	base := testConfig(t)
 	editKind(&base, func(k *Kind) { k.Capabilities = []string{"workspace"} })
 	dup := Tool{Definition: json.RawMessage(`{"name":"workspace_status"}`)}
 	for name, opt := range map[string]Options{

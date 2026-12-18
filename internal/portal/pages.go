@@ -123,6 +123,8 @@ var messages = map[string]banner{
 	"cache-analyse":    {"ok", "The analysis started.", "Its cache is ready for every session of the project when the build ends."},
 	"cache-purge":      {"ok", "The cache was deleted.", "Analyse makes it again."},
 	"render-started":   {"ok", "The render started.", "Reload the page to see the images when it ends."},
+	"limits-saved":     {"ok", "The limits were saved.", "Units that start from now get them. Units that run keep theirs."},
+	"limits-refused":   {"danger", "The limits were refused.", "Give a size such as 512M or 2G and a number of tasks, at or below the cap. Leave a field empty to take the cap."},
 	"access-check":     {"ok", "The relay checks the deploy key.", "Reload the page in a few seconds to see the result."},
 	"key-rotation":     {"warn", "The relay deletes the deploy key and makes a new one.", "Reload the page to see the new key. Then replace the deploy key on the git host."},
 }

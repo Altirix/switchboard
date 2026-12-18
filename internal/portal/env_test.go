@@ -157,8 +157,14 @@ func newEnvWith(t *testing.T, edit func(*gateway.PortalListener)) *env {
 // need no server that runs.
 func newBareEnv(t *testing.T, kindsJSON string) *env {
 	t.Helper()
+	return newBareEnvWith(t, "", kindsJSON)
+}
+
+// newBareEnvWith is newBareEnv with more of the gateway's config, such as `"runner":{...},`.
+func newBareEnvWith(t *testing.T, more, kindsJSON string) *env {
+	t.Helper()
 	state := t.TempDir()
-	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + state + `",
+	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + state + `",` + more + `
 		"portal":{"listen":"z","trustedProxies":["127.0.0.1","::1/128"]},"kinds":` + kindsJSON + `}`))
 	if err != nil {
 		t.Fatal(err)

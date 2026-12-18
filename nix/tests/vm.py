@@ -67,6 +67,15 @@ with subtest("a project is data"):
     portal("POST", "/api/v1/projects", {"name": "app", "kind": "code", "repo": "/srv/remote.git"})
     machine.wait_until_succeeds("test -e /var/lib/switchboard/projects/app/cache.git/refs/heads/main", timeout=60)
 
+if RUNNER:
+    with subtest("the owner sets a limit below the cap of Nix"):
+        limits = json.loads(portal("PUT", "/api/v1/kinds/code/limits", {"memoryMax": "", "tasksMax": "256"}))
+        assert limits == {"cap": {"tasksMax": 512}, "set": {"tasksMax": 256}}, limits
+        machine.fail(
+            "curl -sf -X PUT -H 'X-Forwarded-User: owner' -H 'X-Portal-Request: 1' -H 'Content-Type: application/json' "
+            f"""-d '{{"tasksMax":"513"}}' {PORTAL}/api/v1/kinds/code/limits"""
+        )
+
 with subtest("a save reaches the remote through the relay"):
     sid = open_session("agent/vm")
     call(sid, "write", {"path": "a.txt", "content": "one"})
@@ -91,6 +100,11 @@ if RUNNER:
         assert seen["names"] == [sid], seen
         machine.succeed(f"systemctl is-active switchboard-{sid.lower()}.service")
         machine.succeed(f"systemctl is-active switchboard-sidecar-{sid.lower()}-engine.service")
+
+    with subtest("the runner: the session's units get the owner's limit"):
+        for unit in [f"switchboard-{sid.lower()}", f"switchboard-sidecar-{sid.lower()}-engine"]:
+            tasks = machine.succeed(f"systemctl show -p TasksMax --value {unit}.service").strip()
+            assert tasks == "256", (unit, tasks)
 
 with subtest("a crash: the restarted gateway pushes the orphan's work"):
     call(sid, "write", {"path": "b.txt", "content": "two"})

@@ -59,6 +59,8 @@ type Request struct {
 	// Sidecar names a sidecar of the session or the probe. The spawn starts it in a unit of its own, with the same
 	// user, limits and folders as the server, and the connection carries its standard input and output.
 	Sidecar string `json:"sidecar,omitempty"`
+	// Limits are limits below the kind's cap, for a session's server or sidecar. A field of 0 takes the cap.
+	Limits Limits `json:"limits,omitzero"`
 }
 
 // Response is the runner's answer, one line of JSON. After a spawn that worked, the connection carries the

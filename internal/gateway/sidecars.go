@@ -99,7 +99,7 @@ func (s *Session) startSidecars(ctx context.Context, expand func(string) string)
 	if err := s.srv.makeSocketDir(dir); err != nil {
 		return err
 	}
-	req := runner.Request{Kind: s.project.Kind, Project: s.project.Name, Session: s.id, Locked: s.locked(ctx)}
+	req := runner.Request{Kind: s.project.Kind, Project: s.project.Name, Session: s.id, Locked: s.locked(ctx), Limits: s.srv.spawnLimits(s.project.Kind)}
 	specs := k.sidecarSpecs(expand, dir, s.Workdir(), s.envVars(), &logWriter{log: s.srv.opt.Log, session: s.id})
 	g, err := sidecar.Start(ctx, specs, s.grace(), s.srv.sidecarStarter(req, s.grace()))
 	if err != nil {

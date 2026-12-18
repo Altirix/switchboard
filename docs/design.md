@@ -439,6 +439,8 @@ The runner:
    `StandardOutputFileDescriptor`, and sends the other end to the gateway with `SCM_RIGHTS`. This is the stdio bridge.
 6. Starts each sidecar of a session in a unit of its own, with the same settings as the server's unit. The units of a
    session share the session's socket folder. The runner stops a sidecar's unit when the gateway's connection closes.
+7. Refuses memory and task limits above the kind's cap in its own config. Lower limits in a request apply to the
+   unit. The owner sets them in the portal (gateway.md 15.1).
 
 ## 7. Implementation stack
 
@@ -872,7 +874,7 @@ KiCad has no analysis cache. Its read-only shared data (symbols, footprints, 3D 
 |-------|-------|--------|
 | Type slice (`rea.slice`, `kicad.slice`) | `MemoryMax` (today 75% on REA) | NixOS config |
 | Project | `maxSessions` (default 3) and `memoryShare` | Module option |
-| Session | `MemoryMax`, `TasksMax`, `CPUWeight` in its transient unit | Adapter default plus project override |
+| Session | `MemoryMax`, `TasksMax`, `CPUWeight` in its transient unit | The runner's cap from Nix, or a lower limit that the owner sets in the portal |
 | Job inside a session (KiCad) | Niced, killed first (today's `OOMPolicy=continue`) | Adapter |
 
 Session reservation (admission control):

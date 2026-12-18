@@ -93,6 +93,7 @@ type Server struct {
 	// drainingProjects are the projects that drain on their own, without the host.
 	drainingProjects map[string]bool
 	audit            *auditLog
+	limits           *limitBook
 }
 
 // kindState is a kind with what the gateway made for it: the probe result, its capabilities and its tools.
@@ -125,6 +126,11 @@ func New(cfg Config, opt Options) (*Server, error) {
 	if err := s.audit.load(); err != nil {
 		return nil, err
 	}
+	limits, err := loadLimits(cfg.StateDir)
+	if err != nil {
+		return nil, err
+	}
+	s.limits = limits
 	edge, err := ParsePrefixes(cfg.TrustedProxies)
 	if err != nil {
 		return nil, err
