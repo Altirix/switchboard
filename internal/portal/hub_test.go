@@ -261,3 +261,28 @@ func TestHubOverviewIsQuietForAHealthyPeer(t *testing.T) {
 		t.Error("the overview lists a peer that answers and has no parked sessions")
 	}
 }
+
+func TestHubHostsPageNamesTheFailedChecksOfAPeerThatIsNotReady(t *testing.T) {
+	t.Parallel()
+	token := hubToken(t, "a-hub-token-of-enough-characters")
+	// The peer has a kind with the relay, and no relay calls it.
+	hub, _ := hubAndPeer(t, token, token)
+
+	page := hub.get("/hosts", http.StatusOK)
+
+	contains(t, page, "Not ready", gateway.CheckRelay)
+}
+
+func TestHostAPIGivesTheFailedReadinessChecks(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+
+	var info HostInfo
+	if err := json.Unmarshal([]byte(e.get("/api/v1/host", http.StatusOK)), &info); err != nil {
+		t.Fatal(err)
+	}
+
+	if info.Ready == nil || info.Ready.Ready || !strings.Contains(strings.Join(info.Ready.Failed(), ","), gateway.CheckRelay) {
+		t.Fatalf("ready = %+v", info.Ready)
+	}
+}

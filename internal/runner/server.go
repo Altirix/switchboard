@@ -136,9 +136,10 @@ func (s *Server) handle(c net.Conn) {
 		err = req.check()
 	}
 	if err == nil && req.Op != OpSpawn {
-		if req.Op == OpSignal {
+		switch req.Op {
+		case OpSignal:
 			err = s.signal(req.Unit, req.Signal)
-		} else {
+		case OpBind:
 			err = s.bind(req.Unit, req.Path, req.ReadOnly)
 		}
 		s.answer(uc, Response{Unit: req.Unit}, err)

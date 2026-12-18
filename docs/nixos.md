@@ -152,6 +152,21 @@ Then give `lab4` as the token file on the Hosts page. The gateway also writes to
 
 When the gateway stops, each live session makes a WIP commit and pushes it. Then the gateway stops each server. Before a host reset, drain the host in the portal. When the portal says "Safe to reset", no work is left on the host.
 
+### 6.1 A health check at the edge
+
+The gateway's `GET /readyz` on `settings.listen` gives HTTP 503 when a new session cannot start, or while the host drains. See [gateway.md](gateway.md), section 12.3. The module does not use it. Give it to the edge, so that the edge stops sending sessions to a host that is not ready. For example, with Caddy:
+
+```nix
+services.caddy.virtualHosts."mcp.example.com".extraConfig = ''
+  reverse_proxy 127.0.0.1:8411 {
+    health_uri /readyz
+    health_interval 10s
+  }
+'';
+```
+
+The probe needs no token, and it tells only the names and the states of its checks. To see why a check fails, run `curl http://127.0.0.1:8411/readyz?verbose` on the host. Set `settings.minFreeSpace` to change the free space that the `space` check asks for.
+
 When the gateway stops without its end path, the next start ends the orphaned sessions. See [gateway.md](gateway.md), section 13.
 
 ## 7. The VM test
@@ -160,11 +175,11 @@ When the gateway stops without its end path, the next start ends the orphaned se
 
 | Step | Check |
 |---|---|
-| 1 | The portal API adds a project |
+| 1 | The portal API adds a project. Then `GET /readyz` gives HTTP 200. |
 | 2 | A save reaches the remote through the relay |
 | 3 | Only in `vm-runner`: the server runs as `switchboard-server`, and sees only its own session folder |
 | 4 | After a SIGKILL of the gateway, the restarted gateway pushes the orphan's work |
-| 5 | A drain ends the live session with a push, then says that the host is safe to reset |
+| 5 | A drain ends the live session with a push, then says that the host is safe to reset. `GET /readyz` gives HTTP 503 during the drain, and HTTP 200 after the resume. |
 | 6 | The audit log has the owner's actions and the sessions |
 
 The test needs KVM. On a host without KVM, it is very slow.

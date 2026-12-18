@@ -111,6 +111,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `samples.maxFile` | 1 GiB | The largest sample, in bytes |
 | `samples.quota` | 50 GiB | The most that the samples of one project can use, in bytes. Each blob counts once. |
 | `memoryBudget` | None | The memory that all sessions can reserve, in bytes. See section 12. |
+| `minFreeSpace` | 1 GiB | The free space that the state folder must have for the readiness probe to pass, in bytes. See section 12.3. |
 | `parkedRetention` | `168h` | How long a parked session keeps its work. Then the gateway deletes it. `0s` keeps it until the owner discards it. See section 13. |
 | `units` | None | How the `units` capability finds units and checks claims. See section 11. |
 | `kinds.<name>` | Required | 1 to 63 of `a-z`, `0-9` and `-` |
@@ -478,7 +479,7 @@ Each host runs its own gateway. One gateway's portal can also show the others. T
 | The token | The hub sends a token for each peer. A request from the hub's address without the token gets HTTP 403. |
 | The owner | The hub sends the owner's name from the edge. The peer checks and audits a change as if the owner made it. |
 
-The Hosts page has one row for each host. It shows the sessions, memory, CPU, gateway version and last contact. A peer that does not answer shows "Unreachable", with its last known values and no actions. The hub then waits longer before it reads that peer again, up to 5 minutes. The overview lists a peer that does not answer, and a peer with parked sessions.
+The Hosts page has one row for each host. It shows the sessions, memory, CPU, gateway version, last contact and readiness (section 12.3). A peer that does not answer shows "Unreachable", with its last known values and no actions. The hub then waits longer before it reads that peer again, up to 5 minutes. The overview lists a peer that does not answer, and a peer with parked sessions.
 
 A peer with an older gateway shows "Older gateway". A peer whose `portal.host` is not its name in `portal.peers` shows "Calls itself" and that name. Its pages do not work through the hub until you fix the name.
 
@@ -893,6 +894,39 @@ A drain stops new sessions and ends each live session with the reason `drain`. D
 | `/<host>/projects/<name>/drain` | The same for one project in the portal. Type the project name to start the drain. |
 
 A project that drains refuses new sessions with code -32007, and the error names the project. A host drain covers each project. While the host drains, you cannot resume one project on its own. The state of a project drain is in memory: a gateway restart ends it, as it ends a host drain.
+
+### 12.3 Readiness
+
+`GET /readyz` on the MCP listener tells whether a new session can start. It tests what a session needs, so an edge can stop sending sessions before one fails. `GET /api/v1/version` on the portal only tells that the gateway runs.
+
+| Check | Passes when | Present |
+|---|---|---|
+| `state` | The gateway can write and remove a file in `stateDir` | Always |
+| `space` | `stateDir` has at least `minFreeSpace` bytes free | Always |
+| `runner` | The runner answers a ping on its socket | With `runner` |
+| `relay` | The relay called the relay API in the last 2 minutes | When a kind uses the `relay` capability |
+| `drain` | The host does not drain. A drain of one project does not count. | Always |
+
+The answer is HTTP 200 when each check passes, else HTTP 503. The body is JSON:
+
+```json
+{"ready":false,"checks":[{"name":"state","ok":true},{"name":"space","ok":true},{"name":"drain","ok":false}]}
+```
+
+With `?verbose`, each failed check also has a `reason`. A reason is a fixed text. It names no path, no address and no secret. The log has the full error, once when a check starts to fail.
+
+The probe needs no token, as it tells only the names and the states. It does not change with the project or the client. It answers `GET` and `HEAD` only.
+
+The probe is cheap and has a time limit:
+
+- The `state`, `space` and `runner` checks run at the same time, for at most 2 seconds. A check without an answer in that time fails.
+- Their results stay for 3 seconds. Many probes in that time run the checks only once.
+- A check that hangs, such as on a disk that does not answer, keeps one run at most. The next probes fail it until that run returns.
+- The `relay` and `drain` checks read the gateway's memory at each probe. So a drain shows at once.
+
+The relay long-polls the events for 25 seconds at a time. So a live relay calls much more often than every 2 minutes. When the relay stops, the gateway cannot push, and new work stays on the host. A gateway that has just started fails `relay` until the relay calls for the first time.
+
+The hub's Hosts page shows "Not ready" and the failed checks for each host that is not ready. A host that drains shows "Draining" only. `GET /api/v1/host` gives the result in `ready`, with the reasons. A gateway older than 0.5 gives no `ready`.
 
 ## 13. Crash recovery
 

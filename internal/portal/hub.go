@@ -62,6 +62,8 @@ type HostInfo struct {
 	CPU      float64 `json:"cpu"`
 	Cores    int     `json:"cores"`
 	Draining bool    `json:"draining"`
+	// Ready is the result of the gateway's readiness probe. It is nil from a gateway older than the probe.
+	Ready *gateway.Readiness `json:"ready,omitempty"`
 }
 
 // hubAuth is, on a peer, the hub that may call this portal.
@@ -350,9 +352,10 @@ func (pe *peer) tokenFailed(err error) {
 // hostInfo is this gateway's own row of the Hosts page.
 func (p *Portal) hostInfo() HostInfo {
 	d := p.srv.Drained("")
+	ready := p.srv.Ready()
 	info := HostInfo{
 		VersionInfo: p.versionInfo(), Budget: p.budget, Cores: runtime.NumCPU(),
-		Draining: d.Draining, Live: d.Live, Parked: d.Parked,
+		Draining: d.Draining, Live: d.Live, Parked: d.Parked, Ready: &ready,
 	}
 	for _, k := range p.srv.Kinds() {
 		info.Kinds = append(info.Kinds, k.Name)

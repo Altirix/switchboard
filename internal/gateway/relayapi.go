@@ -93,6 +93,7 @@ func (a *RelayAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	defer a.srv.relayCall()()
 	switch {
 	case r.URL.Path == "/v1/events" && r.Method == http.MethodGet:
 		a.events(w, r)
