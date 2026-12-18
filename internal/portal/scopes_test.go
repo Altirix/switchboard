@@ -753,3 +753,23 @@ func TestAScopesFileWithABadHashStopsTheStart(t *testing.T) {
 		})
 	}
 }
+
+func TestAScopesPageShowsOnlyItsOwnRecentEntries(t *testing.T) {
+	t.Parallel()
+	e := scopeEnvWith(t, testProfiles)
+	e.newProject("app", "code")
+	e.newScope(`{"name":"pair","members":[{"host":"local","project":"app"}]}`)
+	e.newScope(`{"name":"duo","members":[{"host":"local","project":"app"}]}`)
+	e.srv.Audit(gateway.AuditEntry{Actor: gateway.ScopePrefix + "pair", Action: "session.start", Project: "app"})
+	e.srv.Audit(gateway.AuditEntry{Actor: gateway.ScopePrefix + "duo", Action: "session.end", Project: "app"})
+	e.srv.Audit(gateway.AuditEntry{Actor: "owner", Action: "project.update", Target: "pair"})
+
+	page := e.get("/scopes/pair", http.StatusOK)
+
+	contains(t, page, "scope.create pair", "scope:pair session.start")
+	for _, other := range []string{"scope.create duo", "session.end", "project.update"} {
+		if strings.Contains(page, other) {
+			t.Errorf("the page of pair shows %q", other)
+		}
+	}
+}

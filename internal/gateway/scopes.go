@@ -111,8 +111,12 @@ func (s *Server) SetHeldScopes(held map[string][]string) error {
 		return err
 	}
 	for _, sess := range s.all() {
-		if sess.scope != "" && !s.holds(sess.project.Name, sess.scope) {
-			s.ending.Go(func() { sess.end("scope changed") })
+		if sess.scope == "" || s.holds(sess.project.Name, sess.scope) {
+			continue
+		}
+		// The session is ending when SetHeldScopes returns, and its process stops in the background.
+		if proc, stream, ok := sess.startEnd("scope changed"); ok {
+			s.ending.Go(func() { sess.finishEnd("scope changed", proc, stream) })
 		}
 	}
 	return nil
