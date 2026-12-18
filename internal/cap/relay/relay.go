@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/cap/kit"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 )
@@ -44,10 +45,10 @@ func WaitPushed(ctx context.Context, s *gateway.Session) error {
 	defer cancel()
 	e, err := s.WaitEvent(ctx, seq, func(e gateway.Event) bool { return answers(e, branch, commit) })
 	if err != nil {
-		return fmt.Errorf("no report from the relay on %s of branch %s: %w", short(commit), branch, err)
+		return fmt.Errorf("no report from the relay on %s of branch %s: %w", kit.Short(commit), branch, err)
 	}
 	if e.Type == gateway.EventPushRefused {
-		return fmt.Errorf("the relay refused %s of branch %s: %s", short(commit), branch, e.Detail)
+		return fmt.Errorf("the relay refused %s of branch %s: %s", kit.Short(commit), branch, e.Detail)
 	}
 	return nil
 }
@@ -103,5 +104,3 @@ func describe(e gateway.Event, commit string) string {
 		return "an older commit was pushed; waiting for the relay"
 	}
 }
-
-func short(id string) string { return id[:min(12, len(id))] }

@@ -112,3 +112,37 @@ func TestTheBranchOfAParkedHolderIsRefused(t *testing.T) {
 		t.Errorf("bind on the parked branch = %q, %v", out, isErr)
 	}
 }
+
+func TestTheOwnerSeesTheReservationsOfTheLead(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	lead := e.open()
+	if err := e.cap.m.SetLead("app", lead, e.branch(lead)); err != nil {
+		t.Fatal(err)
+	}
+	e.mcp.OK("app", lead, "plan_units", `{"action":"assign","unit":"board:io","to":"someone"}`)
+
+	got, err := e.cap.m.Reservations("app")
+
+	if err != nil || !slices.Equal(got, []Reservation{{Unit: "board:io", For: "someone"}}) {
+		t.Errorf("reservations = %+v, %v", got, err)
+	}
+}
+
+func TestClearingTheLeadEndsItsRights(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	lead := e.open()
+	if err := e.cap.m.SetLead("app", lead, e.branch(lead)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := e.cap.m.SetLead("app", "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	if l, err := e.cap.m.LeadOf("app"); err != nil || l != nil {
+		t.Errorf("lead = %+v, %v", l, err)
+	}
+	e.refused(lead, "plan_units", `{"action":"assign","unit":"board:io","to":"x"}`, "only the lead")
+}

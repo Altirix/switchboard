@@ -1,17 +1,11 @@
 package shared
 
 import (
-	"bytes"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"path/filepath"
-	"sync"
 	"time"
 
-	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/cap/kit"
 )
 
 // Change is a change request (docs/design.md, section 9.5).
@@ -100,54 +94,29 @@ func (st *State) clear(unit, shared string) bool {
 // store keeps the shared state of every project of a gateway, one lock for all.
 type store struct {
 	dir    string
-	mu     sync.Mutex
-	states map[string]*State
+	states kit.States[State]
 }
 
-var (
-	openMu sync.Mutex
-	opened = map[string]*store{}
-)
+var opened kit.PerDir[store]
 
 // open gives the store of a state folder. Every kind of a gateway shares it.
 func open(stateDir string) *store {
-	openMu.Lock()
-	defer openMu.Unlock()
-	root := filepath.Clean(stateDir)
-	if s, ok := opened[root]; ok {
-		return s
-	}
-	s := &store{dir: root, states: map[string]*State{}}
-	opened[root] = s
-	return s
-}
-
-func (s *store) path(project string) string {
-	return filepath.Join(s.dir, "projects", project, "shared.json")
+	return opened.Get(stateDir, func(dir string) *store {
+		return &store{dir: dir, states: kit.States[State]{
+			New: func() *State { return &State{Format: 1, Next: 1} },
+			Check: func(st *State) error {
+				if st.Format != 1 {
+					return fmt.Errorf("format %d is not known", st.Format)
+				}
+				return nil
+			},
+		}}
+	})
 }
 
 // with runs f on a project's state under the lock. When f reports a change, with saves the state.
 func (s *store) with(project string, f func(st *State) (bool, error)) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, ok := s.states[project]
-	if !ok {
-		loaded, err := s.load(project)
-		if err != nil {
-			return err
-		}
-		st = loaded
-		s.states[project] = st
-	}
-	changed, err := f(st)
-	if !changed {
-		return err
-	}
-	b, merr := json.MarshalIndent(st, "", "  ")
-	if merr != nil {
-		return errors.Join(err, merr)
-	}
-	return errors.Join(err, gateway.WriteFileAtomic(s.path(project), append(b, '\n')))
+	return s.states.With(filepath.Join(s.dir, "projects", project, "shared.json"), func(st *State, _ bool) (bool, error) { return f(st) })
 }
 
 // read runs f on a project's state under the lock, for a caller that does not change it.
@@ -156,24 +125,4 @@ func (s *store) read(project string, f func(st *State)) error {
 		f(st)
 		return false, nil
 	})
-}
-
-func (s *store) load(project string) (*State, error) {
-	b, err := os.ReadFile(s.path(project))
-	if errors.Is(err, fs.ErrNotExist) {
-		return &State{Format: 1, Next: 1}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var st State
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&st); err != nil {
-		return nil, fmt.Errorf("%s: %w", s.path(project), err)
-	}
-	if st.Format != 1 {
-		return nil, fmt.Errorf("%s: format %d is not known", s.path(project), st.Format)
-	}
-	return &st, nil
 }

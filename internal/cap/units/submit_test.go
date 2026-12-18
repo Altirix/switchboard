@@ -92,7 +92,4 @@ func TestExpand(t *testing.T) {
 	if got := string(expand(json.RawMessage(`{"p":"{path}"}`), units.Unit{ID: "a"})); got != `{"p":""}` {
 		t.Errorf("no path = %s", got)
 	}
-	if got := clip(strings.Repeat("x", maxCheckText+5)); len(got) != maxCheckText+len("…") {
-		t.Errorf("clip = %d", len(got))
-	}
 }

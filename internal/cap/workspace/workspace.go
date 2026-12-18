@@ -443,7 +443,7 @@ func short(id string) string {
 	if id == "" {
 		return "(no commit)"
 	}
-	return id[:min(12, len(id))]
+	return kit.Short(id)
 }
 
 // Status gives the workspace part of workspace_status.

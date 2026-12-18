@@ -9,8 +9,8 @@ import (
 	"os"
 	"path"
 	"slices"
-	"strings"
 
+	"github.com/Altirix/switchboard/internal/cap/kit"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/units"
@@ -32,11 +32,9 @@ var errNotLead = errors.New("only the lead may change the plan. The owner names 
 
 // plan runs plan_units (docs/design.md, section 9.6).
 func (c *Capability) plan(ctx context.Context, s *gateway.Session, raw json.RawMessage) (string, error) {
-	var a planArgs
-	d := json.NewDecoder(strings.NewReader(string(raw)))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&a); err != nil {
-		return "", fmt.Errorf("arguments: %w", err)
+	a, err := kit.Args[planArgs](raw)
+	if err != nil {
+		return "", err
 	}
 	lead := false
 	if err := c.m.read(s.Project().Name, func(t *Table) { lead = t.IsLead(s.ID()) }); err != nil {

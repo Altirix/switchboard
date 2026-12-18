@@ -86,11 +86,5 @@ func (c *Capability) reconcile(ctx context.Context, s *gateway.Session) error {
 
 // diff gives the items of a that are not in b.
 func diff(a, b []string) []string {
-	var out []string
-	for _, x := range a {
-		if !slices.Contains(b, x) {
-			out = append(out, x)
-		}
-	}
-	return out
+	return slices.DeleteFunc(slices.Clone(a), func(x string) bool { return slices.Contains(b, x) })
 }

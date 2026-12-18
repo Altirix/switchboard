@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Altirix/switchboard/internal/cap/kit"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gate"
@@ -19,7 +20,7 @@ import (
 // This file is the stale checks: it tracks which trees each session holds and refuses calls on a stale tree.
 
 func (c *Capability) sync(ctx context.Context, s *gateway.Session, raw json.RawMessage) (string, error) {
-	a, err := args[syncArgs](raw)
+	a, err := kit.Args[syncArgs](raw)
 	if err != nil {
 		return "", err
 	}

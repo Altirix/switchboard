@@ -1,17 +1,12 @@
 package records
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
-	"sync"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/cap/kit"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/reduce/records"
 )
@@ -44,36 +39,25 @@ var ErrNoConflict = errors.New("no conflict of the last merge holds this record"
 
 // Book keeps the State of each project, in <stateDir>/projects/<p>/records.json. One Book serves a state folder.
 type Book struct {
-	dir string
-	mu  sync.Mutex
+	dir    string
+	states kit.States[State]
 }
 
-var (
-	booksMu sync.Mutex
-	books   = map[string]*Book{}
-)
+var books kit.PerDir[Book]
 
 // OpenBook gives the Book of a gateway config.
 func OpenBook(cfg *gateway.Config) *Book {
-	booksMu.Lock()
-	defer booksMu.Unlock()
-	dir := filepath.Clean(cfg.StateDir)
-	if b, ok := books[dir]; ok {
-		return b
-	}
-	b := &Book{dir: dir}
-	books[dir] = b
-	return b
-}
-
-func (b *Book) path(project string) string {
-	return filepath.Join(b.dir, "projects", project, "records.json")
+	return books.Get(cfg.StateDir, func(dir string) *Book { return &Book{dir: dir} })
 }
 
 // State gives a project's state.
 func (b *Book) State(project string) (State, error) {
 	var out State
-	err := b.with(project, func(st *State) bool { out = *st; return false })
+	err := b.with(project, func(st *State) bool {
+		out = *st
+		out.Conflicts, out.Picks = slices.Clone(st.Conflicts), slices.Clone(st.Picks)
+		return false
+	})
 	return out, err
 }
 
@@ -103,32 +87,10 @@ func (st *State) holds(id string) bool {
 // with runs f on a project's state under the lock, and saves it when f reports a change. With unchanged, a run that
 // changes nothing gives that error.
 func (b *Book) with(project string, f func(st *State) bool, unchanged ...error) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	var st State
-	switch raw, err := os.ReadFile(b.path(project)); {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return err
-	default:
-		d := json.NewDecoder(bytes.NewReader(raw))
-		d.DisallowUnknownFields()
-		if err := d.Decode(&st); err != nil {
-			return fmt.Errorf("%s: %w", b.path(project), err)
+	return b.states.With(filepath.Join(b.dir, "projects", project, "records.json"), func(st *State, _ bool) (bool, error) {
+		if f(st) {
+			return true, nil
 		}
-	}
-	if !f(&st) {
-		if len(unchanged) > 0 {
-			return unchanged[0]
-		}
-		return nil
-	}
-	raw, err := json.MarshalIndent(st, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(b.path(project)), 0o750); err != nil {
-		return err
-	}
-	return gateway.WriteFileAtomic(b.path(project), append(raw, '\n'))
+		return false, errors.Join(unchanged...)
+	})
 }

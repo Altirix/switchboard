@@ -68,7 +68,10 @@ func (c *Capability) Tools() []gateway.Tool {
 			Definition: json.RawMessage(`{"name":"release_unit","description":"Save and push your work, then give a unit back so another session can take it.","inputSchema":{"type":"object","properties":{"unit":{"type":"string","description":"The unit id."}},"required":["unit"]}}`),
 			Call:       c.release,
 		},
-		{Definition: submitTool.Definition, Call: c.submit},
+		{
+			Definition: json.RawMessage(`{"name":"unit_submit","description":"Mark a unit that you hold as ready for review. It runs the project's checks, saves and pushes your work, and tells the owner. It refuses while a check fails or a shared unit that the unit needs has a newer version.","inputSchema":{"type":"object","properties":{"unit":{"type":"string","description":"The unit id."}},"required":["unit"]}}`),
+			Call:       c.submit,
+		},
 	}
 }
 
@@ -224,12 +227,7 @@ func (c *Capability) release(ctx context.Context, s *gateway.Session, args json.
 	if err != nil {
 		return "", err
 	}
-	held := false
-	_ = c.m.read(s.Project().Name, func(t *Table) {
-		h, ok := t.Holder(id)
-		held = ok && h.Session == s.ID()
-	})
-	if !held {
+	if !c.holds(s, id) {
 		return "", fmt.Errorf("this session does not hold %s", id)
 	}
 	note, err := c.saveAndPush(ctx, s, id)
@@ -241,6 +239,16 @@ func (c *Capability) release(ctx context.Context, s *gateway.Session, args json.
 	}
 	s.Emit(gateway.Event{Type: EventReleased, Detail: id})
 	return note + " Released " + id + ".", nil
+}
+
+// holds reports whether the session holds a unit.
+func (c *Capability) holds(s *gateway.Session, id string) bool {
+	held := false
+	_ = c.m.read(s.Project().Name, func(t *Table) {
+		h, ok := t.Holder(id)
+		held = ok && h.Session == s.ID()
+	})
+	return held
 }
 
 // saveAndPush saves the session's work before a release. With the relay, it also waits for the relay's report on the
@@ -266,7 +274,7 @@ func saveAndPush(ctx context.Context, s *gateway.Session, message string, relay 
 		return "", fmt.Errorf("the save failed: %w", err)
 	}
 	if changed {
-		note = "Saved " + commit[:min(12, len(commit))] + "."
+		note = "Saved " + kit.Short(commit) + "."
 	}
 	if relay {
 		if err := relaycap.WaitPushed(ctx, s); err != nil {
@@ -450,9 +458,9 @@ func claimBranch(s *gateway.Session) string {
 func (c *Capability) Prepare(_ context.Context, s *gateway.Session) error {
 	branch := claimBranch(s)
 	return c.m.with(s.Project().Name, func(t *Table) (bool, error) {
-		if i := slices.IndexFunc(t.Claims, func(cl Claim) bool { return branch != "" && cl.Branch == branch && cl.Session != s.ID() }); i >= 0 {
+		if cl, ok := find(t.Claims, func(cl Claim) bool { return branch != "" && cl.Branch == branch && cl.Session != s.ID() }); ok {
 			return false, fmt.Errorf("branch %s holds the unsaved claim of another session on %s. Start a new session on another branch",
-				branch, t.Claims[i].Unit)
+				branch, cl.Unit)
 		}
 		return t.SetBranch(s.ID(), branch), nil
 	})
@@ -490,15 +498,15 @@ func (c *Capability) Policy(p gateway.Project, branch string, pol *gate.Policy) 
 // Status gives the session's units.
 func (c *Capability) Status(s *gateway.Session) any {
 	var held []string
+	lead := false
 	err := c.m.read(s.Project().Name, func(t *Table) {
 		for _, h := range t.Held(s.ID()) {
 			held = append(held, h.Unit)
 		}
+		lead = t.IsLead(s.ID())
 	})
 	if err != nil {
 		return map[string]any{"error": err.Error()}
 	}
-	lead := false
-	_ = c.m.read(s.Project().Name, func(t *Table) { lead = t.IsLead(s.ID()) })
 	return map[string]any{"held": held, "maxPerSession": c.cfg.MaxPerSession, "lead": lead}
 }

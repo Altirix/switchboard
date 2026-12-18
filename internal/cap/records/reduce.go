@@ -231,12 +231,12 @@ func (c *Capability) pick(s *gateway.Session, id string) (found bool, err error)
 	if err != nil {
 		return false, err
 	}
+	defer root.Close()
 	var p *records.Record
 	dir := ""
 	for _, d := range c.folders(root, false) {
 		list, err := read(root, d)
 		if err != nil {
-			_ = root.Close()
 			return false, err
 		}
 		if i := slices.IndexFunc(list, func(r records.Record) bool { return r.ID == id }); i >= 0 {
@@ -244,7 +244,6 @@ func (c *Capability) pick(s *gateway.Session, id string) (found bool, err error)
 			break
 		}
 	}
-	_ = root.Close()
 	if p == nil {
 		return false, nil
 	}
@@ -261,8 +260,9 @@ func summary(results []folderResult) string {
 		return "No records to merge."
 	}
 	var b strings.Builder
-	listed := 0
+	listed, total := 0, 0
 	for _, f := range results {
+		total += len(f.conflicts)
 		fmt.Fprintf(&b, "Merged %d records into %d in %s%s. %d conflicts are in %s%s.\n",
 			f.n, len(f.merged), f.dir, MergedFile, len(f.conflicts), f.dir, ConflictsFile)
 		for _, cf := range f.conflicts {
@@ -277,17 +277,9 @@ func summary(results []folderResult) string {
 			fmt.Fprintf(&b, "%s %s: records %s. Pick one with reduce_records and pick.\n", cf.Addr, cf.Kind, strings.Join(ids, ", "))
 		}
 	}
-	if total := countConflicts(results); total > listed {
+	if total > listed {
 		fmt.Fprintf(&b, "%d more conflicts are in the files.\n", total-listed)
 	}
 	b.WriteString("Save to commit them.")
 	return b.String()
-}
-
-func countConflicts(results []folderResult) int {
-	n := 0
-	for _, f := range results {
-		n += len(f.conflicts)
-	}
-	return n
 }
