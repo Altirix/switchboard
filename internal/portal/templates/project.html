@@ -67,7 +67,7 @@
 <section aria-labelledby="recent-h">
   <div class="section-head"><h2 id="recent-h">Recent</h2><a href="/{{.Host}}/audit?project={{$p.Name}}">Audit</a></div>
   {{if $d.Recent}}
-  <div class="card"><table class="list"><caption class="sr-only">The last ten audit entries of the project</caption><tbody>
+  <div class="card"><table class="list" data-cards><caption class="sr-only">The last ten audit entries of the project</caption><tbody>
   {{range $d.Recent}}<tr><td class="mono muted"><time datetime="{{iso .Time}}" title="{{when .Time}}">{{clock .Time}}</time></td><td>{{.Actor}} {{.Action}}{{with .Target}} {{.}}{{end}}{{if ne .Result "ok"}}: {{.Result}}{{end}}</td></tr>{{end}}
   </tbody></table></div>
   {{else}}{{template "empty" (dict "Title" "Nothing yet.")}}{{end}}

@@ -8,8 +8,8 @@
     <td data-label="Host">{{if .Known}}<a href="/{{.Name}}/sessions">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{with .Address}}<br><span class="muted small mono">{{.}}</span>{{end}}{{if and .Nix (not .Self)}}<br><span class="tag">Managed by Nix</span>{{end}}</td>
     <td data-label="Kinds">{{with .Info.Kinds}}{{join . ", "}}{{else}}-{{end}}</td>
     <td data-label="Sessions">{{if .Known}}{{.Info.Live}} of {{.Info.Max}}{{if .Info.Parked}}, {{.Info.Parked}} parked{{end}}{{else}}-{{end}}</td>
-    <td data-label="Memory">{{if .Known}}{{size .Info.Memory}}{{if .Info.Budget}} of {{size .Info.Budget}}{{end}}{{else}}-{{end}}</td>
-    <td data-label="CPU">{{if .Known}}{{printf "%.1f" .Info.CPU}} of {{.Info.Cores}}{{else}}-{{end}}</td>
+    <td class="nowrap" data-label="Memory">{{if .Known}}{{size .Info.Memory}}{{if .Info.Budget}} of {{size .Info.Budget}}{{end}}{{else}}-{{end}}</td>
+    <td class="nowrap" data-label="CPU">{{if .Known}}{{printf "%.1f" .Info.CPU}} of {{.Info.Cores}}{{else}}-{{end}}</td>
     <td data-label="Gateway" class="mono">{{or .Info.Version "-"}}</td>
     <td data-label="Last contact">{{if .Self}}This portal{{else if .Known}}<time datetime="{{iso .Contact}}" title="{{when .Contact}}">{{ago .Contact $v.Now}}</time>{{else}}Never{{end}}</td>
     <td data-label="State">{{if .BadToken}}<span class="status tone-danger"><span aria-hidden="true">⚠</span> Token file</span><br><span class="muted small">{{.Down}}</span>

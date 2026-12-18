@@ -56,6 +56,7 @@ IDs: decisions PD01 to PD25, features PF01 to PF15, open questions PO1 to PO12.
 | PD23 | Large content has limits, and the page says so: diffs, file lists and tables page or fold past a limit (section 10, "Size limits"). The page shows the totals first and offers the full data as a download or a link. | A change request of 300 files must not freeze the page or hide what is in it. |
 | PD24 | Pages are built from a small set of shared parts (header, side nav, page head, table, stat tiles, banner, empty state, key and value list, diff, buttons) fed by data. A page adds its own layout only where no part fits: the browser view, the render view and the Resources chart. | The same parts give the same behaviour everywhere, and the Go templates map one to one. |
 | PD25 | Each page state (normal, empty, many rows, error, host down, dark, phone) is a state of one board, not a copy. | A fix to a page fixes all its states. |
+| PD26 | Text is never squeezed into a thin column, at desktop or phone size. A short value wraps to two lines at most. Longer text keeps three words a line or more. A time, a state and a value with its unit stay on one line. No page scrolls sideways. The e2e check `layout.spec.ts` checks each page. | A squeezed cell is hard to read and looks broken. |
 | PD16 | Boards first: no screen is built until its board is drawn and the owner agrees (as in Balance's UI rules). | No guessing of layout. |
 
 ## 3. Features

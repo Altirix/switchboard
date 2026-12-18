@@ -24,14 +24,14 @@
 <section aria-labelledby="calls-h">
   <div class="section-head"><h2 id="calls-h">Tool calls</h2><span class="muted small">last 50</span></div>
   {{if $s.Calls}}
-  <div class="card"><table class="list">
+  <div class="card"><table class="list" data-cards>
     <thead><tr><th scope="col">Time</th><th scope="col">Tool</th><th scope="col" class="right">Duration</th><th scope="col" class="right">Size</th><th scope="col">Result</th></tr></thead>
     <tbody>{{range $s.Calls}}<tr>
-      <td class="mono"><time datetime="{{iso .Time}}">{{clock .Time}}</time></td>
-      <td class="mono">{{.Tool}}</td>
-      <td class="right">{{dur .Duration}}</td>
-      <td class="right">{{size (int64 .Size)}}</td>
-      <td>{{if eq .Result "ok"}}<span class="status tone-ok">{{template "mark" "✔"}} ok</span>{{else}}<span class="status tone-danger">{{template "mark" "✖"}} {{.Result}}</span>{{with .Detail}}<div class="muted small">{{.}}</div>{{end}}{{end}}</td>
+      <td class="mono" data-label="Time"><time datetime="{{iso .Time}}">{{clock .Time}}</time></td>
+      <td class="mono" data-label="Tool">{{.Tool}}</td>
+      <td class="right" data-label="Duration">{{dur .Duration}}</td>
+      <td class="right" data-label="Size">{{size (int64 .Size)}}</td>
+      <td data-label="Result">{{if eq .Result "ok"}}<span class="status tone-ok">{{template "mark" "✔"}} ok</span>{{else}}<span class="status tone-danger">{{template "mark" "✖"}} {{.Result}}</span>{{with .Detail}}<div class="muted small">{{.}}</div>{{end}}{{end}}</td>
     </tr>{{end}}</tbody>
   </table></div>
   {{else}}{{template "empty" (dict "Title" "No tool calls yet.")}}{{end}}
