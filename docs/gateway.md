@@ -781,7 +781,7 @@ For each agent request, the edge asks the hub with a subrequest. It sends the ke
 |---|---|
 | 200, with `X-Switchboard-Scope: <name>` | The scope opens the path: `<prefix>/<project>/` and below for each project, or a path of a granted profile |
 | 401 | No key, or a key that the hub does not know. The answer is the same for each path, so it does not tell whether a project exists. |
-| 403 | A good key on a path that its scope does not open. A path with a `.` or `..` part, or with `//`, is refused too. |
+| 403 | A good key on a path that its scope does not open. A path with a `.` or `..` part, `//`, a backslash, a NUL or a bad escape is refused too. |
 | 429 | More than 200 failed checks at once, then more than 20 each second. A good key is never limited. |
 
 The prefix of a host is the path of its `portal.mcpBase`. A peer reports its own in `GET /api/v1/host`. Without `mcpBase`, the prefix is `/<host>`, as the portal shows. The check finds the scope by a map read of the key's SHA-256. It starts no session and writes no file.
