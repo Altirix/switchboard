@@ -16,6 +16,8 @@ let
   gatewayUnit = "switchboard-gateway";
   relayUnit = "switchboard-relay";
   runnerUnit = "switchboard-runner";
+  remoteUnit = "switchboard-remote-runner";
+  remote = cfg.runner.remote;
   runnerSocket = "/run/${runnerUnit}/runner.sock";
   credential = unit: name: "/run/credentials/${unit}.service/${name}";
 
@@ -27,6 +29,17 @@ let
   peerTokens = lib.mapAttrs' (
     name: file: lib.nameValuePair "peer-${name}-token" file
   ) cfg.gateway.peerTokenFiles;
+  # The remote runners' tokens, and the certificate of their listener (docs/gateway.md, section 16).
+  runnersSettings = cfg.gateway.settings.runners or { };
+  runnerTokens = lib.mapAttrs' (
+    name: file: lib.nameValuePair "runner-${name}-token" file
+  ) cfg.gateway.runnerTokenFiles;
+  runnersCert = lib.optionalAttrs (cfg.gateway.runnersCertFile != null) {
+    "runners-cert" = cfg.gateway.runnersCertFile;
+    "runners-key" = cfg.gateway.runnersKeyFile;
+  };
+  # The port of runners.listen, such as 8403 of "0.0.0.0:8403".
+  runnersPort = lib.toInt (lib.last (lib.splitString ":" runnersSettings.listen));
   # Each part sets values that the module owns. foldl' with recursiveUpdate keeps the parts that share a key.
   gatewaySettings = lib.foldl' lib.recursiveUpdate cfg.gateway.settings [
     (lib.optionalAttrs (cfg.gateway.relaySecretFile != null) {
@@ -47,6 +60,15 @@ let
       portal.peers = lib.mapAttrs (name: _: {
         tokenFile = credential gatewayUnit "peer-${name}-token";
       }) portalSettings.peers;
+    })
+    (lib.optionalAttrs (runnersSettings ? remote) {
+      runners.remote = lib.mapAttrs (name: _: {
+        tokenFile = credential gatewayUnit "runner-${name}-token";
+      }) runnersSettings.remote;
+    })
+    (lib.optionalAttrs (cfg.gateway.runnersCertFile != null) {
+      runners.certFile = credential gatewayUnit "runners-cert";
+      runners.keyFile = credential gatewayUnit "runners-key";
     })
     # The gateway gets the runner's caps, to check the owner's limits and to show them.
     (lib.optionalAttrs cfg.runner.enable {
@@ -74,6 +96,24 @@ let
       cfg.gateway.settings.kinds or { }
     );
   };
+  # The remote runner's config (docs/nixos.md, section 4.1): its gateway, its token and CA as credentials, and each
+  # kind with its own command, user and limits. The gateway sends no command.
+  remoteSettings = lib.filterAttrs (_: v: v != null) {
+    inherit (remote)
+      gateway
+      name
+      stateDir
+      certSha256
+      insecure
+      reconnectGrace
+      ;
+    tokenFile = credential remoteUnit "token";
+    caFile = if remote.caFile == null then null else credential remoteUnit "ca";
+    group = "switchboard-runner";
+    systemdRun = "${config.systemd.package}/bin/systemd-run";
+    systemctl = "${config.systemd.package}/bin/systemctl";
+    kinds = lib.mapAttrs (_: k: { inherit (remote) user; } // k) remote.kinds;
+  };
   relaySettings = cfg.relay.settings // {
     secretFile = credential relayUnit "relay-secret";
   };
@@ -82,6 +122,19 @@ let
   gatewayConfig = json.generate "gateway.json" gatewaySettings;
   runnerConfig = json.generate "runner.json" runnerSettings;
   relayConfig = json.generate "relay.json" relaySettings;
+  remoteConfig = json.generate "remote-runner.json" remoteSettings;
+
+  # The slice of the runner's units, local or remote (internal/runner: Slice). Its limits are for all the units
+  # together. Each unit has its own limits below them.
+  slice = {
+    description = "Switchboard sessions, sidecars, probes and cache builds";
+    sliceConfig = lib.filterAttrs (_: v: v != null) {
+      MemoryMax = cfg.runner.slice.memoryMax;
+      TasksMax = cfg.runner.slice.tasksMax;
+      CPUWeight = cfg.runner.slice.cpuWeight;
+      CPUQuota = cfg.runner.slice.cpuQuota;
+    };
+  };
 
   # A build step that checks a config file with `-check`, so a bad config fails the build of the system, not the
   # start of the service. It runs in the build sandbox, so it checks the config only: the service checks the host
@@ -236,6 +289,44 @@ in
         '';
       };
 
+      runnerTokenFiles = lib.mkOption {
+        type = lib.types.attrsOf lib.types.str;
+        default = { };
+        example = {
+          web = "/run/secrets/switchboard-runner-web";
+        };
+        description = ''
+          For each remote runner in `settings.runners.remote`, a file outside the Nix store with its token, at least
+          32 characters. The runner's host has the same token.
+        '';
+      };
+
+      runnersCertFile = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "/run/secrets/switchboard-runners.crt";
+        description = ''
+          The certificate of `settings.runners.listen`, in PEM, outside the Nix store. Set it with `runnersKeyFile`
+          unless `settings.runners.insecure` is set.
+        '';
+      };
+
+      runnersKeyFile = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "/run/secrets/switchboard-runners.key";
+        description = "The private key of `runnersCertFile`, in PEM, outside the Nix store.";
+      };
+
+      openRunnersFirewall = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = ''
+          Open the TCP port of `settings.runners.listen` in the firewall, so the remote runners can dial the gateway.
+          The gateway's host opens no other connection for them.
+        '';
+      };
+
       path = lib.mkOption {
         type = lib.types.listOf lib.types.package;
         default = [ ];
@@ -319,6 +410,96 @@ in
           description = "The CPUQuota of `switchboard.slice`. 100% is one CPU.";
         };
       };
+
+      remote = {
+        enable = lib.mkEnableOption ''
+          a remote runner on this host. It dials the gateway of another host and runs the kinds of its own config
+          there. This host opens no port for it
+        '';
+
+        gateway = lib.mkOption {
+          type = lib.types.str;
+          example = "https://gateway.example.internal:8403";
+          description = "The address of the gateway's `runners.listen`: `https://host:port`, or `http://host:port` with `insecure`.";
+        };
+
+        name = lib.mkOption {
+          type = lib.types.str;
+          example = "web";
+          description = "The runner's name in the gateway's `runners.remote`.";
+        };
+
+        tokenFile = lib.mkOption {
+          type = lib.types.str;
+          example = "/run/secrets/switchboard-runner-web";
+          description = "A file outside the Nix store with the runner's token: the same as the gateway's.";
+        };
+
+        caFile = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          example = "/etc/ssl/switchboard-ca.pem";
+          description = "The CA certificates that sign the gateway's certificate, in PEM. Set it or `certSha256`.";
+        };
+
+        certSha256 = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          description = "The SHA-256 of the gateway's certificate, in hex. The runner accepts only that certificate.";
+        };
+
+        insecure = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Plain TCP to the gateway, with no certificate. Only for tests.";
+        };
+
+        stateDir = lib.mkOption {
+          type = lib.types.str;
+          default = "/var/lib/switchboard-runner";
+          description = "The folder of the sessions' folders and sockets.";
+        };
+
+        reconnectGrace = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          example = "5m";
+          description = "How long the runner keeps its sessions when the connection drops. The default is 2m.";
+        };
+
+        user = lib.mkOption {
+          type = lib.types.str;
+          default = "switchboard-server";
+          description = ''
+            The user of each unit, unless a kind sets its own. The module makes it, in the group
+            switchboard-runner.
+          '';
+        };
+
+        kinds = lib.mkOption {
+          inherit (json) type;
+          default = { };
+          example = {
+            browser = {
+              memoryMax = "1500M";
+              server.command = [ "/run/current-system/sw/bin/browser-mcp" ];
+            };
+          };
+          description = ''
+            The kinds of this runner, as in docs/gateway.md, section 16: `user`, `memoryMax`, `tasksMax`, `server`,
+            `sidecars` and `sharedTmp`. The commands come from here, never from the gateway.
+          '';
+        };
+
+        firewall = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = ''
+            With nftables, refuse each connection of the units' users to the port of the gateway. A session's server
+            can then not speak to the gateway as the runner.
+          '';
+        };
+      };
     };
 
     relay = {
@@ -379,7 +560,32 @@ in
             && !lib.hasPrefix builtins.storeDir cfg.gateway.hostTokenDir;
           message = "services.switchboard.gateway.hostTokenDir must be an absolute path outside the Nix store.";
         }
+        {
+          assertion =
+            lib.attrNames (runnersSettings.remote or { }) == lib.attrNames cfg.gateway.runnerTokenFiles;
+          message = "services.switchboard.gateway: runnerTokenFiles must name each runner of settings.runners.remote, and no other.";
+        }
+        {
+          assertion =
+            (cfg.gateway.runnersCertFile != null) == (cfg.gateway.runnersKeyFile != null)
+            && (
+              runnersSettings == { }
+              || (runnersSettings.insecure or false) != (cfg.gateway.runnersCertFile != null)
+            );
+          message = "services.switchboard.gateway: set runnersCertFile and runnersKeyFile when settings.runners is set, unless it is insecure.";
+        }
+        {
+          assertion = lib.all (f: !lib.hasPrefix builtins.storeDir f) (
+            lib.attrValues (runnerTokens // runnersCert)
+          );
+          message = "services.switchboard.gateway: runnerTokenFiles, runnersCertFile and runnersKeyFile must not be in the Nix store.";
+        }
       ];
+
+      # The remote runners dial the gateway. Its host opens only this port for them.
+      networking.firewall.allowedTCPPorts = lib.optional (
+        runnersSettings ? listen && cfg.gateway.openRunnersFirewall
+      ) runnersPort;
 
       system.checks = lib.optional cfg.checkConfig (checkConfig "gateway" gatewayConfig);
 
@@ -425,7 +631,9 @@ in
           UMask = if cfg.runner.enable then "0007" else "0077";
           LoadCredential =
             lib.optional (cfg.gateway.relaySecretFile != null) "relay-secret:${cfg.gateway.relaySecretFile}"
-            ++ lib.mapAttrsToList (name: file: "${name}:${file}") (hubTokens // peerTokens);
+            ++ lib.mapAttrsToList (name: file: "${name}:${file}") (
+              hubTokens // peerTokens // runnerTokens // runnersCert
+            );
           Restart = "on-failure";
           RestartSec = "5s";
           # SIGTERM to the gateway only: it stops each session's server itself, after the WIP push.
@@ -454,17 +662,7 @@ in
         group = "switchboard";
       };
 
-      # Each unit of the runner runs in this slice (internal/runner: Slice). Its limits are for all the units
-      # together. Each unit has its own limits below them.
-      systemd.slices.switchboard = {
-        description = "Switchboard sessions, sidecars, probes and cache builds";
-        sliceConfig = lib.filterAttrs (_: v: v != null) {
-          MemoryMax = cfg.runner.slice.memoryMax;
-          TasksMax = cfg.runner.slice.tasksMax;
-          CPUWeight = cfg.runner.slice.cpuWeight;
-          CPUQuota = cfg.runner.slice.cpuQuota;
-        };
-      };
+      systemd.slices.switchboard = slice;
 
       # The runner runs as root, so it can start units as another user. It takes requests only from the group
       # switchboard, and sets each unit's user, limits and mounts from this config (docs/design.md, section 6.5).
@@ -484,6 +682,102 @@ in
           IPAddressDeny = "any";
           Restart = "on-failure";
           RestartSec = "5s";
+        };
+      };
+    })
+
+    (lib.mkIf remote.enable {
+      assertions = [
+        {
+          assertion =
+            remote.user != "root"
+            && lib.all (k: (k.user or remote.user) != "root") (lib.attrValues remote.kinds);
+          message = "services.switchboard.runner.remote: no kind may run as root.";
+        }
+        {
+          assertion = lib.all (f: f == null || !lib.hasPrefix builtins.storeDir f) [
+            remote.tokenFile
+            remote.caFile
+          ];
+          message = "services.switchboard.runner.remote: tokenFile and caFile must not be in the Nix store.";
+        }
+        {
+          assertion = remote.insecure || ((remote.caFile == null) != (remote.certSha256 == null));
+          message = "services.switchboard.runner.remote: set one of caFile and certSha256, unless insecure is set.";
+        }
+      ];
+
+      warnings = lib.optional (remote.firewall && !config.networking.nftables.enable) ''
+        services.switchboard.runner.remote.firewall needs networking.nftables.enable: the units' users can reach the
+        gateway's port.
+      '';
+
+      system.checks = lib.optional cfg.checkConfig (checkConfig "remote-runner" remoteConfig);
+
+      users.users.${remote.user} = {
+        isSystemUser = true;
+        group = "switchboard-runner";
+      };
+      users.groups.switchboard-runner = { };
+
+      systemd.slices.switchboard = slice;
+
+      # The units' users must not reach the gateway's port: only the runner speaks to the gateway. The runner's own
+      # sockets are unix sockets in its state folder, which the units cannot open.
+      networking.nftables =
+        let
+          on = remote.firewall && config.networking.nftables.enable;
+          users = lib.unique ([ remote.user ] ++ lib.catAttrs "user" (lib.attrValues remote.kinds));
+          port = lib.last (lib.splitString ":" (lib.removeSuffix "/" remote.gateway));
+          rule = "meta skuid { ${lib.concatStringsSep ", " users} } tcp dport ${port} reject";
+        in
+        {
+          tables.switchboard-runner = lib.mkIf on {
+            family = "inet";
+            content = ''
+              chain output {
+                type filter hook output priority 0; policy accept;
+                ${rule}
+              }
+            '';
+          };
+          # nft finds each user by its name when it checks the rules at build time. The build sandbox has no such
+          # users, so the check sees the user nobody in their place. The host loads the rule with the real users.
+          preCheckRuleset = lib.mkIf on ''
+            sed -i 's|${rule}|meta skuid nobody tcp dport ${port} reject|' ruleset.conf
+          '';
+        };
+
+      # The runner runs as root, so it can start units as another user. It dials the gateway and opens no port. It
+      # starts only the commands of its own config (docs/design.md, section 6.6).
+      systemd.services.${remoteUnit} = {
+        description = "Switchboard remote runner";
+        wantedBy = [ "multi-user.target" ];
+        after = [ "network-online.target" ];
+        wants = [ "network-online.target" ];
+        serviceConfig = {
+          ExecStart = "${lib.getExe cfg.package} remote-runner -config ${remoteConfig}";
+          StateDirectory = lib.mkIf (remote.stateDir == "/var/lib/switchboard-runner") "switchboard-runner";
+          StateDirectoryMode = "0750";
+          ReadWritePaths = [ "-${remote.stateDir}" ];
+          LoadCredential = [
+            "token:${remote.tokenFile}"
+          ]
+          ++ lib.optional (remote.caFile != null) "ca:${remote.caFile}";
+          UMask = "0077";
+          NoNewPrivileges = true;
+          ProtectSystem = "strict";
+          ProtectHome = true;
+          PrivateTmp = true;
+          RestrictAddressFamilies = [
+            "AF_UNIX"
+            "AF_INET"
+            "AF_INET6"
+          ];
+          Restart = "on-failure";
+          RestartSec = "5s";
+          # SIGTERM to the runner only: it stops its servers first, so the gateway sees each session end.
+          KillMode = "mixed";
         };
       };
     })

@@ -1288,7 +1288,7 @@ The journal has the kernel's message and the name of the unit, such as with `jou
 
 ## 16. Remote runners
 
-A remote runner runs a kind's servers on another host than the gateway. The runner dials the gateway. The gateway's host opens no connection. The gateway uses a remote runner as it uses the local one: it starts and stops sessions there. The design is in [design.md](design.md), section 6.6.
+A remote runner runs a kind's servers on another host than the gateway. The runner dials the gateway. The gateway's host opens no connection. The gateway uses a remote runner as it uses the local one: it starts and stops sessions there. The design is in [design.md](design.md), section 6.6. The NixOS module sets up both sides: see [nixos.md](nixos.md), section 4.1.
 
 ```text
 host A (opens nothing)                 host B (reaches the internet)

@@ -175,6 +175,72 @@ The limits of a kind apply to each unit. The limits of `runner.slice` apply to a
 
 A sidecar can give a session's display to the portal on its socket (docs/gateway.md, section 10.3). The module needs nothing more for it. Set `view.web` to the noVNC folder, `"${pkgs.novnc}/share/webapps/novnc"`. The socket folder belongs to the group `switchboard`. Give websockify `--unix-listen-mode=0660`, so that the group can connect to the socket.
 
+### 4.1 A remote runner
+
+A remote runner runs kinds on another host than the gateway. It dials the gateway, so the gateway's host opens no connection. See [gateway.md](gateway.md), section 16.
+
+On the gateway's host, set `settings.runners` and the secret files of the runners:
+
+```nix
+{
+  services.switchboard.gateway = {
+    runnerTokenFiles.web = "/run/secrets/switchboard-runner-web";
+    runnersCertFile = "/run/secrets/switchboard-runners.crt";
+    runnersKeyFile = "/run/secrets/switchboard-runners.key";
+    settings = {
+      kinds.browser.capabilities = [ "sidecars" ];
+      runners = {
+        listen = "0.0.0.0:8403";
+        remote.web.kinds = [ "browser" ];
+      };
+    };
+  };
+}
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `gateway.runnerTokenFiles.<name>` | None | A file outside the Nix store with the token of the runner `<name>`, at least 32 characters. Name each runner of `settings.runners.remote`. |
+| `gateway.runnersCertFile`, `gateway.runnersKeyFile` | None | The certificate and key of `settings.runners.listen`, in PEM, outside the Nix store |
+| `gateway.openRunnersFirewall` | `true` | Opens the TCP port of `settings.runners.listen` in the firewall |
+
+On the runner's host, set `runner.remote`. The kinds have their commands here, not in the gateway's config:
+
+```nix
+{
+  networking.nftables.enable = true;
+  services.switchboard.runner.remote = {
+    enable = true;
+    gateway = "https://gateway.example.internal:8403";
+    name = "web";
+    tokenFile = "/run/secrets/switchboard-runner-web";
+    caFile = "/etc/ssl/switchboard-ca.pem";
+    kinds.browser = {
+      memoryMax = "1500M";
+      server.command = [ "/run/current-system/sw/bin/browser-mcp" ];
+    };
+  };
+}
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `runner.remote.enable` | `false` | Runs the `switchboard-remote-runner` service as root |
+| `runner.remote.gateway` | Required | The gateway's `https://host:port` |
+| `runner.remote.name` | Required | The runner's name in the gateway's `settings.runners.remote` |
+| `runner.remote.tokenFile` | Required | A file outside the Nix store with the same token as the gateway's |
+| `runner.remote.caFile`, `runner.remote.certSha256` | None | How the runner checks the gateway's certificate. Set one of them. |
+| `runner.remote.insecure` | `false` | Plain TCP, for tests only |
+| `runner.remote.stateDir` | `/var/lib/switchboard-runner` | The sessions' folders and sockets |
+| `runner.remote.reconnectGrace` | `2m` | How long the sessions wait for the gateway when the connection drops |
+| `runner.remote.user` | `switchboard-server` | The user of each unit, unless a kind sets its own. The module makes it, in the group `switchboard-runner`. |
+| `runner.remote.kinds.<name>` | None | `user`, `memoryMax`, `tasksMax`, `server`, `sidecars` and `sharedTmp`, as in gateway.md, section 16 |
+| `runner.remote.firewall` | `true` | With nftables, the units' users cannot connect to the gateway's port |
+
+The runner opens no port. It loads the token and the CA file as systemd credentials. Its units are in `switchboard.slice`, with the limits of `runner.slice`. The build checks the runner's config with `switchboard remote-runner -check`.
+
+The firewall rule needs `networking.nftables.enable`. Without it, the module gives a warning. The rule rejects each connection to the gateway's port from the users of the kinds. Thus a session's server cannot speak to the gateway in the runner's place.
+
 ## 5. Secrets
 
 The module writes each config to the Nix store. Every user of the host can read the Nix store, so put no secret in `settings`. The module loads each secret file as a systemd credential. The config then names the credential's path in `/run/credentials`. A secret file must not be in the Nix store: the module refuses it.
@@ -214,7 +280,7 @@ A relay that does not call is only a warning in the body. It does not give HTTP 
 
 ## 7. The VM test
 
-`nix flake check` runs `checks.<system>.vm` and `checks.<system>.vm-runner`. It also runs `checks.<system>.config-check`, with no VM. That check builds a system with a good config of each service, and one with a bad config. The bad config must fail the build, and the log must name each problem. One VM runs the gateway, the relay and a bare repository for the remote. In `vm-runner`, the runner starts each server.
+`nix flake check` runs `checks.<system>.vm`, `checks.<system>.vm-runner` and `checks.<system>.vm-remote`. It also runs `checks.<system>.config-check`, with no VM. That check builds a system with a good config of each service, and one with a bad config. The bad config must fail the build, and the log must name each problem. One VM runs the gateway, the relay and a bare repository for the remote. In `vm-runner`, the runner starts each server.
 
 | Step | Check |
 |---|---|
@@ -225,5 +291,17 @@ A relay that does not call is only a warning in the body. It does not give HTTP 
 | 5 | After a SIGKILL of the gateway, the restarted gateway pushes the orphan's work |
 | 6 | A drain ends the live session with a push, then says that the host is safe to reset. `GET /readyz` gives HTTP 503 during the drain, and HTTP 200 after the resume. |
 | 7 | The audit log has the owner's actions and the sessions |
+
+`vm-remote` has two machines. The machine `gateway` runs the gateway. The machine `remote` runs a remote runner that dials the gateway over TLS:
+
+| Step | Check |
+|---|---|
+| 1 | The runner connects. The portal shows it and its kind, and the `runners` check of `GET /readyz` passes. |
+| 2 | The runner listens on no port |
+| 3 | A session's server and sidecar run on `remote`, as `switchboard-server`, in the runner's folders. Nothing runs on `gateway`. |
+| 4 | The units have the runner's cap of `tasksMax` and are in `switchboard.slice` |
+| 5 | The units' user cannot connect to the gateway's port. The runner's own user can. |
+| 6 | The end of the session stops its units and deletes its folders on `remote` |
+| 7 | The audit names the runner of the session |
 
 The test needs KVM. On a host without KVM, it is very slow.
