@@ -168,3 +168,19 @@ func TestCheckRefusesAConfigThatCannotBeRead(t *testing.T) {
 		}
 	}
 }
+
+// A gateway config that no edge names clients for passes the check, and the check says what to set.
+func TestCheckWarnsWhenNoEdgeNamesTheClients(t *testing.T) {
+	t.Parallel()
+	path := writeJSON(t, map[string]any{
+		"listen": "127.0.0.1:0", "stateDir": filepath.Join(t.TempDir(), "state"),
+		"kinds": map[string]any{"code": map[string]any{"server": map[string]any{"command": []string{"/bin/true"}}}},
+	})
+	var out, errOut bytes.Buffer
+
+	code := run(context.Background(), []string{"gateway", "-check", "-config", path}, &out, &errOut)
+
+	if code != 0 || !strings.Contains(out.String(), "Warning: ") || !strings.Contains(out.String(), "trustedProxies") {
+		t.Errorf("code %d, stdout %q, stderr %q: want a pass with a warning", code, out.String(), errOut.String())
+	}
+}

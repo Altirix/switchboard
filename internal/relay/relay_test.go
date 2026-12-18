@@ -19,6 +19,7 @@ import (
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
 	"github.com/Altirix/switchboard/internal/gitx"
 	"github.com/Altirix/switchboard/internal/mcptest"
 	"github.com/Altirix/switchboard/internal/relay"
@@ -102,7 +103,7 @@ func newWorld(t *testing.T) *world {
 	ts := httptest.NewServer(&w.mcpH)
 	t.Cleanup(ts.Close)
 	t.Cleanup(func() { w.srv.Shutdown() })
-	w.mcp = &mcptest.Client{T: t, Base: ts.URL, HTTP: ts.Client()}
+	w.mcp = &mcptest.Client{T: t, Base: ts.URL, HTTP: gatewaytest.Client(ts.Client())}
 	w.cfg, err = relay.ParseConfig([]byte(`{"gateway":` + quote(w.api.URL) + `,"secretFile":` + quote(secretFile) + `,"stateDir":` + quote(filepath.Join(dir, "relay")) + `}`))
 	if err != nil {
 		t.Fatal(err)

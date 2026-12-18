@@ -348,7 +348,30 @@ func TestAHubWithoutDisplayFilesShowsNoPeerDisplay(t *testing.T) {
 	if resp.StatusCode != http.StatusNotFound || strings.Contains(resp.Body, "<script>fetch") {
 		t.Fatalf("GET a peer's display on a hub without noVNC = %d, want 404 without the peer's page", resp.StatusCode)
 	}
-	contains(t, resp.Body, "view.web")
+	contains(t, resp.Body, "portal.viewWeb")
+}
+
+// A hub with no display kind of its own shows a peer's display from portal.viewWeb.
+func TestAHubShowsAPeerDisplayFromItsViewWeb(t *testing.T) {
+	t.Parallel()
+	web := t.TempDir()
+	if err := os.WriteFile(filepath.Join(web, "vnc.html"), []byte("<!doctype html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	peer := httptest.NewServer(peerWithKinds(t, gateway.KindInfo{Name: "screen", Kind: gateway.Kind{View: &gateway.ViewConfig{Type: gateway.ViewVNC, Sidecar: "display", Web: "/x"}}}))
+	t.Cleanup(peer.Close)
+	token := hubToken(t, "a-hub-token-of-enough-characters")
+	hub := newEnvWith(t, func(c *gateway.PortalListener) {
+		c.Peers = map[string]gateway.PortalPeer{"rea": {URL: peer.URL, TokenFile: token}}
+		c.ViewWeb = web
+	})
+	hub.portal.PollPeers(t.Context())
+
+	resp := hub.do(http.MethodGet, "/rea/views/screen/s1/display/vnc.html", nil, nil)
+
+	if resp.StatusCode != http.StatusOK || resp.Body != "<!doctype html>" {
+		t.Fatalf("GET a peer's display = %d %q, want the file of portal.viewWeb", resp.StatusCode, resp.Body)
+	}
 }
 
 func TestTheHubCarriesTheWebSocketOfAPeersDisplay(t *testing.T) {

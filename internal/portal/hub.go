@@ -709,14 +709,19 @@ func (p *Portal) peerDisplayFile(w http.ResponseWriter, r *http.Request, pe *pee
 		p.notFoundView(w, r)
 		return
 	}
-	kinds := p.srv.Kinds()
-	i := slices.IndexFunc(kinds, func(k gateway.KindInfo) bool { return k.View != nil && k.View.Web != "" })
-	if i < 0 {
+	web := p.cfg.ViewWeb
+	if web == "" {
+		kinds := p.srv.Kinds()
+		if i := slices.IndexFunc(kinds, func(k gateway.KindInfo) bool { return k.View != nil && k.View.Web != "" }); i >= 0 {
+			web = kinds[i].View.Web
+		}
+	}
+	if web == "" {
 		p.render(w, r, http.StatusNotFound, "notfound", "No display", "views",
-			"The hub shows the display of host "+pe.name+" only with noVNC's files of its own. Give a kind of the hub a display from a sidecar, with view.web.")
+			"The hub shows the display of host "+pe.name+" only with noVNC's files of its own. Set portal.viewWeb.")
 		return
 	}
 	p.secure(w.Header())
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-	p.displayFile(w, r, kinds[i].View.Web, "/"+file)
+	p.displayFile(w, r, web, "/"+file)
 }

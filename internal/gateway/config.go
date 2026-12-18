@@ -158,8 +158,13 @@ func LoadConfig(path string) (Config, error) {
 
 // Warnings are the weak parts of a valid config, as text for the log and for -check. The gateway starts with them.
 func (c *Config) Warnings() []string {
-	if len(c.TrustedProxies) > 0 || c.Scopes == ScopesRequired {
+	switch {
+	case len(c.TrustedProxies) > 0:
 		return nil
+	case c.Scopes == ScopesRequired:
+		// The gateway reads a scope only from trustedProxies, so it refuses every request.
+		return []string{"scopes is required, but trustedProxies is empty: every request is refused. " +
+			"Set trustedProxies to the edge's addresses"}
 	}
 	// Without a name from the edge, the session's secret id is the only credential (docs/gateway.md, section 12.1).
 	return []string{"no edge names the clients: the secret session id alone opens a session. " +

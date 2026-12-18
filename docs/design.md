@@ -1146,9 +1146,9 @@ portal for all hosts. It is the hub. The others are its peers.
      refuses any other type, such as a script or a style sheet, with "Bad Gateway". It refuses a redirect to another
      site too.
    - It serves `/static` itself and never asks a peer for `/<peer>/static/`.
-   - A peer's sidecar display (12.6) gets its page and files from the hub's own `view.web`: the first kind of the hub
-     with one. Only the display's WebSocket goes on to the peer, with the `Origin` of the portal's page. A hub with
-     no `view.web` shows no sidecar display of a peer.
+   - A peer's sidecar display (12.6) gets its page and files from the hub's own folder: `portal.viewWeb`, else the
+     `view.web` of the hub's first kind with one. The NixOS module sets `portal.viewWeb` to noVNC. Only the display's
+     WebSocket goes on to the peer, with the `Origin` of the portal's page.
 4. Peer trust: each peer names the hub's address in `portal.hub` and needs the hub's token (sops, one per peer). A request
    from that address without the token gets HTTP 403. The hub forwards the owner's name from the edge, so the peer's
    audit log names the owner, not the hub.

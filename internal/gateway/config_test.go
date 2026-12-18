@@ -115,6 +115,7 @@ func TestParseConfigErrors(t *testing.T) {
 		"peer, relative token":     `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://a","tokenFile":"t"}}},"kinds":{"k":{` + cmd + `}}}`,
 		"host tokens, relative":    `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"hostTokenDir":"tokens"},"kinds":{"k":{` + cmd + `}}}`,
 		"host tokens, Nix store":   `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"hostTokenDir":"/nix/store/abc-tokens"},"kinds":{"k":{` + cmd + `}}}`,
+		"view web, relative":       `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"viewWeb":"novnc"},"kinds":{"k":{` + cmd + `}}}`,
 		"endpoints, no url":        `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"endpoints":{}},"kinds":{"k":{` + cmd + `}}}`,
 		"endpoints, bad url":       `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"endpoints":{"metricsUrl":"ftp://m"}},"kinds":{"k":{` + cmd + `}}}`,
 		"endpoints, bad dashboard": `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"endpoints":{"metricsUrl":"http://m","dashboardUrl":"dash/{target}"}},"kinds":{"k":{` + cmd + `}}}`,
@@ -424,7 +425,8 @@ func TestAConfigWithoutTheEdgeWarnsAtStart(t *testing.T) {
 	}{
 		"no edge":         {func(*Config) {}, true},
 		"trusted proxies": {func(c *Config) { c.TrustedProxies = []string{"127.0.0.1"} }, false},
-		"scopes required": {func(c *Config) { c.Scopes = ScopesRequired }, false},
+		"scopes required": {func(c *Config) { c.Scopes = ScopesRequired }, true},
+		"both":            {func(c *Config) { c.Scopes, c.TrustedProxies = ScopesRequired, []string{"127.0.0.1"} }, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

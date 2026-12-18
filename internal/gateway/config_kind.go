@@ -239,6 +239,11 @@ func (c *Config) checkViewFolders() error {
 			}
 		}
 	}
+	if p := c.Portal; p != nil && p.ViewWeb != "" {
+		if fi, err := os.Stat(p.ViewWeb); err != nil || !fi.IsDir() {
+			problems = append(problems, fmt.Errorf("portal: viewWeb %s is not a folder", p.ViewWeb))
+		}
+	}
 	return errors.Join(problems...)
 }
 

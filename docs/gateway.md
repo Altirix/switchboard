@@ -133,6 +133,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `portal.hostTokenDir` | `<stateDir>/host-tokens` | On the hub: an absolute path outside the Nix store. It holds a token file for each host that the Hosts page adds. See section 10.1. |
 | `portal.profiles.<name>` | None | On the hub: a server outside Switchboard that a scope's key may also open. It has `description`, `paths`, `web` and `data`. See section 10.4. |
 | `portal.keyHeader` | `Authorization` | On the hub: the header of the edge's check that carries the scope key. With `Authorization`, the value is `Bearer <key>`. |
+| `portal.viewWeb` | None. The NixOS module sets noVNC. | On the hub: an absolute folder with the display files for the sessions of peers. See section 10.3. |
 | `portal.endpoints.metricsUrl` | None | The address of the metrics store's HTTP API. Without it, there is no Endpoints page. See section 10.2. |
 | `portal.endpoints.dashboardUrl` | None | The address of an endpoint's dashboard. `{target}` in it is the endpoint's target. |
 | `portal.endpoints.callsQuery` | None | PromQL that gives the calls of the last hour, with one value for each `target` label |
@@ -739,9 +740,9 @@ The portal trusts only the bytes of the WebSocket from the sidecar. The server o
 
 On the hub, the display of a peer's session has the same paths under `/<peer>/`. The hub serves its page and files
 from its own `view.web`, never from the peer: a peer must not run its own script on the portal's site (docs/design.md,
-section 12.7). The hub uses the `view.web` of its first kind that has one. Only the WebSocket goes on to the peer.
-To show the sidecar displays of its peers, the hub thus needs a kind with a sidecar display. Without one,
-a peer's display page says so.
+section 12.7). The hub uses `portal.viewWeb`, else the `view.web` of its first kind that has one. The NixOS module
+sets `portal.viewWeb` to the files of noVNC. Only the WebSocket goes on to the peer. Without a folder, a peer's
+display page says what to set.
 
 With the runner, the sidecar runs as the servers' user, in the group of the gateway. Without the runner, the sidecar runs as the gateway's user. When the sidecar does not answer, the WebSocket gets "Bad Gateway".
 

@@ -226,7 +226,13 @@ func gatewayCommand(ctx context.Context, args []string, stdout, stderr io.Writer
 	}
 	cfg, err := gateway.LoadConfig(f.config)
 	if f.check {
-		return reportCheck("gateway", f.config, gatewayHostChecks, err, stdout, stderr)
+		code := reportCheck("gateway", f.config, gatewayHostChecks, err, stdout, stderr)
+		if err == nil {
+			for _, w := range cfg.Warnings() {
+				_, _ = fmt.Fprintf(stdout, "Warning: %s.\n", w)
+			}
+		}
+		return code
 	}
 	log := slog.New(slog.NewJSONHandler(stderr, nil))
 	if err != nil {

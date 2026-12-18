@@ -52,6 +52,10 @@ let
     (lib.optionalAttrs (portalSettings != { }) {
       portal.hostTokenDir = cfg.gateway.hostTokenDir;
     })
+    # The hub serves noVNC's files for the displays of the peers' sessions itself (docs/design.md, section 12.7).
+    (lib.optionalAttrs (portalSettings != { } && !(portalSettings ? viewWeb)) {
+      portal.viewWeb = "${pkgs.novnc}/share/webapps/novnc";
+    })
     # The profiles that a scope may open, on the hub (docs/gateway.md, section 10.4).
     (lib.optionalAttrs (cfg.gateway.profiles != { }) {
       portal.profiles = cfg.gateway.profiles;
