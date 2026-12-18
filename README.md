@@ -106,7 +106,7 @@ A release also runs mutation testing, fuzzing, stress runs and a load run. It al
 - **Limits.** Each project has a session limit, and the host has a memory budget. Each client that the edge names can have a limit too. At a limit, a new session can end the session that is idle longest.
 - **Crash recovery.** The gateway finds a crashed server, and `workspace_restart` starts it again. After a gateway restart, the work of each old session is committed and pushed.
 - **Live view.** The portal shows each session's client, branch, state, idle time and last tool calls. End it with a WIP push, or restart it.
-- **Views.** A kind can name a display, such as noVNC for a browser. You can then watch an agent work. A `render` view shows images of each commit, such as board sheets, with a diff to the base branch.
+- **Views.** A kind can name a display, such as noVNC for a browser. You can then watch an agent work. Each session can have a display of its own. A `render` view shows images of each commit, such as board sheets, with a diff to the base branch.
 
 <p align="center">
   <img src="docs/screenshots/sessions.png" width="400" alt="The sessions list">
@@ -163,11 +163,11 @@ A release also runs mutation testing, fuzzing, stress runs and a load run. It al
 
 - **Drain.** Before a host reset, drain it. New sessions are refused, and each live session saves and pushes its work.
 - **Drain one project.** Drain a single project, and leave the rest of the host running.
-- **Several hosts.** One portal, the hub, can show the gateways of other hosts. The Hosts page lists their state.
+- **Several hosts.** One portal, the hub, can show the gateways of other hosts. The Hosts page lists their state. You can add, change and remove hosts there.
 - **Endpoints.** The Endpoints page lists every MCP endpoint that your probe checks, from your metrics store.
 - **Audit log.** Each owner action and each session start and end is recorded, with who did it.
 - **Resources.** The portal shows the memory and CPU of each project against its caps. A chart shows the last 24 hours.
-- **Runner.** Each server can run as a systemd unit of its own, with its own user and limits.
+- **Runner.** Each server and sidecar can run in a systemd unit of its own, with its own user. Nix caps its limits, and the owner can set lower ones in the portal.
 - **Light and dark.** The portal follows the system setting, and works on a phone.
 
 <p align="center">
