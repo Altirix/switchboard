@@ -27,3 +27,9 @@ The [developer guide](docs/developer-guide.md) explains each check, the release,
 | Tests check behaviour through a public entry, one behaviour each | [Testing rulebook](docs/testing.md) |
 | Docs: short sentences, no em dashes, links that work | [Developer guide](docs/developer-guide.md), section 7 |
 | Every screen has a design board, or is listed as a gap | [Design map](design/README.md) |
+| The count of lint suppressions only goes down | [Developer guide](docs/developer-guide.md), section 14 |
+| Each kind of outside input has one validator, used at each boundary | [Developer guide](docs/developer-guide.md), section 14 |
+| Every read of outside input has a bound, and every child process gets an explicit environment | [Developer guide](docs/developer-guide.md), section 14 |
+| A secret is never an identifier, and nothing that leaves the host holds one | [Developer guide](docs/developer-guide.md), section 14 |
+| A bug is fixed at its shared cause, and a change that replaces code deletes the old path | [Developer guide](docs/developer-guide.md), section 14 |
+| Parallel work owns disjoint packages, and shared contracts change only by agreement | [Developer guide](docs/developer-guide.md), section 14 |
