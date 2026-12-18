@@ -1046,10 +1046,13 @@ portal for all hosts. It is the hub. The others are its peers.
    has no egress, and `tools` runs untrusted web pages. The edge routes the portal site to the hub only.
 8. MCP traffic does not go through the hub. Each project keeps its own MCP address on its own host.
 9. Hosts added on the Hosts page are user data, as projects are (section 14a). The hub keeps them in
-   `<stateDir>/hosts.json`, with their tokens. The file has mode 0600, and the gateway's user owns it. No token goes in
-   the Nix store, a page, an API answer, a log line, an event or the audit. A change is live at once: the hub reads
-   the new host, and a removed host leaves every page. The peers of `portal.peers` stay read-only in the portal. A
-   host on the page may not take the name of a Nix peer. When Nix later gives a peer the same name, Nix wins.
+   `<stateDir>/hosts.json`: the name, the address and the name of a token file. The tokens are not user data. Each
+   one is a file in `portal.hostTokenDir`, outside the portal's data. The owner or a secrets tool writes it. The hub
+   reads the file each time it calls the host. It refuses a file that the group or other users may use. It also
+   refuses a link to a file outside the folder. No token goes in the Nix store, a page, an API answer, a log line, an event or the
+   audit. A change is live at once: the hub reads the new host, and a removed host leaves every page. The peers of
+   `portal.peers` stay read-only in the portal. A host on the page may not take the name of a Nix peer. When Nix
+   later gives a peer the same name, Nix wins.
 
 ### 12.8 Size limits
 

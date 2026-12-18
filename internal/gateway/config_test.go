@@ -111,6 +111,8 @@ func TestParseConfigErrors(t *testing.T) {
 		"peer, a user":             `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://u:p@a","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
 		"peer, a query":            `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://a?t=1","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
 		"peer, relative token":     `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://a","tokenFile":"t"}}},"kinds":{"k":{` + cmd + `}}}`,
+		"host tokens, relative":    `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"hostTokenDir":"tokens"},"kinds":{"k":{` + cmd + `}}}`,
+		"host tokens, Nix store":   `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"hostTokenDir":"/nix/store/abc-tokens"},"kinds":{"k":{` + cmd + `}}}`,
 		"endpoints, no url":        `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"endpoints":{}},"kinds":{"k":{` + cmd + `}}}`,
 		"endpoints, bad url":       `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"endpoints":{"metricsUrl":"ftp://m"}},"kinds":{"k":{` + cmd + `}}}`,
 		"endpoints, bad dashboard": `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"endpoints":{"metricsUrl":"http://m","dashboardUrl":"dash/{target}"}},"kinds":{"k":{` + cmd + `}}}`,
@@ -349,6 +351,18 @@ func TestPortalAcceptsAHubAndPeersOverHTTPAndHTTPS(t *testing.T) {
 	must(t, err)
 	if len(c.Portal.Peers) != 2 || c.Portal.Hub == nil {
 		t.Errorf("portal = %+v", c.Portal)
+	}
+}
+
+func TestPortalHostTokensDefaultToAFolderInTheStateFolder(t *testing.T) {
+	t.Parallel()
+
+	c, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"]},
+		"kinds":{"k":{"server":{"command":["/x"]}}}}`))
+
+	must(t, err)
+	if c.Portal.HostTokenDir != "/s/host-tokens" {
+		t.Errorf("hostTokenDir = %q", c.Portal.HostTokenDir)
 	}
 }
 

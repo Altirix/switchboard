@@ -117,7 +117,7 @@ func TestAPeerHasNoHostsOfItsOwn(t *testing.T) {
 	for _, c := range []struct{ method, path, body string }{
 		{http.MethodGet, "/hosts", ""},
 		{http.MethodGet, "/api/v1/hosts", ""},
-		{http.MethodPost, "/api/v1/hosts", `{"name":"x","url":"http://192.0.2.9","token":"a-token-of-enough-characters"}`},
+		{http.MethodPost, "/api/v1/hosts", `{"name":"x","url":"http://192.0.2.9","tokenFile":"x"}`},
 	} {
 		t.Run(c.method+" "+c.path, func(t *testing.T) {
 			t.Parallel()

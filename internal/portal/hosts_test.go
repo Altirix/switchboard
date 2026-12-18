@@ -59,6 +59,37 @@ func hostNames(t *testing.T, e *env) map[string]HostEntry {
 	return out
 }
 
+// putToken writes a token file in the hub's token folder, with mode 0600, and gives its path.
+func putToken(t *testing.T, e *env, name, token string) string {
+	t.Helper()
+	dir := e.cfg.Portal.HostTokenDir
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// saveHostsFile writes hosts.json in the state folder, as an older gateway or the owner left it.
+func saveHostsFile(t *testing.T, e *env, content string) {
+	t.Helper()
+	if err := os.MkdirAll(e.state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.state, "hosts.json"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// bareHub is a hub with one kind that needs no server, for the tests that start it more than once.
+func bareHub(t *testing.T) *env {
+	t.Helper()
+	return newBareEnv(t, `{"notes":{"server":{"command":["/x"]}}}`)
+}
+
 // restarted is a new portal of the same gateway and config, as after a restart of the gateway.
 func restarted(t *testing.T, e *env) *env {
 	t.Helper()
@@ -91,8 +122,9 @@ func TestAnAddedHostShowsOnTheHostsPage(t *testing.T) {
 	t.Parallel()
 	hub := newEnv(t)
 	base, _ := fakePeer(t, reaToken)
+	putToken(t, hub, "rea", reaToken)
 
-	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: base, Token: reaToken}))
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: base, TokenFile: "rea"}))
 	hub.portal.PollPeers(t.Context())
 
 	page := hub.get("/hosts", http.StatusOK)
@@ -108,8 +140,9 @@ func TestAnAddedHostIsReachableThroughTheHub(t *testing.T) {
 		c.Hub = &gateway.PortalHub{Address: "127.0.0.1", TokenFile: token}
 	})
 	hub := newEnv(t)
+	putToken(t, hub, "rea.token", reaToken)
 
-	hub.formTo("/hosts?msg=host-added", "/hosts", url.Values{"name": {"rea"}, "url": {rea.web.URL}, "token": {reaToken}})
+	hub.formTo("/hosts?msg=host-added", "/hosts", url.Values{"name": {"rea"}, "url": {rea.web.URL}, "tokenFile": {"rea.token"}})
 
 	contains(t, hub.get("/rea/api/v1/version", http.StatusOK), `"host":"rea"`)
 }
@@ -117,25 +150,32 @@ func TestAnAddedHostIsReachableThroughTheHub(t *testing.T) {
 func TestAddedHostsOutliveARestart(t *testing.T) {
 	t.Parallel()
 	hub := newEnv(t)
-	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", Token: reaToken}))
+	putToken(t, hub, "rea", reaToken)
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
 
 	again := restarted(t, hub)
 
-	if got := hostNames(t, again)["rea"]; got.URL != "http://192.0.2.14:8102" || got.Managed != "portal" {
+	if got := hostNames(t, again)["rea"]; got.URL != "http://192.0.2.14:8102" || got.Managed != "portal" || got.TokenFile != "rea" {
 		t.Errorf("after a restart, rea = %+v", got)
 	}
 }
 
-func TestTheTokenIsNeverShownAgain(t *testing.T) {
+func TestNoPageOrFileOfThePortalShowsAToken(t *testing.T) {
 	t.Parallel()
 	hub := newEnv(t)
-	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", Token: reaToken}))
-	hub.apiTo(http.StatusBadRequest, http.MethodPut, "/api/v1/hosts/rea", hostJSON(t, HostChange{URL: "ftp://x", Token: otherToken}))
-	hub.formTo("/hosts?msg=host-replaced", "/hosts/rea", url.Values{"url": {"http://192.0.2.14:8102"}, "token": {otherToken}})
+	putToken(t, hub, "rea", reaToken)
+	putToken(t, hub, "other", otherToken)
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
+	hub.apiTo(http.StatusBadRequest, http.MethodPut, "/api/v1/hosts/rea", hostJSON(t, HostChange{URL: "ftp://x", TokenFile: "other"}))
+	hub.formTo("/hosts?msg=host-replaced", "/hosts/rea", url.Values{"url": {"http://192.0.2.14:8102"}, "tokenFile": {"other"}})
+	saved, err := os.ReadFile(filepath.Join(hub.state, "hosts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	shown := []string{
 		hub.get("/api/v1/hosts", http.StatusOK), hub.get("/hosts", http.StatusOK),
-		hub.get("/api/v1/audit", http.StatusOK), hub.get("/local/audit", http.StatusOK), hub.get("/", http.StatusOK),
+		hub.get("/api/v1/audit", http.StatusOK), hub.get("/local/audit", http.StatusOK), hub.get("/", http.StatusOK), string(saved),
 	}
 
 	for _, body := range shown {
@@ -148,8 +188,9 @@ func TestTheTokenIsNeverShownAgain(t *testing.T) {
 func TestTheHostsFileIsOnlyTheGatewaysToRead(t *testing.T) {
 	t.Parallel()
 	hub := newEnv(t)
+	putToken(t, hub, "rea", reaToken)
 
-	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", Token: reaToken}))
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
 
 	info, err := os.Stat(filepath.Join(hub.state, "hosts.json"))
 	if err != nil {
@@ -160,30 +201,33 @@ func TestTheHostsFileIsOnlyTheGatewaysToRead(t *testing.T) {
 	}
 }
 
-func TestReplacingAHostWithoutATokenKeepsItsToken(t *testing.T) {
+func TestReplacingAHostWithoutATokenFileKeepsIt(t *testing.T) {
 	t.Parallel()
 	hub := newEnv(t)
 	_, oldReads := fakePeer(t, reaToken)
 	newBase, newReads := fakePeer(t, reaToken)
-	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", Token: reaToken}))
+	putToken(t, hub, "rea", reaToken)
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
 
-	hub.formTo("/hosts?msg=host-replaced", "/hosts/rea", url.Values{"url": {newBase}, "token": {""}})
+	hub.apiTo(http.StatusOK, http.MethodPut, "/api/v1/hosts/rea", hostJSON(t, HostChange{URL: newBase}))
 	hub.portal.PollPeers(t.Context())
 
 	if len(newReads) != 1 || len(oldReads) != 0 {
-		t.Errorf("reads with the kept token: new address %d, old address %d", len(newReads), len(oldReads))
+		t.Errorf("reads with the kept token file: new address %d, old address %d", len(newReads), len(oldReads))
 	}
 }
 
-func TestReplacingAHostsTokenSendsTheNewOne(t *testing.T) {
+func TestReplacingAHostsTokenFileSendsItsToken(t *testing.T) {
 	t.Parallel()
 	hub := newEnv(t)
 	base, reads := fakePeer(t, otherToken)
-	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: base, Token: reaToken}))
+	putToken(t, hub, "rea-old", reaToken)
+	putToken(t, hub, "rea-new", otherToken)
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: base, TokenFile: "rea-old"}))
 	hub.portal.PollPeers(t.Context())
 	contains(t, hub.get("/hosts", http.StatusOK), "Unreachable", "HTTP 403")
 
-	hub.apiTo(http.StatusOK, http.MethodPut, "/api/v1/hosts/rea", hostJSON(t, HostChange{Token: otherToken}))
+	hub.apiTo(http.StatusOK, http.MethodPut, "/api/v1/hosts/rea", hostJSON(t, HostChange{TokenFile: "rea-new"}))
 	hub.portal.PollPeers(t.Context())
 
 	if len(reads) != 1 {
@@ -194,11 +238,175 @@ func TestReplacingAHostsTokenSendsTheNewOne(t *testing.T) {
 	}
 }
 
+func TestANewTokenInTheFileIsSentAtTheNextRead(t *testing.T) {
+	t.Parallel()
+	hub := newEnv(t)
+	base, reads := fakePeer(t, otherToken)
+	putToken(t, hub, "rea", reaToken)
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: base, TokenFile: "rea"}))
+	putToken(t, hub, "rea", otherToken)
+
+	hub.portal.PollPeers(t.Context())
+
+	if len(reads) != 1 {
+		t.Errorf("the peer got %d reads with the token now in the file", len(reads))
+	}
+}
+
+func TestATokenFileWithAProblemShowsOnTheHostsPageWithoutACall(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		breakIt func(t *testing.T, path string)
+		reason  string
+	}{
+		"gone": {func(t *testing.T, path string) {
+			t.Helper()
+			mustDo(t, os.Remove(path))
+		}, "there is no such file"},
+		"readable by others": {func(t *testing.T, path string) {
+			t.Helper()
+			setMode(t, path, 0o644)
+		}, "lets the group or other users use it"},
+		"readable by group": {func(t *testing.T, path string) {
+			t.Helper()
+			setMode(t, path, 0o640)
+		}, "lets the group or other users use it"},
+		"too short": {func(t *testing.T, path string) {
+			t.Helper()
+			mustDo(t, os.WriteFile(path, []byte("short\n"), 0o600))
+		}, "use at least 16 characters"},
+		"a link outside": {func(t *testing.T, path string) {
+			t.Helper()
+			outside := hubToken(t, reaToken)
+			mustDo(t, os.Remove(path))
+			mustDo(t, os.Symlink(outside, path))
+		}, "a link to a file outside"},
+		"a folder": {func(t *testing.T, path string) {
+			t.Helper()
+			mustDo(t, os.Remove(path))
+			mustDo(t, os.Mkdir(path, 0o700))
+		}, "not a regular file"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			hub := bareHub(t)
+			base, reads := fakePeer(t, reaToken)
+			path := putToken(t, hub, "rea", reaToken)
+			hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: base, TokenFile: "rea"}))
+			c.breakIt(t, path)
+
+			hub.portal.PollPeers(t.Context())
+
+			contains(t, hub.get("/hosts", http.StatusOK), "Token file", "token file rea: ", c.reason)
+			if len(reads) != 0 {
+				t.Errorf("the hub called the peer %d times without a good token", len(reads))
+			}
+		})
+	}
+}
+
+func TestAFixedTokenFileShowsAtTheNextRead(t *testing.T) {
+	t.Parallel()
+	hub := newEnv(t)
+	base, reads := fakePeer(t, reaToken)
+	path := putToken(t, hub, "rea", reaToken)
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: base, TokenFile: "rea"}))
+	setMode(t, path, 0o644)
+	hub.portal.PollPeers(t.Context())
+	setMode(t, path, 0o600)
+
+	hub.portal.PollPeers(t.Context())
+
+	if len(reads) != 1 {
+		t.Errorf("the peer got %d reads after the fix", len(reads))
+	}
+	contains(t, hub.get("/hosts", http.StatusOK), "Up")
+}
+
+func TestAHostWithABadTokenFileAsksTheOwnerToFixIt(t *testing.T) {
+	t.Parallel()
+	hub := newEnv(t)
+	path := putToken(t, hub, "rea", reaToken)
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
+	mustDo(t, os.Remove(path))
+	hub.portal.PollPeers(t.Context())
+
+	overview := hub.get("/", http.StatusOK)
+	resp := hub.do(http.MethodGet, "/rea/sessions", nil, nil)
+
+	contains(t, overview, "The hub cannot call host rea", "there is no such file")
+	if resp.StatusCode != http.StatusBadGateway || !strings.Contains(resp.Body, "Fix its token file on the hub") {
+		t.Errorf("GET /rea/sessions = %d\n%s", resp.StatusCode, resp.Body)
+	}
+}
+
+func TestATokenFileMayBeALinkToAFileInTheFolder(t *testing.T) {
+	t.Parallel()
+	hub := newEnv(t)
+	base, reads := fakePeer(t, reaToken)
+	putToken(t, hub, "rea-2026", reaToken)
+	mustDo(t, os.Symlink("rea-2026", filepath.Join(hub.cfg.Portal.HostTokenDir, "rea")))
+
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: base, TokenFile: "rea"}))
+	hub.portal.PollPeers(t.Context())
+
+	if len(reads) != 1 {
+		t.Errorf("the peer got %d reads through the link", len(reads))
+	}
+}
+
+func TestAnAddWithABadTokenFileIsRefusedWithTheReason(t *testing.T) {
+	t.Parallel()
+	hub := newEnv(t)
+	dir := hub.cfg.Portal.HostTokenDir
+	putToken(t, hub, "open", reaToken)
+	setMode(t, filepath.Join(dir, "open"), 0o604)
+	putToken(t, hub, "spaced", "a token of enough characters")
+	putToken(t, hub, "long", strings.Repeat("t", maxToken+1))
+	mustDo(t, os.Symlink(hubToken(t, reaToken), filepath.Join(dir, "outside")))
+	for name, c := range map[string]struct{ file, reason string }{
+		"no such file":         {"gone", "there is no such file"},
+		"readable by others":   {"open", "mode 0604"},
+		"a space in the token": {"spaced", "no spaces"},
+		"a token over limit":   {"long", "at most"},
+		"a link outside":       {"outside", "a link to a file outside"},
+		"a path":               {"../hosts.json", "give a file name"},
+		"a dot first":          {".rea", "give a file name"},
+		"upper case":           {"Rea", "give a file name"},
+		"no name":              {"", "give a file name"},
+		"over 64 characters":   {strings.Repeat("a", 65), "give a file name"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			status, reply := hub.api(http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: c.file}))
+
+			if status != http.StatusBadRequest || !strings.Contains(reply, c.reason) {
+				t.Errorf("add with token file %q = %d %s, want 400 with %q", c.file, status, reply, c.reason)
+			}
+		})
+	}
+}
+
+func TestATokenFileNameOf64CharactersIsTaken(t *testing.T) {
+	t.Parallel()
+	hub := newEnv(t)
+	name := "0" + strings.Repeat("a.b_c-", 10) + "xyz"
+	putToken(t, hub, name, reaToken)
+
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: name}))
+
+	if got := hostNames(t, hub)["rea"].TokenFile; got != name {
+		t.Errorf("token file = %q", got)
+	}
+}
+
 func TestRemovingAHostTakesItOffEveryPage(t *testing.T) {
 	t.Parallel()
 	hub := newEnv(t)
 	base, _ := fakePeer(t, reaToken)
-	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: base, Token: reaToken}))
+	putToken(t, hub, "rea", reaToken)
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: base, TokenFile: "rea"}))
 	hub.portal.PollPeers(t.Context())
 
 	hub.formTo("/hosts?msg=host-removed", "/hosts/rea/remove", url.Values{"confirm": {"rea"}})
@@ -217,7 +425,8 @@ func TestRemovingAHostTakesItOffEveryPage(t *testing.T) {
 func TestRemovingAHostNeedsItsNameTyped(t *testing.T) {
 	t.Parallel()
 	hub := newEnv(t)
-	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", Token: reaToken}))
+	putToken(t, hub, "rea", reaToken)
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
 
 	hub.formTo("/hosts?msg=name-mismatch", "/hosts/rea/remove", url.Values{"confirm": {"re"}})
 
@@ -229,28 +438,28 @@ func TestRemovingAHostNeedsItsNameTyped(t *testing.T) {
 func TestHostChangesAreRefused(t *testing.T) {
 	t.Parallel()
 	hub := hubWithNixPeer(t)
-	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", Token: reaToken}))
-	add := func(name, u, token string) string { return hostJSON(t, HostChange{Name: name, URL: u, Token: token}) }
+	putToken(t, hub, "rea", reaToken)
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
+	add := func(name, u string) string { return hostJSON(t, HostChange{Name: name, URL: u, TokenFile: "rea"}) }
 	for name, c := range map[string]struct {
 		method, path, body string
 		status             int
 	}{
-		"add, the name of a Nix peer":   {http.MethodPost, "/api/v1/hosts", add("kicad", "http://192.0.2.9", reaToken), http.StatusConflict},
-		"add, the name of a saved host": {http.MethodPost, "/api/v1/hosts", add("rea", "http://192.0.2.9", reaToken), http.StatusConflict},
-		"add, this host's name":         {http.MethodPost, "/api/v1/hosts", add("local", "http://192.0.2.9", reaToken), http.StatusBadRequest},
-		"add, a reserved name":          {http.MethodPost, "/api/v1/hosts", add("api", "http://192.0.2.9", reaToken), http.StatusBadRequest},
-		"add, a bad name":               {http.MethodPost, "/api/v1/hosts", add("Tools", "http://192.0.2.9", reaToken), http.StatusBadRequest},
-		"add, a bad scheme":             {http.MethodPost, "/api/v1/hosts", add("tools", "ftp://192.0.2.9", reaToken), http.StatusBadRequest},
-		"add, a user in the url":        {http.MethodPost, "/api/v1/hosts", add("tools", "http://u:p@192.0.2.9", reaToken), http.StatusBadRequest},
-		"add, a short token":            {http.MethodPost, "/api/v1/hosts", add("tools", "http://192.0.2.9", "short"), http.StatusBadRequest},
-		"add, a token with a space":     {http.MethodPost, "/api/v1/hosts", add("tools", "http://192.0.2.9", "a token of enough characters"), http.StatusBadRequest},
-		"add, a token over the limit":   {http.MethodPost, "/api/v1/hosts", add("tools", "http://192.0.2.9", strings.Repeat("t", maxToken+1)), http.StatusBadRequest},
+		"add, the name of a Nix peer":   {http.MethodPost, "/api/v1/hosts", add("kicad", "http://192.0.2.9"), http.StatusConflict},
+		"add, the name of a saved host": {http.MethodPost, "/api/v1/hosts", add("rea", "http://192.0.2.9"), http.StatusConflict},
+		"add, this host's name":         {http.MethodPost, "/api/v1/hosts", add("local", "http://192.0.2.9"), http.StatusBadRequest},
+		"add, a reserved name":          {http.MethodPost, "/api/v1/hosts", add("api", "http://192.0.2.9"), http.StatusBadRequest},
+		"add, a bad name":               {http.MethodPost, "/api/v1/hosts", add("Tools", "http://192.0.2.9"), http.StatusBadRequest},
+		"add, a bad scheme":             {http.MethodPost, "/api/v1/hosts", add("tools", "ftp://192.0.2.9"), http.StatusBadRequest},
+		"add, a user in the url":        {http.MethodPost, "/api/v1/hosts", add("tools", "http://u:p@192.0.2.9"), http.StatusBadRequest},
 		"add, an unknown field":         {http.MethodPost, "/api/v1/hosts", `{"name":"tools","port":1}`, http.StatusBadRequest},
+		"add, the token itself":         {http.MethodPost, "/api/v1/hosts", `{"name":"tools","url":"http://192.0.2.9","token":"` + reaToken + `"}`, http.StatusBadRequest},
 		"replace, no such host":         {http.MethodPut, "/api/v1/hosts/tools", `{"url":"http://192.0.2.9"}`, http.StatusNotFound},
 		"replace, a Nix peer":           {http.MethodPut, "/api/v1/hosts/kicad", `{"url":"http://192.0.2.9"}`, http.StatusConflict},
 		"replace, nothing given":        {http.MethodPut, "/api/v1/hosts/rea", `{}`, http.StatusBadRequest},
 		"replace, a bad url":            {http.MethodPut, "/api/v1/hosts/rea", `{"url":"http://192.0.2.9/path"}`, http.StatusBadRequest},
-		"replace, a short token":        {http.MethodPut, "/api/v1/hosts/rea", `{"token":"short"}`, http.StatusBadRequest},
+		"replace, no such token file":   {http.MethodPut, "/api/v1/hosts/rea", `{"tokenFile":"gone"}`, http.StatusBadRequest},
+		"replace, a bad token file":     {http.MethodPut, "/api/v1/hosts/rea", `{"tokenFile":"../rea"}`, http.StatusBadRequest},
 		"replace, a bad body":           {http.MethodPut, "/api/v1/hosts/rea", `{"name":`, http.StatusBadRequest},
 		"remove, no such host":          {http.MethodDelete, "/api/v1/hosts/tools", "", http.StatusNotFound},
 		"remove, a Nix peer":            {http.MethodDelete, "/api/v1/hosts/kicad", "", http.StatusConflict},
@@ -270,24 +479,26 @@ func TestHostChangesAreRefused(t *testing.T) {
 func TestARefusedChangeLeavesTheHostAsItWas(t *testing.T) {
 	t.Parallel()
 	hub := newEnv(t)
-	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", Token: reaToken}))
+	putToken(t, hub, "rea", reaToken)
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
 
-	hub.apiTo(http.StatusBadRequest, http.MethodPut, "/api/v1/hosts/rea", hostJSON(t, HostChange{URL: "http://192.0.2.99:8102", Token: "short"}))
+	hub.apiTo(http.StatusBadRequest, http.MethodPut, "/api/v1/hosts/rea", hostJSON(t, HostChange{URL: "http://192.0.2.99:8102", TokenFile: "gone"}))
 
-	if got := hostNames(t, hub)["rea"].URL; got != "http://192.0.2.14:8102" {
-		t.Errorf("after a refused change, rea is at %s", got)
+	if got := hostNames(t, hub)["rea"]; got.URL != "http://192.0.2.14:8102" || got.TokenFile != "rea" {
+		t.Errorf("after a refused change, rea = %+v", got)
 	}
 }
 
 func TestAFailedWriteOfTheHostsChangesNothing(t *testing.T) {
 	t.Parallel()
 	hub := newEnv(t)
+	putToken(t, hub, "rea", reaToken)
 	// A folder in the place of hosts.json makes its write fail.
 	if err := os.MkdirAll(filepath.Join(hub.state, "hosts.json", "x"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
-	hub.apiTo(http.StatusInternalServerError, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", Token: reaToken}))
+	hub.apiTo(http.StatusInternalServerError, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
 
 	if _, ok := hostNames(t, hub)["rea"]; ok {
 		t.Error("a host whose write failed is live")
@@ -297,17 +508,22 @@ func TestAFailedWriteOfTheHostsChangesNothing(t *testing.T) {
 func TestHostChangesAreAudited(t *testing.T) {
 	t.Parallel()
 	hub := newEnv(t)
+	putToken(t, hub, "rea", reaToken)
+	putToken(t, hub, "rea-new", otherToken)
 
-	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", Token: reaToken}))
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
 	hub.apiTo(http.StatusOK, http.MethodPut, "/api/v1/hosts/rea", hostJSON(t, HostChange{URL: "http://192.0.2.15:8102"}))
+	hub.apiTo(http.StatusOK, http.MethodPut, "/api/v1/hosts/rea", hostJSON(t, HostChange{TokenFile: "rea-new"}))
 	hub.apiTo(http.StatusNoContent, http.MethodDelete, "/api/v1/hosts/rea", "")
 
 	var got []string
-	for _, e := range hub.srv.AuditTail(3, nil) {
+	for _, e := range hub.srv.AuditTail(4, nil) {
 		got = append(got, e.Actor+" "+e.Action+" "+e.Target+" "+e.Result+" "+e.Detail)
 	}
 	// The audit tail is newest first.
-	want := []string{"owner host.remove rea ok ", "owner host.replace rea ok new url", "owner host.create rea ok "}
+	want := []string{
+		"owner host.remove rea ok ", "owner host.replace rea ok new token file", "owner host.replace rea ok new url", "owner host.create rea ok ",
+	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("audit =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
@@ -325,34 +541,32 @@ func TestARefusedHostChangeIsAuditedWithItsReason(t *testing.T) {
 	}
 }
 
-func TestAnAddFormWithAProblemShowsItWithoutTheToken(t *testing.T) {
+func TestAnAddFormWithAProblemShowsItAgain(t *testing.T) {
 	t.Parallel()
 	hub := newEnv(t)
-	values := url.Values{"name": {"rea"}, "url": {"ftp://192.0.2.14"}, "token": {reaToken}, "csrf": {hub.portal.token(hub.user)}}
+	values := url.Values{"name": {"rea"}, "url": {"http://192.0.2.14"}, "tokenFile": {"rea"}, "csrf": {hub.portal.token(hub.user)}}
 
 	resp := hub.do(http.MethodPost, "/hosts", strings.NewReader(values.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Origin": hub.web.URL})
 
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("status = %d", resp.StatusCode)
 	}
-	contains(t, resp.Body, "The host was not added.", "url must be http or https", `value="rea"`, `value="ftp://192.0.2.14"`)
-	if strings.Contains(resp.Body, reaToken) {
-		t.Error("the page shows the token again")
-	}
+	contains(t, resp.Body, "The host was not added.", "token file rea: there is no token folder", `value="rea"`, `value="http://192.0.2.14"`)
 }
 
 func TestAReplaceFormWithAProblemNamesTheHost(t *testing.T) {
 	t.Parallel()
 	hub := newEnv(t)
-	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", Token: reaToken}))
-	values := url.Values{"url": {"http://192.0.2.14:8102/x"}, "csrf": {hub.portal.token(hub.user)}}
+	putToken(t, hub, "rea", reaToken)
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
+	values := url.Values{"url": {"http://192.0.2.14:8102/x"}, "tokenFile": {"rea-next"}, "csrf": {hub.portal.token(hub.user)}}
 
 	resp := hub.do(http.MethodPost, "/hosts/rea", strings.NewReader(values.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Origin": hub.web.URL})
 
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("status = %d", resp.StatusCode)
 	}
-	contains(t, resp.Body, "Host rea was not changed.", `value="http://192.0.2.14:8102/x"`)
+	contains(t, resp.Body, "Host rea was not changed.", `value="http://192.0.2.14:8102/x"`, `value="rea-next"`)
 }
 
 func TestHostFormsForAHostThatIsNotThere(t *testing.T) {
@@ -383,7 +597,8 @@ func TestHostFormsForAHostThatIsNotThere(t *testing.T) {
 func TestOnlyHostsAddedInThePortalHaveForms(t *testing.T) {
 	t.Parallel()
 	hub := hubWithNixPeer(t)
-	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", Token: reaToken}))
+	putToken(t, hub, "rea", reaToken)
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
 
 	page := hub.get("/hosts", http.StatusOK)
 
@@ -399,14 +614,8 @@ func TestOnlyHostsAddedInThePortalHaveForms(t *testing.T) {
 func TestASavedHostWithTheNameOfANixPeerIsLeftOut(t *testing.T) {
 	t.Parallel()
 	hub := hubWithNixPeer(t)
-	saved := `{"version":1,"hosts":[{"name":"kicad","url":"http://192.0.2.99","token":"` + reaToken + `"},
-		{"name":"rea","url":"http://192.0.2.14:8102","token":"` + reaToken + `"}]}`
-	if err := os.MkdirAll(hub.state, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(hub.state, "hosts.json"), []byte(saved), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	saveHostsFile(t, hub, `{"version":2,"hosts":[{"name":"kicad","url":"http://192.0.2.99","tokenFile":"kicad"},
+		{"name":"rea","url":"http://192.0.2.14:8102","tokenFile":"rea"}]}`)
 
 	got := hostNames(t, restarted(t, hub))
 
@@ -415,12 +624,90 @@ func TestASavedHostWithTheNameOfANixPeerIsLeftOut(t *testing.T) {
 	}
 }
 
-func TestABrokenHostsFileStopsThePortal(t *testing.T) {
+func TestASavedHostWithAMissingTokenFileStaysAfterARestart(t *testing.T) {
 	t.Parallel()
-	for name, content := range map[string]string{"not JSON": "{", "a folder": ""} {
+	hub := bareHub(t)
+	saveHostsFile(t, hub, `{"version":2,"hosts":[{"name":"rea","url":"http://192.0.2.14:8102","tokenFile":"rea"}]}`)
+
+	again := restarted(t, hub)
+	again.portal.PollPeers(t.Context())
+
+	contains(t, again.get("/hosts", http.StatusOK), `action="/hosts/rea"`, "token file rea: there is no token folder")
+}
+
+func TestAVersion1HostsFileMovesItsTokensToFiles(t *testing.T) {
+	t.Parallel()
+	hub := bareHub(t)
+	base, reads := fakePeer(t, reaToken)
+	saveHostsFile(t, hub, `{"version":1,"hosts":[{"name":"rea","url":"`+base+`","token":"`+reaToken+`"}]}`)
+
+	again := restarted(t, hub)
+
+	file := filepath.Join(hub.cfg.Portal.HostTokenDir, "rea")
+	token, err := os.ReadFile(file) //nolint:gosec // G304: the test's own folder.
+	if err != nil || strings.TrimSpace(string(token)) != reaToken {
+		t.Fatalf("token file = %q, %v", token, err)
+	}
+	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("token file mode = %v, %v", info.Mode().Perm(), err)
+	}
+	saved, err := os.ReadFile(filepath.Join(hub.state, "hosts.json"))
+	if err != nil || strings.Contains(string(saved), reaToken) || !strings.Contains(string(saved), `"tokenFile": "rea"`) {
+		t.Errorf("hosts.json after the move = %s, %v", saved, err)
+	}
+	again.portal.PollPeers(t.Context())
+	if len(reads) != 1 {
+		t.Errorf("the peer got %d reads with the moved token", len(reads))
+	}
+}
+
+func TestAMoveOfATokenKeepsAFileWithTheSameToken(t *testing.T) {
+	t.Parallel()
+	hub := bareHub(t)
+	putToken(t, hub, "rea", reaToken)
+	saveHostsFile(t, hub, `{"version":1,"hosts":[{"name":"rea","url":"http://192.0.2.14:8102","token":"`+reaToken+`"}]}`)
+
+	again := restarted(t, hub)
+
+	if got := hostNames(t, again)["rea"].TokenFile; got != "rea" {
+		t.Errorf("token file = %q", got)
+	}
+}
+
+func TestAMoveOfATokenThatCannotBeDoneStopsThePortal(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		token, file, reason string
+	}{
+		"a file with another token": {reaToken, otherToken, "another token"},
+		"a bad token":               {"short", "", "use at least 16 characters"},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			hub := newBareEnv(t, `{"notes":{"server":{"command":["/x"]}}}`)
+			hub := bareHub(t)
+			if c.file != "" {
+				putToken(t, hub, "rea", c.file)
+			}
+			saveHostsFile(t, hub, `{"version":1,"hosts":[{"name":"rea","url":"http://192.0.2.14:8102","token":"`+c.token+`"}]}`)
+
+			_, err := New(hub.srv, hub.cfg, nil, Options{})
+
+			if err == nil || !strings.Contains(err.Error(), "move the token of host rea") || !strings.Contains(err.Error(), c.reason) {
+				t.Errorf("New = %v", err)
+			}
+			if err != nil && strings.Contains(err.Error(), reaToken) {
+				t.Error("the error shows the token")
+			}
+		})
+	}
+}
+
+func TestABrokenHostsFileStopsThePortal(t *testing.T) {
+	t.Parallel()
+	for name, content := range map[string]string{"not JSON": "{", "a folder": "", "a newer version": `{"version":3,"hosts":[]}`} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			hub := bareHub(t)
 			path := filepath.Join(hub.state, "hosts.json")
 			var err error
 			if content == "" {
@@ -445,6 +732,7 @@ func TestRunPeersReadsAnAddedHostAtOnce(t *testing.T) {
 	t.Parallel()
 	hub := newEnv(t)
 	base, reads := fakePeer(t, reaToken)
+	putToken(t, hub, "rea", reaToken)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
@@ -456,7 +744,7 @@ func TestRunPeersReadsAnAddedHostAtOnce(t *testing.T) {
 		<-done
 	}()
 
-	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: base, Token: reaToken}))
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: base, TokenFile: "rea"}))
 
 	select {
 	case <-reads:
@@ -469,13 +757,15 @@ func TestHostChangesRaceNoReader(t *testing.T) {
 	t.Parallel()
 	hub := newEnv(t)
 	base, _ := fakePeer(t, reaToken)
+	putToken(t, hub, "rea", reaToken)
+	putToken(t, hub, "other", otherToken)
 	var wg sync.WaitGroup
 
 	for i := range 4 {
 		wg.Go(func() {
 			for range 5 {
-				hub.api(http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: base, Token: reaToken}))
-				hub.api(http.MethodPut, "/api/v1/hosts/rea", hostJSON(t, HostChange{Token: otherToken}))
+				hub.api(http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: base, TokenFile: "rea"}))
+				hub.api(http.MethodPut, "/api/v1/hosts/rea", hostJSON(t, HostChange{TokenFile: "other"}))
 				hub.api(http.MethodDelete, "/api/v1/hosts/rea", "")
 			}
 		})
@@ -492,4 +782,18 @@ func TestHostChangesRaceNoReader(t *testing.T) {
 	if _, ok := hostNames(t, hub)["rea"]; ok {
 		t.Error("each add was removed, but rea is still there")
 	}
+}
+
+// mustDo ends the test when a step of its arrange part fails.
+func mustDo(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// setMode sets the mode of a token file, also a mode that lets others read it, as a careless owner might.
+func setMode(t *testing.T, path string, mode os.FileMode) {
+	t.Helper()
+	mustDo(t, os.Chmod(path, mode))
 }

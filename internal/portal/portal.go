@@ -192,7 +192,7 @@ func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(ctx)
 	if pe := p.peerOf(r.URL.Path); pe != nil {
 		// The peer checks the change itself, with its own form token.
-		pe.proxy.ServeHTTP(w, r)
+		p.passToPeer(w, r, pe)
 		return
 	}
 	// Each page names the API under its host, so that the hub can pass it on to the right peer.
