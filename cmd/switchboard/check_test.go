@@ -1,0 +1,149 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestCheckPassesAConfigWhoseHostIsNotReady checks each role's config as a Nix build does: the state folder, the
+// secret files, the socket and the view's folder do not exist, and the check must still pass.
+func TestCheckPassesAConfigWhoseHostIsNotReady(t *testing.T) {
+	t.Parallel()
+	// A short path: a sidecar's socket path in the state folder must fit in 107 bytes.
+	absent := "/absent"
+	for role, cfg := range map[string]map[string]any{
+		"gateway": {
+			"listen": "127.0.0.1:0", "stateDir": filepath.Join(absent, "state"),
+			"relay":  map[string]any{"listen": "127.0.0.1:0", "secretFile": filepath.Join(absent, "relay-secret")},
+			"runner": map[string]any{"socket": filepath.Join(absent, "runner.sock")},
+			"portal": map[string]any{
+				"listen": "127.0.0.1:0", "trustedProxies": []string{"127.0.0.1"},
+				"hub": map[string]any{"address": "192.0.2.1", "tokenFile": filepath.Join(absent, "hub-token")},
+			},
+			"kinds": map[string]any{"browser": map[string]any{
+				"capabilities": []string{"sidecars", "view"}, "server": map[string]any{"command": []string{filepath.Join(absent, "server")}},
+				"sidecars": map[string]any{"display": map[string]any{"command": []string{filepath.Join(absent, "websockify")}}},
+				"view":     map[string]any{"type": "vnc", "sidecar": "display", "web": filepath.Join(absent, "novnc")},
+			}},
+		},
+		"relay": {
+			"gateway": "http://192.0.2.1:8412", "secretFile": filepath.Join(absent, "relay-secret"),
+			"stateDir": filepath.Join(absent, "relay-state"), "deployKeys": true,
+		},
+		"runner": {
+			"socket": filepath.Join(absent, "runner.sock"), "socketGroup": "no-such-group-x", "stateDir": filepath.Join(absent, "state"),
+			"group": "no-such-group-x", "kinds": map[string]any{"browser": map[string]any{"user": "no-such-user-x", "memoryMax": "2G"}},
+		},
+	} {
+		t.Run(role, func(t *testing.T) {
+			t.Parallel()
+			path := writeJSON(t, cfg)
+			var out, errOut bytes.Buffer
+
+			code := run(context.Background(), []string{role, "-check", "-config", path}, &out, &errOut)
+
+			if code != 0 || errOut.Len() != 0 {
+				t.Fatalf("code %d, stderr %q: want a valid config", code, errOut.String())
+			}
+			if !strings.Contains(out.String(), path) || !strings.Contains(out.String(), "at start") {
+				t.Errorf("stdout %q: want the config's path and what start checks", out.String())
+			}
+		})
+	}
+}
+
+// TestCheckReportsEveryProblem checks that a config with problems in several parts gives each problem, each on
+// its own line, not only the first.
+func TestCheckReportsEveryProblem(t *testing.T) {
+	t.Parallel()
+	for role, tc := range map[string]struct {
+		cfg  map[string]any
+		want []string
+	}{
+		"gateway": {
+			cfg: map[string]any{
+				"listen": "", "stateDir": "/var/lib/switchboard",
+				"kinds": map[string]any{
+					"alpha": map[string]any{"server": map[string]any{"command": []string{"relative/server"}}},
+					"beta":  map[string]any{"capabilities": []string{"no-such-capability"}, "server": map[string]any{"command": []string{"/bin/server"}}},
+				},
+				"portal": map[string]any{"listen": "127.0.0.1:0"},
+			},
+			want: []string{"listen is empty", "kind alpha", "kind beta", "portal"},
+		},
+		"relay": {
+			cfg:  map[string]any{"gateway": "ftp://192.0.2.1", "secretFile": "relative", "stateDir": "/var/lib/switchboard-relay"},
+			want: []string{"gateway", "secretFile"},
+		},
+		"runner": {
+			cfg: map[string]any{
+				"socket": "/run/runner.sock", "stateDir": "/var/lib/switchboard", "group": "",
+				"kinds": map[string]any{"alpha": map[string]any{"user": "root"}, "beta": map[string]any{"user": "u", "memoryMax": "lots"}},
+			},
+			want: []string{"group", "kind \"alpha\"", "kind beta"},
+		},
+	} {
+		t.Run(role, func(t *testing.T) {
+			t.Parallel()
+			path := writeJSON(t, tc.cfg)
+			var out, errOut bytes.Buffer
+
+			code := run(context.Background(), []string{role, "-check", "-config", path}, &out, &errOut)
+
+			if code != 1 || out.Len() != 0 {
+				t.Fatalf("code %d, stdout %q: want a config that is not valid", code, out.String())
+			}
+			lines := strings.Split(strings.TrimSpace(errOut.String()), "\n")
+			if !strings.Contains(lines[0], path) {
+				t.Errorf("first line %q does not name the config %s", lines[0], path)
+			}
+			for _, want := range tc.want {
+				if n := countLines(lines[1:], want); n != 1 {
+					t.Errorf("%d problem lines name %q, want 1: %q", n, want, errOut.String())
+				}
+			}
+			if len(lines)-1 != len(tc.want) {
+				t.Errorf("%d problems, want %d: %q", len(lines)-1, len(tc.want), errOut.String())
+			}
+		})
+	}
+}
+
+// countLines counts the lines that hold s.
+func countLines(lines []string, s string) int {
+	n := 0
+	for _, l := range lines {
+		if strings.Contains(l, s) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestCheckRefusesAConfigThatCannotBeRead(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	notJSON := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(notJSON, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{"missing file": filepath.Join(dir, "none.json"), "not JSON": notJSON} {
+		for _, role := range []string{"gateway", "relay", "runner"} {
+			t.Run(name+"/"+role, func(t *testing.T) {
+				t.Parallel()
+				var errOut bytes.Buffer
+
+				code := run(context.Background(), []string{role, "-check", "-config", path}, io.Discard, &errOut)
+
+				if code != 1 || !strings.Contains(errOut.String(), path) {
+					t.Errorf("code %d, stderr %q: want 1 and the config's path", code, errOut.String())
+				}
+			})
+		}
+	}
+}

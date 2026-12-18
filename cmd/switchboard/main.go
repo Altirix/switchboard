@@ -1,5 +1,6 @@
 // Command switchboard is the one binary of Switchboard. Its sub-commands are the roles of docs/design.md,
-// section 4. So far: "gateway", "relay" and "version".
+// section 4. So far: "gateway", "relay", "runner" and "version". Each role checks its config only, without a start,
+// with -check.
 package main
 
 import (
@@ -48,10 +49,13 @@ func capabilities() map[string]gateway.Factory {
 var version = "dev"
 
 const usage = `usage:
-  switchboard gateway -config <file>   run the MCP gateway
-  switchboard relay -config <file>     run the relay that pushes session branches
-  switchboard runner -config <file>    run the root runner that starts servers as systemd units
-  switchboard version                  print the version`
+  switchboard gateway -config <file> [-check]   run the MCP gateway
+  switchboard relay -config <file> [-check]     run the relay that pushes session branches
+  switchboard runner -config <file> [-check]    run the root runner that starts servers as systemd units
+  switchboard version                           print the version
+
+-check checks the config and exits: 0 when it is valid, 1 with each problem when not.
+It does not check the host: files, sockets and ports are checked at start.`
 
 // Times of the gateway process.
 const (
@@ -81,35 +85,48 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return 0
 		}
 	case "gateway":
-		return gatewayCommand(ctx, args[1:], stderr)
+		return gatewayCommand(ctx, args[1:], stdout, stderr)
 	case "relay":
-		return relayCommand(ctx, args[1:], stderr)
+		return relayCommand(ctx, args[1:], stdout, stderr)
 	case "runner":
-		return runnerCommand(ctx, args[1:], stderr)
+		return runnerCommand(ctx, args[1:], stdout, stderr)
 	}
 	_, _ = fmt.Fprintln(stderr, usage)
 	return 2
 }
 
-// configFlag reads the one flag of a role: -config.
-func configFlag(name string, args []string, stderr io.Writer) (string, bool) {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	configPath := fs.String("config", "", "the config file (JSON)")
-	if err := fs.Parse(args); err != nil || *configPath == "" || fs.NArg() != 0 {
-		_, _ = fmt.Fprintln(stderr, usage)
-		return "", false
-	}
-	return *configPath, true
+// roleFlags are the flags of a role.
+type roleFlags struct {
+	// config is the config file.
+	config string
+	// check asks only for a check of the config.
+	check bool
 }
 
-func relayCommand(ctx context.Context, args []string, stderr io.Writer) int {
-	path, ok := configFlag("relay", args, stderr)
+// parseRoleFlags reads the flags of a role: -config and -check.
+func parseRoleFlags(name string, args []string, stderr io.Writer) (roleFlags, bool) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var f roleFlags
+	fs.StringVar(&f.config, "config", "", "the config file (JSON)")
+	fs.BoolVar(&f.check, "check", false, "check the config and exit")
+	if err := fs.Parse(args); err != nil || f.config == "" || fs.NArg() != 0 {
+		_, _ = fmt.Fprintln(stderr, usage)
+		return roleFlags{}, false
+	}
+	return f, true
+}
+
+func relayCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	f, ok := parseRoleFlags("relay", args, stderr)
 	if !ok {
 		return 2
 	}
+	cfg, err := relay.LoadConfig(f.config)
+	if f.check {
+		return reportCheck("relay", f.config, relayHostChecks, err, stdout, stderr)
+	}
 	log := slog.New(slog.NewJSONHandler(stderr, nil))
-	cfg, err := relay.LoadConfig(path)
 	if err == nil {
 		var r *relay.Relay
 		if r, err = relay.New(cfg, log); err == nil {
@@ -125,13 +142,16 @@ func relayCommand(ctx context.Context, args []string, stderr io.Writer) int {
 	return 0
 }
 
-func runnerCommand(ctx context.Context, args []string, stderr io.Writer) int {
-	path, ok := configFlag("runner", args, stderr)
+func runnerCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	f, ok := parseRoleFlags("runner", args, stderr)
 	if !ok {
 		return 2
 	}
+	cfg, err := runner.LoadConfig(f.config)
+	if f.check {
+		return reportCheck("runner", f.config, runnerHostChecks, err, stdout, stderr)
+	}
 	log := slog.New(slog.NewJSONHandler(stderr, nil))
-	cfg, err := runner.LoadConfig(path)
 	var l net.Listener
 	if err == nil {
 		l, err = runner.Listen(ctx, cfg, func(p string) error { return chownGroup(p, cfg.SocketGroup) })
@@ -167,13 +187,16 @@ func chownGroup(path, group string) error {
 	return os.Chown(path, -1, gid)
 }
 
-func gatewayCommand(ctx context.Context, args []string, stderr io.Writer) int {
-	configPath, ok := configFlag("gateway", args, stderr)
+func gatewayCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	f, ok := parseRoleFlags("gateway", args, stderr)
 	if !ok {
 		return 2
 	}
+	cfg, err := gateway.LoadConfig(f.config)
+	if f.check {
+		return reportCheck("gateway", f.config, gatewayHostChecks, err, stdout, stderr)
+	}
 	log := slog.New(slog.NewJSONHandler(stderr, nil))
-	cfg, err := gateway.LoadConfig(configPath)
 	if err != nil {
 		log.Error("cannot start", "error", err.Error())
 		return 1

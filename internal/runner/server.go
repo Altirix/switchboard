@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -62,9 +63,12 @@ func LoadConfig(path string) (Config, error) {
 	return c, c.complete()
 }
 
+// complete checks and completes the config. Its error joins the problem of each kind, and of the rest, that has one.
+// It checks the config only: the socket, the group and the users are the host's, and the runner meets them later.
 func (c *Config) complete() error {
+	var problems []error
 	if !filepath.IsAbs(c.Socket) || !filepath.IsAbs(c.StateDir) || c.Group == "" {
-		return errors.New("config: an absolute socket and stateDir, and a group, are required")
+		problems = append(problems, errors.New("config: an absolute socket and stateDir, and a group, are required"))
 	}
 	if c.SystemdRun == "" {
 		c.SystemdRun = "systemd-run"
@@ -73,17 +77,19 @@ func (c *Config) complete() error {
 		c.Systemctl = "systemctl"
 	}
 	if len(c.Kinds) == 0 {
-		return errors.New("config: no kinds")
+		problems = append(problems, errors.New("config: no kinds"))
 	}
-	for name, k := range c.Kinds {
+	for _, name := range slices.Sorted(maps.Keys(c.Kinds)) {
+		k := c.Kinds[name]
 		if !nameRE.MatchString(name) || k.User == "" || k.User == "root" {
-			return fmt.Errorf("config: kind %q needs a name and a user that is not root", name)
+			problems = append(problems, fmt.Errorf("config: kind %q needs a name and a user that is not root", name))
+			continue
 		}
 		if _, err := k.cap(); err != nil {
-			return fmt.Errorf("config: kind %s: %w", name, err)
+			problems = append(problems, fmt.Errorf("config: kind %s: %w", name, err))
 		}
 	}
-	return nil
+	return errors.Join(problems...)
 }
 
 // Server is the runner.
