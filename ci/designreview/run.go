@@ -34,6 +34,7 @@ type Options struct {
 	Before, After bool
 	Notes         Notes
 	Shoot         Shooter
+	Render        Renderer
 	// Log gets what the run does, and its warnings.
 	Log io.Writer
 }
@@ -90,18 +91,20 @@ func Review(ctx context.Context, o Options, c Config) ([]string, error) {
 	if labels["After"], err = afterLabel(ctx, o.Root); err != nil {
 		return nil, err
 	}
-	var written []string
+	var sheets []Sheet
 	for _, s := range screens {
-		if !exists(shot(after, s.ID, o.Themes[0])) {
-			continue
+		if exists(shot(after, s.ID, o.Themes[0])) {
+			sheets = append(sheets, o.sheetFor(s, before, after, labels, c))
 		}
-		sheet := o.sheetFor(s, before, after, labels, c)
-		counts, err := WriteSheet(sheet, c)
-		if err != nil {
-			return written, err
-		}
-		fmt.Fprintln(o.Log, sheet.Out+summary(counts, before != ""))
-		written = append(written, sheet.Out)
+	}
+	counts, err := WriteSheets(ctx, sheets, c, o.Render)
+	if err != nil {
+		return nil, err
+	}
+	written := make([]string, len(sheets))
+	for i, sheet := range sheets {
+		fmt.Fprintln(o.Log, sheet.Out+summary(counts[i], before != ""))
+		written[i] = sheet.Out
 	}
 	return written, nil
 }

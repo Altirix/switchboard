@@ -95,7 +95,7 @@ make design-review ARGS="-base HEAD~1"                 # another base commit
 ```
 
 The base commit needs the design spec with `DESIGN_SHOTS_DIR`. With an older base, the Before panels say that the
-screen is missing.
+screen is missing. Until this check is on `main`, use `-base HEAD` or `-no-before`.
 
 A notes file gives each screen its "Changed:" line. It can also add boxes by hand, as `[x, y, width, height]` in the
 picture's pixels. Use them for areas that the pixel comparison cannot find, such as page against board:
@@ -104,8 +104,17 @@ picture's pixels. Use them for areas that the pixel comparison cannot find, such
 { "hosts": { "changed": "The hub moved into a card", "light": { "Board": [[230, 520, 1100, 250]] } } }
 ```
 
-Without notes, the line says how many areas were outlined. The demo data has random ids and times, so a few areas
-change on each run. Look at what the numbers point at.
+Without notes, the line says how many areas were outlined.
+
+The pictures come from `portaldemo -fixed`. It fixes what would change from one run to the next:
+
+- the clock, at 15 January 2026 10:00 UTC;
+- the session ids, from a counter;
+- the ports of the demo peer and the screen, next to the port of the portal;
+- the state folder name, from the port;
+- the memory and CPU of each session.
+
+So two runs with no change give no outlined area. An outline shows a real change.
 
 Any other sheet, such as A and B options or a board against a board, comes from a sheet file. Paths in it are relative
 to the file. A panel with `diffWith` is compared pixel by pixel with the panel of that label:
@@ -132,7 +141,11 @@ make design-review ARGS="compose sheet.json"
 ```
 
 The Go code of the comparison and the sheets is in `ci/designreview`, and its command in `ci/cmd/designreview`.
-Playwright only takes the pictures. The spec takes them with `DESIGN_SHOTS_DIR` (bare screenshots) and
+The Go code compares the pictures, and numbers the areas. It then writes the sheets as JSON. The sheet page
+`ci/e2e/sheet.ts` draws them in Chromium and saves each one as a picture. The text of a sheet uses Inter, and
+JetBrains Mono for commits and paths. The font files are the portal's own, in `internal/portal/static/fonts`. A sheet
+never uses a font of the system. Playwright only
+takes the pictures. The spec takes them with `DESIGN_SHOTS_DIR` (bare screenshots) and
 `DESIGN_THEMES=light,dark`. The portal follows the system setting (`prefers-color-scheme`) and has no theme switch. So
 the spec sets the colour scheme of the page. `DESIGN_BOARD_DIRS` adds folders to look for board pictures in. On pull
 requests CI still uploads `design-compare`, in light only.

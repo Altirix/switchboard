@@ -4,6 +4,8 @@ import { defineConfig } from '@playwright/test';
 
 // E2E_PORT moves the demo portal, so make design-review can run while another check holds the default port.
 const port = Number(process.env.E2E_PORT ?? 8413);
+// The pictures of make design-review need the same pages on each run: portaldemo -fixed (design/README.md).
+const fixed = process.env.DESIGN_SHOTS_DIR ? ' -fixed' : '';
 
 export default defineConfig({
   testDir: 'tests',
@@ -26,7 +28,7 @@ export default defineConfig({
     { name: 'flows', testMatch: 'flows.spec.ts', dependencies: ['pages', 'fonts', 'design'] },
   ],
   webServer: {
-    command: `go run ./ci/cmd/portaldemo -listen 127.0.0.1:${port}`,
+    command: `go run ./ci/cmd/portaldemo -listen 127.0.0.1:${port}${fixed}`,
     cwd: '../..',
     url: `http://127.0.0.1:${port}/`,
     timeout: 180_000,

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +48,7 @@ func TestDemo(t *testing.T) {
 	defer cancel()
 	addr := make(chan string, 1)
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, "127.0.0.1:0", func(a string) { addr <- a }) }()
+	go func() { done <- run(ctx, demo{listen: "127.0.0.1:0"}, func(a string) { addr <- a }) }()
 	var base string
 	select {
 	case a := <-addr:
@@ -111,7 +113,7 @@ func TestStoppedBeforeTheProbe(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := run(ctx, "127.0.0.1:0", func(string) {}); err == nil {
+	if err := run(ctx, demo{listen: "127.0.0.1:0"}, func(string) {}); err == nil {
 		t.Error("want an error")
 	}
 }
@@ -123,7 +125,7 @@ func TestPortInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	if err := run(t.Context(), ln.Addr().String(), func(string) {}); err == nil {
+	if err := run(t.Context(), demo{listen: ln.Addr().String()}, func(string) {}); err == nil {
 		t.Error("want an error")
 	}
 }
@@ -154,5 +156,88 @@ func TestSendAndSeedErrors(t *testing.T) {
 	}
 	if err := seed(ctx, t.TempDir(), ts.URL, ts.URL); err == nil {
 		t.Error("a refused project must fail")
+	}
+}
+
+// csrf matches the token of a form and of the page, which each run makes anew.
+var csrf = regexp.MustCompile(`(csrf"? value="|data-csrf="|csrf=)[0-9a-zA-Z_-]*`)
+
+// fixedPages runs a fixed demo on listen, and gives the pages at paths without their tokens.
+func fixedPages(t *testing.T, listen string, paths []string) map[string]string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	addr := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, demo{listen: listen, fixed: true}, func(a string) { addr <- a }) }()
+	var base string
+	select {
+	case a := <-addr:
+		base = "http://" + a
+	case err := <-done:
+		t.Fatalf("run ended before ready: %v", err)
+	}
+	pages := map[string]string{}
+	for _, p := range paths {
+		pages[p] = csrf.ReplaceAllString(get(t, base+p), "$1")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run = %v", err)
+	}
+	return pages
+}
+
+// freePorts gives a listen address on 127.0.0.1 whose port and the next two are free: a fixed demo uses all three.
+func freePorts(t *testing.T) string {
+	t.Helper()
+	for range 50 {
+		lns := make([]net.Listener, 0, 3)
+		ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		lns = append(lns, ln)
+		port := ln.Addr().(*net.TCPAddr).Port
+		for i := 1; i <= 2; i++ {
+			if next, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port+i))); err == nil {
+				lns = append(lns, next)
+			}
+		}
+		for _, l := range lns {
+			if err := l.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(lns) == 3 {
+			return ln.Addr().String()
+		}
+	}
+	t.Fatal("no three free ports in a row")
+	return ""
+}
+
+func TestAFixedDemoShowsTheSamePagesOnEachRun(t *testing.T) {
+	t.Parallel()
+	listen := freePorts(t)
+	paths := []string{"/", "/hosts", "/local/sessions", "/local/resources", "/local/audit"}
+	first := fixedPages(t, listen, paths)
+
+	second := fixedPages(t, listen, paths)
+
+	for _, p := range paths {
+		if first[p] != second[p] {
+			t.Errorf("%s differs between two runs", p)
+		}
+	}
+}
+
+func TestAFixedDemoNeedsAFixedPort(t *testing.T) {
+	t.Parallel()
+
+	err := run(t.Context(), demo{listen: "127.0.0.1:0", fixed: true}, func(string) {})
+
+	if err == nil || !strings.Contains(err.Error(), "fixed port") {
+		t.Fatalf("err = %v", err)
 	}
 }

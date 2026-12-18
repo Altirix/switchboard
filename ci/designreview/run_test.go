@@ -104,7 +104,7 @@ func reviewConfig() designreview.Config {
 func options(root string, s *shooter, log *bytes.Buffer) designreview.Options {
 	return designreview.Options{
 		Root: root, Base: "main", Themes: []string{"light", "dark"}, Out: filepath.Join(root, "out"),
-		Before: true, After: true, Shoot: s.shoot, Log: log,
+		Before: true, After: true, Shoot: s.shoot, Render: writeLayouts, Log: log,
 	}
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/png"
@@ -50,14 +51,31 @@ func writePicture(t *testing.T, path string) {
 	}
 }
 
-// noShots fails the test when the review asks for pictures.
-func noShots(t *testing.T) func([]string) designreview.Shooter {
-	t.Helper()
-	return func([]string) designreview.Shooter {
-		return func(context.Context, string, string, []string, []string) error {
-			t.Error("a picture was taken")
-			return nil
+// writeLayouts is a fake sheet page: it writes each layout as JSON to its out path.
+func writeLayouts(_ context.Context, _ designreview.SheetSettings, sheets []designreview.Layout) error {
+	for _, s := range sheets {
+		data, err := json.Marshal(s)
+		if err != nil {
+			return err
 		}
+		if err := os.WriteFile(s.Out, data, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fakeTools take no pictures, and fail the test when the review asks for some. They write sheets as JSON.
+func fakeTools(t *testing.T) tools {
+	t.Helper()
+	return tools{
+		shoot: func([]string) designreview.Shooter {
+			return func(context.Context, string, string, []string, []string) error {
+				t.Error("a picture was taken")
+				return nil
+			}
+		},
+		render: func(string) designreview.Renderer { return writeLayouts },
 	}
 }
 
@@ -72,11 +90,16 @@ func TestComposeWritesEachSheetOfTheFiles(t *testing.T) {
 	}
 	var out bytes.Buffer
 
-	err := run(t.Context(), []string{"compose", filepath.Join(dir, "sheet.json")}, dir, &out, noShots(t))
+	err := run(t.Context(), []string{"compose", filepath.Join(dir, "sheet.json")}, dir, &out, fakeTools(t))
 
 	want := filepath.Join(dir, "one.png") + "\n" + filepath.Join(dir, "two.png") + "\n"
 	if err != nil || out.String() != want {
 		t.Fatalf("out %q, err %v", out.String(), err)
+	}
+	for _, sheet := range []string{"one.png", "two.png"} {
+		if _, err := os.Stat(filepath.Join(dir, sheet)); err != nil {
+			t.Errorf("sheet %s: %v", sheet, err)
+		}
 	}
 }
 
@@ -94,7 +117,8 @@ func TestReviewPassesTheChoicesOn(t *testing.T) {
 		boardDirs []string
 		themes    []string
 	}
-	shoot := func(dirs []string) designreview.Shooter {
+	fake := fakeTools(t)
+	fake.shoot = func(dirs []string) designreview.Shooter {
 		got.boardDirs = dirs
 		return func(_ context.Context, _, shots string, themes, _ []string) error {
 			got.themes = themes
@@ -104,7 +128,7 @@ func TestReviewPassesTheChoicesOn(t *testing.T) {
 	}
 	args := []string{"-no-before", "-screens", "overview", "-themes", "dark", "-notes", notes, "-out", filepath.Join(dir, "sheets")}
 
-	err := run(t.Context(), args, dir, &bytes.Buffer{}, shoot)
+	err := run(t.Context(), args, dir, &bytes.Buffer{}, fake)
 
 	if _, statErr := os.Stat(filepath.Join(dir, "sheets", "overview.png")); err != nil || statErr != nil {
 		t.Fatalf("err %v, sheet %v", err, statErr)
@@ -127,7 +151,7 @@ func TestRunRefusesBadArguments(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			err := run(t.Context(), args, root(t), &bytes.Buffer{}, noShots(t))
+			err := run(t.Context(), args, root(t), &bytes.Buffer{}, fakeTools(t))
 
 			if err == nil {
 				t.Fatal("no error")
@@ -139,7 +163,7 @@ func TestRunRefusesBadArguments(t *testing.T) {
 func TestRunNeedsTheConfig(t *testing.T) {
 	t.Parallel()
 
-	err := run(t.Context(), nil, t.TempDir(), &bytes.Buffer{}, noShots(t))
+	err := run(t.Context(), nil, t.TempDir(), &bytes.Buffer{}, fakeTools(t))
 
 	if err == nil {
 		t.Fatal("no error")

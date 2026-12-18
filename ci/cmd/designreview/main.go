@@ -33,16 +33,27 @@ const usage = `usage:
       Any sheet: rows of labelled pictures, with areas outlined by pixel comparison or by hand.
 Settings: design/review.config.json. More: design/README.md`
 
-func main() {
-	shoot := func(boardDirs []string) designreview.Shooter {
-		return designreview.Playwright(port, boardDirs, os.Stderr)
-	}
-	cliutil.Exit("designreview", run(context.Background(), os.Args[1:], ".", os.Stdout, shoot), nil)
+// tools take the pictures and draw the sheets.
+type tools struct {
+	// shoot makes the shooter of the pictures, from the board folders.
+	shoot func(boardDirs []string) designreview.Shooter
+	// render makes the renderer of the sheets, from the repository root.
+	render func(root string) designreview.Renderer
 }
 
-// run runs the command in the repository root. shoot makes the shooter of the pictures, from the board folders.
-func run(ctx context.Context, args []string, root string, out io.Writer, shoot func([]string) designreview.Shooter) error {
-	// Playwright runs in ci/e2e, so every path it gets is absolute.
+func main() {
+	t := tools{
+		shoot: func(boardDirs []string) designreview.Shooter {
+			return designreview.Playwright(port, boardDirs, os.Stderr)
+		},
+		render: func(root string) designreview.Renderer { return designreview.Chromium(root, os.Stderr) },
+	}
+	cliutil.Exit("designreview", run(context.Background(), os.Args[1:], ".", os.Stdout, t), nil)
+}
+
+// run runs the command in the repository root.
+func run(ctx context.Context, args []string, root string, out io.Writer, t tools) error {
+	// Playwright and the sheet page run in ci/e2e, so every path they get is absolute.
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return err
@@ -52,7 +63,7 @@ func run(ctx context.Context, args []string, root string, out io.Writer, shoot f
 		return err
 	}
 	if len(args) > 0 && args[0] == "compose" {
-		return compose(args[1:], c, out)
+		return compose(ctx, args[1:], c, out, t.render(root))
 	}
 	f := flag.NewFlagSet("designreview", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
@@ -72,7 +83,7 @@ func run(ctx context.Context, args []string, root string, out io.Writer, shoot f
 	}
 	o := designreview.Options{
 		Root: root, Base: *base, Themes: list(*themes), Screens: list(*screens), Out: sheets,
-		Before: !*noBefore, After: !*reuseAfter, Log: out,
+		Before: !*noBefore, After: !*reuseAfter, Log: out, Render: t.render(root),
 	}
 	if err := designreview.CheckThemes(o.Themes); err != nil {
 		return fmt.Errorf("-themes: %w", err)
@@ -86,26 +97,28 @@ func run(ctx context.Context, args []string, root string, out io.Writer, shoot f
 	for i, d := range c.BoardDirs {
 		dirs[i] = designreview.Path(root, d)
 	}
-	o.Shoot = shoot(dirs)
+	o.Shoot = t.shoot(dirs)
 	_, err = designreview.Review(ctx, o, c)
 	return err
 }
 
-func compose(files []string, c designreview.Config, out io.Writer) error {
+func compose(ctx context.Context, files []string, c designreview.Config, out io.Writer, render designreview.Renderer) error {
 	if len(files) == 0 {
 		return errors.New(usage)
 	}
+	var all []designreview.Sheet
 	for _, file := range files {
 		sheets, err := designreview.ReadSheets(file)
 		if err != nil {
 			return err
 		}
-		for _, s := range sheets {
-			if _, err := designreview.WriteSheet(s, c); err != nil {
-				return err
-			}
-			fmt.Fprintln(out, s.Out)
-		}
+		all = append(all, sheets...)
+	}
+	if _, err := designreview.WriteSheets(ctx, all, c, render); err != nil {
+		return err
+	}
+	for _, s := range all {
+		fmt.Fprintln(out, s.Out)
 	}
 	return nil
 }

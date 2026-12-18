@@ -3,6 +3,8 @@ package gateway
 import (
 	"testing"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/child"
 )
 
 func TestMeter(t *testing.T) {
@@ -30,5 +32,20 @@ func TestMeter(t *testing.T) {
 	}
 	if got := e.srv.UseHistory(e.clock.Now().Add(time.Second)); len(got) != 0 {
 		t.Errorf("future history = %+v", got)
+	}
+}
+
+func TestMeterReadsTheUsageOfTheOptions(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(_ *Config, o *Options) {
+		o.Usage = func(*child.Process) (child.Usage, error) { return child.Usage{Memory: 48 << 20}, nil }
+	})
+	sid := e.open()
+	e.tool(sid, "whoami")
+
+	e.srv.Sample()
+
+	if use := e.srv.Use(); len(use) != 1 || use[0].Memory != 48<<20 {
+		t.Fatalf("use = %+v, want the 48 MiB of the option", use)
 	}
 }

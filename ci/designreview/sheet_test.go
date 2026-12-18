@@ -1,8 +1,10 @@
 package designreview_test
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"image"
-	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -13,9 +15,7 @@ import (
 	"github.com/Altirix/switchboard/ci/designreview"
 )
 
-var highlight = color.RGBA{0xff, 0x2d, 0x7a, 0xff}
-
-// sheetConfig draws panels 60 pixels wide at scale 1: the test pictures are 60 wide, so they are drawn as they are.
+// sheetConfig draws panels 60 pixels wide at scale 1.
 func sheetConfig() designreview.Config {
 	return designreview.Config{
 		Sheet: designreview.SheetSettings{PanelWidth: 60, Scale: 1, Highlight: "#ff2d7a"},
@@ -38,93 +38,64 @@ func writePNG(t *testing.T, path string, img image.Image) string {
 	return path
 }
 
-func readSheet(t *testing.T, path string) *image.RGBA {
+// writeLayouts is a fake sheet page: it writes each layout as JSON to its out path.
+func writeLayouts(_ context.Context, _ designreview.SheetSettings, sheets []designreview.Layout) error {
+	for _, s := range sheets {
+		data, err := json.Marshal(s)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(s.Out, data, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// readLayout reads a sheet that writeLayouts wrote.
+func readLayout(t *testing.T, path string) designreview.Layout {
 	t.Helper()
-	f, err := os.Open(path) //nolint:gosec // the test made the folder
+	data, err := os.ReadFile(path) //nolint:gosec // the test made the folder
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	img, err := png.Decode(f)
-	if err != nil {
+	var l designreview.Layout
+	if err := json.Unmarshal(data, &l); err != nil {
 		t.Fatal(err)
 	}
-	rgba, ok := img.(*image.RGBA)
-	if !ok {
-		rgba = image.NewRGBA(img.Bounds())
-		for y := img.Bounds().Min.Y; y < img.Bounds().Max.Y; y++ {
-			for x := img.Bounds().Min.X; x < img.Bounds().Max.X; x++ {
-				rgba.Set(x, y, img.At(x, y))
-			}
-		}
-	}
-	return rgba
+	return l
 }
 
-// pictureSpans finds the panels of a sheet by the colour of their pictures: the box of each run of columns that
-// have pixels of c.
-func pictureSpans(img *image.RGBA, c color.RGBA) []image.Rectangle {
-	b := img.Bounds()
-	var spans []image.Rectangle
-	open := false
-	for x := b.Min.X; x < b.Max.X; x++ {
-		col := image.Rectangle{}
-		for y := b.Min.Y; y < b.Max.Y; y++ {
-			if img.RGBAAt(x, y) == c {
-				col = col.Union(image.Rect(x, y, x+1, y+1))
-			}
-		}
-		switch {
-		case !col.Empty() && open:
-			spans[len(spans)-1] = spans[len(spans)-1].Union(col)
-		case !col.Empty():
-			spans = append(spans, col)
-		}
-		open = !col.Empty()
-	}
-	return spans
-}
-
-func hasColour(img *image.RGBA, r image.Rectangle, c color.RGBA) bool {
-	for y := r.Min.Y; y < r.Max.Y; y++ {
-		for x := r.Min.X; x < r.Max.X; x++ {
-			if img.RGBAAt(x, y) == c {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func TestWriteSheetOutlinesTheChangedAreaOnBothPictures(t *testing.T) {
+func TestComposeOutlinesTheChangedAreaOnBothPictures(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	sheet := designreview.Sheet{Title: "Before and after", Out: filepath.Join(dir, "out", "sheet.png"), Rows: []designreview.Row{{
+	before := writePNG(t, filepath.Join(dir, "a.png"), picture(60, 60, grass))
+	after := writePNG(t, filepath.Join(dir, "b.png"), picture(60, 60, grass, image.Rect(24, 24, 36, 36)))
+	sheet := designreview.Sheet{Title: "Before and after", Out: filepath.Join(dir, "sheet.png"), Rows: []designreview.Row{{
 		Title: "Light",
 		Panels: []designreview.Panel{
-			{Label: "Before", Image: writePNG(t, filepath.Join(dir, "a.png"), picture(60, 60, grass)), DiffWith: "After"},
-			{Label: "After", Image: writePNG(t, filepath.Join(dir, "b.png"), picture(60, 60, grass, image.Rect(24, 24, 36, 36))), DiffWith: "Before"},
+			{Label: "Before", Image: before, DiffWith: "After"},
+			{Label: "After", Image: after, DiffWith: "Before"},
 		},
 	}}}
 
-	counts, err := designreview.WriteSheet(sheet, sheetConfig())
+	layout, counts, err := designreview.Compose(sheet, sheetConfig().Diff)
 
-	if err != nil || !reflect.DeepEqual(counts, [][]int{{1, 1}}) {
-		t.Fatalf("counts %v, err %v", counts, err)
-	}
-	img := readSheet(t, sheet.Out)
-	spans := pictureSpans(img, grass)
-	if len(spans) != 2 {
-		t.Fatalf("found %d pictures, want 2", len(spans))
-	}
-	for i, s := range spans {
-		if !hasColour(img, s, highlight) {
-			t.Errorf("picture %d has no outline", i+1)
-		}
+	area := []designreview.Outline{{N: 1, X: 24, Y: 24, W: 12, H: 12}}
+	want := designreview.Layout{Title: "Before and after", Out: sheet.Out, Rows: []designreview.LayoutRow{{
+		Title:   "Light",
+		Changed: "Changed: 1 area outlined (no notes given)",
+		Panels: []designreview.LayoutPanel{
+			{Label: "Before", Image: before, Outlines: area},
+			{Label: "After", Image: after, Outlines: area},
+		},
+	}}}
+	if err != nil || !reflect.DeepEqual(counts, [][]int{{1, 1}}) || !reflect.DeepEqual(layout, want) {
+		t.Fatalf("counts %v, err %v, layout %+v", counts, err, layout)
 	}
 }
 
-func TestWriteSheetDrawsNoOutlineOnEqualPictures(t *testing.T) {
+func TestComposeOutlinesNothingOnEqualPictures(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	same := writePNG(t, filepath.Join(dir, "a.png"), picture(60, 60, grass))
@@ -133,60 +104,69 @@ func TestWriteSheetDrawsNoOutlineOnEqualPictures(t *testing.T) {
 		{Label: "After", Image: same, DiffWith: "Before"},
 	}}}}
 
-	counts, err := designreview.WriteSheet(sheet, sheetConfig())
+	layout, counts, err := designreview.Compose(sheet, sheetConfig().Diff)
 
-	if err != nil || !reflect.DeepEqual(counts, [][]int{{0, 0}}) {
-		t.Fatalf("counts %v, err %v", counts, err)
+	row := layout.Rows[0]
+	if err != nil || !reflect.DeepEqual(counts, [][]int{{0, 0}}) || row.Changed != "Changed: nothing visible" {
+		t.Fatalf("counts %v, err %v, changed %q", counts, err, row.Changed)
 	}
-	img := readSheet(t, sheet.Out)
-	for i, s := range pictureSpans(img, grass) {
-		if hasColour(img, s, highlight) {
-			t.Errorf("picture %d has an outline", i+1)
-		}
+	if len(row.Panels[0].Outlines)+len(row.Panels[1].Outlines) != 0 {
+		t.Fatalf("outlines %+v", row.Panels)
 	}
 }
 
-func TestWriteSheetOutlinesBoxesByHand(t *testing.T) {
+func TestComposeNumbersTheBoxesByHandFirst(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	before := writePNG(t, filepath.Join(dir, "a.png"), picture(60, 60, grass))
+	after := writePNG(t, filepath.Join(dir, "b.png"), picture(60, 60, grass, image.Rect(0, 0, 12, 12)))
 	sheet := designreview.Sheet{Out: filepath.Join(dir, "sheet.png"), Rows: []designreview.Row{{
-		Changed: "The title moved… ✓",
+		Changed: "The title moved",
 		Panels: []designreview.Panel{
-			{Label: "Board", Image: writePNG(t, filepath.Join(dir, "a.png"), picture(60, 60, grass)), Boxes: []designreview.Box{{20, 20, 10, 10}}},
+			{Label: "Before", Image: before},
+			{Label: "After", Image: after, DiffWith: "Before", Boxes: []designreview.Box{{40, 40, 10, 10}}},
 		},
 	}}}
 
-	counts, err := designreview.WriteSheet(sheet, sheetConfig())
+	layout, counts, err := designreview.Compose(sheet, sheetConfig().Diff)
 
-	if err != nil || !reflect.DeepEqual(counts, [][]int{{designreview.NoDiff}}) {
-		t.Fatalf("counts %v, err %v", counts, err)
+	want := []designreview.Outline{{N: 1, X: 40, Y: 40, W: 10, H: 10}, {N: 2, X: 0, Y: 0, W: 12, H: 12}}
+	row := layout.Rows[0]
+	if err != nil || !reflect.DeepEqual(counts, [][]int{{designreview.NoDiff, 1}}) || !reflect.DeepEqual(row.Panels[1].Outlines, want) {
+		t.Fatalf("counts %v, err %v, outlines %+v", counts, err, row.Panels[1].Outlines)
 	}
-	img := readSheet(t, sheet.Out)
-	if spans := pictureSpans(img, grass); len(spans) != 1 || !hasColour(img, spans[0], highlight) {
-		t.Fatal("the box is not outlined on the picture")
+	if row.Changed != "Changed: The title moved" {
+		t.Errorf("changed %q", row.Changed)
 	}
 }
 
-func TestWriteSheetShowsAPanelWithNoPicture(t *testing.T) {
+func TestComposeShowsAPanelWithNoPicture(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	pic := writePNG(t, filepath.Join(dir, "a.png"), picture(60, 60, grass))
 	sheet := designreview.Sheet{Out: filepath.Join(dir, "sheet.png"), Rows: []designreview.Row{{Panels: []designreview.Panel{
 		{Label: "Before", Missing: "No such screen on the base commit", DiffWith: "After"},
-		{Label: "After", Image: writePNG(t, filepath.Join(dir, "a.png"), picture(60, 60, grass)), DiffWith: "Before"},
+		{Label: "After", Image: pic, DiffWith: "Before"},
 		{Label: "Board"},
 	}}}}
 
-	counts, err := designreview.WriteSheet(sheet, sheetConfig())
+	layout, counts, err := designreview.Compose(sheet, sheetConfig().Diff)
 
-	if err != nil || !reflect.DeepEqual(counts, [][]int{{designreview.NoDiff, designreview.NoDiff, designreview.NoDiff}}) {
-		t.Fatalf("counts %v, err %v", counts, err)
+	want := []designreview.LayoutPanel{
+		{Label: "Before", Missing: "No such screen on the base commit", Outlines: []designreview.Outline{}},
+		{Label: "After", Image: pic, Outlines: []designreview.Outline{}},
+		{Label: "Board", Missing: "No picture", Outlines: []designreview.Outline{}},
 	}
-	if spans := pictureSpans(readSheet(t, sheet.Out), grass); len(spans) != 1 {
-		t.Fatalf("found %d pictures, want 1", len(spans))
+	nd := designreview.NoDiff
+	if err != nil || !reflect.DeepEqual(counts, [][]int{{nd, nd, nd}}) || !reflect.DeepEqual(layout.Rows[0].Panels, want) {
+		t.Fatalf("counts %v, err %v, panels %+v", counts, err, layout.Rows[0].Panels)
+	}
+	if layout.Rows[0].Changed != "" {
+		t.Errorf("changed %q, want none", layout.Rows[0].Changed)
 	}
 }
 
-func TestWriteSheetCountsEachRow(t *testing.T) {
+func TestComposeCountsEachRow(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	plain := writePNG(t, filepath.Join(dir, "a.png"), picture(60, 60, grass))
@@ -199,32 +179,89 @@ func TestWriteSheetCountsEachRow(t *testing.T) {
 	}
 	sheet := designreview.Sheet{Out: filepath.Join(dir, "sheet.png"), Rows: []designreview.Row{row(plain, plain), row(plain, twice)}}
 
-	counts, err := designreview.WriteSheet(sheet, sheetConfig())
+	layout, counts, err := designreview.Compose(sheet, sheetConfig().Diff)
 
 	want := [][]int{{0, designreview.NoDiff}, {2, designreview.NoDiff}}
 	if err != nil || !reflect.DeepEqual(counts, want) {
 		t.Fatalf("counts %v, err %v, want %v", counts, err, want)
 	}
+	if got := layout.Rows[1].Changed; got != "Changed: 2 areas outlined (no notes given)" {
+		t.Errorf("changed %q", got)
+	}
 }
 
-func TestComposeGrowsWithTheScale(t *testing.T) {
+func TestWriteSheetsHasTheRendererDrawEachSheet(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	sheet := designreview.Sheet{Title: "Scale", Out: filepath.Join(dir, "sheet.png"), Rows: []designreview.Row{{
-		Title:  "Light",
-		Panels: []designreview.Panel{{Label: "A", Image: writePNG(t, filepath.Join(dir, "a.png"), picture(60, 60, grass))}},
-	}}}
-	single, double := sheetConfig(), sheetConfig()
-	double.Sheet.Scale = 2
-
-	one, _, err1 := designreview.Compose(sheet, single)
-	two, _, err2 := designreview.Compose(sheet, double)
-
-	if err1 != nil || err2 != nil {
-		t.Fatal(err1, err2)
+	pic := writePNG(t, filepath.Join(dir, "a.png"), picture(60, 60, grass))
+	sheet := func(out string) designreview.Sheet {
+		return designreview.Sheet{Out: out, Rows: []designreview.Row{{Panels: []designreview.Panel{{Label: "A", Image: pic}}}}}
 	}
-	if two.Bounds().Dx() != 2*one.Bounds().Dx() || two.Bounds().Dy() != 2*one.Bounds().Dy() {
-		t.Fatalf("scale 1 is %v, scale 2 is %v", one.Bounds(), two.Bounds())
+	one, two := filepath.Join(dir, "one", "sheet.png"), filepath.Join(dir, "two", "deep", "sheet.png")
+	var look designreview.SheetSettings
+	render := func(ctx context.Context, l designreview.SheetSettings, sheets []designreview.Layout) error {
+		look = l
+		return writeLayouts(ctx, l, sheets)
+	}
+
+	counts, err := designreview.WriteSheets(t.Context(), []designreview.Sheet{sheet(one), sheet(two)}, sheetConfig(), render)
+
+	nd := designreview.NoDiff
+	if err != nil || !reflect.DeepEqual(counts, [][][]int{{{nd}}, {{nd}}}) || look != sheetConfig().Sheet {
+		t.Fatalf("counts %v, err %v, look %+v", counts, err, look)
+	}
+	for _, out := range []string{one, two} {
+		if got := readLayout(t, out); got.Rows[0].Panels[0].Image != pic {
+			t.Errorf("%s: %+v", out, got)
+		}
+	}
+}
+
+func TestWriteSheetsDrawsNothingWithNoSheet(t *testing.T) {
+	t.Parallel()
+	render := func(context.Context, designreview.SheetSettings, []designreview.Layout) error {
+		t.Error("the renderer ran")
+		return nil
+	}
+
+	counts, err := designreview.WriteSheets(t.Context(), nil, sheetConfig(), render)
+
+	if err != nil || counts != nil {
+		t.Fatalf("counts %v, err %v", counts, err)
+	}
+}
+
+func TestWriteSheetsFails(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pic := writePNG(t, filepath.Join(dir, "a.png"), picture(60, 60, grass))
+	sheet := func(out string) designreview.Sheet {
+		return designreview.Sheet{Out: out, Rows: []designreview.Row{{Panels: []designreview.Panel{{Label: "A", Image: pic}}}}}
+	}
+	broken := func(context.Context, designreview.SheetSettings, []designreview.Layout) error {
+		return errors.New("no browser")
+	}
+	for name, c := range map[string]struct {
+		sheet  designreview.Sheet
+		render designreview.Renderer
+	}{
+		"folder is a file": {sheet(filepath.Join(file, "sheet.png")), writeLayouts},
+		"bad sheet":        {designreview.Sheet{Out: filepath.Join(dir, "sheet.png")}, writeLayouts},
+		"renderer fails":   {sheet(filepath.Join(dir, "sheet.png")), broken},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := designreview.WriteSheets(t.Context(), []designreview.Sheet{c.sheet}, sheetConfig(), c.render)
+
+			if err == nil {
+				t.Fatal("no error")
+			}
+		})
 	}
 }
 
@@ -250,29 +287,7 @@ func TestComposeRefusesABadSheet(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			_, _, err := designreview.Compose(sheet, sheetConfig())
-
-			if err == nil {
-				t.Fatal("no error")
-			}
-		})
-	}
-}
-
-func TestWriteSheetFailsWhenItCannotWrite(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	file := filepath.Join(dir, "file")
-	if err := os.WriteFile(file, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	pic := writePNG(t, filepath.Join(dir, "a.png"), picture(60, 60, grass))
-	for name, out := range map[string]string{"folder is a file": filepath.Join(file, "sheet.png"), "out is a folder": dir} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			sheet := designreview.Sheet{Out: out, Rows: []designreview.Row{{Panels: []designreview.Panel{{Label: "A", Image: pic}}}}}
-
-			_, err := designreview.WriteSheet(sheet, sheetConfig())
+			_, _, err := designreview.Compose(sheet, sheetConfig().Diff)
 
 			if err == nil {
 				t.Fatal("no error")

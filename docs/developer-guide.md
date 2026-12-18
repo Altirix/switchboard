@@ -211,7 +211,7 @@ The shields.io badges need a public repository: shields.io cannot read a private
 
 ## 11. Browser checks
 
-The portal is a web page, so CI also checks it in a browser. `ci/cmd/portaldemo` runs a gateway and its portal with demo data: two projects, samples, two live sessions and a held unit. The checks in `ci/e2e` run against it.
+The portal is a web page, so CI also checks it in a browser. `ci/cmd/portaldemo` runs a gateway and its portal with demo data: two projects, samples, two live sessions and a held unit. The checks in `ci/e2e` run against it. With `-fixed` it shows the same pages on each run, for the review sheets.
 
 | Check | Command | Fails when |
 |---|---|---|

@@ -2,6 +2,10 @@ package designreview
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,7 +16,7 @@ import (
 // the packages of ci/e2e first in a checkout that has none, such as the worktree of the base commit. The demo portal
 // listens on port, so that a portal of another check on the default port is not used. boardDirs go to the check as
 // DESIGN_BOARD_DIRS.
-func Playwright(port string, boardDirs []string, log *os.File) Shooter {
+func Playwright(port string, boardDirs []string, log io.Writer) Shooter {
 	return func(ctx context.Context, checkout, shots string, themes, screens []string) error {
 		e2e := filepath.Join(checkout, "ci", "e2e")
 		if !exists(filepath.Join(e2e, "node_modules")) {
@@ -38,10 +42,55 @@ func Playwright(port string, boardDirs []string, log *os.File) Shooter {
 	}
 }
 
-func command(ctx context.Context, dir string, log *os.File, env []string, name string, args ...string) error {
-	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // npm and npx, with the arguments of this file
+// Fonts are the font files of the sheets: Inter for the text, and JetBrains Mono for commits and paths.
+type Fonts struct {
+	Sans string `json:"sans"`
+	Mono string `json:"mono"`
+}
+
+// FindFonts gives the font files of the sheets: the portal's own fonts, in internal/portal/static/fonts of the
+// checkout root. The sheets never use a font of the system.
+func FindFonts(root string) (Fonts, error) {
+	dir := filepath.Join(root, "internal", "portal", "static", "fonts")
+	f := Fonts{Sans: filepath.Join(dir, "inter.woff2"), Mono: filepath.Join(dir, "jetbrains-mono.woff2")}
+	for _, path := range []string{f.Sans, f.Mono} {
+		if !exists(path) {
+			return Fonts{}, fmt.Errorf("no font file %s: the sheets use only the portal's fonts", path)
+		}
+	}
+	return f, nil
+}
+
+// Chromium is the renderer of make design-review: the sheet page of ci/e2e/sheet.ts, in the Chromium of Playwright,
+// with the fonts of FindFonts.
+func Chromium(root string, log io.Writer) Renderer {
+	return func(ctx context.Context, look SheetSettings, sheets []Layout) error {
+		fonts, err := FindFonts(root)
+		if err != nil {
+			return err
+		}
+		job, err := os.CreateTemp("", "switchboard-sheets-*.json")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(job.Name())
+		err = json.NewEncoder(job).Encode(struct {
+			Look   SheetSettings `json:"look"`
+			Fonts  Fonts         `json:"fonts"`
+			Sheets []Layout      `json:"sheets"`
+		}{look, fonts, sheets})
+		if err := errors.Join(err, job.Close()); err != nil {
+			return err
+		}
+		return command(ctx, filepath.Join(root, "ci", "e2e"), log, nil, "node", "--experimental-strip-types",
+			"--no-warnings", "sheet.ts", job.Name())
+	}
+}
+
+func command(ctx context.Context, dir string, log io.Writer, env []string, name string, args ...string) error {
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // npm, npx and node, with the arguments of this file
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, log, log
 	cmd.Env = append(os.Environ(), env...)
-	_, _ = log.WriteString("$ " + name + " " + strings.Join(args, " ") + "   (in " + dir + ")\n")
+	_, _ = io.WriteString(log, "$ "+name+" "+strings.Join(args, " ")+"   (in "+dir+")\n")
 	return cmd.Run()
 }

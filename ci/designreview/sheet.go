@@ -1,15 +1,15 @@
 package designreview
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
-	"image/color"
 	"image/png"
-	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 )
 
@@ -43,16 +43,6 @@ type Sheet struct {
 
 // NoDiff is the area count of a panel that is compared with nothing.
 const NoDiff = -1
-
-// The colours of the sheet around the pictures.
-var (
-	background = color.RGBA{0xf1, 0xf0, 0xec, 0xff}
-	ink        = color.RGBA{0x22, 0x22, 0x22, 0xff}
-	quiet      = color.RGBA{0x77, 0x77, 0x77, 0xff}
-	pill       = color.RGBA{0x26, 0x25, 0x2b, 0xff}
-	white      = color.RGBA{0xff, 0xff, 0xff, 0xff}
-	edge       = color.RGBA{0xd8, 0xd6, 0xd0, 0xff}
-)
 
 // ReadSheets reads a sheet file: one sheet, or a list of them. Paths in it are relative to the file.
 func ReadSheets(path string) ([]Sheet, error) {
@@ -106,68 +96,59 @@ func (s Sheet) check() error {
 	return nil
 }
 
-// WriteSheet draws the sheet and writes it to its Out. It gives, for each row and panel, how many changed areas the
-// pixel comparison outlined, or NoDiff.
-func WriteSheet(s Sheet, c Config) ([][]int, error) {
-	img, counts, err := Compose(s, c)
-	if err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(filepath.Dir(s.Out), 0o750); err != nil {
-		return nil, err
-	}
-	f, err := os.Create(s.Out)
-	if err != nil {
-		return nil, err
-	}
-	if err := png.Encode(f, img); err != nil {
-		_ = f.Close()
-		return nil, fmt.Errorf("%s: %w", s.Out, err)
-	}
-	return counts, f.Close()
+// Layout is a sheet ready to draw: each row with its "Changed:" line, and each panel with its numbered outlines.
+// The sheet page (ci/e2e/sheet.ts) draws it in Chromium.
+type Layout struct {
+	Title string      `json:"title,omitempty"`
+	Out   string      `json:"out"`
+	Rows  []LayoutRow `json:"rows"`
 }
 
-// look is the sizes of a sheet at its scale.
-type look struct {
-	unit, text, panel int
-	highlight         color.RGBA
+// LayoutRow is a row of a Layout.
+type LayoutRow struct {
+	Title   string        `json:"title,omitempty"`
+	Changed string        `json:"changed,omitempty"`
+	Panels  []LayoutPanel `json:"panels"`
 }
 
-func lookOf(c Config) look {
-	unit := func(v float64) int { return max(1, int(math.Round(v*c.Sheet.Scale))) }
-	h, _ := parseColour(c.Sheet.Highlight)
-	return look{unit: unit(1), text: unit(2), panel: unit(float64(c.Sheet.PanelWidth)), highlight: h}
+// LayoutPanel is a panel of a Layout: its picture, or the words in its place, and its outlines.
+type LayoutPanel struct {
+	Label    string    `json:"label"`
+	Image    string    `json:"image,omitempty"`
+	Missing  string    `json:"missing,omitempty"`
+	Outlines []Outline `json:"outlines"`
 }
 
-// panelImage is a panel ready to draw: its picture at the panel width, and its areas in those pixels.
-type panelImage struct {
-	Panel
-	pic   *image.RGBA
-	areas []image.Rectangle
-	count int
+// Outline is an area to outline on a picture, in its pixels, with its number. The boxes by hand come first, then
+// the areas that the comparison found.
+type Outline struct {
+	N int `json:"n"`
+	X int `json:"x"`
+	Y int `json:"y"`
+	W int `json:"w"`
+	H int `json:"h"`
 }
 
-// Compose draws the sheet. See WriteSheet.
-func Compose(s Sheet, c Config) (*image.RGBA, [][]int, error) {
+// Compose lays out the sheet: it compares the panels that name another, and numbers the areas. It gives, for each
+// row and panel, how many changed areas the comparison found, or NoDiff.
+func Compose(s Sheet, d DiffSettings) (Layout, [][]int, error) {
 	if err := s.check(); err != nil {
-		return nil, nil, err
+		return Layout{}, nil, err
 	}
-	l := lookOf(c)
-	rows := make([][]panelImage, len(s.Rows))
+	out := Layout{Title: s.Title, Out: s.Out}
 	counts := make([][]int, len(s.Rows))
 	for r, row := range s.Rows {
-		var err error
-		if rows[r], err = preparePanels(row, c.Diff, l); err != nil {
-			return nil, nil, err
+		panels, n, err := layoutPanels(row, d)
+		if err != nil {
+			return Layout{}, nil, err
 		}
-		for _, p := range rows[r] {
-			counts[r] = append(counts[r], p.count)
-		}
+		counts[r] = n
+		out.Rows = append(out.Rows, LayoutRow{Title: row.Title, Changed: changedLine(row.Changed, n), Panels: panels})
 	}
-	return drawSheet(s, rows, l), counts, nil
+	return out, counts, nil
 }
 
-func preparePanels(row Row, d DiffSettings, l look) ([]panelImage, error) {
+func layoutPanels(row Row, d DiffSettings) ([]LayoutPanel, []int, error) {
 	pics := map[string]image.Image{}
 	for _, p := range row.Panels {
 		if p.Image == "" {
@@ -175,36 +156,42 @@ func preparePanels(row Row, d DiffSettings, l look) ([]panelImage, error) {
 		}
 		img, err := readPNG(p.Image)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		pics[p.Label] = img
 	}
-	out := make([]panelImage, len(row.Panels))
+	panels := make([]LayoutPanel, len(row.Panels))
+	counts := make([]int, len(row.Panels))
 	for i, p := range row.Panels {
-		out[i] = panelImage{Panel: p, count: NoDiff}
+		panels[i] = LayoutPanel{Label: p.Label, Missing: orNone(p.Missing), Outlines: []Outline{}}
+		counts[i] = NoDiff
 		pic, ok := pics[p.Label]
 		if !ok {
 			continue
 		}
+		panels[i].Image, panels[i].Missing = p.Image, ""
 		var areas []image.Rectangle
 		for _, b := range p.Boxes {
 			areas = append(areas, image.Rect(b[0], b[1], b[0]+b[2], b[1]+b[3]))
 		}
 		if other, ok := pics[p.DiffWith]; ok {
 			found := Changed(pic, other, d)
-			out[i].count = len(found)
+			counts[i] = len(found)
 			areas = append(areas, found...)
 		}
-		out[i].pic = resize(pic, l.panel)
-		k := float64(l.panel) / float64(pic.Bounds().Dx())
-		for _, a := range areas {
-			out[i].areas = append(out[i].areas, image.Rect(scale(a.Min.X, k), scale(a.Min.Y, k), scale(a.Max.X, k), scale(a.Max.Y, k)))
+		for n, a := range areas {
+			panels[i].Outlines = append(panels[i].Outlines, Outline{N: n + 1, X: a.Min.X, Y: a.Min.Y, W: a.Dx(), H: a.Dy()})
 		}
 	}
-	return out, nil
+	return panels, counts, nil
 }
 
-func scale(v int, k float64) int { return int(math.Round(float64(v) * k)) }
+func orNone(s string) string {
+	if s == "" {
+		return "No picture"
+	}
+	return s
+}
 
 func readPNG(path string) (image.Image, error) {
 	f, err := os.Open(path) //nolint:gosec // a picture the developer or the review run names
@@ -220,14 +207,11 @@ func readPNG(path string) (image.Image, error) {
 }
 
 // changedLine is the "Changed:" line of a row: its words, or, with none, how many areas the comparison outlined.
-func changedLine(row Row, panels []panelImage) string {
-	if row.Changed != "" {
-		return "Changed: " + row.Changed
+func changedLine(words string, counts []int) string {
+	if words != "" {
+		return "Changed: " + words
 	}
-	most := NoDiff
-	for _, p := range panels {
-		most = max(most, p.count)
-	}
+	most := slices.Max(append([]int{NoDiff}, counts...))
 	switch most {
 	case NoDiff:
 		return ""
@@ -237,4 +221,27 @@ func changedLine(row Row, panels []panelImage) string {
 		return "Changed: 1 area outlined (no notes given)"
 	}
 	return "Changed: " + strconv.Itoa(most) + " areas outlined (no notes given)"
+}
+
+// Renderer draws laid-out sheets and writes each to its Out. The sheet page in Chromium is the renderer of make
+// design-review.
+type Renderer func(ctx context.Context, look SheetSettings, sheets []Layout) error
+
+// WriteSheets lays out the sheets and has render draw them. It gives the area counts of each sheet, as Compose does.
+func WriteSheets(ctx context.Context, sheets []Sheet, c Config, render Renderer) ([][][]int, error) {
+	layouts := make([]Layout, len(sheets))
+	counts := make([][][]int, len(sheets))
+	for i, s := range sheets {
+		var err error
+		if layouts[i], counts[i], err = Compose(s, c.Diff); err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(filepath.Dir(s.Out), 0o750); err != nil {
+			return nil, err
+		}
+	}
+	if len(layouts) == 0 {
+		return nil, nil
+	}
+	return counts, render(ctx, c.Sheet, layouts)
 }
