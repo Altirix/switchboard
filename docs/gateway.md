@@ -545,13 +545,13 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/` | The overview, and what needs you |
 | `/<host>/sessions` and `/<host>/sessions/<id>` | Sessions. You can end, restart or discard a session. |
 | `/<host>/projects` and `/<host>/projects/new` | Projects. You can add, change and remove a project. See section 5.1. |
-| `/<host>/kinds` | Kinds, read-only |
+| `/<host>/kinds` | Kinds, read-only, with where each kind runs: `local` or the name of its remote runner |
 | `/<host>/samples` | Samples, when a kind has the `store` capability. A sample's page shows its cache, with Analyse and Purge. |
 | `/<host>/audit` | The audit log |
 | `/<host>/drain` | Drain the host before a reset. See section 12. |
 | `/<host>/projects/<name>/drain` | Drain one project. See section 12. |
 | `/api/v1/...` | The same data as JSON. `/api/v1/events` is a stream of server-sent events. `/<host>/api/v1/...` is the same. |
-| `/hosts` | The hub's hosts, with their sessions, memory, CPU and gateway version. Only on the hub. See section 10.1. |
+| `/hosts` | The hub's hosts, with their sessions, memory, CPU and gateway version. Only on the hub. See section 10.1. The remote runners of each host, with their state. See section 16.4. |
 | `/endpoints` | Every MCP endpoint that the probe checks, from the metrics store. Only with `portal.endpoints`. See section 10.2. |
 | `/<host>/changes` | Change requests to shared units, when a kind has the `shared` capability. You can resolve an open request. |
 | `/<host>/branches` | The branches of each project's cache, when a kind has a git workspace. It shows ahead and behind the base branch, the session, and a GitHub compare link. |
@@ -1407,3 +1407,19 @@ A call in flight at the drop is lost. The client can send it again. A runner tha
 An endpoint of a remote kind has no `server` in the gateway's config. The runner's config can have a server for it. Then the endpoint runs that server, and its probe has a unit of its own. Else it runs the kind's server, and must have `tools`. When the runner connects, the gateway refuses a server for an endpoint that the kind does not have. It also refuses an endpoint with no `tools` and no server on the runner. The runner refuses a start for an endpoint that its config does not have.
 
 The audit names the runner of each session start and end, as `runner <name>` in the target. For an endpoint's session, the target is `<endpoint>, runner <name>`.
+
+### 16.4 In the portal
+
+The Kinds page shows where each kind runs: `local`, or `Runner <name>`.
+
+The Hosts page has a table of the remote runners of each host:
+
+| Column | Shows |
+|---|---|
+| Runner, Gateway, Kinds | The runner's name, the host of its gateway, and its kinds |
+| Sessions | The live sessions of the runner's kinds |
+| Memory, CPU cores | What the servers of those sessions use now, from the gateway's meter |
+| Version | The version that the runner sent when it connected |
+| State | Connected, with the time. Refused, with the reason of the last refusal. Or Not connected. |
+
+`GET /api/v1/host` gives the same data in `runners`, so the hub shows the runners of its peers too.

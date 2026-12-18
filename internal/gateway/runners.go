@@ -434,6 +434,11 @@ type RunnerInfo struct {
 	Version   string    `json:"version,omitempty"`
 	// Refused is why the gateway refused the runner's last try, until it lets the runner in.
 	Refused string `json:"refused,omitempty"`
+	// Sessions are the live sessions of the runner's kinds. Memory and CPU are what their servers use now, as the
+	// gateway's meter last read them: bytes, and cores.
+	Sessions int     `json:"sessions"`
+	Memory   int64   `json:"memory"`
+	CPU      float64 `json:"cpu"`
 }
 
 // Runners gives the remote runners of the config, in the order of their names.
@@ -441,13 +446,31 @@ func (s *Server) Runners() []RunnerInfo {
 	if s.runners == nil {
 		return nil
 	}
+	sessions := map[string]int{}
+	for _, sess := range s.all() {
+		sessions[sess.project.kind.runner]++
+	}
+	type use struct {
+		memory int64
+		cpu    float64
+	}
+	uses := map[string]use{}
+	for _, u := range s.Use() {
+		if sess := s.session(u.Session); sess != nil {
+			runner := sess.project.kind.runner
+			uses[runner] = use{memory: uses[runner].memory + u.Memory, cpu: uses[runner].cpu + u.CPU}
+		}
+	}
 	r := s.runners
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := make([]RunnerInfo, 0, len(r.state))
 	for _, name := range slices.Sorted(maps.Keys(r.state)) {
 		st := r.state[name]
-		info := RunnerInfo{Name: name, Kinds: s.cfg.Runners.Remote[name].Kinds, Connected: st.client != nil, Refused: st.refused}
+		info := RunnerInfo{
+			Name: name, Kinds: s.cfg.Runners.Remote[name].Kinds, Connected: st.client != nil, Refused: st.refused,
+			Sessions: sessions[name], Memory: uses[name].memory, CPU: uses[name].cpu,
+		}
 		if st.client != nil {
 			info.Since, info.Version = st.since, st.hello.Version
 		}
