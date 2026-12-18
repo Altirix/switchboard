@@ -160,6 +160,11 @@ func (p *Portal) newPeer(name, rawURL, tokenFile string, token []byte) *peer {
 		// The proxy sends each write of the event stream to the browser at once, as it does for any stream.
 		Rewrite:      func(r *httputil.ProxyRequest) { p.toPeer(pe, r) },
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) { p.peerDown(w, r, pe, err) },
+		// A peer sets no cookie on the portal's origin, such as one in place of the edge's sign-in.
+		ModifyResponse: func(resp *http.Response) error {
+			resp.Header.Del("Set-Cookie")
+			return nil
+		},
 	}
 	return pe
 }
@@ -215,9 +220,12 @@ func (p *Portal) hostsOf() []string {
 
 // toPeer passes a request on to a peer, with the hub's token and the hub's hosts. The owner's name stays in its
 // header, which ServeHTTP checked. The Host header stays the edge's, so that the peer's check of the Origin passes.
+// The edge's cookies, such as its sign-in, stay on the hub: a peer needs none, and one that runs hostile samples
+// must not get the owner's sign-in.
 func (p *Portal) toPeer(pe *peer, r *httputil.ProxyRequest) {
 	r.SetURL(pe.base)
 	r.Out.Host = r.In.Host
+	r.Out.Header.Del("Cookie")
 	token, _ := r.In.Context().Value(peerTokenKey{}).([]byte)
 	r.Out.Header.Set("Authorization", "Bearer "+string(token))
 	r.Out.Header.Set(HeaderHub, p.cfg.Host)

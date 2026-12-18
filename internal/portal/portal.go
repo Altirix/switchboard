@@ -3,6 +3,7 @@
 package portal
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -230,47 +231,71 @@ func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.URL.Path, r.URL.RawPath = "/api/"+rest, ""
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		if err := p.checkChange(r, u); err != nil {
-			http.Error(w, "Refused: "+err.Error(), http.StatusForbidden)
+		if status, err := p.checkChange(w, r, u); err != nil {
+			http.Error(w, "Refused: "+err.Error(), status)
 			return
 		}
 	}
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Referrer-Policy", "same-origin")
-	w.Header().Set("Content-Security-Policy", p.csp)
+	p.secure(w.Header())
 	p.mux.ServeHTTP(w, r)
+}
+
+// secure sets the headers that protect the portal's origin. ServeHTTP sets them on each answer of this portal, and
+// render on each page, also one that the hub makes for a peer's path.
+func (p *Portal) secure(h http.Header) {
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", "same-origin")
+	h.Set("Content-Security-Policy", p.csp)
 }
 
 func (p *Portal) fromEdge(r *http.Request) bool { return gateway.FromPrefixes(r, p.trusted) }
 
+// maxForm is the largest body of a page form. Only the upload of a sample may be larger.
+const maxForm = 1 << 20
+
 // checkChange is the CSRF defence: the Origin, or else the Referer, must be the portal's own, and a change must
-// carry the X-Portal-Request header (API) or the form token (pages).
-func (p *Portal) checkChange(r *http.Request, u string) error {
+// carry the X-Portal-Request header (API) or the form token (pages). A page form other than the upload must be a
+// URL-encoded body of at most maxForm, which it reads whole, so that no handler reads a part of it. It gives the
+// status of a refusal.
+func (p *Portal) checkChange(w http.ResponseWriter, r *http.Request, u string) (int, error) {
 	src := r.Header.Get("Origin")
 	if src == "" {
 		src = r.Header.Get("Referer")
 	}
 	if src != "" {
 		if err := sameSite(r, src); err != nil {
-			return err
+			return http.StatusForbidden, err
 		}
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		if r.Header.Get(HeaderRequest) != "1" {
-			return errors.New("a change through the API needs the header " + HeaderRequest + ": 1")
+			return http.StatusForbidden, errors.New("a change through the API needs the header " + HeaderRequest + ": 1")
 		}
-		return nil
+		return 0, nil
 	}
 	tok := r.URL.Query().Get("csrf")
-	if tok == "" && strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
-		tok = r.PostFormValue("csrf")
+	if _, pattern := p.mux.Handler(r); pattern != p.uploadPattern() {
+		if ct := r.Header.Get("Content-Type"); ct != "" && !strings.HasPrefix(ct, "application/x-www-form-urlencoded") {
+			return http.StatusUnsupportedMediaType, errors.New("a page form must be URL-encoded")
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxForm)
+		if err := r.ParseForm(); err != nil {
+			if status := statusOf(err); status == http.StatusRequestEntityTooLarge {
+				return status, err
+			}
+			return http.StatusBadRequest, err
+		}
+		tok = cmp.Or(tok, r.PostFormValue("csrf"))
 	}
 	if !hmac.Equal([]byte(tok), []byte(p.token(u))) {
-		return errors.New("the form is old or from another site. Reload the page and try again")
+		return http.StatusForbidden, errors.New("the form is old or from another site. Reload the page and try again")
 	}
-	return nil
+	return 0, nil
 }
+
+// uploadPattern is the route of the page's upload of a sample, whose body is a file.
+func (p *Portal) uploadPattern() string { return "POST /" + p.cfg.Host + "/samples" }
 
 // sameSite checks that src, an Origin or a Referer, names the host of the request: the portal's own page.
 func sameSite(r *http.Request, src string) error {

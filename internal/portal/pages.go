@@ -150,6 +150,7 @@ func (p *Portal) render(w http.ResponseWriter, r *http.Request, status int, name
 		http.Error(w, "The page could not be made. The gateway's log has the reason.", http.StatusInternalServerError)
 		return
 	}
+	p.secure(w.Header())
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
