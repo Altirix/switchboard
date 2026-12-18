@@ -40,6 +40,8 @@ type Config struct {
 	// MaxSessionsPerClient is the number of live sessions that one client may hold across all projects. Only a
 	// client that the edge named with X-MCP-Client counts. Zero means no limit.
 	MaxSessionsPerClient int `json:"maxSessionsPerClient,omitempty"`
+	// Scopes is ScopesOptional (the default) or ScopesRequired (docs/gateway.md, section 12.3).
+	Scopes string `json:"scopes,omitempty"`
 	// StateDir holds projects, sessions and the store. It must survive a reboot (docs/design.md, section 5.7).
 	StateDir string `json:"stateDir"`
 	// AllowedOrigins lists the browser origins that may call the gateway. A request without an Origin header is
@@ -231,6 +233,13 @@ func (c *Config) completeTop() error {
 	}
 	if c.MaxSessionsPerClient < 0 {
 		return fmt.Errorf("maxSessionsPerClient %d is below zero", c.MaxSessionsPerClient)
+	}
+	switch c.Scopes {
+	case "":
+		c.Scopes = ScopesOptional
+	case ScopesOptional, ScopesRequired:
+	default:
+		return fmt.Errorf("scopes %q: use %s or %s", c.Scopes, ScopesOptional, ScopesRequired)
 	}
 	if c.MaxBody == 0 {
 		c.MaxBody = DefaultMaxBody

@@ -130,11 +130,12 @@ func TestProjectsThroughThePages(t *testing.T) {
 	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(resp.Body, "The project was not added.") || !strings.Contains(resp.Body, `value="r"`) {
 		t.Errorf("a bad name = %d", resp.StatusCode)
 	}
-	status, loc := e.form("/local/projects", url.Values{"name": {"app"}, "kind": {"code"}, "baseBranch": {"trunk"}, "maxSessions": {"1"}})
-	if status != http.StatusSeeOther || loc != "/local/projects/app?msg=created" {
-		t.Fatalf("create = %d %s", status, loc)
+	created := e.do(http.MethodPost, "/local/projects", strings.NewReader(url.Values{"csrf": {e.portal.token("owner")}, "name": {"app"}, "kind": {"code"}, "baseBranch": {"trunk"}, "maxSessions": {"1"}}.Encode()),
+		map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
+	if created.StatusCode != http.StatusOK || !strings.Contains(created.Body, "Copy the key now.") {
+		t.Fatalf("create = %d, want the page with the new scope's key", created.StatusCode)
 	}
-	contains(t, e.get(loc, http.StatusOK), "The project was added.", "trunk", "0 of 1")
+	contains(t, e.get("/local/projects/app", http.StatusOK), "trunk", "0 of 1")
 	e.formTo("/local/projects/app?msg=name-mismatch", "/local/projects/app/remove", url.Values{"confirm": {"wrong"}})
 	sid := e.mcp.Open("app", "")
 	e.formTo("/local/projects/app?msg=refused", "/local/projects/app/remove", url.Values{"confirm": {"app"}})

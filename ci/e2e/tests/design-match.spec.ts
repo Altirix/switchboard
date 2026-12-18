@@ -24,7 +24,7 @@ const reach: Record<string, Reach> = {
   branches: `/${host}/branches`,
   samples: `/${host}/samples`,
   'sample-details': { path: `/${host}/samples`, follow: 'table a[href*="/samples/"]' },
-  evidence: `/${host}/evidence`,
+  evidence: { path: `/${host}/evidence?project=mainboard`, follow: 'a.chip[href*="sample="]' },
   views: `/${host}/views`,
   'browser-view': `/${host}/views/browser`,
   'render-view': `/${host}/views/boards`,

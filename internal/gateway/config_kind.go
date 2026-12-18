@@ -59,6 +59,9 @@ type Kind struct {
 	// View is what the portal shows of the kind's servers (docs/design.md, section 12.6). It needs the view
 	// capability.
 	View *ViewConfig `json:"view,omitempty"`
+	// Data marks a kind whose projects hold the owner's private data, such as samples. A scope that holds such a
+	// project cannot open a profile that reads the web (docs/design.md, section 12.3).
+	Data bool `json:"data,omitempty"`
 	// runner is the remote runner that runs the kind, from RunnersConfig, or "" for the gateway's own host.
 	runner string
 }

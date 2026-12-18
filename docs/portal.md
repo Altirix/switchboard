@@ -7,7 +7,7 @@ This document says what each screen shows, how the owner uses it, and how we che
 The format follows Balance's design docs: decisions, features with acceptance criteria, personas, a screen map,
 flows, wireframes with numbered elements, UX rules, and a design map that e2e tests check.
 
-IDs: decisions PD01 to PD25, features PF01 to PF15, open questions PO1 to PO12.
+IDs: decisions PD01 to PD25, features PF01 to PF16, open questions PO1 to PO12.
 
 ## 1. Glossary
 
@@ -27,6 +27,8 @@ IDs: decisions PD01 to PD25, features PF01 to PF15, open questions PO1 to PO12.
 | Endpoint | Any MCP endpoint at the edge, whether the gateway runs it or not. |
 | View | A live display (`vnc`) or images per commit (`render`). |
 | Drain | Stop new sessions on a host and end live ones with a WIP push, before a reset. |
+| Scope | A set of projects and profiles that one key opens (design.md 12.3). The hub keeps scopes. |
+| Profile | A privileged server outside Switchboard, from Nix, that a scope may open. |
 
 ## 2. Decisions
 
@@ -77,6 +79,7 @@ IDs: decisions PD01 to PD25, features PF01 to PF15, open questions PO1 to PO12.
 | PF13 | New project and archive (design.md 14b) | `transport`, `relay` | Must |
 | PF14 | Kinds: what can run behind the gateway, and the limits of its units below the cap of Nix | `transport` | Should |
 | PF15 | Hosts: every gateway, its state, version and load. Add, change and remove hosts. | none (hub) | Must |
+| PF16 | Scopes: a key for a set of projects and profiles. Add, change, new key and remove. | none (hub) | Must |
 
 A page shows only when a project on the host has its capability (design.md section 3, rule 5).
 
@@ -98,6 +101,7 @@ A page shows only when a project on the host has its capability (design.md secti
 | PF13 | "New project" with a kind, name and repo URL shows a public deploy key. After the key is added on GitHub, "Check access" passes and an agent can connect to `/<host>/<project>/mcp` with no deploy. "Export" downloads every project as JSON, and "Import" of that file on an empty gateway recreates them. |
 | PF14 | Every kind declared in Nix shows with its capabilities, caps, address and live session count. A kind added in Nix shows after the deploy with no portal change. With the runner, each kind has a form for the memory and tasks of its units. They stay at or below the cap of Nix. The next unit of the kind gets them. The page has no other edit actions. |
 | PF15 | Every host shows with its address, kinds, sessions, memory, CPU, gateway version, last contact and state. A host that stops answering shows "Unreachable" within 30 s, and its rows elsewhere show last known values. A peer with an older gateway shows "Older gateway", and pages it cannot serve are hidden for it. A host added on the page is read at once, with no restart. A removed host leaves every page. A host of `portal.peers` shows "Managed by Nix" and has no forms. A host added on the page names a token file in the hub's token folder. A missing or bad token file shows "Token file" with the reason, and the hub does not call that host. No page, API, log or audit entry shows a token. |
+| PF16 | A new project shows the key of its own scope once. A scope with a web profile and a project that pushes or holds data is refused, with the reason. A new key stops the old one at once on the hub. A scope that a config change breaks shows "Profiles closed" here and on the overview. No page, API, log or audit entry shows a key. |
 | PF12 | Every owner action shows in the audit with who, what, target and result. Filter by project, actor and action. |
 
 ## 4. Personas and situations
@@ -145,7 +149,7 @@ flowchart TD
 | Part | Desktop (at least 720 px) | Phone |
 |---|---|---|
 | Header | Product name, host switcher (All hosts, then each host), live indicator, owner menu | Menu button, product name, host switcher, live indicator |
-| Navigation | Left rail in two groups. Lab: Overview, Hosts, Endpoints. Host: Sessions, Projects, Kinds, Units, Changes, Branches, Evidence, Samples, Views, Resources, Audit | Drawer from the menu button |
+| Navigation | Left rail in two groups. Lab: Overview, Hosts, Scopes, Endpoints. Host: Sessions, Projects, Kinds, Units, Changes, Branches, Evidence, Samples, Views, Resources, Audit | Drawer from the menu button |
 | Content | Tables with a filter bar | The same tables, scrolled sideways inside their card |
 | Dialogs | Centred, 480 px | Full screen sheet |
 
@@ -158,6 +162,8 @@ Lab pages have no host in the path. Host pages start with the host: `/<host>`. T
 |---|---|
 | `/` | Overview (all hosts) |
 | `/hosts` | Hosts, with the forms to add, change and remove a host |
+| `/scopes` | Scopes, with the form to add a scope. Only on the hub. |
+| `/scopes/<name>` | Scope details, with its key, its form, "New key" and "Remove" |
 | `/sessions` | Sessions on all hosts |
 | `/<host>/sessions` | Sessions on one host |
 | `/<host>/sessions/<id>` | Session details |
@@ -430,7 +436,7 @@ A branch without a live session and older than the retention (PO4) shows "Old". 
 | 1 | Upload | A file picker and drop zone. Shows progress. Hashes on the server, shows sha256 when done. A duplicate hash links to the existing sample. |
 | 2 | Table | Name, short hash (full on hover and copy), size, tags, cache state, sessions using it. |
 | 3 | Sample details | Tags and notes, cache build, download (hidden with `no-download`), delete (name typed, to trash), evidence link. |
-| 4 | Evidence | Per sample: merged view, per-session files, conflicts link, download. |
+| 4 | Evidence | Per sample: merged view, per-session files, conflicts link, download. "Download JSON" gives the view as the API gives it. The Filter box keeps the records whose address or value holds the text, and the files whose path holds it. Case does not matter. The Kind select keeps the records of one kind. The merged head says how many records show. |
 
 ### k. Resources (PF11)
 
@@ -439,9 +445,9 @@ the chart. The chart follows the lab's chart rules (one colour per series, a leg
 
 | # | Element | Purpose |
 |---|---|---|
-| 1 | Slice bar | Memory reserved, used and free in the slice, with the eviction line. |
+| 1 | Slice bar | Memory reserved, used and free in the slice, with the eviction line. The Evictions tile counts the evictions of the last 24 h. It gives the time of the last one. |
 | 2 | Project rows | Memory and CPU now, against the project cap, and sessions. |
-| 3 | Chart | 24 h, one line per project. Eviction and drain events as marks. Range picker: 1 h, 6 h, 24 h. |
+| 3 | Chart | "Memory used" or "CPU used", one line per project. Eviction and drain events as marks. The range picker (1 h, 6 h, 24 h) is in the chart head. |
 | 4 | Link | "Longer history" opens the monitoring dashboard. |
 
 ### l. Audit (PF12)
@@ -537,6 +543,33 @@ edge gives it, and the last start error if the kind's process failed to start.
 | 4 | Hub facts | Where the portal runs and how it reads its peers. Read-only (PD20). |
 
 A gateway that is not a peer is a hub, also with no peers yet. So its Hosts page can add the first peer. A peer has no Hosts page of its own.
+
+### p. Scopes (PF16)
+
+```
+  Scopes
+  ① Scope     Projects                   Profiles   Key made   Last used   State
+    board     local/board, rea/fw        docs       2 d        4 min       ✔ OK
+    research  rea/fw                     web        9 d        Never       ⚠ Profiles closed
+  ② Add a scope
+    Name [        ]
+    Projects  [x] local/board  [ ] rea/fw
+    Profiles  [ ] web  web   [x] docs
+    [Add scope]
+  after Add, or after a new project:
+  ③ Copy the key now. The hub keeps only its hash.
+    sbk_…                                   [Copy]
+    The agent sends Authorization: Bearer <key>.
+    MCP address  https://<edge>/lab/board/mcp
+```
+
+| # | Element | Purpose |
+|---|---|---|
+| 1 | Scope rows | One per scope. "Profiles closed" when the check opens fewer profiles than the scope names, with the reason on its page. |
+| 2 | Add a scope | Name, projects of every host and profiles. The banner names the reason of a refusal, such as the rule of web and data. |
+| 3 | The key | Shown once, in the answer to the form. No link or redirect holds it. |
+
+The scope's page has the key's dates, the same form to change it, its recent audit, "New key" and "Remove". Both need the name typed. A new project's form shows the key of its own scope in place of the project's page.
 
 ## 7. Flows
 
