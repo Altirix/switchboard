@@ -144,7 +144,7 @@ func TestTheCheckRefusesAGoodKeyOnAnotherPath(t *testing.T) {
 	key := e.newProject("app", "code").Scope.Key
 	e.newProject("other", "code")
 
-	for _, path := range []string{"/lab/other/mcp", "/lab/app", "/lab/app/../other/mcp", "/lab/app/%2e%2e/other/mcp", "/lab//app/mcp", "", "/docs/x"} {
+	for _, path := range []string{"/lab/other/mcp", "/lab/app", "/lab/app/../other/mcp", "/lab/app/%2e%2e/other/mcp", "/lab//app/mcp", "/lab/app//mcp", `/lab/app/mcp\..\..\code`, "/lab/app/mcp%00", "/lab/app/%zz", "", "/docs/x"} {
 		checkIs(t, e.check(key, path), http.StatusForbidden)
 	}
 }
@@ -206,13 +206,15 @@ func TestManyFailedChecksAreLimitedButAGoodKeyIsNot(t *testing.T) {
 	// The clock stands still, so no token comes back while the test runs.
 	still := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	e.portal.opt.Now = func() time.Time { return still }
+	var lastOfBurst reply
 	for range failBurst {
-		e.check("", "/lab/app/mcp")
+		lastOfBurst = e.check("", "/lab/app/mcp")
 	}
 
 	limited := e.check("", "/lab/app/mcp")
 	good := e.check(key, "/lab/app/mcp")
 
+	checkIs(t, lastOfBurst, http.StatusUnauthorized)
 	checkIs(t, limited, http.StatusTooManyRequests)
 	checkIs(t, good, http.StatusOK)
 }
@@ -287,6 +289,10 @@ func TestAScopeHoldsSeveralProjectsAndProfiles(t *testing.T) {
 		checkIs(t, e.check(key, path), http.StatusOK)
 	}
 	checkIs(t, e.check(key, "/web/x"), http.StatusForbidden)
+	contains(t, e.get("/scopes/widget", http.StatusOK), `value="local/board" checked`, `value="parts" checked`)
+	if info := e.get("/api/v1/scopes/widget", http.StatusOK); strings.Contains(info, "problem") {
+		t.Errorf("a scope that keeps the rule shows a problem: %s", info)
+	}
 	if got := e.srv.HeldScopes(); !slices.Equal(got["board"], []string{"board", "widget"}) || !slices.Equal(got["fw"], []string{"fw", "widget"}) {
 		t.Errorf("held = %v", got)
 	}
@@ -559,13 +565,13 @@ func TestAProjectAddedThroughTheHubsFormShowsItsKey(t *testing.T) {
 	t.Parallel()
 	token := hubToken(t, "a-hub-token-of-enough-characters")
 	hub, rea := hubAndPeer(t, token, token)
-	values := url.Values{"csrf": {rea.portal.token(hub.user)}, "name": {"fw"}, "kind": {"code"}}
 
-	page := hub.do(http.MethodPost, "/rea/projects", strings.NewReader(values.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Origin": hub.web.URL})
+	page := hub.peerForm(rea, "/rea/projects", url.Values{"name": {"fw"}, "kind": {"code"}})
 
 	if page.StatusCode != http.StatusOK || !strings.Contains(page.Body, "Copy the key now.") || !strings.Contains(page.Body, "on host rea") {
 		t.Errorf("add through the hub's form = %d", page.StatusCode)
 	}
+	contains(t, page.Body, rea.cfg.Portal.MCPBase+"/fw/mcp")
 }
 
 func TestAProjectRemovedThroughTheHubLeavesItsScopes(t *testing.T) {
@@ -646,4 +652,104 @@ func TestAnOlderPeerKeepsItsProjectsInTheirScopes(t *testing.T) {
 	hub.portal.PollPeers(t.Context())
 
 	hub.get("/api/v1/scopes/fw", http.StatusOK)
+}
+
+func TestAProjectRemovedThroughTheHubsFormLeavesItsScopes(t *testing.T) {
+	t.Parallel()
+	token := hubToken(t, "a-hub-token-of-enough-characters")
+	hub, rea := hubAndPeer(t, token, token)
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/rea/api/v1/projects", `{"name":"fw","kind":"code"}`)
+
+	page := hub.peerForm(rea, "/rea/projects/fw/remove", url.Values{"confirm": {"fw"}})
+
+	if page.StatusCode != http.StatusSeeOther {
+		t.Errorf("remove through the hub's form = %d", page.StatusCode)
+	}
+	hub.get("/api/v1/scopes/fw", http.StatusNotFound)
+}
+
+func TestAChangeThePeerRefusesLeavesTheScopes(t *testing.T) {
+	t.Parallel()
+	token := hubToken(t, "a-hub-token-of-enough-characters")
+	hub, rea := hubAndPeer(t, token, token)
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/rea/api/v1/projects", `{"name":"fw","kind":"code"}`)
+
+	hub.apiTo(http.StatusBadRequest, http.MethodPost, "/rea/api/v1/projects", `{"name":"gw","kind":"none"}`)
+	refusedForm := hub.peerForm(rea, "/rea/projects", url.Values{"name": {"hw"}, "kind": {"none"}})
+	mismatch := hub.peerForm(rea, "/rea/projects/fw/remove", url.Values{"confirm": {"other"}})
+	hub.apiTo(http.StatusBadRequest, http.MethodDelete, "/rea/api/v1/projects/none", "")
+	hub.apiTo(http.StatusOK, http.MethodPatch, "/rea/api/v1/projects/fw", `{"baseBranch":"dev"}`)
+	edited := hub.peerForm(rea, "/rea/projects/fw/edit", url.Values{"baseBranch": {"main"}})
+
+	if strings.Contains(refusedForm.Body, "Copy the key now.") {
+		t.Error("a refused add through the form shows a key")
+	}
+	for _, page := range []reply{mismatch, edited} {
+		if page.StatusCode != http.StatusSeeOther {
+			t.Errorf("change through the hub's form = %d %s", page.StatusCode, page.Body)
+		}
+	}
+	scopes := hub.get("/api/v1/scopes", http.StatusOK)
+	contains(t, scopes, `"name":"fw"`)
+	for _, name := range []string{"gw", "hw", "none"} {
+		if strings.Contains(scopes, `"name":"`+name+`"`) {
+			t.Errorf("the hub made a scope %s: %s", name, scopes)
+		}
+	}
+	if got := rea.srv.HeldScopes(); !slices.Equal(got["fw"], []string{"fw"}) {
+		t.Errorf("the peer holds %v, want fw in the scope fw", got)
+	}
+}
+
+// peerForm posts a form to a peer's page through the hub, with the peer's form token.
+func (e *env) peerForm(peer *env, path string, values url.Values) reply {
+	e.t.Helper()
+	values.Set("csrf", peer.portal.token(e.user))
+	return e.do(http.MethodPost, path, strings.NewReader(values.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Origin": e.web.URL})
+}
+
+func TestAScopeWhoseProjectLeftItsHostOpensNoProfile(t *testing.T) {
+	t.Parallel()
+	e := scopeEnvWith(t, testProfiles)
+	e.newProject("app", "code")
+	key := e.newScope(`{"name":"s","members":[{"host":"local","project":"app"}],"profiles":["web"]}`)
+	if err := e.srv.RemoveProject("app"); err != nil {
+		t.Fatal(err)
+	}
+
+	checkIs(t, e.check(key, "/web/x"), http.StatusForbidden)
+	contains(t, e.get("/scopes/s", http.StatusOK), "The check opens none of its profiles", "project local/app is not known to the hub")
+}
+
+func TestAScopesFileWithABadHashStopsTheStart(t *testing.T) {
+	t.Parallel()
+	for name, hash := range map[string]string{"not hex": "zz", "too short": "abcd"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := scopeEnvWith(t, testProfiles)
+			e.newProject("app", "code")
+			path := filepath.Join(e.cfg.StateDir, "scopes.json")
+			raw, err := os.ReadFile(path) //nolint:gosec // G304: the test's own folder.
+			if err != nil {
+				t.Fatal(err)
+			}
+			var file map[string]any
+			if err := json.Unmarshal(raw, &file); err != nil {
+				t.Fatal(err)
+			}
+			for _, sc := range file["scopes"].([]any) {
+				sc.(map[string]any)["hash"] = hash
+			}
+			raw, _ = json.Marshal(file)
+			if err := os.WriteFile(path, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			_, err = New(e.srv, e.cfg, storecap.Open(&e.cfg), Options{})
+
+			if err == nil || !strings.Contains(err.Error(), "bad hash") {
+				t.Errorf("start = %v, want a bad hash error", err)
+			}
+		})
+	}
 }

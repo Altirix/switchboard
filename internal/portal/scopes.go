@@ -248,9 +248,8 @@ func newKey() (key, hash string, err error) {
 // presentedKey gives the key of a header value. A "Bearer " in front is taken away.
 func presentedKey(v string) string {
 	v = strings.TrimSpace(v)
-	const bearer = "Bearer "
-	if len(v) > len(bearer) && strings.EqualFold(v[:len(bearer)], bearer) {
-		v = strings.TrimSpace(v[len(bearer):])
+	if scheme, rest, ok := strings.Cut(v, " "); ok && strings.EqualFold(scheme, "Bearer") {
+		return strings.TrimSpace(rest)
 	}
 	return v
 }
