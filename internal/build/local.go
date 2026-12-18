@@ -28,7 +28,8 @@ func (t *tail) Write(p []byte) (int, error) {
 // the gateway's user, like the servers (docs/nixos.md, section 2).
 func local(ctx context.Context, work string, cmd, env []string) error {
 	c := exec.CommandContext(ctx, cmd[0], cmd[1:]...) //nolint:gosec // G204: the command comes from the gateway's config.
-	c.Dir, c.Env = work, env
+	// Env is never nil: a nil Env gives the builder the gateway's environment.
+	c.Dir, c.Env = work, append([]string{}, env...)
 	out := &tail{}
 	c.Stdout, c.Stderr = out, out
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
