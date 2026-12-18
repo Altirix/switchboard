@@ -23,6 +23,30 @@
       }
     },
     {
+      "id": "scopes",
+      "route": "/scopes",
+      "boards": {
+        "desktop": "Scopes",
+        "refused": "Scopes, refused",
+        "empty": "Scopes, empty"
+      }
+    },
+    {
+      "id": "scope-details",
+      "route": "/scopes/<name>",
+      "boards": {
+        "desktop": "Scope details",
+        "profiles closed": "Scope details, profiles closed"
+      }
+    },
+    {
+      "id": "scope-key",
+      "route": "POST /scopes and POST /scopes/<name>/rotate",
+      "boards": {
+        "desktop": "Scope key"
+      }
+    },
+    {
       "id": "endpoints",
       "route": "/endpoints",
       "boards": {
@@ -181,7 +205,8 @@
       "Diff view",
       "Buttons",
       "Section head",
-      "Form field"
+      "Form field",
+      "Scope choices"
     ]
   }
 }
