@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Altirix/switchboard/internal/sshkey"
 )
@@ -127,9 +128,16 @@ func (s *Server) forgetDeployKey(project string) {
 	_ = os.Remove(s.deployKeyPath(project))
 }
 
+// errKeyLines refuses a deploy key report with more than the one line of a public key.
+var errKeyLines = errors.New("a public key is one line of printable text")
+
 // setDeployKey stores the public key that the relay reports. A new key clears the last check.
 func (s *Server) setDeployKey(project, line string) error {
 	line = strings.TrimSpace(line)
+	if strings.ContainsFunc(line, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		// A public key is one line. More lines could carry a private key into the portal, the events and the log.
+		return errKeyLines
+	}
 	fp, err := sshkey.Fingerprint(line)
 	if err != nil {
 		return err
