@@ -371,7 +371,8 @@ func (r *Relay) contents(ctx context.Context, dir string, ids []string, sizes ma
 	for _, id := range ids {
 		header, rest, _ := strings.Cut(out, "\n")
 		n := sizes[id]
-		if !strings.HasPrefix(header, id+" ") || n < 0 || n >= int64(len(rest)) {
+		// Only link targets come here, so each one is at most gate.MaxSymlinkTarget bytes.
+		if !strings.HasPrefix(header, id+" ") || n < 0 || n > gate.MaxSymlinkTarget || n >= int64(len(rest)) {
 			return nil, fmt.Errorf("cat-file --batch: unexpected %q", header)
 		}
 		size := int(n)
