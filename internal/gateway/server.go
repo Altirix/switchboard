@@ -51,6 +51,7 @@ const (
 	CodeDraining      = -32007
 	CodeReplyTooLarge = -32008
 	CodeClientLimit   = -32009
+	CodeNoScope       = -32010
 )
 
 // maxBatch is the most messages in one POST.
@@ -104,6 +105,8 @@ type Server struct {
 	// nanoseconds, or 0.
 	ready     *readyBook
 	relaySeen atomic.Int64
+	// scopes are the scopes that hold each project, from the hub. They have their own lock.
+	scopes *scopeBook
 }
 
 // kindState is a kind with what the gateway made for it: the probe result, its capabilities and its tools.
@@ -153,6 +156,9 @@ func New(cfg Config, opt Options) (*Server, error) {
 	}
 	s.limits = limits
 	s.ready = s.newReadyBook()
+	if s.scopes, err = loadScopes(cfg.StateDir); err != nil {
+		return nil, err
+	}
 	edge, err := ParsePrefixes(cfg.TrustedProxies)
 	if err != nil {
 		return nil, err
@@ -226,6 +232,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	scope, err := s.scopeOf(r, p)
+	if err != nil {
+		refuseScope(w)
+		return
+	}
+	r = r.WithContext(context.WithValue(r.Context(), scopeContext{}, scope))
 	if o := r.Header.Get("Origin"); o != "" && !slices.Contains(s.cfg.AllowedOrigins, o) {
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
@@ -367,7 +379,10 @@ func (s *Server) initialize(w http.ResponseWriter, r *http.Request, p *project, 
 	version := negotiate(params.ProtocolVersion)
 	sess := newSession(s, p, s.opt.NewID(), params.ClientInfo.Name, version, m.Params)
 	sess.endpoint = ep
-	if name := r.Header.Get(HeaderClient); name != "" && FromPrefixes(r, s.edge) {
+	if scope, _ := r.Context().Value(scopeContext{}).(string); scope != "" {
+		// The owner named the scope, so its name counts as a name from the edge does.
+		sess.client, sess.named, sess.scope = ScopePrefix+scope, true, scope
+	} else if name := r.Header.Get(HeaderClient); name != "" && FromPrefixes(r, s.edge) {
 		sess.client, sess.named = bounded(name, maxClient), true
 	}
 	if code, err := s.admit(sess); err != nil {

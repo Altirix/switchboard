@@ -41,6 +41,7 @@ Version 0.2 holds most of phase 1 and the parts marked 0.2. This table shows eac
 | Portal: the Endpoints page, from the metrics store | Done in 0.3. See section 10.2. |
 | Deploy keys that the relay makes, the deploy key panel and the access check | Done in 0.3. See section 10 and [relay.md](relay.md), section 5. |
 | Tool lists of a kind, and more endpoints for each project | Done in 0.5. See sections 3.1 and 3.2. |
+| Scopes with a key, profiles, the rule of web and data, the edge's check and the gateway's own check | Done in 0.5. See section 10.4. |
 
 ## 2. Run it
 
@@ -106,6 +107,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `listen` | Required | The address of the MCP listener |
 | `trustedProxies` | None | The addresses or CIDR prefixes of the edge in front of the MCP listener. From them, `X-MCP-Client` names the client. See section 12.1. |
 | `maxSessionsPerClient` | None | The live sessions that one client, named by the edge, can hold in all projects. See section 12.1. |
+| `scopes` | `optional` | `optional` or `required`. With `required`, each request needs a scope from the edge that holds its project. See section 10.4. |
 | `stateDir` | Required | An absolute path. It holds projects, caches and session directories. |
 | `allowedOrigins` | None | Browser origins that may call the gateway. A request without an `Origin` header is always allowed. |
 | `maxBody` | 4 MiB | The largest request body, in bytes |
@@ -123,6 +125,8 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `portal.peers.<host>.url` | None | On the hub: the address of a peer's portal, such as `http://192.0.2.14:8102`. The name is the peer's `portal.host`. |
 | `portal.peers.<host>.tokenFile` | None | On the hub: an absolute path. The file holds the token that the peer expects. |
 | `portal.hostTokenDir` | `<stateDir>/host-tokens` | On the hub: an absolute path outside the Nix store. It holds a token file for each host that the Hosts page adds. See section 10.1. |
+| `portal.profiles.<name>` | None | On the hub: a server outside Switchboard that a scope's key may also open. It has `description`, `paths`, `web` and `data`. See section 10.4. |
+| `portal.keyHeader` | `Authorization` | On the hub: the header of the edge's check that carries the scope key. With `Authorization`, the value is `Bearer <key>`. |
 | `portal.endpoints.metricsUrl` | None | The address of the metrics store's HTTP API. Without it, there is no Endpoints page. See section 10.2. |
 | `portal.endpoints.dashboardUrl` | None | The address of an endpoint's dashboard. `{target}` in it is the endpoint's target. |
 | `portal.endpoints.callsQuery` | None | PromQL that gives the calls of the last hour, with one value for each `target` label |
@@ -152,6 +156,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `shared` | None | The shared units and what needs them. It needs the `shared` capability. See section 11.1. |
 | `cache` | None | How to build the analysis cache of a sample. It needs the `cache` capability. See section 9.1. |
 | `view` | None | The display of the kind's servers in the portal. It needs the `view` capability. See section 10.3. |
+| `data` | `false` | The kind's projects hold the owner's private data, such as samples. A scope that holds one cannot take a `web` profile. See section 10.4. |
 
 A size, a time or a limit that is below zero is an error, and the gateway does not start. Zero gives the default.
 
@@ -314,6 +319,7 @@ A project is user data, not setup. The gateway keeps projects in `<stateDir>/pro
 | `memoryMax` | The kind's limit | The memory of each unit of a session, in bytes. It can lower the kind's limit. It cannot be over the cap that Nix sets. It needs the runner. |
 
 A project cannot use the name of another project or of a kind. You cannot remove a project while it has sessions.
+On the hub, a new project also gets a scope of its own, with a key. See section 10.4.
 When the portal removes a project, it also removes the project's samples. Thus a new project with the same name starts empty.
 
 ### 5.1 Change a project
@@ -545,6 +551,8 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/<host>/evidence` | The evidence of a sample, when a kind has a git workspace with `records` or units for each sample. It shows the merged records, the files, and a link to the conflicts. |
 | `/<host>/resources` | The memory and CPU of each project now, against its caps and the memory budget. A chart shows the last 1, 6 or 24 hours, with evictions and drains. |
 | `/<host>/views`, `/<host>/views/<kind>` and `/<host>/views/<kind>/<session>` | The display or the renders of each kind with a view, and the display of each session. See section 10.3. |
+| `/scopes` and `/scopes/<name>` | The scopes and their keys. Only on the hub. See section 10.4. |
+| `/_scope/check` | The edge's check of a scope key. Only on the hub, only from `portal.trustedProxies`, with no signed-in user. See section 10.4. |
 | `/<host>/units` | Units and their holders, when a kind has the `units` capability. You can break a claim, and mark a ready unit as reviewed. With `records`, it also shows the record conflicts, and you can pick a winner. |
 
 A project whose kind uses the relay has a deploy key panel on its page. It shows the public key that the relay made, and its fingerprint. It links to the deploy keys page on GitHub. "Check access" asks the relay to check the key. The result is OK, Read only or Refused, with the reason. The API is `GET /api/v1/projects/<p>/deploy-key` and `POST /api/v1/projects/<p>/access-check`. Each check is in the audit as `project.access_check`.
@@ -727,6 +735,103 @@ A `render` view shows images of a project's commit, such as the sheets of a boar
 The render page lists each project of the kind. You pick a branch and one of its last 20 commits. The newest branch shows first. Render starts the render of the commit. With "Diff to the base branch", it also renders the head of the base branch. The page then shows the difference of the two images. What is the same is dark, and a change is bright.
 
 The portal sends each image with a `sandbox` Content-Security-Policy, so a script in an SVG does not run. The API is `GET` and `POST /api/v1/projects/<p>/renders/<commit>`. Each start is in the audit as `render.start`.
+
+### 10.4 Scopes and the edge's check
+
+A scope gives an agent one key for a set of projects and profiles. The key opens nothing else. The hub keeps the scopes in `<stateDir>/scopes.json`, with mode 0600. A single gateway is its own hub.
+
+| Part | Detail |
+|---|---|
+| A project's own scope | The hub makes a scope for each new project, with the project's name. When a scope has that name, it uses `<host>-<project>`. It does this also for a project of a peer that the owner adds through the hub. |
+| A scope of several projects | The owner adds it on the Scopes page. It can hold projects of several hosts, such as a board's project and its firmware's project. |
+| A profile | A server outside Switchboard, from `portal.profiles`. The owner ticks the profiles of a scope. The paths stay in the config, so the portal cannot widen them. |
+| The key | `sbk_` and 43 characters: 32 random bytes in base64url. The hub keeps only its SHA-256. The page or the API answer that makes a key shows it once. No other page, answer, log, event or audit entry holds it. |
+| A new key | "New key" makes a key and stops the old one at once on the hub. With the edge's cache, the old key stops within the cache time. |
+| Last used | The hub keeps it in memory, and writes it with the next poll of the peers, every 15 seconds. |
+| Remove a project | The hub takes it out of each scope. A scope made for it, with nothing else in it, goes too. A project that a peer no longer has goes at the hub's next read of the peer. |
+
+A profile has these fields:
+
+| Field | Meaning |
+|---|---|
+| `description` | What the server does, for the forms |
+| `paths` | The edge's paths of the server. A path matches from its start. `*` matches any characters, `/` too. End a prefix with `/`. |
+| `web` | The server's tools read untrusted content from the web |
+| `data` | The server's tools reach the owner's private data |
+
+The rule: a scope cannot mix web reading with anything that holds the owner's data or pushes to git.
+
+| A scope with a `web` profile cannot also hold | Because |
+|---|---|
+| A `data` profile | An agent could send private data to the web |
+| A project whose kind uses the `relay` capability | An agent could push untrusted web content to git |
+| A project whose kind has `data` set | An agent could send private data to the web |
+
+The portal refuses such a scope and says why. A config change can break the rule for a scope that exists. Then the check opens none of the scope's profiles, but still its projects. The scope's page and the overview show the problem. A profile that left the config is not opened either.
+
+#### The edge's check
+
+For each agent request, the edge asks the hub with a subrequest. It sends the key and the request's path.
+
+| Request | Detail |
+|---|---|
+| Path | `/_scope/check` on the hub's portal listener. Only `portal.trustedProxies` may call it. It needs no signed-in user. |
+| Key | In `portal.keyHeader`. A `Bearer ` in front is taken away. |
+| Path of the request | `X-Original-URI`, such as nginx's `$request_uri`. A query is ignored. |
+
+| Answer | When |
+|---|---|
+| 200, with `X-Switchboard-Scope: <name>` | The scope opens the path: `<prefix>/<project>/` and below for each project, or a path of a granted profile. Thus a project's endpoints (`<prefix>/<project>/<endpoint>/mcp`, section 3.2) open with it. |
+| 401 | No key, or a key that the hub does not know. The answer is the same for each path, so it does not tell whether a project exists. |
+| 403 | A good key on a path that its scope does not open. A path with a `.` or `..` part, `//`, a backslash, a NUL or a bad escape is refused too. |
+| 429 | More than 200 failed checks at once, then more than 20 each second. A good key is never limited. |
+
+The prefix of a host is the path of its `portal.mcpBase`. A peer reports its own in `GET /api/v1/host`. Without `mcpBase`, the prefix is `/<host>`, as the portal shows. The check finds the scope by a map read of the key's SHA-256. It starts no session and writes no file.
+
+The check is on the portal listener. The edge can already reach it, and the scopes are on the hub. MCP traffic still goes to each host's own gateway.
+
+An nginx example. It caches each answer for 30 seconds, by key and path. Thus a new key or a removed scope stops the old key within 30 seconds.
+
+```nginx
+proxy_cache_path /var/cache/nginx/scope keys_zone=scope:1m max_size=10m inactive=1m;
+
+location /lab/ {
+    auth_request /_scope;
+    auth_request_set $scope $upstream_http_x_switchboard_scope;
+    proxy_set_header X-Switchboard-Scope $scope;
+    proxy_pass http://192.0.2.10:8411/;
+}
+
+location = /_scope {
+    internal;
+    proxy_pass http://192.0.2.10:8413/_scope/check;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header X-Original-URI $request_uri;
+    proxy_cache scope;
+    proxy_cache_key "$http_authorization $request_uri";
+    proxy_cache_valid 200 401 403 30s;
+}
+```
+
+Set the edge's own `proxy_set_header X-Switchboard-Scope` on each MCP location, so that an agent cannot send its own.
+
+#### The gateway's own check
+
+Each gateway checks again, in case the edge is wrong. The hub sends each gateway the scopes that hold its projects, but no key and no hash. The hub's own gateway gets them at once. A peer gets them with `PUT /api/v1/scopes/held` from the hub, after each change and at each read. The peer keeps them in `<stateDir>/scopes-held.json`.
+
+| Request | Result |
+|---|---|
+| `X-Switchboard-Scope` from `trustedProxies`, for a scope that holds the project | The session's client is `scope:<name>`. It counts for `maxSessionsPerClient`, and the audit names the actor `scope:<name>`. |
+| `X-Switchboard-Scope` from `trustedProxies`, for a scope without the project, at its address or an endpoint | HTTP 403 with code -32010 |
+| No `X-Switchboard-Scope`, with `scopes` `optional` | As without scopes |
+| No `X-Switchboard-Scope`, with `scopes` `required` | HTTP 403 with code -32010 |
+| `X-Switchboard-Scope` from another address | Ignored, as `X-MCP-Client` is |
+| A request for a session with another scope, or with none | HTTP 403 with code -32010 |
+
+When a scope no longer holds a project, its sessions of that project end with the reason `scope changed`. A removed project leaves its scopes on its gateway at once.
+
+The API is `GET` and `POST /api/v1/scopes`, then `GET`, `PATCH` and `DELETE /api/v1/scopes/<name>`, and `POST /api/v1/scopes/<name>/rotate`. The body of `POST` is `{"name", "members": [{"host", "project"}], "profiles": []}`. `PATCH` changes only the fields that it names. `POST /api/v1/projects` gives the new project's scope and key in `scope`. The audit records `scope.create`, `scope.update`, `scope.rotate` and `scope.remove`.
 
 ## 11. Units
 
@@ -968,6 +1073,8 @@ At a limit, the gateway ends the session that is idle longest. It does this only
 Each session has a client name. The gateway shows it in the portal, the audit and the log. By default the name comes from `clientInfo.name` in `initialize`. The agent chooses that name.
 
 Set `trustedProxies` to the addresses of the edge. Then the edge can name the client with the `X-MCP-Client` header, for example from the name of the token. The gateway reads the header only from those addresses. From other addresses, it ignores the header.
+
+A scope from the edge also names the client: `scope:<name>`. See section 10.4.
 
 `maxSessionsPerClient` counts only sessions that the edge named. A name from `clientInfo` does not count. If it did, an agent could take the name of another client and fill its limit. At the limit, the gateway ends the idle session of that client that is idle longest, as above.
 

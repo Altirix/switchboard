@@ -1,0 +1,45 @@
+{{define "content"}}{{$v := .}}{{$d := .Data}}{{$s := $d.S}}
+<p class="back"><a href="/scopes">← Scopes</a></p>
+<div class="page-head"><div><h1>{{$s.Name}}</h1><p class="sub">{{if $s.Own}}Made with its first project.{{else}}Added on the Scopes page.{{end}}</p></div></div>
+{{with $s.Problem}}<div class="banner tone-danger" role="alert"><strong>The check does not open all profiles of this scope.</strong> <span>{{.}}</span></div>{{end}}
+{{with $d.Form.Problem}}<div class="banner tone-danger" role="alert"><strong>The scope was not changed.</strong> <span>{{.}}</span></div>{{end}}
+<div class="two">
+<div class="stack">
+<section aria-labelledby="key-h">
+  <div class="section-head"><h2 id="key-h">Key</h2></div>
+  <div class="card"><dl class="kv">
+    <div><dt>Made</dt><dd><time datetime="{{iso $s.Created}}">{{when $s.Created}}</time></dd></div>
+    <div><dt>Last used</dt><dd>{{if $s.LastUsed.IsZero}}Never{{else}}<time datetime="{{iso $s.LastUsed}}">{{when $s.LastUsed}}</time>{{end}}</dd></div>
+    <div><dt>Opens</dt><dd class="mono">{{with $d.Opens}}{{join . ", "}}{{else}}Nothing{{end}}</dd></div>
+  </dl></div>
+</section>
+<section aria-labelledby="edit-h">
+<div class="section-head"><h2 id="edit-h">Change the scope</h2></div>
+<form class="card form" method="post" action="/scopes/{{$s.Name}}/edit">{{template "csrf" .CSRF}}
+  {{template "scopechoices" $d}}
+  <div class="form-actions"><button class="btn primary" type="submit">Save</button></div>
+</form>
+</section>
+</div>
+<section aria-labelledby="recent-h">
+  <div class="section-head"><h2 id="recent-h">Recent</h2><a href="/{{.Host}}/audit?actor=scope:{{$s.Name}}">Audit</a></div>
+  {{if $d.Recent}}
+  <div class="card"><table class="list"><caption class="sr-only">The last ten audit entries of the scope</caption><tbody>
+  {{range $d.Recent}}<tr><td class="mono muted"><time datetime="{{iso .Time}}" title="{{when .Time}}">{{clock .Time}}</time></td><td>{{.Actor}} {{.Action}}{{with .Target}} {{.}}{{end}}{{if ne .Result "ok"}}: {{.Result}}{{end}}</td></tr>{{end}}
+  </tbody></table></div>
+  {{else}}{{template "empty" (dict "Title" "Nothing yet.")}}{{end}}
+</section>
+</div>
+<div class="danger-zone">
+  <div><strong>New key</strong><p>Makes a new key and shows it once. The old key stops at once on the hub, and at the edge when its cache time ends. Type <code>{{$s.Name}}</code> to confirm.</p></div>
+  <form method="post" action="/scopes/{{$s.Name}}/rotate">{{template "csrf" .CSRF}}
+    <label><span class="sr-only">Name of the scope, for a new key</span><input type="text" name="confirm" required autocomplete="off" placeholder="{{$s.Name}}"></label>
+    <button class="btn danger" type="submit">New key…</button></form>
+</div>
+<div class="danger-zone">
+  <div><strong>Remove</strong><p>Deletes the scope and its key. Its projects stay. Type <code>{{$s.Name}}</code> to confirm.</p></div>
+  <form method="post" action="/scopes/{{$s.Name}}/remove">{{template "csrf" .CSRF}}
+    <label><span class="sr-only">Name of the scope, to remove it</span><input type="text" name="confirm" required autocomplete="off" placeholder="{{$s.Name}}"></label>
+    <button class="btn danger" type="submit">Remove…</button></form>
+</div>
+{{end}}

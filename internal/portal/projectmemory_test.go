@@ -13,9 +13,12 @@ func TestANewProjectTakesItsMemoryPerSession(t *testing.T) {
 	e := newBareEnvWith(t, limitedRunner, limitedKinds)
 
 	// Act
-	e.formTo("/local/projects/app?msg=created", "/local/projects", url.Values{"name": {"app"}, "kind": {"notes"}, "memoryMax": {"512M"}})
+	status, _ := e.form("/local/projects", url.Values{"name": {"app"}, "kind": {"notes"}, "memoryMax": {"512M"}})
 
 	// Assert
+	if status >= http.StatusBadRequest {
+		t.Fatalf("POST /local/projects = %d", status)
+	}
 	if got := e.srv.Projects(); len(got) != 1 || got[0].MemoryMax != 512<<20 {
 		t.Fatalf("projects = %+v", got)
 	}

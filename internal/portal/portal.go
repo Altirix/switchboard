@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -94,6 +95,12 @@ type Portal struct {
 	hosts hostBook
 	// endpointsCache keeps the last read of the metrics store.
 	endpointsCache endpointsCache
+	// scopes are, on the hub, the scopes and their keys. A peer has none.
+	scopes *scopeBook
+	// checks limits the failed checks of the edge.
+	checks failLimiter
+	// profilePaths are the regexps of each profile's paths.
+	profilePaths map[string][]*regexp.Regexp
 }
 
 // fill sets each option that the caller left empty to its default.
@@ -164,7 +171,7 @@ func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) 
 	if frames := frameSources(cfg); frames != "" {
 		p.csp += "; frame-src " + frames
 	}
-	if err := p.hubOf(cfg.Portal); err != nil {
+	if err := p.initScopes(cfg); err != nil {
 		return nil, err
 	}
 	p.routes()
@@ -172,6 +179,14 @@ func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) 
 }
 
 type userKey struct{}
+
+// viaHubKey is the context key of whether the request came from the hub, with its token.
+type viaHubKey struct{}
+
+func viaHub(ctx context.Context) bool {
+	v, _ := ctx.Value(viaHubKey{}).(bool)
+	return v
+}
 
 func user(ctx context.Context) string {
 	u, _ := ctx.Value(userKey{}).(string)
@@ -189,15 +204,24 @@ func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The portal answers only the edge. Open it through the edge's address.", http.StatusForbidden)
 		return
 	}
+	if r.URL.Path == CheckPath && p.scopes != nil && !viaHub {
+		p.scopeCheck(w, r)
+		return
+	}
 	u := strings.TrimSpace(r.Header.Get(HeaderUser))
 	if u == "" || len(u) > 200 || strings.ContainsFunc(u, func(c rune) bool { return c < ' ' || c == 0x7f }) {
 		http.Error(w, "No signed-in user. The edge must set "+HeaderUser+".", http.StatusUnauthorized)
 		return
 	}
 	ctx := context.WithValue(context.WithValue(r.Context(), userKey{}, u), hubKey{}, p.hubFromRequest(r, viaHub))
+	ctx = context.WithValue(ctx, viaHubKey{}, viaHub)
 	r = r.WithContext(ctx)
 	if pe := p.peerOf(r.URL.Path); pe != nil {
 		// The peer checks the change itself, with its own form token.
+		if c, ok := projectChangeOf(r, pe.name); ok {
+			p.passProjectChange(w, r, pe, c)
+			return
+		}
 		p.passToPeer(w, r, pe)
 		return
 	}
@@ -284,11 +308,15 @@ func (p *Portal) link(path string) string {
 
 // mcpAddress is the address that agents use for a project.
 func (p *Portal) mcpAddress(project string) string {
-	base := p.cfg.MCPBase
-	if base == "" {
-		base = "https://<edge>/" + p.cfg.Host
+	return p.mcpBase() + "/" + project + "/mcp"
+}
+
+// mcpBase is the address that agents use for this gateway, or a placeholder.
+func (p *Portal) mcpBase() string {
+	if p.cfg.MCPBase == "" {
+		return "https://<edge>/" + p.cfg.Host
 	}
-	return base + "/" + project + "/mcp"
+	return p.cfg.MCPBase
 }
 
 // endpointAddresses gives the address of each named endpoint of a project's kind, by name (docs/gateway.md,

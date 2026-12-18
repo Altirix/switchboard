@@ -126,6 +126,8 @@ var messages = map[string]banner{
 	"limits-saved":     {"ok", "The limits were saved.", "Units that start from now get them. Units that run keep theirs."},
 	"limits-refused":   {"danger", "The limits were refused.", "Give a size such as 512M or 2G and a number of tasks, at or below the cap. Leave a field empty to take the cap."},
 	"access-check":     {"ok", "The relay checks the deploy key.", "Reload the page in a few seconds to see the result."},
+	"scope-updated":    {"ok", "The scope was changed.", "The edge's check uses the change now. Each gateway gets it at once, or at its next read."},
+	"scope-removed":    {"ok", "The scope was removed.", "Its key stopped working. An edge with a cache stops it when the cache time ends."},
 	"key-rotation":     {"warn", "The relay deletes the deploy key and makes a new one.", "Reload the page to see the new key. Then replace the deploy key on the git host."},
 }
 
@@ -221,6 +223,7 @@ func (p *Portal) overview(w http.ResponseWriter, r *http.Request) {
 		live++
 	}
 	needs = append(needs, p.hostNeeds()...)
+	needs = append(needs, p.scopeNeeds()...)
 	needs = append(needs, p.endpointNeeds(r.Context())...)
 	rows := p.projectRows()
 	for _, pr := range rows {
@@ -340,6 +343,10 @@ func (p *Portal) createProject(w http.ResponseWriter, r *http.Request) {
 		p.renderNewProject(w, r, statusOf(err), pr, r.PostFormValue("memoryMax"), strings.TrimPrefix(err.Error(), errBadRequest.Error()+": "))
 		return
 	}
+	if ns, _ := p.projectScope(r, p.cfg.Host, added.Name); ns != nil {
+		p.showKey(w, r, *ns, "The project "+added.Name+" was added. Its scope has a key.")
+		return
+	}
 	p.redirect(w, r, p.link("/projects/"+added.Name), "created")
 }
 
@@ -375,6 +382,7 @@ func (p *Portal) showProject(w http.ResponseWriter, r *http.Request, status int,
 		"Recent":   p.srv.AuditTail(10, func(e gateway.AuditEntry) bool { return e.Project == pr.Name }),
 		"Draining": p.srv.Drained(pr.Name).Draining, "Edit": edit, "Problem": problem, "Editable": kind.Projects,
 		"Kinds": []gateway.KindInfo{kind}, "Mem": mem,
+		"Scopes": p.srv.HeldScopes()[pr.Name],
 	}
 	if p.stores[pr.Kind] {
 		used, _ := p.store.Used(pr.Name)

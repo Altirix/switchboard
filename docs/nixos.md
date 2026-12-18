@@ -51,6 +51,7 @@ This document tells you how to run the gateway and the relay on NixOS. The flake
 | `gateway.hubTokenFile` | None | On a peer: a file outside the Nix store with the hub's token. Set it with `settings.portal.hub`. |
 | `gateway.peerTokenFiles` | None | On the hub: for each peer of `settings.portal.peers`, a file outside the Nix store with its token |
 | `gateway.hostTokenDir` | `/var/lib/switchboard-host-tokens` | On the hub: the folder of the token files of the hosts that the Hosts page adds. It must be outside the Nix store. The module sets `settings.portal.hostTokenDir` to it. |
+| `gateway.profiles` | None | On the hub: the servers outside Switchboard that a scope's key may also open. Each has `description`, `paths`, `web` and `data`. The module puts them in `settings.portal.profiles`. See [gateway.md](gateway.md), section 10.4. |
 | `gateway.path` | None | More packages on the gateway's `PATH` |
 | `gateway.stopTimeout` | `5min` | The time for a stop. Each live session pushes its work first. |
 
@@ -75,6 +76,31 @@ Without the runner (section 4), each session server runs in the gateway's servic
 - Send signals to the gateway and to the servers of other sessions
 
 Thus a server must be trusted code. To run a server that you do not fully trust, turn on the runner.
+
+### Upgrade to scopes
+
+Version 0.5 adds scopes (see [gateway.md](gateway.md), section 10.4). An upgrade breaks no agent: `scopes` is `optional` by default. A request with no scope from the edge works as before.
+
+1. Upgrade the hub and the peers. The hub sends each peer its scopes at its next read.
+2. On the hub, add a scope for each project that exists. A new project gets its own scope with a key.
+3. Give each agent its scope's key. On the edge, add the check of each MCP location, as in the nginx example.
+4. Set the edge to pass `X-Switchboard-Scope`, and list the edge in `settings.trustedProxies`.
+5. When every agent uses a key, set `settings.scopes = "required"` on each gateway. Then a request with no scope from the edge gets HTTP 403.
+
+```nix
+services.switchboard.gateway = {
+  profiles.docs = {
+    description = "Datasheets";
+    paths = [ "/docs/" ];
+  };
+  settings = {
+    trustedProxies = [ "192.0.2.1" ];
+    scopes = "required";
+  };
+};
+```
+
+The hub keeps the scopes in `scopes.json` in its state folder. Back it up with the state folder. It holds no key, only the hash of each key.
 
 ## 3. The relay
 
@@ -193,10 +219,11 @@ A relay that does not call is only a warning in the body. It does not give HTTP 
 | Step | Check |
 |---|---|
 | 1 | The portal API adds a project. Then `GET /readyz` gives HTTP 200. |
-| 2 | A save reaches the remote through the relay |
-| 3 | Only in `vm-runner`: the server runs as `switchboard-server`, and sees only its own session folder |
-| 4 | After a SIGKILL of the gateway, the restarted gateway pushes the orphan's work |
-| 5 | A drain ends the live session with a push, then says that the host is safe to reset. `GET /readyz` gives HTTP 503 during the drain, and HTTP 200 after the resume. |
-| 6 | The audit log has the owner's actions and the sessions |
+| 2 | The new project has a scope and a key. The edge's check answers 200 on its path, 403 on another project's path, and 401 with no key. A scope with a web profile and a project that pushes is refused. The gateway refuses a scope that does not hold the project. |
+| 3 | A save reaches the remote through the relay |
+| 4 | Only in `vm-runner`: the server runs as `switchboard-server`, and sees only its own session folder |
+| 5 | After a SIGKILL of the gateway, the restarted gateway pushes the orphan's work |
+| 6 | A drain ends the live session with a push, then says that the host is safe to reset. `GET /readyz` gives HTTP 503 during the drain, and HTTP 200 after the resume. |
+| 7 | The audit log has the owner's actions and the sessions |
 
 The test needs KVM. On a host without KVM, it is very slow.

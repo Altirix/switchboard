@@ -979,6 +979,41 @@ to client). The gateway uses it as `client` in the session table and the audit. 
 `clientInfo.name`. The header is only trusted from `trustedProxies`. Built in 0.3.1: the MCP listener has its own
 `trustedProxies`, and `maxSessionsPerClient` counts only the sessions that the edge named.
 
+Scopes (0.5, asked by the owner). Before 0.5, an edge token could reach every project of a host by its address. A
+scope closes that gap and keeps the setup without a deploy: scopes, keys and members are data on the hub.
+
+1. A scope holds projects, maybe of several hosts, and profiles. It has one key. Each new project gets a scope of its
+   own, and the portal shows its key once. A scope of several projects suits a board and its firmware.
+2. A profile is a privileged server outside Switchboard, from Nix: a name, a description, paths, and the flags `web`
+   and `data`. The owner ticks profiles in the portal. Nothing in the portal or an agent can widen the paths.
+3. The rule: a scope cannot mix web reading with your data or with git. A `web` profile cannot sit with a `data`
+   profile. It cannot sit with a project whose kind pushes through the relay, or whose kind is marked `data`. The portal
+   refuses such a scope. When a config change breaks the rule, the check opens none of the scope's profiles.
+4. The edge's check: nginx `auth_request` asks the hub with the key and the original path. The hub answers 200 with
+   `X-Switchboard-Scope`. It answers 401 for a bad key or none, and 403 for a path that the scope does not open. The edge
+   caches each answer for 30 seconds, so a new key stops the old one within that time.
+5. The gateway's own check: the edge passes `X-Switchboard-Scope` on. The gateway reads it only from
+   `trustedProxies`, as `X-MCP-Client`. It refuses a scope that does not hold the project. The hub sends each gateway
+   which scopes hold its projects, never a key or a hash. The client is `scope:<name>`, and it counts for
+   `maxSessionsPerClient`.
+6. Keys: `sbk_` and 256 random bits. The hub keeps a SHA-256 of each key: a key has full entropy, so a slow hash
+   adds nothing. The check finds the scope by a map read of the hash. It writes the last use with the peer poll, not
+   for each check.
+7. Upgrade: `scopes` is `optional` by default. A request with no scope works as before, so a running lab keeps
+   working. Set `required` when the edge does the check for every project.
+
+Decisions in this design, and why:
+
+| Decision | Why |
+|---|---|
+| Keys belong to scopes, not to projects | One agent often needs related projects on two hosts, and the owner wants one key for it. |
+| One key for each scope, with "New key" | The scope's name is the client's name. Two keys of one scope could not be told apart in the audit. |
+| The check is on the hub's portal listener | The edge reaches it already. The scopes and their keys stay on one host, and a peer never holds a key. |
+| The key header of the check is `portal.keyHeader` | An edge may use `Authorization` for its own token. This is the small part of a configurable client header. |
+| The gateway does not see the key | The edge checks the key. The gateway checks only the scope's name, from the edge's address. A peer thus holds no secret of a scope. |
+| A failed check is limited, a good one is not | A key has 256 bits, so guessing fails anyway. The limit bounds the work and the log of a flood. |
+| `scopes` is a gateway setting, not one for each kind | The edge checks each host as a whole. One setting is simpler to reason about during an upgrade. |
+
 ### 12.4 Audit log
 
 One JSON object per event, append-only file plus a table in SQLite, also written to the journal so the lab's log
