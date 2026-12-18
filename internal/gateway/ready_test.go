@@ -235,7 +235,9 @@ func TestReadyzDoesNotWaitForARunnerThatHangs(t *testing.T) {
 
 	status, rd, _ := readyz(t, e, "")
 
-	if status != http.StatusServiceUnavailable || !slices.Equal(rd.Failed(), []string{CheckRunner}) {
+	// The other checks get the same short time; under load they can run out of it too, so only the runner's
+	// result is asserted. Other tests cover them.
+	if status != http.StatusServiceUnavailable || !slices.Contains(rd.Failed(), CheckRunner) {
 		t.Fatalf("status %d, %+v", status, rd)
 	}
 }
