@@ -94,3 +94,73 @@ func TestEvidenceFolders(t *testing.T) {
 		}
 	}
 }
+
+// seedRecords makes a project rea of the records kind with three merged records of two kinds, and a session file.
+func (e *env) seedRecords() {
+	e.t.Helper()
+	e.addProject("rea", "rec")
+	merged := `{"id":"a/1","addr":"0x10","kind":"name","value":"init_clock","session":"a","ts":"2026-01-01T00:00:00Z"}` + "\n" +
+		`{"id":"a/2","addr":"0x20","kind":"name","value":"uart_isr","session":"a","ts":"2026-01-01T00:00:00Z"}` + "\n" +
+		`{"id":"a/3","addr":"0x30","kind":"type","value":"u32 (u8)","session":"a","ts":"2026-01-01T00:00:00Z"}` + "\n"
+	e.seedRepo("rea", map[string]string{"notes/merged.jsonl": merged, "notes/a.jsonl": merged}, nil)
+}
+
+func TestTheEvidencePageOffersItsJSON(t *testing.T) {
+	t.Parallel()
+	// Arrange
+	e := newEnv(t)
+	e.seedRecords()
+
+	// Act
+	body := e.get("/local/evidence?project=rea", http.StatusOK)
+
+	// Assert
+	contains(t, body, `href="/api/v1/projects/rea/evidence?name=&amp;sample=" download>Download JSON</a>`, "Files per session")
+	contains(t, e.get("/api/v1/projects/rea/evidence?name=&sample=", http.StatusOK), `"value":"init_clock"`)
+}
+
+func TestTheEvidenceFilterKeepsMatchingRecordsAndFiles(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, query   string
+		shown, hidden []string
+		count         string
+	}{
+		{name: "by value, in any case", query: "q=UART", shown: []string{"uart_isr"}, hidden: []string{"init_clock", "notes/a.jsonl"}, count: "1 of 3 shown"},
+		{name: "by address", query: "q=0x30", shown: []string{"u32 (u8)"}, hidden: []string{"uart_isr"}, count: "1 of 3 shown"},
+		{name: "by kind", query: "kind=name", shown: []string{"init_clock", "uart_isr", "notes/a.jsonl"}, hidden: []string{"u32 (u8)"}, count: "2 of 3 shown"},
+		{name: "by path", query: "q=a.jsonl", shown: []string{"notes/a.jsonl"}, hidden: []string{"notes/merged.jsonl"}, count: "0 of 3 shown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			// Arrange
+			e := newEnv(t)
+			e.seedRecords()
+
+			// Act
+			body := e.get("/local/evidence?project=rea&"+tc.query, http.StatusOK)
+
+			// Assert
+			contains(t, body, tc.count)
+			contains(t, body, tc.shown...)
+			for _, h := range tc.hidden {
+				if strings.Contains(body, ">"+h+"<") {
+					t.Errorf("the filter keeps %q", h)
+				}
+			}
+		})
+	}
+}
+
+func TestTheEvidenceKindSelectListsTheKindsOfTheRecords(t *testing.T) {
+	t.Parallel()
+	// Arrange
+	e := newEnv(t)
+	e.seedRecords()
+
+	// Act
+	body := e.get("/local/evidence?project=rea&kind=type", http.StatusOK)
+
+	// Assert
+	contains(t, body, `<option value="">all</option><option value="name">name</option><option value="type" selected>type</option>`)
+}

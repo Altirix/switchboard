@@ -436,7 +436,7 @@ A branch without a live session and older than the retention (PO4) shows "Old". 
 | 1 | Upload | A file picker and drop zone. Shows progress. Hashes on the server, shows sha256 when done. A duplicate hash links to the existing sample. |
 | 2 | Table | Name, short hash (full on hover and copy), size, tags, cache state, sessions using it. |
 | 3 | Sample details | Tags and notes, cache build, download (hidden with `no-download`), delete (name typed, to trash), evidence link. |
-| 4 | Evidence | Per sample: merged view, per-session files, conflicts link, download. |
+| 4 | Evidence | Per sample: merged view, per-session files, conflicts link, download. "Download JSON" gives the view as the API gives it. The Filter box keeps the records whose address or value holds the text, and the files whose path holds it. Case does not matter. The Kind select keeps the records of one kind. The merged head says how many records show. |
 
 ### k. Resources (PF11)
 
@@ -445,9 +445,9 @@ the chart. The chart follows the lab's chart rules (one colour per series, a leg
 
 | # | Element | Purpose |
 |---|---|---|
-| 1 | Slice bar | Memory reserved, used and free in the slice, with the eviction line. |
+| 1 | Slice bar | Memory reserved, used and free in the slice, with the eviction line. The Evictions tile counts the evictions of the last 24 h. It gives the time of the last one. |
 | 2 | Project rows | Memory and CPU now, against the project cap, and sessions. |
-| 3 | Chart | 24 h, one line per project. Eviction and drain events as marks. Range picker: 1 h, 6 h, 24 h. |
+| 3 | Chart | "Memory used" or "CPU used", one line per project. Eviction and drain events as marks. The range picker (1 h, 6 h, 24 h) is in the chart head. |
 | 4 | Link | "Longer history" opens the monitoring dashboard. |
 
 ### l. Audit (PF12)
