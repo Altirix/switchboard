@@ -122,6 +122,17 @@ if RUNNER:
             tasks = machine.succeed(f"systemctl show -p TasksMax --value {unit}.service").strip()
             assert tasks == "256", (unit, tasks)
 
+    with subtest("the runner: the session's units sit in one slice, which has the total limits of Nix"):
+        for unit in [f"switchboard-{sid.lower()}", f"switchboard-sidecar-{sid.lower()}-engine"]:
+            got = machine.succeed(f"systemctl show -p Slice --value {unit}.service").strip()
+            assert got == "switchboard.slice", (unit, got)
+            # The Resources page reads the unit's cgroup in the slice's folder.
+            machine.succeed(f"test -e /sys/fs/cgroup/switchboard.slice/{unit}.service/memory.current")
+        memory = machine.succeed("systemctl show -p MemoryMax --value switchboard.slice").strip()
+        assert memory.isdigit(), memory
+        tasks = machine.succeed("systemctl show -p TasksMax --value switchboard.slice").strip()
+        assert tasks == "4096", tasks
+
 with subtest("a crash: the restarted gateway pushes the orphan's work"):
     call(sid, "write", {"path": "b.txt", "content": "two"})
     machine.succeed("systemctl kill -s KILL switchboard-gateway.service")
