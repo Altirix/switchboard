@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -22,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/child"
+	"github.com/Altirix/switchboard/internal/guard"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
 
 	"github.com/Altirix/switchboard/internal/logtext"
@@ -284,7 +284,8 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request, p *project, ep *en
 		http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.cfg.MaxBody))
+	// MaxBytesReader fails first, at the same limit, and makes the server close the connection after the answer.
+	body, err := guard.ReadAll(http.MaxBytesReader(w, r.Body, s.cfg.MaxBody), s.cfg.MaxBody)
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {

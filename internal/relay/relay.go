@@ -28,6 +28,7 @@ import (
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
+	"github.com/Altirix/switchboard/internal/guard"
 	"github.com/Altirix/switchboard/internal/logtext"
 )
 
@@ -341,7 +342,7 @@ func (r *Relay) do(ctx context.Context, method, path string, body io.Reader) (*h
 		return nil, err
 	}
 	if resp.StatusCode >= 300 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1000))
+		msg, _ := guard.ReadAll(resp.Body, 1000)
 		_ = resp.Body.Close()
 		return nil, &StatusError{Status: resp.StatusCode, Body: strings.TrimSpace(string(msg))}
 	}

@@ -26,7 +26,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -34,6 +33,7 @@ import (
 	"strings"
 
 	"github.com/Altirix/switchboard/ci/cliutil"
+	"github.com/Altirix/switchboard/internal/guard"
 )
 
 // errFailed is a merged score under a threshold. The report says which.
@@ -278,7 +278,8 @@ func covers(path, pkg string) bool {
 
 // listPackages gives the packages of the patterns as ./dir paths from dir.
 func listPackages(ctx context.Context, dir string, patterns []string) ([]string, error) {
-	cmd := exec.CommandContext(ctx, "go", append([]string{"list", "-f", "{{.Dir}}"}, patterns...)...) //nolint:gosec // patterns from the Makefile
+	// The patterns come from the Makefile.
+	cmd := guard.Command(ctx, os.Environ(), "go", append([]string{"list", "-f", "{{.Dir}}"}, patterns...)...)
 	cmd.Dir = dir
 	b, err := cmd.Output()
 	if err != nil {

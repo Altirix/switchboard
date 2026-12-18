@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/guard"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
 )
 
@@ -91,10 +92,10 @@ type Process struct {
 func Start(spec Spec) (*Process, error) {
 	spec.MaxMessage = cmp.Or(spec.MaxMessage, DefaultMaxMessage)
 	spec.WriteTimeout = cmp.Or(spec.WriteTimeout, DefaultWriteTimeout)
-	//nolint:gosec,noctx // G204: the command comes from the gateway's config, never from a client. The child outlives any request, so no context ends it: Stop does.
-	cmd := exec.Command(spec.Path, spec.Args...)
+	// The command comes from the gateway's config, never from a client. The child outlives any request, so no context
+	// ends it: Stop does. The child gets spec.Env only, not the gateway's environment.
+	cmd := guard.Detached(spec.Env, spec.Path, spec.Args...)
 	cmd.Dir = spec.Dir
-	cmd.Env = append([]string{}, spec.Env...) // Never nil: a nil Env gives the child the gateway's environment.
 	cmd.Stderr = spec.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// An os.Pipe, not cmd.StdinPipe: the write end must take a write deadline (see Send).

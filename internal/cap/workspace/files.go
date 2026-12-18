@@ -3,9 +3,10 @@ package workspace
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"syscall"
+
+	"github.com/Altirix/switchboard/internal/guard"
 )
 
 // The session writes its work tree, so a file there may be anything: a named pipe that blocks a reader, a link, or
@@ -36,12 +37,12 @@ func ReadFile(root *os.Root, name string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	b, err := guard.ReadAll(f, limit)
 	switch {
+	case errors.Is(err, guard.ErrTooLarge):
+		return nil, fmt.Errorf("%s is larger than %d bytes", name, limit)
 	case err != nil:
 		return nil, err
-	case int64(len(b)) > limit:
-		return nil, fmt.Errorf("%s is larger than %d bytes", name, limit)
 	}
 	return b, nil
 }

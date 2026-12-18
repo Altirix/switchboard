@@ -21,6 +21,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/guard"
 )
 
 // Config is the runner's config file. The NixOS module writes it.
@@ -207,8 +209,9 @@ func (s *Server) run(c *net.UnixConn, unit, dir string, args []string, sidecar b
 	}
 	defer func() { _ = f.Close() }()
 	s.answer(c, Response{Unit: unit}, nil)
-	//nolint:gosec,noctx // G204: the arguments come from the checked request and the runner's config. The unit outlives the request.
-	cmd := exec.Command(s.cfg.SystemdRun, args...)
+	// The arguments come from the checked request and the runner's config. The unit outlives the request, so no
+	// context ends it. systemd-run gets the runner's environment.
+	cmd := guard.Detached(os.Environ(), s.cfg.SystemdRun, args...)
 	cmd.Stderr = &logWriter{log: s.log, unit: unit}
 	build := slices.Contains(args, "--wait")
 	switch {
@@ -323,8 +326,8 @@ func (s *Server) freeze() error {
 	if err := Systemctl(s.cfg.Systemctl, "freeze", "--", Slice); err != nil {
 		return err
 	}
-	//nolint:gosec,noctx // G204: the runner's own arguments. It returns at once.
-	out, err := exec.Command(s.cfg.Systemctl, "show", "--property=FreezerState", "--value", "--", Slice).Output()
+	// The runner's own arguments. It returns at once.
+	out, err := guard.Detached(os.Environ(), s.cfg.Systemctl, "show", "--property=FreezerState", "--value", "--", Slice).Output()
 	if err != nil {
 		return fmt.Errorf("the freezer state of %s: %w", Slice, err)
 	}
@@ -337,8 +340,8 @@ func (s *Server) freeze() error {
 // Systemctl runs the systemctl at path, and gives its output in its error. The caller checks the unit: one that the
 // runner started, after "--".
 func Systemctl(path string, args ...string) error {
-	//nolint:gosec,noctx // G204: the verb is the caller's own, and the unit one that the runner started. It returns at once.
-	out, err := exec.Command(path, args...).CombinedOutput()
+	// The verb is the caller's own, and the unit one that the runner started. It returns at once.
+	out, err := guard.Detached(os.Environ(), path, args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("systemctl %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
 	}

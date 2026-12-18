@@ -23,6 +23,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/guard"
 )
 
 // Git runs one git executable.
@@ -138,9 +140,9 @@ func (g Git) run(ctx context.Context, dir string, extra []string, stdin io.Reade
 	if err := g.checkRepo(); err != nil {
 		return &Error{Args: args, Err: err}
 	}
-	cmd := exec.CommandContext(ctx, g.Executable(), Args(args...)...) //nolint:gosec // G204: the gateway builds the arguments; see the package comment.
+	// The gateway builds the arguments; see the package comment.
+	cmd := guard.Command(ctx, append(g.Env(), extra...), g.Executable(), Args(args...)...)
 	cmd.Dir = dir
-	cmd.Env = append(g.Env(), extra...)
 	cmd.Stdin, cmd.Stdout = stdin, stdout
 	var errb bytes.Buffer
 	cmd.Stderr = &errb
