@@ -17,6 +17,11 @@ def portal(method, path, body=None):
     )
 
 
+def handle(sid):
+    # The Mcp-Session-Id is the session's handle, a dot and its secret. Paths, units and the portal use the handle.
+    return sid.split(".")[0]
+
+
 def open_session(branch, mcp=MCP):
     body = {
         "jsonrpc": "2.0",
@@ -162,34 +167,34 @@ if RUNNER:
     with subtest("the runner: the server has its own user and sees only its own session folder"):
         seen = json.loads(call(sid, "look", {"path": "/var/lib/switchboard/projects/app"}))
         assert seen["user"] == "switchboard-server", seen
-        assert seen["cwd"].endswith(f"/sessions/{sid}/work"), seen
+        assert seen["cwd"].endswith(f"/sessions/{handle(sid)}/work"), seen
         assert seen["names"] == ["sessions"], seen
         seen = json.loads(call(sid, "look", {"path": "/var/lib/switchboard/projects/app/sessions"}))
-        assert seen["names"] == [sid], seen
+        assert seen["names"] == [handle(sid)], seen
         seen = json.loads(call(sid, "look", {"path": "/var/lib/switchboard"}))
         assert seen["names"] == ["projects", "sock"], seen
         seen = json.loads(call(sid, "look", {"path": "/var/lib/switchboard/sock"}))
-        assert seen["names"] == [sid], seen
-        machine.succeed(f"systemctl is-active switchboard-{sid.lower()}.service")
-        machine.succeed(f"systemctl is-active switchboard-sidecar-{sid.lower()}-engine.service")
+        assert seen["names"] == [handle(sid)], seen
+        machine.succeed(f"systemctl is-active switchboard-{handle(sid).lower()}.service")
+        machine.succeed(f"systemctl is-active switchboard-sidecar-{handle(sid).lower()}-engine.service")
 
     with subtest("the runner: the server and its sidecar share one private /tmp"):
         seen = json.loads(call(sid, "look", {"path": "/tmp"}))
         assert "from-sidecar" in seen["names"], seen
         machine.fail("test -e /tmp/from-sidecar")
-        tmp = f"/var/lib/switchboard/sock/{sid}/tmp"
+        tmp = f"/var/lib/switchboard/sock/{handle(sid)}/tmp"
         assert machine.succeed(f"stat -c %a {tmp}").strip() == "1770"
         # The sticky bit of the socket folder keeps the units from swapping tmp for a link before systemd binds it.
-        assert machine.succeed(f"stat -c %a /var/lib/switchboard/sock/{sid}").strip() == "1770"
+        assert machine.succeed(f"stat -c %a /var/lib/switchboard/sock/{handle(sid)}").strip() == "1770"
         machine.succeed(f"test -e {tmp}/from-sidecar")
 
     with subtest("the runner: the session's units get the owner's limit"):
-        for unit in [f"switchboard-{sid.lower()}", f"switchboard-sidecar-{sid.lower()}-engine"]:
+        for unit in [f"switchboard-{handle(sid).lower()}", f"switchboard-sidecar-{handle(sid).lower()}-engine"]:
             tasks = machine.succeed(f"systemctl show -p TasksMax --value {unit}.service").strip()
             assert tasks == "256", (unit, tasks)
 
     with subtest("the runner: the session's units sit in one slice, which has the total limits of Nix"):
-        for unit in [f"switchboard-{sid.lower()}", f"switchboard-sidecar-{sid.lower()}-engine"]:
+        for unit in [f"switchboard-{handle(sid).lower()}", f"switchboard-sidecar-{handle(sid).lower()}-engine"]:
             got = machine.succeed(f"systemctl show -p Slice --value {unit}.service").strip()
             assert got == "switchboard.slice", (unit, got)
             # The Resources page reads the unit's cgroup in the slice's folder.
@@ -207,13 +212,13 @@ with subtest("an endpoint of the project: its own server, only its listed tools,
     refused = rpc(cli_sid, "tools/call", {"name": "write", "arguments": {"path": "x", "content": "x"}}, cli)
     assert refused["error"]["code"] == -32602, refused
     seen = json.loads(call(cli_sid, "look", {"path": "."}, cli))
-    assert seen["cwd"].endswith(f"/sessions/{cli_sid}/work"), seen
+    assert seen["cwd"].endswith(f"/sessions/{handle(cli_sid)}/work"), seen
     if RUNNER:
         assert seen["user"] == "switchboard-server", seen
-        machine.succeed(f"systemctl is-active switchboard-{cli_sid.lower()}.service")
+        machine.succeed(f"systemctl is-active switchboard-{handle(cli_sid).lower()}.service")
         machine.succeed("journalctl -u switchboard-probe-code_cli.service | grep -q .")
     sessions = json.loads(portal("GET", "/api/v1/projects/app/sessions"))
-    assert any(s["session"] == cli_sid and s.get("endpoint") == "cli" for s in sessions), sessions
+    assert any(s["session"] == handle(cli_sid) and s.get("endpoint") == "cli" for s in sessions), sessions
     machine.succeed(f"curl -sf -X DELETE -H 'Mcp-Session-Id: {cli_sid}' {cli}")
 
 with subtest("a crash: the restarted gateway pushes the orphan's work"):
@@ -221,7 +226,7 @@ with subtest("a crash: the restarted gateway pushes the orphan's work"):
     machine.succeed("systemctl kill -s KILL switchboard-gateway.service")
     machine.wait_until_succeeds("systemctl is-active switchboard-gateway.service", timeout=60)
     machine.wait_until_succeeds("git --git-dir=/srv/remote.git show agent/vm:b.txt", timeout=120)
-    machine.wait_until_succeeds("test ! -e /var/lib/switchboard/projects/app/sessions/" + sid, timeout=60)
+    machine.wait_until_succeeds("test ! -e /var/lib/switchboard/projects/app/sessions/" + handle(sid), timeout=60)
 
 with subtest("a drain ends live sessions with a push, then the host is safe to reset"):
     sid = open_session("agent/drain")
