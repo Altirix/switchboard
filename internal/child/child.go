@@ -103,6 +103,9 @@ func Start(spec Spec) (*Process, error) {
 		return nil, fmt.Errorf("child: stdin: %w", err)
 	}
 	cmd.Stdin = stdinR
+	// A process that the child leaves behind, in a session of its own, may hold the standard error open: Wait does
+	// not wait for it longer than this.
+	cmd.WaitDelay = time.Second
 	stdout, err := cmd.StdoutPipe()
 	if err == nil {
 		err = cmd.Start()
@@ -112,7 +115,7 @@ func Start(spec Spec) (*Process, error) {
 		_ = stdin.Close()
 		return nil, fmt.Errorf("child: start %s: %w", spec.Path, err)
 	}
-	return Attach(&local{cmd: cmd, stdin: stdin}, stdin, stdout, spec), nil
+	return Attach(&local{cmd: cmd, stdin: stdin, stdout: stdout}, stdin, stdout, spec), nil
 }
 
 // Attach speaks to a child that runs elsewhere: in through stdin, out through stdout. Spec's Path, Args, Dir, Env
@@ -130,14 +133,21 @@ func Attach(b Backend, stdin Input, stdout io.Reader, spec Spec) *Process {
 
 // local is a child process of the gateway, in its own process group.
 type local struct {
-	cmd   *exec.Cmd
-	stdin *os.File
+	cmd    *exec.Cmd
+	stdin  *os.File
+	stdout io.Closer
 }
 
 func (l *local) CloseInput() error { return l.stdin.Close() }
 func (l *local) Terminate()        { _ = syscall.Kill(-l.cmd.Process.Pid, syscall.SIGTERM) }
-func (l *local) Kill()             { _ = syscall.Kill(-l.cmd.Process.Pid, syscall.SIGKILL) }
 func (l *local) Wait() error       { return l.cmd.Wait() }
+
+// Kill ends the process group, and the output with it: a process that left the group may still hold the output open,
+// and the read of it must end.
+func (l *local) Kill() {
+	_ = syscall.Kill(-l.cmd.Process.Pid, syscall.SIGKILL)
+	_ = l.stdout.Close()
+}
 
 func (p *Process) readLoop(stdout io.Reader) {
 	sc := bufio.NewScanner(stdout)

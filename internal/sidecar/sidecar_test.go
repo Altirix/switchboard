@@ -10,10 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/testcmd"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
 func TestMain(m *testing.M) {
+	testcmd.Main(testcmd.Tools, localCommands)
 	testmcp.MainIfChild()
 	os.Exit(m.Run())
 }

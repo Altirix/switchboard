@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -18,7 +19,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	testcmd.Main(testcmd.Tools)
+	testcmd.Main(testcmd.Tools, detachCommands)
 	testmcp.MainIfChild()
 	os.Exit(m.Run())
 }
@@ -299,7 +300,7 @@ func TestStopKillsAChildThatIgnoresTerm(t *testing.T) {
 
 func TestStartFails(t *testing.T) {
 	t.Parallel()
-	if _, err := Start(Spec{Path: "/nonexistent/switchboard-no-such-binary"}); err == nil {
+	if _, err := Start(Spec{Path: filepath.Join(t.TempDir(), "missing")}); err == nil {
 		t.Fatal("Start of a missing binary must fail")
 	}
 }
