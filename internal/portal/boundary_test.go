@@ -139,3 +139,41 @@ func TestAPeerAnswerOverItsLimitMakesNoScope(t *testing.T) {
 		t.Error("the hub made a scope from an answer over its limit")
 	}
 }
+
+func TestTheHubFollowsNoRedirectOfAPeer(t *testing.T) {
+	t.Parallel()
+	got := make(chan string, 1)
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(other.Close)
+	hub := fakePeerHub(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/api/v1/host", http.StatusFound)
+	})
+
+	hub.portal.PollPeers(t.Context())
+
+	select {
+	case auth := <-got:
+		t.Errorf("the hub followed the peer's redirect to another service, with the token %q", auth)
+	default:
+	}
+	contains(t, hub.get("/hosts", http.StatusOK), "HTTP 302")
+}
+
+func TestAPageFormThatIsNotURLEncodingIsRefused(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addProject("app", "code")
+
+	resp := e.do(http.MethodPost, "/local/projects/app/remove", strings.NewReader("csrf="+e.portal.token(e.user)+"&confirm=%zz"),
+		map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Origin": e.web.URL})
+
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("a form that is not URL encoding = %d, want %d", resp.StatusCode, http.StatusBadRequest)
+	}
+	if _, err := e.portal.project("app"); err != nil {
+		t.Errorf("the refused form removed the project: %v", err)
+	}
+}

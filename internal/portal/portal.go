@@ -53,7 +53,7 @@ type Options struct {
 	Heartbeat time.Duration
 	// Version is the gateway's version, for GET /api/v1/version and the Hosts page.
 	Version string
-	// Client reads the peers and the metrics store. The default has a timeout.
+	// Client reads the peers and the metrics store. The default has a timeout and follows no redirect.
 	Client *http.Client
 	// UID gives the gateway's user, which must own the hosts' token files. The default is os.Geteuid.
 	UID func() int
@@ -116,7 +116,8 @@ func (opt *Options) fill() {
 		opt.Heartbeat = 20 * time.Second
 	}
 	if opt.Client == nil {
-		opt.Client = &http.Client{Timeout: peerTimeout}
+		// A redirect is not followed: it could take the hub's token to another service of the peer's host.
+		opt.Client = &http.Client{Timeout: peerTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	if opt.UID == nil {
 		opt.UID = os.Geteuid
