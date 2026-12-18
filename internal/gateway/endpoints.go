@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/Altirix/switchboard/internal/jsonrpc"
 )
@@ -22,10 +23,32 @@ type endpoint struct {
 	// own is true when the endpoint has a server of its own, so the probe runs it. Else it shares the probe of the
 	// project's own endpoint.
 	own bool
-	// probe is what the endpoint's server gave at the probe. Its tools are all the server's tools.
-	probe probeResult
-	// listed are the probe's tools that the filter allows.
+	// seen is the endpoint's last probe. A remote kind has none until its runner first connects, and it changes at
+	// each connection of the runner, while sessions read it.
+	seen atomic.Pointer[seenProbe]
+}
+
+// seenProbe is what the endpoint's server gave at a probe. probe's tools are all the server's tools. listed are
+// those that the filter allows.
+type seenProbe struct {
+	probe  probeResult
 	listed []json.RawMessage
+}
+
+// probed gives the endpoint's last probe, or none before the first.
+func (e *endpoint) probed() probeResult {
+	if p := e.seen.Load(); p != nil {
+		return p.probe
+	}
+	return probeResult{}
+}
+
+// listedTools gives the tools of the last probe that the filter allows.
+func (e *endpoint) listedTools() []json.RawMessage {
+	if p := e.seen.Load(); p != nil {
+		return p.listed
+	}
+	return nil
 }
 
 // newEndpoints makes the kind's endpoints. A name in a tool filter that is an injected tool is an error: the
@@ -67,7 +90,7 @@ func (e *endpoint) label() string {
 
 // setProbe keeps a probe's result, with the tools that the filter allows.
 func (e *endpoint) setProbe(r probeResult) {
-	e.probe, e.listed = r, e.visible(r.Tools)
+	e.seen.Store(&seenProbe{probe: r, listed: e.visible(r.Tools)})
 }
 
 // visible gives the tools that the endpoint's filter allows. It reads the "name" key as a client does: exactly.
@@ -90,7 +113,7 @@ func (e *endpoint) visible(tools []json.RawMessage) []json.RawMessage {
 // a typing mistake, but a server may add the tool later.
 func (e *endpoint) missing() []string {
 	have := map[string]bool{}
-	for _, t := range e.probe.Tools {
+	for _, t := range e.probed().Tools {
 		var def struct {
 			Name string `json:"name"`
 		}

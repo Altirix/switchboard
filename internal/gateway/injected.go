@@ -296,7 +296,7 @@ func (s *Session) status() Status {
 func (s *Session) toolsList(ctx context.Context, m jsonrpc.Message) jsonrpc.Message {
 	injected := s.project.kind.toolDefs
 	if s.State() != StateBound {
-		return result(m.ID, map[string]any{"tools": slices.Concat(s.endpoint.listed, injected)})
+		return result(m.ID, map[string]any{"tools": slices.Concat(s.endpoint.listedTools(), injected)})
 	}
 	reply := s.forward(ctx, m)
 	if reply.Error != nil {

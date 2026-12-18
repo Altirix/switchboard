@@ -58,7 +58,7 @@ At start, the gateway runs the server of each kind once. It also runs each endpo
 switchboard gateway -config /etc/switchboard/gateway.json -check
 ```
 
-With `-check`, the gateway reads and checks the config the same way as a start, then exits. It does not start. A valid config gives exit code 0 and one line on standard output. A config with problems gives exit code 1 and one line for each problem on standard error. The check finds the problem of each part of the config: the top fields, each kind, the runner, the relay and the portal.
+With `-check`, the gateway reads and checks the config the same way as a start, then exits. It does not start. A valid config gives exit code 0 and one line on standard output. A config with problems gives exit code 1 and one line for each problem on standard error. The check finds the problem of each part of the config: the top fields, each kind, the runner, the remote runners, the relay and the portal.
 
 The check reads only the config file. It can run where the host is not ready, such as in a Nix build. These checks of the host stay at start:
 
@@ -67,6 +67,7 @@ The check reads only the config file. It can run where the host is not ready, su
 - The folder of each `view.web`
 - The listen addresses, and the runner's socket
 - The probe of each kind's server
+- The certificate of `runners`, and the kinds that each remote runner offers when it connects
 
 The NixOS module runs the check when the system builds. See [nixos.md](nixos.md), section 2.
 
@@ -113,6 +114,11 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `relay.listen` | None | The address of the relay API. Only the relay's host may reach it. |
 | `relay.secretFile` | None | An absolute path. The file holds the relay's shared secret, at least 16 characters. |
 | `runner.socket` | None | An absolute path: the runner's socket. With it, the runner starts each server. See section 15. |
+| `runners.listen` | None | The address that remote runners dial, such as `0.0.0.0:8403`. See section 16. |
+| `runners.certFile`, `runners.keyFile` | Required, unless `insecure` | Absolute paths of the listener's TLS certificate and key, in PEM |
+| `runners.insecure` | `false` | Plain TCP. Only for tests: the tokens go in clear. |
+| `runners.remote.<name>.tokenFile` | Required | An absolute path. The file holds the runner's token, at least 32 characters. |
+| `runners.remote.<name>.kinds` | Required | The kinds that the runner runs. A kind runs on one runner only. |
 | `portal.listen` | None | The address of the portal. Only the edge may reach it. Without `portal`, there is no portal. |
 | `portal.trustedProxies` | Required | The addresses or CIDR prefixes of the edge |
 | `portal.host` | `local` | The name of this gateway in the portal's paths. It cannot be `api`, `static`, `hosts` or `endpoints`, because the portal uses these paths. |
@@ -137,7 +143,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `capabilities` | None | The capabilities of the kind. See section 4. |
 | `workspace` | `scratch` | `scratch` or `git`. It needs the `workspace` capability. |
 | `projects` | `false` | When true, projects of this kind are data. See section 5. When false, the kind is one project, at `/<kind>/mcp`. |
-| `server.command` | Required | An absolute path, then the arguments |
+| `server.command` | Required | An absolute path, then the arguments. A kind on a remote runner has none: the runner's config has it. |
 | `server.env` | None | The whole environment of the server. Nothing comes from the gateway's environment. |
 | `tools.allow`, `tools.deny` | None | The server's tools that a client sees and can call. See section 3.1. |
 | `endpoints.<name>` | None | More MCP addresses for each project, each with its own server or tools. See section 3.2. |
@@ -418,7 +424,7 @@ To stop a server, the gateway closes its input and waits for `stopGrace`. Then i
 | 409 | A second GET stream for one session |
 | 413 | A body over `maxBody` |
 | 415 | A POST that is not `application/json` |
-| 503 | The project has `maxSessions` sessions, the client has `maxSessionsPerClient` sessions, the memory budget is full, or the gateway drains |
+| 503 | The project has `maxSessions` sessions, the client has `maxSessionsPerClient` sessions, the memory budget is full, or the gateway drains. Also an `initialize` for a kind whose remote runner is away. |
 
 | JSON-RPC code | Cause |
 |---|---|
@@ -431,6 +437,7 @@ To stop a server, the gateway closes its input and waits for `stopGrace`. Then i
 | -32007 | The gateway or the project drains before a reset |
 | -32008 | The replies of the POST passed 16 MiB, so this request did not run |
 | -32009 | The client has `maxSessionsPerClient` sessions |
+| -32010 | The kind's remote runner is not connected, or its probe has not finished. Try again later. |
 
 ## 9. Samples
 
@@ -1166,3 +1173,110 @@ At the slice's `MemoryMax`, the kernel first takes back cache. When that is not 
 - A killed build gives a `failed` cache entry. A killed probe stops the gateway's start (section 2).
 
 The journal has the kernel's message and the name of the unit, such as with `journalctl -k -g oom`.
+
+## 16. Remote runners
+
+A remote runner runs a kind's servers on another host than the gateway. The runner dials the gateway. The gateway's host opens no connection. The gateway uses a remote runner as it uses the local one: it starts and stops sessions there. The design is in [design.md](design.md), section 6.6.
+
+```text
+host A (opens nothing)                 host B (reaches the internet)
++-------------------------------+      +----------------------------+
+| gateway + portal              |<-----| remote runner              |
+| local runner: firmware kinds  |  TLS | browser kinds, sidecars    |
++-------------------------------+      +----------------------------+
+```
+
+The gateway's config names each runner and its kinds. The kind itself stays in `kinds`, with its capabilities, times and view, but without `server`, `sidecars` and `sharedTmp`:
+
+```json
+{
+  "kinds": {"browser": {"capabilities": ["sidecars", "view"], "view": {"type": "vnc", "sidecar": "display", "web": "/run/current-system/sw/share/novnc"}}},
+  "runners": {
+    "listen": "0.0.0.0:8403",
+    "certFile": "/run/secrets/runners.crt",
+    "keyFile": "/run/secrets/runners.key",
+    "remote": {"web": {"tokenFile": "/run/secrets/runner-web", "kinds": ["browser"]}}
+  }
+}
+```
+
+The runner has its own config, and runs `switchboard remote-runner -config <file>`. With `-check`, it checks the config and does not start, as the other roles do:
+
+```json
+{
+  "gateway": "https://gateway.example.internal:8403",
+  "name": "web",
+  "tokenFile": "/run/secrets/runner-web",
+  "certSha256": "<64 hex digits>",
+  "stateDir": "/var/lib/switchboard-runner",
+  "group": "switchboard-runner",
+  "kinds": {
+    "browser": {
+      "user": "browser",
+      "memoryMax": "1500M",
+      "server": {"command": ["/run/current-system/sw/bin/browser-mcp", "--display", "{sidecar.display.socket}"]},
+      "sidecars": {"display": {"command": ["/run/current-system/sw/bin/websockify", "--unix-listen", "{sidecar.display.socket}"]}},
+      "sharedTmp": true
+    }
+  }
+}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `gateway` | Required | `https://host:port` of the gateway's `runners.listen`. With `insecure`, `http://host:port`. |
+| `name` | Required | The runner's name in the gateway's `runners.remote` |
+| `tokenFile` | Required | An absolute path. The file holds the same token as the gateway's, at least 32 characters. |
+| `certSha256` | None | The SHA-256 of the gateway's certificate, in hex. The runner accepts only that certificate. |
+| `caFile` | None | An absolute path. The CA certificates that sign the gateway's certificate, in PEM. Set it or `certSha256`. |
+| `insecure` | `false` | Plain TCP. Only for tests. |
+| `stateDir` | Required | An absolute path. It holds the sessions' folders and sockets. |
+| `group` | Required | The group of each unit and of the sessions' folders |
+| `reconnectGrace` | `2m` | How long the runner keeps its sessions when the connection drops |
+| `systemdRun`, `systemctl` | From `PATH` | The systemd tools |
+| `kinds.<name>.user` | Required | The user of the kind's units. Do not use root. |
+| `kinds.<name>.memoryMax`, `kinds.<name>.tasksMax` | None | The cap of each unit of the kind |
+| `kinds.<name>.server` | Required | The server's `command` and `env`, as in section 3 |
+| `kinds.<name>.sidecars.<name>` | None | A sidecar's `command`, `env`, `ready` and `startTimeout`, as in section 4.1 |
+| `kinds.<name>.sharedTmp` | `false` | The units of a session share one private `/tmp`, as in section 4.2 |
+| `kinds.<name>.endpoints.<name>.server` | None | The server of an endpoint, with `command` and `env`. Another endpoint runs the kind's server. |
+
+The runner fills in the templates with its own paths. `{workspace}` is `<stateDir>/sessions/<session>/work`. A sidecar's socket is in `<stateDir>/sock/<session>`.
+
+### 16.1 Connection
+
+The runner dials the gateway, checks its certificate, and sends its name, its token, its version and its kinds. The gateway compares the token in constant time. It refuses the runner when:
+
+- The name is not in `runners.remote`, or the token is wrong
+- The runner does not offer a kind that the gateway gives it
+- A kind's `sidecars` capability, or its `view.sidecar`, does not match the runner's sidecars
+
+The gateway writes each refusal to the audit, as `runner.connect` with the result `refused`. The runner tries again after 2 seconds.
+
+After the check, the connection carries HTTP/2, with the gateway as the client. The gateway then probes each kind of the runner. Until the first probe ends, an `initialize` for the kind gets HTTP 503 and code -32010.
+
+| Stream | Carries |
+|---|---|
+| `POST /v1/start` | A session's server, or a probe: the request's body is the standard input, the response's body the standard output |
+| `POST /v1/signal` | TERM or KILL to a unit that the runner started |
+| `POST /v1/end` | The end of a session's sidecars. At the end of the session, the runner also deletes its folders. |
+| `GET /v1/usage` | The memory and CPU of a unit, for the Resources page |
+| `POST /v1/logs` | The lines of a session's sidecars. The gateway writes them to its log. |
+
+A start names only the kind, the project, the session, the client and the owner's limits. The runner refuses a start with any other field, such as a command. Thus a gateway that is taken over cannot run another command on the runner's host. The runner's cap wins over a higher limit of the owner.
+
+When the connection drops, the runner ends its sessions in this version. A later change keeps them for `reconnectGrace`.
+
+### 16.2 What a remote kind can have
+
+| Part | On a remote runner |
+|---|---|
+| `workspace: scratch` | A folder on the runner's host. It is deleted at the end. |
+| `workspace: git` | Refused at start in this version |
+| `store`, `cache`, `units`, `shared`, `records`, `relay` | Refused at start: they need the gateway's folders |
+| `sidecars`, `view` | Yes. The runner's config has the sidecars. |
+| `tools`, `endpoints` | Yes. The gateway's config has the tool lists. The runner's config has the server of each endpoint that has one of its own. |
+
+An endpoint of a remote kind has no `server` in the gateway's config. The runner's config can have a server for it. Then the endpoint runs that server, and its probe has a unit of its own. Else it runs the kind's server, and must have `tools`. When the runner connects, the gateway refuses a server for an endpoint that the kind does not have. It also refuses an endpoint with no `tools` and no server on the runner. The runner refuses a start for an endpoint that its config does not have.
+
+The audit names the runner of each session start and end, as `runner <name>` in the target. For an endpoint's session, the target is `<endpoint>, runner <name>`.

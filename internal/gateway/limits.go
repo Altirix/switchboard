@@ -89,33 +89,41 @@ func loadLimits(stateDir string) (*limitBook, error) {
 	return b, nil
 }
 
-// capOf gives the cap of a kind's units, from the runner's part of the config.
-func (c *Config) capOf(kind string) runner.Limits {
-	if c.Runner == nil {
-		return runner.Limits{}
+// capOf gives the cap of a kind's units: from the runner's part of the config, or from what the kind's remote runner
+// said when it last connected. It reports false when no runner runs the kind.
+func (s *Server) capOf(kind string) (runner.Limits, bool) {
+	k := s.kinds[kind]
+	switch {
+	case k == nil:
+		return runner.Limits{}, false
+	case k.runner != "":
+		return s.runners.capOf(k.runner, kind), true
+	case s.cfg.Runner == nil:
+		return runner.Limits{}, false
 	}
-	return c.Runner.caps[kind]
+	return s.cfg.Runner.caps[kind], true
 }
 
-// KindLimits gives the limits of a kind's units, or false when the gateway has no runner or no such kind.
+// KindLimits gives the limits of a kind's units, or false when no runner runs the kind, or there is no such kind.
 func (s *Server) KindLimits(kind string) (KindLimits, bool) {
-	if s.cfg.Runner == nil || s.kinds[kind] == nil {
+	limitCap, ok := s.capOf(kind)
+	if !ok {
 		return KindLimits{}, false
 	}
 	s.limits.mu.Lock()
 	defer s.limits.mu.Unlock()
-	return KindLimits{Cap: s.cfg.capOf(kind), Set: s.limits.set[kind]}, true
+	return KindLimits{Cap: limitCap, Set: s.limits.set[kind]}, true
 }
 
 // SetKindLimits sets the limits of a kind's units. A field of 0 takes the cap. Only units that start later get them.
 func (s *Server) SetKindLimits(kind string, l runner.Limits) (KindLimits, error) {
+	limitCap, ok := s.capOf(kind)
 	switch {
 	case s.kinds[kind] == nil:
 		return KindLimits{}, ErrNoKind
-	case s.cfg.Runner == nil:
+	case !ok:
 		return KindLimits{}, ErrNoRunner
 	}
-	limitCap := s.cfg.capOf(kind)
 	if err := limitCap.Allows(l); err != nil {
 		return KindLimits{}, err
 	}

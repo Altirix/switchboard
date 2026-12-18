@@ -1,6 +1,6 @@
 // Command switchboard is the one binary of Switchboard. Its sub-commands are the roles of docs/design.md,
-// section 4. So far: "gateway", "relay", "runner" and "version". Each role checks its config only, without a start,
-// with -check.
+// section 4. So far: "gateway", "relay", "runner", "remote-runner" and "version". Each role checks its config only,
+// without a start, with -check.
 package main
 
 import (
@@ -29,6 +29,7 @@ import (
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/portal"
 	"github.com/Altirix/switchboard/internal/relay"
+	"github.com/Altirix/switchboard/internal/remote"
 	"github.com/Altirix/switchboard/internal/runner"
 )
 
@@ -49,10 +50,11 @@ func capabilities() map[string]gateway.Factory {
 var version = "dev"
 
 const usage = `usage:
-  switchboard gateway -config <file> [-check]   run the MCP gateway
-  switchboard relay -config <file> [-check]     run the relay that pushes session branches
-  switchboard runner -config <file> [-check]    run the root runner that starts servers as systemd units
-  switchboard version                           print the version
+  switchboard gateway -config <file> [-check]         run the MCP gateway
+  switchboard relay -config <file> [-check]           run the relay that pushes session branches
+  switchboard runner -config <file> [-check]          run the root runner that starts servers as systemd units
+  switchboard remote-runner -config <file> [-check]   run a runner on another host, which dials the gateway
+  switchboard version                                 print the version
 
 -check checks the config and exits: 0 when it is valid, 1 with each problem when not.
 It does not check the host: files, sockets and ports are checked at start.`
@@ -90,6 +92,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return relayCommand(ctx, args[1:], stdout, stderr)
 	case "runner":
 		return runnerCommand(ctx, args[1:], stdout, stderr)
+	case "remote-runner":
+		return remoteRunnerCommand(ctx, args[1:], stdout, stderr)
 	}
 	_, _ = fmt.Fprintln(stderr, usage)
 	return 2
@@ -171,6 +175,34 @@ func runnerCommand(ctx context.Context, args []string, stdout, stderr io.Writer)
 	return 0
 }
 
+func remoteRunnerCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	f, ok := parseRoleFlags("remote-runner", args, stderr)
+	if !ok {
+		return 2
+	}
+	cfg, err := remote.LoadConfig(f.config)
+	if f.check {
+		return reportCheck("remote-runner", f.config, remoteRunnerHostChecks, err, stdout, stderr)
+	}
+	log := slog.New(slog.NewJSONHandler(stderr, nil))
+	var a *remote.Agent
+	if err == nil {
+		a, err = remote.New(cfg, version, log)
+	}
+	if err != nil {
+		log.Error("cannot start", "error", err.Error())
+		return 1
+	}
+	a.ChownGroup = func(p string) error { return chownGroup(p, cfg.Group) }
+	log.Info("remote runner running", "gateway", cfg.Gateway, "name", cfg.Name, "version", version)
+	if err := a.Run(ctx); err != nil {
+		log.Error("remote runner stopped", "error", err.Error())
+		return 1
+	}
+	log.Info("remote runner stopped")
+	return 0
+}
+
 // chownGroup gives path to group, or leaves it when group is empty.
 func chownGroup(path, group string) error {
 	if group == "" {
@@ -213,7 +245,8 @@ func gatewayCommand(ctx context.Context, args []string, stdout, stderr io.Writer
 	}
 	if !listen(&l.mcp, cfg.Listen, "cannot listen") ||
 		cfg.Relay != nil && !listen(&l.relay, cfg.Relay.Listen, "cannot listen for the relay") ||
-		cfg.Portal != nil && !listen(&l.portal, cfg.Portal.Listen, "cannot listen for the portal") {
+		cfg.Portal != nil && !listen(&l.portal, cfg.Portal.Listen, "cannot listen for the portal") ||
+		cfg.Runners != nil && !listen(&l.runners, cfg.Runners.Listen, "cannot listen for the remote runners") {
 		return 1
 	}
 	if err := serve(ctx, cfg, l, log); err != nil {
@@ -223,13 +256,13 @@ func gatewayCommand(ctx context.Context, args []string, stdout, stderr io.Writer
 	return 0
 }
 
-// listeners are the gateway's listeners. relay and portal are nil when the config has none.
+// listeners are the gateway's listeners. relay, portal and runners are nil when the config has none.
 type listeners struct {
-	mcp, relay, portal net.Listener
+	mcp, relay, portal, runners net.Listener
 }
 
 func (l listeners) close() {
-	for _, ln := range []net.Listener{l.mcp, l.relay, l.portal} {
+	for _, ln := range []net.Listener{l.mcp, l.relay, l.portal, l.runners} {
 		if ln != nil {
 			_ = ln.Close()
 		}
@@ -312,6 +345,17 @@ func serve(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Logge
 	go srv.RunMeter(reapCtx, meterEvery)
 	if pt, ok := side[l.portal].(*portal.Portal); ok {
 		go pt.RunPeers(reapCtx)
+	}
+	if l.runners != nil {
+		// The runners stay connected until the sessions have ended, so each one ends its sessions on the runner.
+		runnersCtx, stopRunners := context.WithCancel(context.WithoutCancel(ctx))
+		defer stopRunners()
+		log.Info("remote runners listening", "address", l.runners.Addr().String())
+		go func() {
+			if err := srv.ServeRunners(runnersCtx, l.runners); err != nil {
+				log.Error("remote runners", "error", err.Error())
+			}
+		}()
 	}
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(limitListen(l.mcp, maxConns)) }()

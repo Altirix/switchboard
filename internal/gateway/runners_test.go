@@ -1,0 +1,355 @@
+package gateway
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"log/slog"
+	"math/big"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Altirix/switchboard/internal/remote"
+	"github.com/Altirix/switchboard/internal/runnertest"
+	"github.com/Altirix/switchboard/internal/testmcp"
+)
+
+// runnerToken is the token of the runner "web" in the tests.
+const runnerToken = "runner-token-0123456789abcdef-0123456789"
+
+// remoteEnv is a gateway whose kind "p" runs on the remote runner "web", and its runner's listener. The kind's
+// config is kind, as JSON.
+type remoteEnv struct {
+	*env
+	ln  net.Listener
+	log *lockedLog
+}
+
+func newRemoteEnv(t *testing.T, kind string) *remoteEnv {
+	t.Helper()
+	dir := shortDir(t)
+	tokenFile := filepath.Join(dir, "token")
+	writeFile(t, tokenFile, runnerToken+"\n")
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	must(t, err)
+	log := &lockedLog{}
+	e := newEnv(t, func(c *Config, o *Options) {
+		cfg, err := ParseConfig([]byte(`{"listen":"127.0.0.1:0","stateDir":` + quote(filepath.Join(dir, "gw")) + `,
+			"kinds":{"p":` + kind + `},
+			"runners":{"listen":"127.0.0.1:0","insecure":true,"remote":{"web":{"tokenFile":` + quote(tokenFile) + `,"kinds":["p"]}}}}`))
+		must(t, err)
+		*c = cfg
+		o.Log = slog.New(slog.NewTextHandler(log, nil))
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan struct{})
+	go func() {
+		_ = e.srv.ServeRunners(ctx, ln)
+		close(served)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-served
+	})
+	return &remoteEnv{env: e, ln: ln, log: log}
+}
+
+// runnerConfig is the config of a runner "web" that dials the env's listener, with the kind "p" of the test server.
+func (e *remoteEnv) runnerConfig(t *testing.T) remote.Config {
+	t.Helper()
+	dir := shortDir(t)
+	fake := filepath.Join(dir, "fake")
+	must(t, os.MkdirAll(fake, 0o700))
+	tokenFile := filepath.Join(dir, "token")
+	writeFile(t, tokenFile, runnerToken)
+	return remote.Config{
+		Gateway: "http://" + e.ln.Addr().String(), Name: "web", TokenFile: tokenFile, Insecure: true,
+		StateDir: filepath.Join(dir, "state"), Group: "switchboard", ReconnectGrace: remote.Duration(time.Minute),
+		SystemdRun: runnertest.Link(t, fake, "systemd-run"), Systemctl: runnertest.Link(t, fake, "systemctl"),
+		Kinds: map[string]remote.Kind{"p": {User: "p-user", MemoryMax: "1G", Server: remote.Command{
+			Command: []string{os.Args[0]}, Env: map[string]string{testmcp.EnvVar: testmcp.ModeServe},
+		}}},
+	}
+}
+
+// startRunner runs a runner with cfg until the test ends.
+func startRunner(t *testing.T, cfg remote.Config) {
+	t.Helper()
+	b, err := json.Marshal(cfg)
+	must(t, err)
+	cfg, err = remote.ParseConfig(b)
+	must(t, err)
+	a, err := remote.New(cfg, "test", nil)
+	must(t, err)
+	a.Retry = 20 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	ran := make(chan struct{})
+	go func() {
+		_ = a.Run(ctx)
+		close(ran)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-ran
+	})
+}
+
+// openWhenReady initializes a session as soon as the runner has connected and its probe has finished.
+func (e *env) openWhenReady(t *testing.T) string {
+	t.Helper()
+	var sid string
+	waitFor(t, "the remote kind to be ready", func() bool {
+		r := e.do(http.MethodPost, "", initBody)
+		sid = r.header.Get(HeaderSession)
+		return r.status == http.StatusOK
+	})
+	return sid
+}
+
+const remoteKind = `{"stopGrace":"5s"}`
+
+func TestRemoteKindStartsAnswersToolsListAndEnds(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+	rc := e.runnerConfig(t)
+	startRunner(t, rc)
+
+	sid := e.openWhenReady(t)
+	names := toolNames(t, e.call(sid, "tools/list", `{}`))
+	w := decode[testmcp.Whoami](t, e.tool(sid, "whoami"))
+	e.do(http.MethodDelete, sid, "")
+
+	if !strings.Contains(strings.Join(names, " "), "whoami") {
+		t.Fatalf("tools = %v", names)
+	}
+	work := filepath.Join(rc.StateDir, "sessions", sid, "work")
+	if w.Dir != work {
+		t.Fatalf("the server ran in %s, want the runner's folder %s", w.Dir, work)
+	}
+	waitFor(t, "the runner's session folder to go", func() bool {
+		_, err := os.Stat(filepath.Dir(work))
+		return os.IsNotExist(err)
+	})
+}
+
+func TestAuditNamesTheRunnerOfEachSessionStartAndEnd(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+	startRunner(t, e.runnerConfig(t))
+	sid := e.openWhenReady(t)
+
+	e.do(http.MethodDelete, sid, "")
+
+	got := e.srv.AuditTail(10, func(a AuditEntry) bool { return a.Session == sid })
+	if len(got) != 2 {
+		t.Fatalf("audit = %+v", got)
+	}
+	for _, a := range got {
+		if a.Target != "runner web" {
+			t.Fatalf("%s names %q, want the runner", a.Action, a.Target)
+		}
+	}
+}
+
+func TestRemoteKindWhoseRunnerIsAwayIsRefusedWithARetryableError(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+
+	r := e.do(http.MethodPost, "", initBody)
+
+	if r.status != http.StatusServiceUnavailable || len(r.msgs) != 1 || r.msgs[0].Error == nil || r.msgs[0].Error.Code != CodeRunnerAway {
+		t.Fatalf("initialize: %d %s", r.status, r.body)
+	}
+}
+
+func TestConnectedRunnerShowsItsVersionAndSince(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+
+	startRunner(t, e.runnerConfig(t))
+
+	waitFor(t, "the runner to connect", func() bool { return e.srv.Runners()[0].Connected })
+	info := e.srv.Runners()[0]
+	if info.Name != "web" || info.Version != "test" || info.Since.IsZero() || info.Refused != "" ||
+		strings.Join(info.Kinds, ",") != "p" {
+		t.Fatalf("runner = %+v", info)
+	}
+}
+
+func TestRunnerWithAWrongTokenIsRefusedAndAudited(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+	rc := e.runnerConfig(t)
+	writeFile(t, rc.TokenFile, strings.Repeat("w", 40))
+
+	startRunner(t, rc)
+
+	waitFor(t, "the refusal in the audit", func() bool {
+		got := e.srv.AuditTail(1, func(a AuditEntry) bool { return a.Action == "runner.connect" })
+		return len(got) == 1 && got[0].Result == "refused" && got[0].Actor == "runner:web" && got[0].Detail != ""
+	})
+	if info := e.srv.Runners(); len(info) != 1 || info[0].Connected || !strings.Contains(info[0].Refused, "wrong token") {
+		t.Fatalf("runners = %+v", info)
+	}
+}
+
+func TestRunnerOfAnotherNameIsRefused(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+	rc := e.runnerConfig(t)
+	rc.Name = "stranger"
+
+	startRunner(t, rc)
+
+	waitFor(t, "the refusal in the audit", func() bool {
+		got := e.srv.AuditTail(1, func(a AuditEntry) bool { return a.Action == "runner.connect" })
+		return len(got) == 1 && got[0].Result == "refused" && got[0].Actor == "runner:stranger"
+	})
+}
+
+func TestRunnerThatDoesNotOfferTheKindIsRefused(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+	rc := e.runnerConfig(t)
+	rc.Kinds = map[string]remote.Kind{"other": rc.Kinds["p"]}
+
+	startRunner(t, rc)
+
+	waitFor(t, "the refusal", func() bool {
+		info := e.srv.Runners()
+		return strings.Contains(info[0].Refused, "kind p is not in the runner's config")
+	})
+}
+
+func TestRunnerWhoseSidecarsDoNotMatchTheViewIsRefused(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, `{"capabilities":["sidecars","view"],"view":{"type":"vnc","sidecar":"display","web":`+quote(t.TempDir())+`}}`)
+	rc := e.runnerConfig(t)
+	k := rc.Kinds["p"]
+	k.Sidecars = map[string]remote.Sidecar{"audio": {Command: []string{os.Args[0]}, Ready: "start"}}
+	rc.Kinds["p"] = k
+
+	startRunner(t, rc)
+
+	waitFor(t, "the refusal", func() bool {
+		return strings.Contains(e.srv.Runners()[0].Refused, "view.sidecar display")
+	})
+}
+
+func TestRunnerWithSidecarsForAKindWithoutTheCapabilityIsRefused(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+	rc := e.runnerConfig(t)
+	k := rc.Kinds["p"]
+	k.Sidecars = map[string]remote.Sidecar{"audio": {Command: []string{os.Args[0]}, Ready: "start"}}
+	rc.Kinds["p"] = k
+
+	startRunner(t, rc)
+
+	waitFor(t, "the refusal", func() bool {
+		return strings.Contains(e.srv.Runners()[0].Refused, "sidecars")
+	})
+}
+
+func TestRemoteSidecarLinesReachTheGatewaysLog(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, `{"capabilities":["sidecars"],"stopGrace":"5s"}`)
+	rc := e.runnerConfig(t)
+	k := rc.Kinds["p"]
+	k.Sidecars = map[string]remote.Sidecar{"engine": {
+		Command: []string{os.Args[0]},
+		Env:     map[string]string{testmcp.EnvVar: testmcp.ModeSidecar, testmcp.SocketVar: "{sidecar.engine.socket}"},
+	}}
+	rc.Kinds["p"] = k
+	startRunner(t, rc)
+	sid := e.openWhenReady(t)
+
+	e.tool(sid, "whoami")
+	text(t, e.tool(sid, "workspace_restart"))
+	e.tool(sid, "whoami")
+
+	waitFor(t, "the sidecar's line in the gateway's log", func() bool {
+		return strings.Contains(e.log.String(), "sidecar listening on")
+	})
+}
+
+func TestRemoteKindTakesItsCapFromTheRunner(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+	startRunner(t, e.runnerConfig(t))
+	e.openWhenReady(t)
+
+	l, ok := e.srv.KindLimits("p")
+
+	if !ok || l.Cap.MemoryMax != 1<<30 {
+		t.Fatalf("limits = %+v, %v", l, ok)
+	}
+}
+
+func TestServeRunnersWithoutRunnersIsAnError(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, nil)
+
+	err := e.srv.ServeRunners(context.Background(), nil)
+
+	if err == nil {
+		t.Fatal("no error")
+	}
+}
+
+// writeCert writes a self-signed certificate for 127.0.0.1 and its key to dir, and gives the certificate's pin.
+func writeCert(t *testing.T, dir string) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	must(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	must(t, err)
+	kb, err := x509.MarshalECPrivateKey(key)
+	must(t, err)
+	writeFile(t, filepath.Join(dir, "runners.crt"), string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})))
+	writeFile(t, filepath.Join(dir, "runners.key"), string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb})))
+	sum := sha256.Sum256(der)
+	return hex.EncodeToString(sum[:])
+}
+
+func TestRunnerConnectsOverTLSToTheGatewaysPinnedCertificate(t *testing.T) {
+	t.Parallel()
+	dir := shortDir(t)
+	pin := writeCert(t, dir)
+	writeFile(t, filepath.Join(dir, "token"), runnerToken)
+	cfg, err := ParseConfig([]byte(`{"listen":"127.0.0.1:0","stateDir":` + quote(filepath.Join(dir, "gw")) + `,"kinds":{"p":{"stopGrace":"5s"}},
+		"runners":{"listen":"127.0.0.1:0","certFile":` + quote(filepath.Join(dir, "runners.crt")) + `,"keyFile":` + quote(filepath.Join(dir, "runners.key")) + `,
+		"remote":{"web":{"tokenFile":` + quote(filepath.Join(dir, "token")) + `,"kinds":["p"]}}}}`))
+	must(t, err)
+	e := newEnv(t, func(c *Config, _ *Options) { *c = cfg })
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	must(t, err)
+	go func() { _ = e.srv.ServeRunners(t.Context(), ln) }()
+	re := &remoteEnv{env: e, ln: ln}
+	rc := re.runnerConfig(t)
+	rc.Gateway, rc.Insecure, rc.CertSHA256 = "https://"+ln.Addr().String(), false, pin
+
+	startRunner(t, rc)
+
+	sid := re.openWhenReady(t)
+	if w := decode[testmcp.Whoami](t, e.tool(sid, "whoami")); !strings.HasPrefix(w.Dir, rc.StateDir) {
+		t.Fatalf("the server ran in %s", w.Dir)
+	}
+}

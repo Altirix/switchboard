@@ -59,6 +59,8 @@ type Kind struct {
 	// View is what the portal shows of the kind's servers (docs/design.md, section 12.6). It needs the view
 	// capability.
 	View *ViewConfig `json:"view,omitempty"`
+	// runner is the remote runner that runs the kind, from RunnersConfig, or "" for the gateway's own host.
+	runner string
 }
 
 // SidecarConfig is how to start one sidecar. Its command, arguments and env values may hold the templates of
@@ -243,7 +245,8 @@ func (v *ViewConfig) completeVNC(k *Kind) error {
 	case v.URL != "" && v.Sidecar != "":
 		return errors.New("view.url and view.sidecar exclude each other: use one")
 	case v.Sidecar != "":
-		if _, ok := k.Sidecars[v.Sidecar]; !ok {
+		// A remote runner names its sidecars when it connects: checkOffer checks the view's then.
+		if _, ok := k.Sidecars[v.Sidecar]; !ok && k.runner == "" {
 			return fmt.Errorf("view.sidecar %q is not a sidecar of the kind", v.Sidecar)
 		}
 		if !filepath.IsAbs(v.Web) {
@@ -274,6 +277,11 @@ func (v *ViewConfig) completeVNC(k *Kind) error {
 
 // completeKind completes a kind, and checks it against the rest of the config.
 func (c *Config) completeKind(name string, k *Kind) error {
+	if k.runner != "" {
+		if err := k.checkRemote(); err != nil {
+			return err
+		}
+	}
 	if err := k.complete(name); err != nil {
 		return err
 	}
@@ -300,7 +308,7 @@ func (k *Kind) complete(name string) error {
 	if !ValidName(name) {
 		return fmt.Errorf("name %q: use 1 to 63 of a-z, 0-9 and -, starting with a letter or digit", name)
 	}
-	if len(k.Server.Command) == 0 || !filepath.IsAbs(k.Server.Command[0]) {
+	if k.runner == "" && (len(k.Server.Command) == 0 || !filepath.IsAbs(k.Server.Command[0])) {
 		return errors.New("server.command must start with an absolute path")
 	}
 	if err := k.checkCapabilities(); err != nil {
@@ -401,7 +409,7 @@ func (k *Kind) completeView() error {
 // completeSidecars checks the sidecars against the capability, and sets their defaults.
 func (k *Kind) completeSidecars() error {
 	switch {
-	case k.Has("sidecars") && len(k.Sidecars) == 0:
+	case k.Has("sidecars") && len(k.Sidecars) == 0 && k.runner == "":
 		return errors.New("capability sidecars needs at least one sidecar")
 	case !k.Has("sidecars") && len(k.Sidecars) > 0:
 		return errors.New("sidecars is set, but the sidecars capability is not")

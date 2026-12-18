@@ -56,6 +56,8 @@ type Config struct {
 	Relay *RelayListener `json:"relay,omitempty"`
 	// Runner, when set, starts each server as a systemd unit through the runner (docs/design.md, section 6.5).
 	Runner *RunnerClient `json:"runner,omitempty"`
+	// Runners are the remote runners, on other hosts, and the listener that they dial (docs/design.md, section 6.6).
+	Runners *RunnersConfig `json:"runners,omitempty"`
 	// Portal is the owner's web portal (docs/portal.md). Without it, there is no portal.
 	Portal *PortalListener `json:"portal,omitempty"`
 	// MemoryBudget is the memory, in bytes, that the sessions of all kinds may reserve together. Zero means no
@@ -183,8 +185,15 @@ func (c *Config) completeAll() []error {
 		}
 	}
 	add(c.completeTop())
+	var remoteOf map[string]string // The runner of each remote kind.
+	if c.Runners != nil {
+		var err error
+		remoteOf, err = c.Runners.complete(c.Kinds)
+		add(err)
+	}
 	for _, name := range c.KindNames() {
 		k := c.Kinds[name]
+		k.runner = remoteOf[name]
 		if err := c.completeKind(name, &k); err != nil {
 			add(fmt.Errorf("kind %s: %w", name, err))
 			continue
