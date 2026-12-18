@@ -39,7 +39,7 @@ func (p *Portal) projectScope(r *http.Request, host, project string) (*NewScope,
 // projectGone takes a removed project out of its scopes, on the hub.
 func (p *Portal) projectGone(r *http.Request, host, project string) {
 	if p.scopes != nil {
-		p.dropProject(r.Context(), user(r.Context()), host, project, p.opt.Now())
+		p.dropProject(user(r.Context()), host, project, p.opt.Now())
 	}
 }
 

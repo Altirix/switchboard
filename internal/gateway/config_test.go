@@ -398,6 +398,7 @@ func TestABadProfileOrKeyHeaderIsRefused(t *testing.T) {
 		"a path that is not a path": `"profiles":{"web":{"paths":["web/"]}}`,
 		"a path with a query":       `"profiles":{"web":{"paths":["/web/?x=1"]}}`,
 		"a bad key header":          `"keyHeader":"X Key"`,
+		"a key header with DEL":     `"keyHeader":"X-Key\u007f"`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

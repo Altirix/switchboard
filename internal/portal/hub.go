@@ -310,7 +310,7 @@ func (p *Portal) poll(ctx context.Context, pe *peer) {
 	pe.info, pe.contact, pe.err, pe.badToken, pe.wait, pe.next = info, p.opt.Now(), "", false, 0, time.Time{}
 	pe.mu.Unlock()
 	if p.scopes != nil && info.Projects != nil {
-		p.pruneHost(ctx, pe.name, info.Projects, asked)
+		p.pruneHost(pe.name, info.Projects, asked)
 		p.sendHeld(ctx, pe, token)
 	}
 }

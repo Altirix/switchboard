@@ -173,3 +173,26 @@ func TestABadHeldScopeIsRefused(t *testing.T) {
 		})
 	}
 }
+
+func TestASessionWithoutAScopeStaysWhenTheScopesChange(t *testing.T) {
+	t.Parallel()
+	e := scopeEnv(t, ScopesOptional, 0)
+	sid := e.open()
+
+	must(t, e.srv.SetHeldScopes(map[string][]string{"p": {"lab"}}))
+
+	if r := e.do(http.MethodPost, sid, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); r.status != http.StatusOK {
+		t.Errorf("the session without a scope = %d %s, want it to go on", r.status, r.body)
+	}
+}
+
+func TestAProjectThatNoScopeHoldsIsLeftOut(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, nil)
+
+	must(t, e.srv.SetHeldScopes(map[string][]string{"p": {}}))
+
+	if got := e.srv.HeldScopes(); len(got) != 0 {
+		t.Errorf("held = %v, want none", got)
+	}
+}

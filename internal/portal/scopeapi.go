@@ -78,29 +78,7 @@ func scopeAnswer(w http.ResponseWriter, status int, v any, err error) {
 
 // createScope makes a scope with a new key. own names the project that the scope is made for, or is nil.
 func (p *Portal) createScope(ctx context.Context, actor string, name string, members []ScopeMember, profiles []string, own *ScopeMember) (NewScope, error) {
-	if !gateway.ValidName(name) {
-		return NewScope{}, errScopeName
-	}
-	members, profiles, err := p.checkScope(members, profiles)
-	if err != nil {
-		return NewScope{}, err
-	}
-	key, hash, err := newKey()
-	if err != nil {
-		return NewScope{}, err
-	}
-	now := p.opt.Now().UTC().Truncate(time.Second)
-	sc := &storedScope{Name: name, Members: members, Profiles: profiles, Own: own, Hash: hash, Created: now, Added: map[string]time.Time{}}
-	for _, m := range members {
-		sc.Added[m.String()] = now
-	}
-	err = p.scopes.change(func(scopes map[string]*storedScope) error {
-		if _, ok := scopes[name]; ok {
-			return ErrScopeExists
-		}
-		scopes[name] = sc
-		return nil
-	})
+	key, err := p.storeScope(name, members, profiles, own)
 	p.srv.Audit(gateway.AuditEntry{Actor: actor, Action: "scope.create", Target: name, Result: resultOf(err), Detail: errText(err, membersText(members, profiles))})
 	if err != nil {
 		return NewScope{}, err
@@ -108,6 +86,34 @@ func (p *Portal) createScope(ctx context.Context, actor string, name string, mem
 	p.pushHeld(ctx)
 	stored, err := p.scopes.get(name)
 	return NewScope{Scope: p.info(stored), Key: key}, err
+}
+
+// storeScope checks a new scope and stores it with a new key.
+// It gives the key, which the hub does not keep.
+func (p *Portal) storeScope(name string, members []ScopeMember, profiles []string, own *ScopeMember) (string, error) {
+	if !gateway.ValidName(name) {
+		return "", errScopeName
+	}
+	members, profiles, err := p.checkScope(members, profiles)
+	if err != nil {
+		return "", err
+	}
+	key, hash, err := newKey()
+	if err != nil {
+		return "", err
+	}
+	now := p.opt.Now().UTC().Truncate(time.Second)
+	sc := &storedScope{Name: name, Members: members, Profiles: profiles, Own: own, Hash: hash, Created: now, Added: map[string]time.Time{}}
+	for _, m := range members {
+		sc.Added[m.String()] = now
+	}
+	return key, p.scopes.change(func(scopes map[string]*storedScope) error {
+		if _, ok := scopes[name]; ok {
+			return ErrScopeExists
+		}
+		scopes[name] = sc
+		return nil
+	})
 }
 
 // resultOf and errText fill an audit entry from an error.
@@ -262,8 +268,8 @@ func (p *Portal) createOwn(ctx context.Context, actor, name string, m ScopeMembe
 
 // dropProject takes a removed project out of each scope. A scope made for it that holds nothing else goes too. It
 // takes out only a member added before since, so that a read of a peer that started before a new project does not
-// remove it.
-func (p *Portal) dropProject(ctx context.Context, actor, host, project string, since time.Time) {
+// remove it. The gateway of the project forgot it already, so the hub sends no scopes.
+func (p *Portal) dropProject(actor, host, project string, since time.Time) {
 	m := ScopeMember{Host: host, Project: project}
 	var changed, removed []string
 	err := p.scopes.change(func(scopes map[string]*storedScope) error {
@@ -292,13 +298,10 @@ func (p *Portal) dropProject(ctx context.Context, actor, host, project string, s
 	for _, name := range slices.Sorted(slices.Values(removed)) {
 		p.srv.Audit(gateway.AuditEntry{Actor: actor, Project: project, Action: "scope.remove", Target: name, Detail: "its project " + m.String() + " is gone"})
 	}
-	if len(changed)+len(removed) > 0 {
-		p.pushHeld(ctx)
-	}
 }
 
 // pruneHost takes out of the scopes each project of a peer that the peer no longer has.
-func (p *Portal) pruneHost(ctx context.Context, host string, projects []HostProject, asked time.Time) {
+func (p *Portal) pruneHost(host string, projects []HostProject, asked time.Time) {
 	has := map[string]bool{}
 	for _, hp := range projects {
 		has[hp.Name] = true
@@ -306,7 +309,7 @@ func (p *Portal) pruneHost(ctx context.Context, host string, projects []HostProj
 	for _, sc := range p.scopes.all() {
 		for _, m := range sc.Members {
 			if m.Host == host && !has[m.Project] {
-				p.dropProject(ctx, "hub", host, m.Project, asked)
+				p.dropProject("hub", host, m.Project, asked)
 			}
 		}
 	}
@@ -400,9 +403,6 @@ func (p *Portal) apiSetHeld(w http.ResponseWriter, r *http.Request) {
 
 // flushScopes writes the last use of the keys, when one changed.
 func (p *Portal) flushScopes() {
-	if p.scopes == nil {
-		return
-	}
 	if err := p.scopes.flush(); err != nil {
 		p.opt.Log.Error("scopes", "error", err.Error())
 	}

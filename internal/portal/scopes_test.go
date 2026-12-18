@@ -87,8 +87,8 @@ func TestANewProjectGetsAScopeWithAKey(t *testing.T) {
 	if created.Scope == nil || created.Scope.Scope.Name != "app" || !strings.HasPrefix(created.Scope.Key, KeyPrefix) {
 		t.Fatalf("created = %+v, want the scope app with a key", created)
 	}
-	if got := created.Scope.Scope.Members; !slices.Equal(got, []ScopeMember{{Host: "local", Project: "app"}}) {
-		t.Errorf("members = %v", got)
+	if got := created.Scope.Scope; !slices.Equal(got.Members, []ScopeMember{{Host: "local", Project: "app"}}) || !got.Own {
+		t.Errorf("scope = %+v, want the project's own scope with only app", got)
 	}
 }
 
@@ -215,6 +215,36 @@ func TestManyFailedChecksAreLimitedButAGoodKeyIsNot(t *testing.T) {
 
 	checkIs(t, limited, http.StatusTooManyRequests)
 	checkIs(t, good, http.StatusOK)
+}
+
+func TestFailedChecksAnswerAgainASecondLater(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	e.portal.opt.Now = func() time.Time { return now }
+	for range failBurst + 1 {
+		e.check("", "/lab/app/mcp")
+	}
+	now = now.Add(time.Second)
+
+	r := e.check("", "/lab/app/mcp")
+
+	checkIs(t, r, http.StatusUnauthorized)
+}
+
+func TestAPeerHasNoCheck(t *testing.T) {
+	t.Parallel()
+	token := hubToken(t, "a-hub-token-of-enough-characters")
+	rea := newEnvWith(t, func(c *gateway.PortalListener) {
+		c.Host = "rea"
+		c.Hub = &gateway.PortalHub{Address: "192.0.2.1", TokenFile: token}
+	})
+
+	r := rea.do(http.MethodGet, CheckPath, nil, map[string]string{HeaderOriginalURI: "/lab/app/mcp"})
+
+	if r.StatusCode != http.StatusNotFound || r.Header.Get(gateway.HeaderScope) != "" {
+		t.Errorf("check on a peer = %d %s, want 404", r.StatusCode, r.Body)
+	}
 }
 
 func TestANewKeyStopsTheOldOneAtOnce(t *testing.T) {
@@ -409,6 +439,42 @@ func TestARemovedProjectLeavesItsScopes(t *testing.T) {
 		t.Errorf("scopes = %+v, want both with only other, and no scope app", scopes)
 	}
 	contains(t, e.get("/api/v1/audit?action=scope.remove", http.StatusOK), `"target":"app"`, "its project local/app is gone")
+	if updates := e.get("/api/v1/audit?action=scope.update", http.StatusOK); strings.Contains(updates, `"target":"other"`) {
+		t.Errorf("the scope other, which never held app, was changed: %s", updates)
+	}
+}
+
+func TestAnOwnersScopeStaysWhenItsLastProjectGoes(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.newProject("app", "code")
+	e.newScope(`{"name":"mine","members":[{"host":"local","project":"app"}]}`)
+
+	e.apiTo(http.StatusNoContent, http.MethodDelete, "/api/v1/projects/app", "")
+
+	contains(t, e.get("/api/v1/scopes/mine", http.StatusOK), `"members":[]`)
+}
+
+func TestANewProjectsScopeTakesTheHostsNameWhenItsOwnIsTaken(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.newProject("other", "code")
+	e.newScope(`{"name":"app","members":[{"host":"local","project":"other"}]}`)
+
+	created := e.newProject("app", "code")
+
+	if created.Scope == nil || created.Scope.Scope.Name != "local-app" {
+		t.Errorf("created = %+v, want the scope local-app", created)
+	}
+}
+
+func TestARefusedScopeIsInTheAudit(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+
+	e.apiTo(http.StatusBadRequest, http.MethodPost, "/api/v1/scopes", `{"name":"s","members":[{"host":"local","project":"none"}]}`)
+
+	contains(t, e.get("/api/v1/audit?action=scope.create", http.StatusOK), `"result":"refused"`, "has no project")
 }
 
 func TestScopeChangesAreAudited(t *testing.T) {
@@ -529,6 +595,18 @@ func TestAPeerProjectThatIsGoneLeavesItsScopesAtTheNextRead(t *testing.T) {
 	hub.portal.PollPeers(t.Context())
 
 	hub.get("/api/v1/scopes/fw", http.StatusNotFound)
+}
+
+func TestAReadOfAPeerLeavesTheProjectsOfOtherHosts(t *testing.T) {
+	t.Parallel()
+	token := hubToken(t, "a-hub-token-of-enough-characters")
+	hub, _ := hubAndPeer(t, token, token)
+	hub.newProject("board", "code")
+	hub.portal.peers()["rea"].next = hub.portal.opt.Now()
+
+	hub.portal.PollPeers(t.Context())
+
+	hub.get("/api/v1/scopes/board", http.StatusOK)
 }
 
 func TestAPeerTakesItsScopesOnlyFromTheHub(t *testing.T) {
