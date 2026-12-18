@@ -496,3 +496,30 @@ func TestAnotherBranchsUnitIsNotPushed(t *testing.T) {
 	}
 	w.waitFor("the holder's push", func() bool { return w.remoteTip("agent/holder") != "" })
 }
+
+// A commit that changes another branch's unit is refused, though the session's next commit takes the change back and
+// the branch's change is clean. The refusal names the commit.
+func TestAnUndoneChangeToAnotherBranchsUnitIsNotPushed(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	if _, _, err := storecap.Open(&w.gwCfg).Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
+		t.Fatal(err)
+	}
+	w.startRelay()
+	holder := w.mcp.Open("app", "?branch=agent/holder")
+	w.mcp.OK("app", holder, "claim_unit", `{"unit":"sample:fw.bin"}`)
+	other := w.save("agent/other", "notes/c3bf47ea/mine.jsonl", "{}")
+	bad := w.head(other)
+	if err := os.Remove(filepath.Join(w.sessionDir(other), "work", "notes", "c3bf47ea", "mine.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	w.mcp.OK("app", other, "write", `{"path":"ok.txt","content":"ok"}`)
+	w.saved(other, "undo")
+
+	w.waitPush("the refusal", other, func(push string) bool {
+		return strings.Contains(push, `commit `+bad+`: "notes/c3bf47ea/mine.jsonl" is in a unit that this branch does not hold`)
+	})
+	if w.remoteTip("agent/other") != "" {
+		t.Error("the branch reached the remote with the commit in its history")
+	}
+}

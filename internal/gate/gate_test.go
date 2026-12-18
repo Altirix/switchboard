@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -28,7 +29,8 @@ func baseUpdate() Update {
 		Old:         tipA,
 		New:         tipB,
 		FastForward: true,
-		Paths:       []string{"boards/main/main.kicad_pcb", ".gitattributes"},
+		Change:      Change{Paths: []string{"boards/main/main.kicad_pcb", ".gitattributes"}},
+		Commits:     []Commit{{ID: tipB, Change: Change{Paths: []string{"boards/main/main.kicad_pcb"}}}},
 		Blobs:       []Blob{{Path: "boards/main/main.kicad_pcb", Size: small, SHA256: "0123"}},
 	}
 }
@@ -148,6 +150,61 @@ func TestCheck(t *testing.T) {
 			want:   BadPath,
 		},
 		{
+			name: "a commit that changes a path outside the claim is refused, though the branch's change is clean",
+			update: func(u *Update) {
+				u.Commits = append(u.Commits, Commit{ID: tipA, Change: Change{Paths: []string{"boards/power/p"}}})
+			},
+			want: PathNotAllowed,
+		},
+		{
+			name:   "a commit that changes a denied path is refused",
+			policy: func(p *Policy) { p.AllPaths = true; p.DeniedPaths = []string{"boards/power/"} },
+			update: func(u *Update) { u.Commits[0].Paths = []string{"boards/power/p"} },
+			want:   PathNotAllowed,
+		},
+		{
+			name:   "a commit with a link that leaves the tree is refused",
+			update: func(u *Update) { u.Commits[0].Symlinks = []Symlink{{"boards/main/l", "/etc/passwd", 11}} },
+			want:   BadSymlink,
+		},
+		{
+			name:   "a commit with a path that climbs out is refused",
+			update: func(u *Update) { u.Commits[0].Paths = []string{"../x"} },
+			want:   BadPath,
+		},
+		{
+			name: "a commit may take the published content of a denied shared file",
+			policy: func(p *Policy) {
+				p.DeniedPaths, p.Shared = []string{"interfaces/"}, map[string]string{"interfaces/a.yaml": "ab12"}
+			},
+			update: func(u *Update) {
+				u.Commits[0].Paths, u.Commits[0].IDs = []string{"interfaces/a.yaml"}, map[string]string{"interfaces/a.yaml": "ab12"}
+			},
+		},
+		{name: "a push without new commits passes", update: func(u *Update) { u.Commits = nil }},
+		{
+			name:   "commits up to the limit pass",
+			update: func(u *Update) { u.MaxCommits = 2; u.Commits = append(u.Commits, u.Commits[0]) },
+		},
+		{
+			name:   "commits over the limit are refused",
+			update: func(u *Update) { u.MaxCommits = 1; u.Commits = append(u.Commits, u.Commits[0]) },
+			want:   TooManyCommits,
+		},
+		{
+			name:   "the default limit is 1000 commits",
+			update: func(u *Update) { u.MaxCommits = -1; u.Commits = make([]Commit, DefaultMaxCommits+1) },
+			want:   TooManyCommits,
+		},
+		{
+			name: "too many commits comes before a bad path",
+			update: func(u *Update) {
+				u.MaxCommits = 1
+				u.Commits = []Commit{{ID: tipA, Change: Change{Paths: []string{"/x"}}}, {ID: tipB}}
+			},
+			want: TooManyCommits,
+		},
+		{
 			name:   "a bad link comes before a large blob",
 			update: func(u *Update) { u.Blobs[0].Size = small + 1; u.Symlinks = []Symlink{{"l", "/", 1}} },
 			want:   BadSymlink,
@@ -157,6 +214,7 @@ func TestCheck(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			p, u := basePolicy(), baseUpdate()
+			u.Commits = slices.Clone(u.Commits)
 			if tt.policy != nil {
 				tt.policy(&p)
 			}
@@ -165,6 +223,19 @@ func TestCheck(t *testing.T) {
 			}
 			assertReason(t, Check(p, u), tt.want)
 		})
+	}
+}
+
+// A refusal of one commit names the commit, so the session can find it.
+func TestARefusedCommitIsNamed(t *testing.T) {
+	t.Parallel()
+	u := baseUpdate()
+	u.Commits = append(u.Commits, Commit{ID: tipA, Change: Change{Paths: []string{"boards/power/p"}}})
+
+	r := Check(basePolicy(), u)
+
+	if r == nil || r.String() != `push refused (path-not-allowed): commit `+tipA+`: "boards/power/p" is outside this session's claim` {
+		t.Fatalf("Check = %v", r)
 	}
 }
 

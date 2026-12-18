@@ -50,6 +50,9 @@ type Config struct {
 	DeployKeys bool `json:"deployKeys,omitempty"`
 	// SyncEvery is the time between two syncs of every project. Zero means 5 minutes.
 	SyncEvery gateway.Duration `json:"syncEvery,omitempty"`
+	// MaxCommits is the most new commits of one push. The gate checks each of them. Zero means
+	// gate.DefaultMaxCommits.
+	MaxCommits int `json:"maxCommits,omitempty"`
 }
 
 // LoadConfig reads and checks the config file.
@@ -92,6 +95,9 @@ func (c *Config) check() error {
 	}
 	if !filepath.IsAbs(c.StateDir) {
 		problem("stateDir must be an absolute path")
+	}
+	if c.MaxCommits < 0 {
+		problem("maxCommits must not be negative")
 	}
 	if c.DeployKeys && strings.ContainsAny(c.StateDir, "'\n") {
 		problem("with deployKeys, stateDir must hold no quote and no new line")

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -178,9 +179,12 @@ func (r *Relay) push(ctx context.Context, p gateway.RelayProject, branch string)
 }
 
 // update describes the push of commit to branch for the gate: the remote's tip, whether it is a fast-forward, the
-// changed paths and the new blobs. It also gives the object id of each blob.
+// change of the branch, the change of each new commit, and the new blobs. It also gives the object id of each blob.
 func (r *Relay) update(ctx context.Context, dir string, p gateway.RelayProject, branch, commit string) (gate.Update, []string, error) {
-	u := gate.Update{Ref: "refs/heads/" + branch, New: commit, Old: strings.Repeat("0", len(commit))}
+	u := gate.Update{
+		Ref: "refs/heads/" + branch, New: commit, Old: strings.Repeat("0", len(commit)),
+		MaxCommits: cmp.Or(r.cfg.MaxCommits, gate.DefaultMaxCommits),
+	}
 	old, err := r.git.RevParse(ctx, dir, upstreamRefs+branch)
 	if err != nil {
 		return u, nil, err
@@ -199,7 +203,7 @@ func (r *Relay) update(ctx context.Context, dir string, p gateway.RelayProject, 
 	} else if from, err = r.forkPoint(ctx, dir, p, commit); err != nil {
 		return u, nil, err
 	}
-	if u.Paths, u.IDs, u.Symlinks, err = r.paths(ctx, dir, from, commit); err != nil {
+	if u.Change, u.Commits, err = r.changes(ctx, dir, from, commit, u.MaxCommits); err != nil {
 		return u, nil, err
 	}
 	var ids []string
@@ -234,52 +238,145 @@ func (r *Relay) emptyTree(ctx context.Context, dir string) (string, error) {
 // symlinkMode is git's file mode of a symbolic link.
 const symlinkMode = "120000"
 
-// paths lists every path that changed between from and to with its object id at to, and the symbolic links among them
-// with their targets.
-func (r *Relay) paths(ctx context.Context, dir, from, to string) ([]string, map[string]string, []gate.Symlink, error) {
+// changes gives the branch's change, between the commits from and to, and the change of each commit that to brings
+// and the remote does not have, oldest first. It reads at most limit+1 commits, in one git process. A merge's change
+// is git's combined diff: only the paths whose content differs from every parent.
+func (r *Relay) changes(ctx context.Context, dir, from, to string, limit int) (gate.Change, []gate.Commit, error) {
 	out, err := r.git.Run(ctx, dir, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--end-of-options", from, to)
 	if err != nil {
-		return nil, nil, nil, err
+		return gate.Change{}, nil, err
 	}
-	// Each entry is ":<old mode> <new mode> <old id> <new id> <status>", NUL, the path, NUL.
-	fields := strings.FieldsFunc(out, func(c rune) bool { return c == 0 })
-	var paths []string
-	ids := map[string]string{}
-	var links []gate.Symlink
-	for len(fields) >= 2 {
-		meta, path := strings.Fields(fields[0]), fields[1]
-		fields = fields[2:]
-		paths = append(paths, path)
-		if len(meta) != 5 {
-			continue
-		}
-		ids[path] = meta[3]
-		if meta[1] != symlinkMode {
-			continue
-		}
-		link, err := r.symlink(ctx, dir, path, meta[3])
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		links = append(links, link)
+	branch, _, err := parseRaw(out)
+	if err != nil {
+		return branch, nil, err
 	}
-	return paths, ids, links, nil
+	// to is an object id from rev-parse, so it cannot be an option.
+	out, err = r.git.Run(ctx, dir, "log", "--raw", "-z", "--no-renames", "--no-abbrev", "-c", "--root", "--reverse",
+		"--format=commit %H", "--max-count="+strconv.Itoa(limit+1), to, "--not", "--glob="+upstreamRefs+"*")
+	if err != nil {
+		return branch, nil, err
+	}
+	_, commits, err := parseRaw(out)
+	if err != nil {
+		return branch, nil, err
+	}
+	all := []*gate.Change{&branch}
+	for i := range commits {
+		all = append(all, &commits[i].Change)
+	}
+	return branch, commits, r.links(ctx, dir, all)
 }
 
-// symlink reads the target of a link. A blob over gate.MaxSymlinkTarget is not read: the gate refuses it by size.
-func (r *Relay) symlink(ctx context.Context, dir, path, id string) (gate.Symlink, error) {
-	link := gate.Symlink{Path: path}
-	out, err := r.git.Run(ctx, dir, "cat-file", "-s", id)
+// parseRaw reads the raw output of git diff or git log with -z. Each entry is ":<old mode> <new mode> <old id>
+// <new id> <status>", NUL, the path, NUL. A merge's combined entry has one more colon, mode and id for each more
+// parent. log starts each commit with "commit <id>", NUL. The entries before the first commit are the diff's change.
+// The links get their paths only: links reads their targets.
+func parseRaw(out string) (gate.Change, []gate.Commit, error) {
+	var head gate.Change
+	var commits []gate.Commit
+	c := &head
+	for fields := strings.Split(out, "\x00"); len(fields) > 0; fields = fields[1:] {
+		field := strings.TrimLeft(fields[0], "\n")
+		if id, ok := strings.CutPrefix(field, "commit "); ok {
+			commits = append(commits, gate.Commit{ID: id})
+			c = &commits[len(commits)-1].Change
+			continue
+		}
+		if field == "" {
+			continue
+		}
+		parents := len(field) - len(strings.TrimLeft(field, ":"))
+		meta := strings.Fields(field[parents:])
+		if parents == 0 || len(meta) != 2*parents+3 || len(fields) < 2 {
+			return head, nil, fmt.Errorf("git raw output: unexpected %q", field)
+		}
+		path := fields[1]
+		fields = fields[1:]
+		c.Paths = append(c.Paths, path)
+		if c.IDs == nil {
+			c.IDs = map[string]string{}
+		}
+		c.IDs[path] = meta[2*parents+1]
+		if meta[parents] == symlinkMode {
+			c.Symlinks = append(c.Symlinks, gate.Symlink{Path: path})
+		}
+	}
+	return head, commits, nil
+}
+
+// links reads the size and the target of each link of the changes, with two git processes for all of them. A blob
+// over gate.MaxSymlinkTarget is not read: the gate refuses it by size.
+func (r *Relay) links(ctx context.Context, dir string, changes []*gate.Change) error {
+	var ids []string
+	for _, c := range changes {
+		for _, l := range c.Symlinks {
+			ids = append(ids, c.IDs[l.Path])
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	sizes, err := r.sizes(ctx, dir, ids)
 	if err != nil {
-		return link, err
+		return err
 	}
-	if link.Size, err = strconv.ParseInt(strings.TrimSpace(out), 10, 64); err != nil {
-		return link, fmt.Errorf("cat-file -s %s: %w", id, err)
+	small := slices.DeleteFunc(ids, func(id string) bool { return sizes[id] > gate.MaxSymlinkTarget })
+	targets, err := r.contents(ctx, dir, small, sizes)
+	if err != nil {
+		return err
 	}
-	if link.Size <= gate.MaxSymlinkTarget {
-		link.Target, err = r.git.Run(ctx, dir, "cat-file", "blob", id)
+	for _, c := range changes {
+		for i, l := range c.Symlinks {
+			id := c.IDs[l.Path]
+			c.Symlinks[i].Size, c.Symlinks[i].Target = sizes[id], targets[id]
+		}
 	}
-	return link, err
+	return nil
+}
+
+// sizes reads the size of each object, in one git process.
+func (r *Relay) sizes(ctx context.Context, dir string, ids []string) (map[string]int64, error) {
+	out, err := r.git.RunInput(ctx, dir, nil, strings.NewReader(strings.Join(ids, "\n")+"\n"), "cat-file", "--batch-check=%(objectname) %(objectsize)")
+	if err != nil {
+		return nil, err
+	}
+	sizes := map[string]int64{}
+	for line := range strings.Lines(out) {
+		id, sizeText, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
+		size, err := strconv.ParseInt(sizeText, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("cat-file %q: %w", line, err)
+		}
+		sizes[id] = size
+	}
+	if len(sizes) != len(ids) {
+		return nil, fmt.Errorf("cat-file: %d sizes for %d objects", len(sizes), len(ids))
+	}
+	return sizes, nil
+}
+
+// contents reads the content of each object of the given sizes, in one git process. Each object of git's output is
+// "<id> <type> <size>", a new line, the content, and a new line.
+func (r *Relay) contents(ctx context.Context, dir string, ids []string, sizes map[string]int64) (map[string]string, error) {
+	contents := map[string]string{}
+	if len(ids) == 0 {
+		return contents, nil
+	}
+	out, err := r.git.RunInput(ctx, dir, nil, strings.NewReader(strings.Join(ids, "\n")+"\n"), "cat-file", "--batch")
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		header, rest, _ := strings.Cut(out, "\n")
+		size := int(sizes[id])
+		if !strings.HasPrefix(header, id+" ") || len(rest) < size+1 {
+			return nil, fmt.Errorf("cat-file --batch: unexpected %q", header)
+		}
+		contents[id], out = rest[:size], rest[size+1:]
+	}
+	return contents, nil
 }
 
 // blobs lists the blobs that commit brings and the remote does not have, with their sizes and object ids. The
