@@ -209,14 +209,14 @@ func demoMetrics() http.Handler {
 	})
 }
 
-// config is the gateway config of the demo: a scratch kind with samples, a git kind with units, a kind with a view at
-// the display address, and a kind with a display for each session.
+// config is the gateway config of the demo: a scratch kind with samples and a second endpoint, a git kind with units, a
+// kind with a view at the display address, and a kind with a display for each session.
 func config(state, self, listen, display string) string {
 	server := fmt.Sprintf(`"server":{"command":[%q],"env":{%q:"serve"}}`, self, testmcp.EnvVar)
 	return fmt.Sprintf(`{"listen":"127.0.0.1:0","stateDir":%q,
 		"portal":{"listen":%q,"trustedProxies":["127.0.0.1"],"mcpBase":"https://edge.example/local"},
 		"kinds":{
-			"firmware":{"capabilities":["workspace","store"],"projects":true,%s},
+			"firmware":{"capabilities":["workspace","store"],"projects":true,"endpoints":{"cli":{"tools":{"allow":["whoami"]}}},%s},
 			"boards":{"capabilities":["workspace","store","units","view"],"workspace":"git","projects":true,
 				"units":{"samples":{"paths":["notes/{sha8}/"]}},
 				"view":{"type":"render","command":[%q,"{src}","{out}"],"env":{%q:"1"}},%s},
@@ -258,7 +258,7 @@ func seed(ctx context.Context, state, web, mcp string) error {
 	if err := renderBoard(ctx, web, "mainboard", commits); err != nil {
 		return err
 	}
-	for _, project := range []string{"controller", "mainboard", "browser", "screen"} {
+	for _, project := range []string{"controller", "controller/cli", "mainboard", "browser", "screen"} {
 		if err := session(ctx, mcp+"/"+project+"/mcp", project == "mainboard"); err != nil {
 			return err
 		}

@@ -353,7 +353,7 @@ func (p *Portal) showProject(w http.ResponseWriter, r *http.Request, status int,
 		}
 	}
 	data := map[string]any{
-		"P": pr, "Kind": kind, "MCP": p.mcpAddress(pr.Name), "Sessions": p.srv.Sessions(pr.Name),
+		"P": pr, "Kind": kind, "MCP": p.mcpAddress(pr.Name), "Endpoints": p.endpointAddresses(pr), "Sessions": p.srv.Sessions(pr.Name),
 		"Recent":   p.srv.AuditTail(10, func(e gateway.AuditEntry) bool { return e.Project == pr.Name }),
 		"Draining": p.srv.Drained(pr.Name).Draining, "Edit": edit, "Problem": problem, "Editable": kind.Projects,
 	}

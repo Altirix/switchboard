@@ -12,6 +12,7 @@
 //	exit     the server exits with code 3
 //	write    writes the file "path", relative to the working directory, with "content"
 //	dial     connects to the unix socket "path" and answers with the first line that it reads
+//	grow     adds the tool "name" to tools/list, then sends notifications/tools/list_changed; the new tool echoes
 //
 // With ModeSidecar, it is not an MCP server but a sidecar: see Sidecar.
 package testmcp
@@ -100,6 +101,8 @@ type Server struct {
 	inEnded bool
 	slow    map[string]chan struct{}
 	asked   map[string]chan jsonrpc.Message
+	// grown are the tools that grow added.
+	grown []string
 }
 
 // Serve reads messages until in ends.
@@ -233,7 +236,9 @@ func (s *Server) request(m jsonrpc.Message) {
 
 // toolsPage gives all tools, or in ModePaged the page that the cursor names: "" for the first, then "2", "4".
 func (s *Server) toolsPage(params json.RawMessage) map[string]any {
-	names := []string{"whoami", "echo", "notify", "slow", "ask", "exit", "write", "dial", "check"}
+	s.mu.Lock()
+	names := slices.Concat([]string{"whoami", "echo", "notify", "slow", "ask", "exit", "write", "dial", "check", "grow"}, s.grown)
+	s.mu.Unlock()
 	tools := make([]map[string]any, 0, len(names))
 	for _, n := range names {
 		tools = append(tools, map[string]any{"name": n, "inputSchema": map[string]any{"type": "object"}})
@@ -292,9 +297,34 @@ func (s *Server) call(m jsonrpc.Message) {
 		s.dial(m.ID, p.Arguments)
 	case "check":
 		s.check(m.ID, p.Arguments)
+	case "grow":
+		s.grow(m.ID, p.Arguments)
 	default:
+		s.mu.Lock()
+		grown := slices.Contains(s.grown, p.Name)
+		s.mu.Unlock()
+		if grown {
+			s.reply(m.ID, text(string(p.Arguments)))
+			return
+		}
 		s.send(jsonrpc.NewError(m.ID, jsonrpc.CodeInvalidParams, "no tool "+p.Name))
 	}
+}
+
+// grow adds a tool to the list and tells the client that the list changed, as a server that loads a plugin does.
+func (s *Server) grow(id, args json.RawMessage) {
+	var a struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(args, &a) != nil || a.Name == "" {
+		s.send(jsonrpc.NewError(id, jsonrpc.CodeInvalidParams, "grow needs a name"))
+		return
+	}
+	s.mu.Lock()
+	s.grown = append(s.grown, a.Name)
+	s.mu.Unlock()
+	s.send(jsonrpc.NewNotification("notifications/tools/list_changed", nil))
+	s.reply(id, text("grown"))
 }
 
 // check is a check, such as a DRC, of a unit. It fails when <path>/FAIL is in the work directory.

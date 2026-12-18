@@ -226,7 +226,7 @@ Order of the needs-you list: host down, endpoint down, parked session, browser c
 | # | Element | Purpose |
 |---|---|---|
 | 1 | Filter bar | Text filter and selects. Values go into the URL (PD14). |
-| 2 | Table | Sorted by state (parked first), then last activity. Idle counts down to the idle timeout. A lead has a "Lead" tag. |
+| 2 | Table | Sorted by state (parked first), then last activity. Idle counts down to the idle timeout. A lead has a "Lead" tag. A session of a named endpoint shows the endpoint after the project, such as "fw / cli". |
 | 3 | Row menu | Actions in safe order (PD07). "End without push" is last, separated, and opens a confirm dialog. |
 
 States and their marks:
@@ -258,7 +258,7 @@ States and their marks:
 
 | # | Element | Purpose |
 |---|---|---|
-| 1 | Session head | Project, client, unit, role, start. The same actions as the row menu. |
+| 1 | Session head | Project, endpoint, client, unit, role, start. The same actions as the row menu. The endpoint shows only for a session of a named endpoint. |
 | 2 | Tool calls | Name, time, duration, result size, result. Arguments only after the toggle (PD12). |
 | 3 | Commits | Last 10 commits of the branch, with a compare link. |
 | 4 | Workspace | Changed file count, base commit, workspace kind. |
@@ -288,7 +288,7 @@ States and their marks:
 
 Project details (`/<host>/projects/<p>`): kind and its capabilities, repo URL, base branch, caps (editable up to the
 kind's limits), the deploy key's fingerprint and "Check access", the MCP address with a copy button,
-samples quota, and the last 10 audit events of the project.
+the address of each endpoint of the kind with a copy button, samples quota, and the last 10 audit events of the project.
 
 The details page has a form to change the repo URL, the base branch, the protected branches and the caps. The
 name and the kind cannot change. A new repo or base branch needs a project with no live or parked session. A refused

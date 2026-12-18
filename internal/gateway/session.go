@@ -42,8 +42,10 @@ var errEnding = errors.New("the session is ending")
 type Session struct {
 	srv     *Server
 	project *project
-	id      string
-	client  string
+	// endpoint is the project's endpoint that the session was opened at. It gives the server and its tools.
+	endpoint *endpoint
+	id       string
+	client   string
 	// named is true when the edge named the client with X-MCP-Client. Only such a name counts for maxSessionsPerClient.
 	named    bool
 	version  string
@@ -77,7 +79,7 @@ type Session struct {
 func newSession(srv *Server, p *project, id, client, version string, init json.RawMessage) *Session {
 	now := srv.opt.Now()
 	return &Session{
-		srv: srv, project: p, id: id, client: bounded(client, maxClient), version: version, init: init, created: now,
+		srv: srv, project: p, endpoint: p.kind.main(), id: id, client: bounded(client, maxClient), version: version, init: init, created: now,
 		state: StateNew, lastActive: now, inflight: map[string]context.CancelCauseFunc{}, values: map[string]any{},
 	}
 }

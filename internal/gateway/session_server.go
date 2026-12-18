@@ -90,7 +90,7 @@ func (s *Session) prepare(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	s.prepared = true
-	rec := sessionRecord{ID: s.id, Project: s.project.Name, Client: s.client, Version: s.version, Created: s.created.UTC(), Workdir: s.workdir}
+	rec := sessionRecord{ID: s.id, Project: s.project.Name, Endpoint: s.endpoint.name, Client: s.client, Version: s.version, Created: s.created.UTC(), Workdir: s.workdir}
 	s.mu.Unlock()
 	return writeJSONFile(filepath.Join(s.PrivateDir(), recordFile), rec)
 }
@@ -106,8 +106,8 @@ func (s *Session) start(ctx context.Context) (*child.Process, error) {
 	}
 	req := runner.Request{Kind: s.project.Kind, Project: s.project.Name, Session: s.id, Locked: s.locked(ctx), Limits: s.srv.spawnLimits(s.project.Kind)}
 	proc, err := s.srv.startServer(ctx, req, child.Spec{
-		Path:      s.project.kind.Server.Command[0],
-		Args:      s.project.kind.args(expand),
+		Path:      s.endpoint.server.Command[0],
+		Args:      s.endpoint.args(expand),
 		Dir:       s.Workdir(),
 		Env:       s.env(expand),
 		Stderr:    &logWriter{log: s.srv.opt.Log, session: s.id},
@@ -171,19 +171,19 @@ func templates(session, project, work, home string, sockets map[string]string) f
 }
 
 // args are the server's arguments, with the templates replaced.
-func (k *kindState) args(expand func(string) string) []string {
-	args := make([]string, 0, len(k.Server.Command))
-	for _, a := range k.Server.Command[1:] {
+func (e *endpoint) args(expand func(string) string) []string {
+	args := make([]string, 0, len(e.server.Command))
+	for _, a := range e.server.Command[1:] {
 		args = append(args, expand(a))
 	}
 	return args
 }
 
-// env is the kind's environment, with templates replaced, and the session's variables, sorted so the order does not
-// change.
+// env is the endpoint's environment, with templates replaced, and the session's variables, sorted so the order does
+// not change.
 func (s *Session) env(expand func(string) string) []string {
 	vars := map[string]string{}
-	for k, v := range s.project.kind.Server.Env {
+	for k, v := range s.endpoint.server.Env {
 		vars[k] = expand(v)
 	}
 	maps.Copy(vars, s.envVars())
@@ -199,6 +199,9 @@ func (s *Session) envVars() map[string]string {
 	vars["SWITCHBOARD_WORKDIR"] = s.Workdir()
 	vars["SWITCHBOARD_HOME"] = s.Home()
 	vars["SWITCHBOARD_SAMPLES"] = filepath.Join(s.ProjectDir(), "samples")
+	if s.endpoint.name != "" {
+		vars["SWITCHBOARD_ENDPOINT"] = s.endpoint.name
+	}
 	return vars
 }
 

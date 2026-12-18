@@ -201,7 +201,7 @@ func (s *Server) Kinds() []KindInfo {
 	out := make([]KindInfo, 0, len(s.kinds))
 	for _, name := range s.cfg.KindNames() {
 		k := s.kinds[name]
-		info := KindInfo{Name: name, Kind: k.Kind, Tools: len(k.probe.Tools), Live: live[name]}
+		info := KindInfo{Name: name, Kind: k.Kind, Tools: len(k.main().listed), Live: live[name]}
 		if l, ok := s.KindLimits(name); ok {
 			info.Limits = &l
 		}

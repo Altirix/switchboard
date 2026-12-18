@@ -105,7 +105,7 @@ func newEnvWith(t *testing.T, edit func(*gateway.PortalListener)) *env {
 		"portal":{"listen":"z","trustedProxies":["127.0.0.1","::1/128"],"mcpBase":"https://edge.example/lab/","signOutURL":"https://sso.example/out"},
 		"samples":{"maxFile":1000,"quota":5000},
 		"kinds":{
-			"code":{"capabilities":["workspace","store"],"projects":true,"maxSessions":2,` + server + `},
+			"code":{"capabilities":["workspace","store"],"projects":true,"maxSessions":2,"endpoints":{"cli":{"tools":{"allow":["whoami"]}}},` + server + `},
 			"flaky":{"capabilities":["workspace","relay"],"workspace":"git","projects":true,` + server + `},
 			"eda":{"capabilities":["workspace","store","units"],"workspace":"git","projects":true,
 				"units":{"samples":{"paths":["notes/{sha8}/"]}},` + server + `},

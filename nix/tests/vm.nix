@@ -62,6 +62,18 @@ pkgs.testers.runNixOSTest {
                 env.SOCK = "{sidecar.engine.socket}";
                 ready = "socket";
               };
+              # A second address of each project: its own server, and only the tool "look". The probe of its server
+              # goes through the runner in a unit of its own.
+              endpoints.cli = {
+                server = {
+                  command = [
+                    (lib.getExe pkgs.python3)
+                    "${fakeMcp}"
+                  ];
+                  env.HOME = "{home}";
+                };
+                tools.allow = [ "look" ];
+              };
             };
           };
         };

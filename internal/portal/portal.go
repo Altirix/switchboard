@@ -290,3 +290,21 @@ func (p *Portal) mcpAddress(project string) string {
 	}
 	return base + "/" + project + "/mcp"
 }
+
+// endpointAddresses gives the address of each named endpoint of a project's kind, by name (docs/gateway.md,
+// section 3.1). A kind without endpoints gives nil.
+func (p *Portal) endpointAddresses(pr gateway.Project) map[string]string {
+	var out map[string]string
+	for _, k := range p.srv.Kinds() {
+		if k.Name != pr.Kind {
+			continue
+		}
+		for name := range k.Endpoints {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[name] = p.mcpAddress(pr.Name + "/" + name)
+		}
+	}
+	return out
+}

@@ -11,7 +11,8 @@
   <div class="section-head"><h2 id="mcp-h">MCP address</h2><button class="btn" type="button" data-copy="{{$d.MCP}}">Copy</button></div>
   <div class="card"><dl class="kv">
     <div><dt>Address</dt><dd class="mono">{{$d.MCP}}</dd></div>
-    <div><dt>Branch</dt><dd>Add <code>?branch=agent/&lt;name&gt;</code> to start on a branch of your choice.</dd></div>
+    {{range $name, $addr := $d.Endpoints}}<div><dt>Endpoint {{$name}}</dt><dd class="mono">{{$addr}} <button class="btn" type="button" data-copy="{{$addr}}">Copy<span class="sr-only"> the address of endpoint {{$name}}</span></button></dd></div>
+    {{end}}    <div><dt>Branch</dt><dd>Add <code>?branch=agent/&lt;name&gt;</code> to start on a branch of your choice.</dd></div>
   </dl></div>
 </section>
 <section aria-labelledby="project-h">
