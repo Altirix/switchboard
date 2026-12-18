@@ -46,7 +46,9 @@ func TestCheckPassesAConfigWhoseHostIsNotReady(t *testing.T) {
 		},
 		"runner": {
 			"socket": filepath.Join(absent, "runner.sock"), "socketGroup": "no-such-group-x", "stateDir": filepath.Join(absent, "state"),
-			"group": "no-such-group-x", "kinds": map[string]any{"browser": map[string]any{"user": "no-such-user-x", "memoryMax": "2G"}},
+			"group": "no-such-group-x", "kinds": map[string]any{"browser": map[string]any{
+				"user": "no-such-user-x", "memoryMax": "2G", "server": map[string]any{"command": []string{filepath.Join(absent, "server")}},
+			}},
 		},
 	} {
 		t.Run(role, func(t *testing.T) {
@@ -92,7 +94,9 @@ func TestCheckReportsEveryProblem(t *testing.T) {
 		"runner": {
 			cfg: map[string]any{
 				"socket": "/run/runner.sock", "stateDir": "/var/lib/switchboard", "group": "",
-				"kinds": map[string]any{"alpha": map[string]any{"user": "root"}, "beta": map[string]any{"user": "u", "memoryMax": "lots"}},
+				"kinds": map[string]any{"alpha": map[string]any{"user": "root"}, "beta": map[string]any{
+					"user": "u", "memoryMax": "lots", "server": map[string]any{"command": []string{"/bin/server"}},
+				}},
 			},
 			want: []string{"group", "kind \"alpha\"", "kind beta"},
 		},

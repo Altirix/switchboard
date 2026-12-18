@@ -167,6 +167,8 @@ The gateway sends a small request on a unix socket. Only the group `switchboard`
 
 Thus a server cannot read the relay's secret, other sessions, or the audit log. It cannot send signals to the gateway.
 
+The module copies the commands of each kind from `gateway.settings.kinds` into the runner's config. These are the server, the servers of the endpoints, the sidecars, the cache's builder and a render view's builder. The runner starts only these commands, with only their `env` and the gateway's `SWITCHBOARD_` variables. You write each command once, in the gateway's settings. A kind of a remote runner is not in the local runner's config.
+
 The gateway sets `UMask` to `0007` with the runner. The gateway and the servers share the session folders through the group `switchboard`.
 
 With the runner, each sidecar also runs in a unit of its own, as the servers' user. See docs/gateway.md, section 15.

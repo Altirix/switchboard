@@ -296,8 +296,8 @@ func TestRunnerStartsTheProbeAndTheSessionsOfAnEndpoint(t *testing.T) {
 	var fake string
 	e := newEnv(t, func(c *Config, o *Options) {
 		c.StateDir = shortDir(t)
-		fake = withRunner(t, c)
 		withEndpoint(EndpointConfig{Server: ownServer(testmcp.ModeServe)})(c, o)
+		fake = withRunner(t, c)
 	})
 	cli := e.at("cli")
 	sid := cli.open()

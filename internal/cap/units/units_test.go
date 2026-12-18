@@ -141,7 +141,9 @@ func startRunner(t *testing.T, state string) (string, string) {
 	ctl := runnertest.Link(t, fake, "systemctl")
 	rc := runner.Config{
 		Socket: filepath.Join(dir, "r.sock"), StateDir: state, Group: "switchboard", SystemdRun: run, Systemctl: ctl,
-		Kinds: map[string]runner.Kind{"eda": {User: "switchboard-server"}},
+		Kinds: map[string]runner.Kind{"eda": {User: "switchboard-server", Server: runner.Command{
+			Command: []string{os.Args[0]}, Env: map[string]string{testmcp.EnvVar: "serve"},
+		}}},
 	}
 	l, err := runner.Listen(context.Background(), rc, nil)
 	if err != nil {
