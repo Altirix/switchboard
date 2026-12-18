@@ -152,7 +152,9 @@ func LoadConfig(path string) (Config, error) {
 	return ParseConfig(b)
 }
 
-// ParseConfig reads a config. Unknown fields are errors, so a typing mistake does not pass in silence.
+// ParseConfig reads a config. Unknown fields are errors, so a typing mistake does not pass in silence. It checks
+// the config itself, not the host: it reads no file and opens no port. The error joins every problem that it finds,
+// one for each part of the config, so a fix of one problem does not only show the next.
 func ParseConfig(b []byte) (Config, error) {
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
@@ -160,13 +162,49 @@ func ParseConfig(b []byte) (Config, error) {
 	if err := d.Decode(&c); err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
 	}
-	if err := c.complete(); err != nil {
-		return Config{}, fmt.Errorf("config: %w", err)
+	if problems := c.completeAll(); len(problems) > 0 {
+		for i, p := range problems {
+			problems[i] = fmt.Errorf("config: %w", p)
+		}
+		return Config{}, errors.Join(problems...)
 	}
 	return c, nil
 }
 
-func (c *Config) complete() error {
+// complete checks and completes the config. Its error joins every problem of completeAll.
+func (c *Config) complete() error { return errors.Join(c.completeAll()...) }
+
+// completeAll checks and completes each part of the config, and gives the problem of each part that has one.
+func (c *Config) completeAll() []error {
+	var problems []error
+	add := func(err error) {
+		if err != nil {
+			problems = append(problems, err)
+		}
+	}
+	add(c.completeTop())
+	for _, name := range c.KindNames() {
+		k := c.Kinds[name]
+		if err := c.completeKind(name, &k); err != nil {
+			add(fmt.Errorf("kind %s: %w", name, err))
+			continue
+		}
+		c.Kinds[name] = k
+	}
+	if c.Runner != nil {
+		add(c.Runner.complete())
+	}
+	if c.Relay != nil && (c.Relay.Listen == "" || !filepath.IsAbs(c.Relay.SecretFile)) {
+		add(errors.New("relay: listen and an absolute secretFile are required"))
+	}
+	if c.Portal != nil {
+		add(c.Portal.complete(c.StateDir))
+	}
+	return problems
+}
+
+// completeTop checks and completes the fields at the top of the config.
+func (c *Config) completeTop() error {
 	if c.Listen == "" {
 		return errors.New("listen is empty")
 	}
@@ -196,24 +234,6 @@ func (c *Config) complete() error {
 	}
 	if len(c.Kinds) == 0 {
 		return errors.New("no kinds")
-	}
-	for _, name := range c.KindNames() {
-		k := c.Kinds[name]
-		if err := c.completeKind(name, &k); err != nil {
-			return fmt.Errorf("kind %s: %w", name, err)
-		}
-		c.Kinds[name] = k
-	}
-	if c.Runner != nil {
-		if err := c.Runner.complete(); err != nil {
-			return err
-		}
-	}
-	if c.Relay != nil && (c.Relay.Listen == "" || !filepath.IsAbs(c.Relay.SecretFile)) {
-		return errors.New("relay: listen and an absolute secretFile are required")
-	}
-	if c.Portal != nil {
-		return c.Portal.complete(c.StateDir)
 	}
 	return nil
 }

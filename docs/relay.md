@@ -27,6 +27,12 @@ switchboard relay -config /etc/switchboard/relay.json
 
 The relay writes JSON log lines to standard error. SIGTERM or SIGINT stops it.
 
+With `-check`, the relay checks the config and exits. It does not start. Exit code 0 means the config is valid. Exit code 1 comes with one line for each problem. The check reads only the config file. The relay reads the secret file and the state folder at start. Then it runs git and ssh, and calls the gateway. See [gateway.md](gateway.md), section 2.1.
+
+```bash
+switchboard relay -config /etc/switchboard/relay.json -check
+```
+
 ```json
 {
   "gateway": "http://10.0.0.5:8412",

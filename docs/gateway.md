@@ -51,6 +51,24 @@ The gateway writes JSON log lines to standard error. SIGTERM or SIGINT ends ever
 
 At start, the gateway runs the server of each kind once. It reads the server's capabilities and tools, then stops it. This is the probe. When a probe fails, the gateway does not start.
 
+### 2.1 Check a config
+
+```bash
+switchboard gateway -config /etc/switchboard/gateway.json -check
+```
+
+With `-check`, the gateway reads and checks the config the same way as a start, then exits. It does not start. A valid config gives exit code 0 and one line on standard output. A config with problems gives exit code 1 and one line for each problem on standard error. The check finds the problem of each part of the config: the top fields, each kind, the runner, the relay and the portal.
+
+The check reads only the config file. It can run where the host is not ready, such as in a Nix build. These checks of the host stay at start:
+
+- The state folder, with the projects, the limits and the audit log
+- The secret files and the token files
+- The folder of each `view.web`
+- The listen addresses, and the runner's socket
+- The probe of each kind's server
+
+The NixOS module runs the check when the system builds. See [nixos.md](nixos.md), section 2.
+
 ## 3. Config file
 
 The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md). An unknown field is an error. The config holds kinds. A kind is one type of MCP server and the capabilities that it uses.
@@ -600,7 +618,7 @@ With `view.sidecar`, a sidecar of each session gives the session's display. The 
 "view": { "type": "vnc", "sidecar": "display", "web": "/nix/store/...-novnc-1.7.0/share/webapps/novnc" }
 ```
 
-In NixOS, set `view.web = "${pkgs.novnc}/share/webapps/novnc"`. Here `display-sidecar` is a script of your own. It starts Xvnc on a display of the session, then this command:
+In NixOS, set `view.web = "${pkgs.novnc}/share/webapps/novnc"`. The gateway checks at start that `view.web` is a folder, not with `-check`. Here `display-sidecar` is a script of your own. It starts Xvnc on a display of the session, then this command:
 
 ```bash
 websockify --unix-listen=<socket> --unix-listen-mode=0660 --unix-target=<Xvnc socket>
@@ -983,6 +1001,8 @@ The runner is a small root service. It starts each server in a transient systemd
 ```bash
 switchboard runner -config /etc/switchboard/runner.json
 ```
+
+With `-check`, the runner checks the config and exits, as the gateway does (section 2.1). It does not open the socket, find the socket group, or find the users of the kinds. The runner does these at start or when it starts a unit.
 
 ```json
 {

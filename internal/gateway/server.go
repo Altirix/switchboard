@@ -113,7 +113,8 @@ type kindState struct {
 	toolDefs []json.RawMessage
 }
 
-// New makes a server: it builds each kind's capabilities and reads projects.json. Call Probe before it serves.
+// New makes a server: it checks the files of the host that the config names, builds each kind's capabilities and
+// reads projects.json. Call Probe before it serves.
 func New(cfg Config, opt Options) (*Server, error) {
 	opt.Log = cmp.Or(opt.Log, slog.New(slog.DiscardHandler))
 	if opt.Now == nil {
@@ -132,6 +133,9 @@ func New(cfg Config, opt Options) (*Server, error) {
 	s := &Server{
 		cfg: cfg, opt: opt, kinds: map[string]*kindState{}, events: newEventLog(10000), epoch: rand.Text(), base: context.Background(), projects: map[string]*project{}, sessions: map[string]*Session{},
 		parked: map[string]SessionInfo{}, drainingProjects: map[string]bool{}, meter: meter{history: map[string][]UsePoint{}}, audit: &auditLog{path: filepath.Join(cfg.StateDir, "audit", "audit.jsonl")},
+	}
+	if err := cfg.checkViewFolders(); err != nil {
+		return nil, err
 	}
 	if err := s.audit.load(); err != nil {
 		return nil, err

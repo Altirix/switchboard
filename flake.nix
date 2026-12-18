@@ -29,10 +29,15 @@
               self.packages.${pkgs.stdenv.hostPlatform.system}.switchboard;
         };
 
-      # `nix flake check` builds the package, which runs the Go tests, and runs the module's VM tests, without and with the runner.
+      # `nix flake check` builds the package, which runs the Go tests, checks the module's build-time config check, and
+      # runs the module's VM tests, without and with the runner.
       checks = forAllSystems (pkgs: {
         inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) switchboard;
         vm = import ./nix/tests/vm.nix {
+          inherit pkgs;
+          module = self.nixosModules.default;
+        };
+        config-check = import ./nix/tests/config-check.nix {
           inherit pkgs;
           module = self.nixosModules.default;
         };

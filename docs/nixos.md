@@ -56,6 +56,16 @@ This document tells you how to run the gateway and the relay on NixOS. The flake
 
 The module sets `stateDir` to `/var/lib/switchboard` and `git` to the git of nixpkgs. You can change both.
 
+### Config check at build time
+
+The module checks the config of each service when the system builds. It runs `switchboard <service> -check` on the gateway, runner and relay configs. Thus a bad `settings` fails `nixos-rebuild`, and the build log names each problem. The service still starts from the same config file in the Nix store.
+
+The check runs in the build sandbox, so it checks only the config. The secret files, the state folders, the sockets and the ports are checked when the service starts. See [gateway.md](gateway.md), section 2.1.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `checkConfig` | `true` | Checks each config when the system builds. The check runs the package on the build machine, so set `false` when you cross-compile. |
+
 ### Warning: run only servers that you trust
 
 Without the runner (section 4), each session server runs in the gateway's service, as the user `switchboard`. The gateway puts each server in its own process group, and does nothing more to isolate it. Thus a server can do all that the gateway can do:
@@ -178,7 +188,7 @@ A relay that does not call is only a warning in the body. It does not give HTTP 
 
 ## 7. The VM test
 
-`nix flake check` runs `checks.<system>.vm` and `checks.<system>.vm-runner`. One VM runs the gateway, the relay and a bare repository for the remote. In `vm-runner`, the runner starts each server.
+`nix flake check` runs `checks.<system>.vm` and `checks.<system>.vm-runner`. It also runs `checks.<system>.config-check`, with no VM. That check builds a system with a good config of each service, and one with a bad config. The bad config must fail the build, and the log must name each problem. One VM runs the gateway, the relay and a bare repository for the remote. In `vm-runner`, the runner starts each server.
 
 | Step | Check |
 |---|---|
