@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · Switchboard</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/static/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/fonts.css">
 <link rel="stylesheet" href="/static/theme.css">
 <link rel="stylesheet" href="/static/portal.css">
 <script src="/static/portal.js" defer></script>
@@ -22,7 +24,7 @@
 </html>{{end}}
 
 {{define "header"}}<header class="app-header">
-  <button class="btn menu-button" type="button" aria-controls="nav" aria-expanded="false" aria-label="Menu" data-menu><span aria-hidden="true">☰</span></button>
+  <button class="btn menu-button" type="button" aria-controls="nav" aria-expanded="false" aria-label="Menu" data-menu>{{template "mark" "☰"}}</button>
   <a class="product" href="/">Switchboard</a>
   <label class="host-switch"><span class="muted">Host</span>
     <select name="host" aria-label="Host" data-host-switch>
@@ -66,7 +68,10 @@
   <strong>{{.Title}}</strong>{{if .Text}} <span>{{.Text}}</span>{{end}}
 </div>{{end}}
 
-{{define "badge"}}<span class="badge tone-{{.Tone}}"><span aria-hidden="true">{{.Mark}}</span> {{.Word}}</span>{{end}}
+{{define "badge"}}<span class="badge tone-{{.Tone}}">{{template "mark" .Mark}} {{.Word}}</span>{{end}}
+
+{{/* A mark beside its word: text, or the icon of static/icons.svg for a mark that the fonts do not have. */}}
+{{define "mark"}}{{with icon .}}<svg class="glyph" aria-hidden="true" focusable="false"><use href="/static/icons.svg#{{.}}"></use></svg>{{else}}<span aria-hidden="true">{{.}}</span>{{end}}{{end}}
 
 {{define "empty"}}<div class="empty">
   <p class="empty-title">{{.Title}}</p>

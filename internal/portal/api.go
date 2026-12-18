@@ -67,7 +67,7 @@ func (p *Portal) coreRoutes(m *http.ServeMux, h string) {
 	m.HandleFunc("GET /api/v1/kinds", p.apiKinds)
 	m.HandleFunc("GET /api/v1/audit", p.apiAudit)
 	m.HandleFunc("GET /api/v1/events", p.apiEvents)
-	m.HandleFunc("GET /static/{file}", p.static)
+	m.HandleFunc("GET /static/{file...}", p.static)
 	m.HandleFunc("GET /{$}", p.overview)
 	m.HandleFunc("GET /sessions", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, h+"/sessions?"+r.URL.RawQuery, http.StatusSeeOther) //nolint:gosec // The path is the portal's own; only the query is the client's.

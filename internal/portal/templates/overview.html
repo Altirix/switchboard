@@ -40,7 +40,7 @@
       <td data-label="Project"><a href="/{{$v.Host}}/projects/{{.Name}}">{{.Name}}</a></td>
       <td data-label="Kind">{{.Kind}}</td>
       <td data-label="Sessions">{{.Live}} of {{.MaxSessions}}</td>
-      <td data-label="State">{{if .Parked}}<span class="status tone-warn"><span aria-hidden="true">⚠</span> {{.Parked}} parked</span>{{else}}<span class="status tone-ok"><span aria-hidden="true">✔</span> OK</span>{{end}}</td>
+      <td data-label="State">{{if .Parked}}<span class="status tone-warn"><span aria-hidden="true">⚠</span> {{.Parked}} parked</span>{{else}}<span class="status tone-ok">{{template "mark" "✔"}} OK</span>{{end}}</td>
     </tr>{{end}}</tbody>
   </table></div>
   {{else}}{{template "empty" (dict "Title" "No projects yet." "Text" "Add one in Projects. A project is data, no deploy needed.")}}{{end}}

@@ -16,7 +16,7 @@
       {{else if .Down}}<span class="status tone-warn" title="{{.Down}}"><span aria-hidden="true">⚠</span> Unreachable</span>
       {{else if .Other}}<span class="status tone-warn"><span aria-hidden="true">⚠</span> Calls itself {{.Other}}</span>
       {{else if .Older}}<span class="status tone-warn"><span aria-hidden="true">⚠</span> Older gateway</span>
-      {{else if .Info.Draining}}<span class="status tone-warn"><span aria-hidden="true">⏸</span> Draining</span>
+      {{else if .Info.Draining}}<span class="status tone-warn">{{template "mark" "⏸"}} Draining</span>
       {{else}}<span class="status tone-ok"><span aria-hidden="true">●</span> Up</span>{{end}}
       {{- if and .Info.Ready (not .Info.Draining) (not .Down)}}{{with .Info.Ready.Failed}}<br><span class="status tone-warn"><span aria-hidden="true">⚠</span> Not ready</span> <span class="muted small">{{join . ", "}}</span>{{end}}
       {{- with .Info.Ready.Warned}}<br><span class="status tone-warn"><span aria-hidden="true">⚠</span> Warning</span> <span class="muted small">{{join . ", "}}</span>{{end}}{{end}}</td>

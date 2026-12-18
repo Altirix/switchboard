@@ -697,10 +697,32 @@ violet to magenta so that it is not read as the accent.
 
 | Scale | Value |
 |---|---|
-| Type | Inter. 24 page title, 16 section text, 14 body, 13 secondary, 12 table heads and badges. Card titles 13, uppercase, 0.04em tracking. JetBrains Mono for branches, hashes, times in lists. |
+| Type | Inter. 24 page title, 16 section text, 14 body, 13 secondary, 12 table heads and badges. Card titles 13, uppercase, 0.04em tracking. JetBrains Mono for code, addresses, ids, branches, hashes and times in lists. |
 | Space | 4 px steps. Page padding 24 to 32, card padding 16 to 20, row height 40 to 48. |
 | Radius | Cards 10, buttons and inputs 6, badges full. |
 | Targets | Buttons at least 36 px high on desktop, 44 px on a phone. |
+
+### Fonts
+
+The portal serves its two fonts itself. A gateway host often has no internet access. A font of the system would change
+the look on each device.
+
+| Font | Use | File |
+|---|---|---|
+| Inter 4.1, variable | All text, buttons and form fields | `static/fonts/inter.woff2` |
+| JetBrains Mono 2.304, variable | `code`, `pre` and the `mono` class: addresses, ids, branches, hashes, times | `static/fonts/jetbrains-mono.woff2` |
+
+1. Both fonts use the SIL Open Font License 1.1. The licence texts, the source and the subset are in
+   `internal/portal/static/fonts/README.md`.
+2. Each file is a subset: Latin, Greek and Cyrillic, with the symbols that the pages use. The weights are 400 to 700.
+3. `fonts.css` has the `@font-face` rules, with `font-display: block`. Text waits for the font, up to 3 s, so a font
+   of the system does not show first. The layout preloads Inter.
+4. The CSS names no font of the system. Each portal font is the other's fallback, for a mark that only one of them
+   has.
+5. Neither font has ✔, ✖, ⏸, ◐ or ☰. The pages draw these marks as icons of `static/icons.svg`, with the word beside
+   them as before.
+6. A static file has an entity tag. The browser keeps a font and asks again only to check that it did not change.
+7. `ci/e2e/tests/fonts.spec.ts` asks Chromium which font drew each glyph of each page. Any other font fails it.
 
 Contrast of the accent: 7.9:1 on white, 7.4:1 on `--bg`, 9.4:1 dark on `--bg`. Every badge pair (status on its soft
 background) is at least 4.6:1 in both themes. The dark values were checked on the dark boards (Overview, Sessions,

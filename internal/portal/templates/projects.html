@@ -14,7 +14,7 @@
     <td data-label="Repository" class="mono clip" title="{{.Repo}}">{{or .Repo "-"}}</td>
     <td data-label="Base branch" class="mono">{{.BaseBranch}}</td>
     {{if $v.Samples}}<td data-label="Samples">{{.Samples}}</td>{{end}}
-    <td data-label="State">{{if .Draining}}<span class="status tone-warn"><span aria-hidden="true">⏸</span> Draining</span>{{else if .Parked}}<span class="status tone-warn"><span aria-hidden="true">⚠</span> {{.Parked}} parked</span>{{else}}<span class="status tone-ok"><span aria-hidden="true">✔</span> OK</span>{{end}}</td>
+    <td data-label="State">{{if .Draining}}<span class="status tone-warn">{{template "mark" "⏸"}} Draining</span>{{else if .Parked}}<span class="status tone-warn"><span aria-hidden="true">⚠</span> {{.Parked}} parked</span>{{else}}<span class="status tone-ok">{{template "mark" "✔"}} OK</span>{{end}}</td>
   </tr>{{end}}</tbody>
   <tfoot><tr><td colspan="7" class="muted">{{len $d.Projects}} projects. Export saves them as JSON.</td></tr></tfoot>
 </table></div>

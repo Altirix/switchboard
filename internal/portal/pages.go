@@ -9,7 +9,6 @@ import (
 	"html/template"
 	"io"
 	"io/fs"
-	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -25,9 +24,6 @@ import (
 
 //go:embed templates/*.html
 var templateFS embed.FS
-
-//go:embed static/*
-var staticFS embed.FS
 
 type pages struct {
 	byName map[string]*template.Template
@@ -172,19 +168,6 @@ func (p *Portal) notFound(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.render(w, r, http.StatusNotFound, "notfound", "Not found", "", nil)
-}
-
-func (p *Portal) static(w http.ResponseWriter, r *http.Request) {
-	b, err := staticFS.ReadFile("static/" + r.PathValue("file"))
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	if t := mime.TypeByExtension(path.Ext(r.PathValue("file"))); t != "" {
-		w.Header().Set("Content-Type", t)
-	}
-	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = w.Write(b) //nolint:gosec // The file is embedded in the binary.
 }
 
 // need is one item of "Needs you" on the overview.

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg"><!-- Marks that neither Inter nor JetBrains Mono has (docs/portal.md, section 9). Each is a symbol on a 16 grid in currentColor. -->
+<symbol id="check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="cross" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+<symbol id="pause" viewBox="0 0 16 16"><rect x="4" y="3.5" width="2.75" height="9" rx="0.5" fill="currentColor"/><rect x="9.25" y="3.5" width="2.75" height="9" rx="0.5" fill="currentColor"/></symbol>
+<symbol id="half" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 3a5 5 0 0 0 0 10z" fill="currentColor"/></symbol>
+<symbol id="menu" viewBox="0 0 16 16"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+</svg>

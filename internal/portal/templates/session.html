@@ -31,7 +31,7 @@
       <td class="mono">{{.Tool}}</td>
       <td class="right">{{dur .Duration}}</td>
       <td class="right">{{size (int64 .Size)}}</td>
-      <td>{{if eq .Result "ok"}}<span class="status tone-ok"><span aria-hidden="true">✔</span> ok</span>{{else}}<span class="status tone-danger"><span aria-hidden="true">✖</span> {{.Result}}</span>{{with .Detail}}<div class="muted small">{{.}}</div>{{end}}{{end}}</td>
+      <td>{{if eq .Result "ok"}}<span class="status tone-ok">{{template "mark" "✔"}} ok</span>{{else}}<span class="status tone-danger">{{template "mark" "✖"}} {{.Result}}</span>{{with .Detail}}<div class="muted small">{{.}}</div>{{end}}{{end}}</td>
     </tr>{{end}}</tbody>
   </table></div>
   {{else}}{{template "empty" (dict "Title" "No tool calls yet.")}}{{end}}
