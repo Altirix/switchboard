@@ -44,18 +44,25 @@ func record(name, data string) error {
 }
 
 func fakeSystemctl(args []string) int {
+	if len(args) == 3 && (args[0] == "freeze" || args[0] == "thaw") {
+		// freeze|thaw -- <unit>: the fake appends the verb to <unit>.freezer, and fails when <unit>.freezer-fails exists.
+		if _, err := os.Stat(filepath.Join(records(), args[2]+".freezer-fails")); err == nil {
+			return fail(errors.New("cannot freeze"))
+		}
+		return fail(appendLine(args[2]+".freezer", args[0]))
+	}
+	if len(args) == 5 && args[0] == "show" {
+		// show --property=FreezerState --value -- <unit>: "frozen", or the text of <unit>.freezer-state.
+		b, err := os.ReadFile(filepath.Join(records(), args[4]+".freezer-state"))
+		if err != nil {
+			b = []byte("frozen")
+		}
+		_, _ = fmt.Println(string(b))
+		return 0
+	}
 	if len(args) >= 4 && args[0] == "bind" {
 		// bind [--read-only] -- <unit> <path> <path>: the fake appends the call to <unit>.binds.
-		unit := args[len(args)-3]
-		f, err := os.OpenFile(filepath.Join(records(), unit+".binds"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // G304: a test fake.
-		if err != nil {
-			return fail(err)
-		}
-		_, err = fmt.Fprintln(f, strings.Join(args, " "))
-		if err := errors.Join(err, f.Close()); err != nil {
-			return fail(err)
-		}
-		return 0
+		return fail(appendLine(args[len(args)-3]+".binds", strings.Join(args, " ")))
 	}
 	if len(args) == 4 && args[0] == "stop" {
 		args = []string{"kill", "--signal=SIGTERM", "--", args[3]} // As systemd does first.
@@ -73,6 +80,16 @@ func fakeSystemctl(args []string) int {
 	}
 	sig := map[string]syscall.Signal{"--signal=SIGTERM": syscall.SIGTERM, "--signal=SIGKILL": syscall.SIGKILL}[args[1]]
 	return fail(syscall.Kill(pid, sig))
+}
+
+// appendLine appends a line to a file of the fake's records.
+func appendLine(name, line string) error {
+	f, err := os.OpenFile(filepath.Join(records(), name), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // G304: a test fake.
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(f, line)
+	return errors.Join(err, f.Close())
 }
 
 // fail reports err and gives the exit code: 0 when err is nil.

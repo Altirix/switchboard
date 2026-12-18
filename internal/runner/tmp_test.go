@@ -3,6 +3,8 @@ package runner
 import (
 	"os"
 	"slices"
+	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/Altirix/switchboard/internal/testmcp"
@@ -32,7 +34,7 @@ func TestTheSessionsTmpFolderIsBoundAtTmp(t *testing.T) {
 	}
 }
 
-func TestATmpThatIsALinkIsNotBound(t *testing.T) {
+func TestATmpThatIsALinkIsRefused(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	sockets := SocketDir(e.cfg.StateDir, "S1")
@@ -44,14 +46,31 @@ func TestATmpThatIsALinkIsNotBound(t *testing.T) {
 	}
 	req := e.request(testmcp.ModeServe)
 
-	args, err := e.srv.spawnArgs(&req)
-	if err != nil {
+	_, err := e.srv.spawnArgs(&req)
+
+	if err == nil || !strings.Contains(err.Error(), "is not a folder of the socket folder's owner") {
+		t.Errorf("a linked tmp folder: %v", err)
+	}
+}
+
+// The units of a session write in its socket folder. Without its sticky bit, one of them could swap tmp for a link
+// after the runner's check, before systemd binds it.
+func TestATmpInASocketFolderWithoutTheStickyBitIsRefused(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tmp := TmpDir(e.cfg.StateDir, "S1")
+	sockets := SocketDir(e.cfg.StateDir, "S1")
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	req := e.request(testmcp.ModeServe)
 
-	if !slices.Contains(args, "--property=PrivateTmp=yes") || slices.ContainsFunc(args, func(a string) bool {
-		return a == "--property=BindPaths=/etc:/tmp" || a == "--property=BindPaths="+TmpDir(e.cfg.StateDir, "S1")+":/tmp"
-	}) {
-		t.Errorf("a linked tmp folder is bound: %v", args)
+	for mode, ok := range map[uint32]bool{0o770: false, 0o1770: true, 0o750: true} {
+		if err := syscall.Chmod(sockets, mode); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.srv.spawnArgs(&req); (err == nil) != ok {
+			t.Errorf("mode %o: err = %v", mode, err)
+		}
 	}
 }

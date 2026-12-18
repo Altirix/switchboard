@@ -67,12 +67,13 @@ func (s *Server) sidecarStarter(req runner.Request, grace time.Duration) sidecar
 	}
 }
 
-// makeSocketDir makes a socket folder. With the runner, the units make their sockets in it through the group. For a
-// kind with sharedTmp, it also makes the folder that the runner binds at /tmp in each unit of the session.
+// makeSocketDir makes a socket folder. With the runner, the units make their sockets in it through the group. The
+// sticky bit keeps them from renaming the gateway's tmp folder, which systemd binds by its path. For a kind with
+// sharedTmp, it also makes the folder that the runner binds at /tmp in each unit of the session.
 func (s *Server) makeSocketDir(dir string, k *kindState) error {
 	mode := os.FileMode(0o700)
 	if s.cfg.Runner != nil {
-		mode = 0o770
+		mode = 0o770 | os.ModeSticky
 	}
 	// The mode is set again, as the umask may have cleared the group's bits.
 	if err := errors.Join(os.MkdirAll(dir, mode), os.Chmod(dir, mode)); err != nil {

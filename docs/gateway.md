@@ -1211,7 +1211,10 @@ With `-check`, the runner checks the config and exits, as the gateway does (sect
   "stateDir": "/var/lib/switchboard",
   "group": "switchboard",
   "kinds": {
-    "firmware": {"user": "switchboard-server", "memoryMax": "2G", "tasksMax": "512"}
+    "firmware": {
+      "user": "switchboard-server", "memoryMax": "2G", "tasksMax": "512",
+      "server": {"command": ["/run/current-system/sw/bin/firmware-mcp", "{workspace}"], "env": {"HOME": "{home}"}}
+    }
   }
 }
 ```
@@ -1225,13 +1228,35 @@ With `-check`, the runner checks the config and exits, as the gateway does (sect
 | `systemdRun`, `systemctl` | From `PATH` | The systemd tools |
 | `kinds.<name>.user` | Required | The user of this kind's servers. Do not use root or the gateway's user. |
 | `kinds.<name>.memoryMax`, `kinds.<name>.tasksMax` | None | The cap of each unit of the kind, as systemd writes it, such as `2G` and `512` |
+| `kinds.<name>.server` | Required | The kind's `server` of the gateway's config: `command` and `env` |
+| `kinds.<name>.endpoints.<e>.server` | None | The `server` of each endpoint that has a server of its own |
+| `kinds.<name>.sidecars.<s>` | None | The `command` and `env` of each sidecar |
+| `kinds.<name>.cache`, `kinds.<name>.view` | None | The `command` and `env` of the cache's builder, and of a render view's builder |
+
+The commands are a copy of the gateway's commands for the kind. The NixOS module writes them from the gateway's `kinds`, so you write them once. The runner starts no other program.
 
 The gateway sends one request for each server. The request names the kind, the project, the session, the command and the env. The runner refuses a request when:
 
 - The kind is not in its config
 - A name has characters outside its rules
+- The command is not one of the kind's commands in the runner's config
+- The env has a variable that is not in the command's `env`, and is not a `SWITCHBOARD_` variable
+- A template has a value that the runner does not allow
 - The session folder or the working directory is not a real folder in the state directory
 - A unit with the same name is live
+
+The runner fills in each template only with a value that it checks itself:
+
+| Template | Value that the runner allows |
+|---|---|
+| `{session}`, `{project}` | The session and the project of the request |
+| `{workspace}`, `{home}` | A clean path in the session's folder |
+| `{sidecar.<name>.socket}` | The socket of that sidecar in the session's socket folder |
+| `{out}`, `{src}` | A clean path in the build's folder |
+| `{sample}` | A clean path in the project's samples |
+| `{name}`, `{sha256}`, `{commit}` | A valid sample name, a SHA-256 and a commit id |
+
+Thus a gateway that is taken over cannot run another program, argument or environment as a kind's user.
 
 The runner then runs `systemd-run --pipe`. The server's standard input and output are the gateway's connection. The unit has these properties:
 
@@ -1241,13 +1266,20 @@ The runner then runs `systemd-run --pipe`. The server's standard input and outpu
 | `TemporaryFileSystem` | The state directory. The server sees an empty folder. |
 | `BindPaths` | The session folder, and the session's socket folder when the kind has sidecars. With `sharedTmp`, the session's `tmp` folder at `/tmp` and `/var/tmp`, in place of `PrivateTmp`. |
 | `BindReadOnlyPaths` | The project's samples and cache, when the folders are there |
+| `ReadOnlyPaths` | The locked paths of the session, such as the units that it does not hold |
 | Hardening | `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `ProtectProc=invisible`, no capabilities, and more |
 | `UMask` | `0007`. The gateway reads and changes the files through the group. |
 | `TimeoutStopSec` | The kind's stop grace |
 
 To stop a server, the gateway first closes the server's input. After the grace, it asks the runner for SIGTERM, then SIGKILL. The runner sends a signal only to a unit that it started.
 
-The gateway asks the runner to make a path of a live session read only, or writable again. The runner checks that it started the unit. The path must be in the unit's work folder, and must not be a link. The runner then runs `systemctl bind` with `--read-only` or without it. See section 11.4.
+The gateway asks the runner to make a path of a live session read only, or writable again. The runner checks that it started the unit. The path must be in the unit's work folder. The runner then runs `systemctl bind` with `--read-only` or without it. See section 11.4.
+
+systemd resolves each path again after the runner's check. So a unit of the session could put a link in the path in the meantime, and get another folder. The runner prevents this:
+
+- It gives the locked paths at the start as `ReadOnlyPaths`. systemd resolves them in the unit's own view. A link can then only make a folder of that view read only.
+- Before a `systemctl bind`, it freezes `switchboard.slice` with `systemctl freeze`. It checks the path only when systemd says that the slice is frozen. It thaws the slice after the bind. If the slice does not freeze, the runner refuses the bind. Each bind stops all the units for a short time.
+- The gateway gives the session's socket folder the sticky bit. A unit can then not rename the gateway's `tmp` folder in it. The runner refuses a `tmp` folder that is a link, or that the gateway does not own. It also refuses one in a socket folder that the units can write without the sticky bit.
 
 A cache build runs with `systemd-run --wait`, in the unit `switchboard-build-<id>`. It is not connected to the gateway. Its output goes to the journal. The unit binds only the build's folder, sees the samples read only, and has `PrivateNetwork=yes`. The runner sends the exit code to the gateway when the unit ends.
 
@@ -1271,7 +1303,7 @@ The gateway reads the caps from its own config, to check a change and to show it
 
 The NixOS module writes `runner.caps` from `runner.kinds`. Without the runner, a kind has no unit limits, and the request gives 409.
 
-The gateway makes the socket folder `sock/<session>` with mode `0770`. The runner binds it into each unit of the session. Thus the server, the sidecars and the gateway reach the sockets through the group.
+The gateway makes the socket folder `sock/<session>` with mode `1770`: the sticky bit keeps a unit from renaming the gateway's entries. The runner binds it into each unit of the session. Thus the server, the sidecars and the gateway reach the sockets through the group.
 
 The gateway makes a locked path read only in the server's unit and in each sidecar's unit. Thus a sidecar cannot change a unit that the session does not hold.
 

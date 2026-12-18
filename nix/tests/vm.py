@@ -179,6 +179,8 @@ if RUNNER:
         machine.fail("test -e /tmp/from-sidecar")
         tmp = f"/var/lib/switchboard/sock/{sid}/tmp"
         assert machine.succeed(f"stat -c %a {tmp}").strip() == "1770"
+        # The sticky bit of the socket folder keeps the units from swapping tmp for a link before systemd binds it.
+        assert machine.succeed(f"stat -c %a /var/lib/switchboard/sock/{sid}").strip() == "1770"
         machine.succeed(f"test -e {tmp}/from-sidecar")
 
     with subtest("the runner: the session's units get the owner's limit"):

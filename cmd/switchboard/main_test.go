@@ -276,7 +276,7 @@ func TestRunnerCommand(t *testing.T) {
 	cfg := func(group string) string {
 		return writeJSON(t, map[string]any{
 			"socket": filepath.Join(dir, "r.sock"), "socketGroup": group, "stateDir": dir, "group": "g",
-			"kinds": map[string]any{"a": map[string]any{"user": "u"}},
+			"kinds": map[string]any{"a": map[string]any{"user": "u", "server": map[string]any{"command": []string{"/bin/server"}}}},
 		})
 	}
 	g, err := user.LookupGroupId(strconv.Itoa(os.Getgid()))

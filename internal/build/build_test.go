@@ -39,7 +39,11 @@ func withRunner(t *testing.T) (*gateway.Config, string) {
 	ctl := runnertest.Link(t, fake, "systemctl")
 	rc := runner.Config{
 		Socket: filepath.Join(dir, "r.sock"), StateDir: state, Group: "switchboard", SystemdRun: run, Systemctl: ctl,
-		Kinds: map[string]runner.Kind{"re": {User: "switchboard-server"}},
+		Kinds: map[string]runner.Kind{"re": {
+			User: "switchboard-server", Server: runner.Command{Command: []string{"/bin/server"}},
+			Cache: &runner.Command{Command: testcmd.Command(t, "write", "$OUT/a", "built\n"), Env: map[string]string{"OUT": "{out}"}},
+			View:  &runner.Command{Command: testcmd.Command(t, "exit", "3")},
+		}},
 	}
 	l, err := runner.Listen(context.Background(), rc, nil)
 	if err != nil {
@@ -201,5 +205,16 @@ func TestFilesOfAMissingFolderFails(t *testing.T) {
 
 	if err == nil {
 		t.Error("no error")
+	}
+}
+
+func TestABuilderThatTheRunnersConfigLacksIsRefused(t *testing.T) {
+	t.Parallel()
+	cfg, work := withRunner(t)
+
+	err := Exec(t.Context(), cfg, app, "B1", work, testcmd.Command(t, "write", filepath.Join(work, "a"), "x"), nil)
+
+	if _, statErr := os.Stat(filepath.Join(work, "a")); err == nil || !strings.Contains(err.Error(), "runner's config") || statErr == nil {
+		t.Errorf("err = %v, the builder ran: %v", err, statErr == nil)
 	}
 }
