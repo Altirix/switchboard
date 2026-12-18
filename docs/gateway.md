@@ -591,6 +591,8 @@ Each host runs its own gateway. One gateway's portal can also show the others. T
 
 The Hosts page has one row for each host. It shows the sessions, memory, CPU, gateway version, last contact and readiness (section 12.3). A peer that does not answer shows "Unreachable", with its last known values and no actions. The hub then waits longer before it reads that peer again, up to 5 minutes. The overview lists a peer that does not answer, and a peer with parked sessions.
 
+The overview adds up the sessions of all hosts. Its Hosts card shows each host with its kinds, sessions, memory, gateway version and state. Its Projects card lists the projects of every host, with the host, the sessions and the relay state. `GET /api/v1/host` gives these in `projects`: `live`, `parked`, `max`, `relay` and `relayKnown`. An older gateway gives none of them, and the card shows `-`.
+
 A peer with an older gateway shows "Older gateway". A peer whose `portal.host` is not its name in `portal.peers` shows "Calls itself" and that name. Its pages do not work through the hub until you fix the name.
 
 The host list at the top of each page names every host of the hub. `GET /api/v1/version` gives the host, the version and the capabilities of the gateway's kinds.

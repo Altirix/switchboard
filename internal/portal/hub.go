@@ -371,7 +371,7 @@ func (p *Portal) hostInfo() HostInfo {
 	info := HostInfo{
 		VersionInfo: p.versionInfo(), Budget: p.budget, Cores: runtime.NumCPU(),
 		Draining: d.Draining, Live: d.Live, Parked: d.Parked, Ready: &ready, Runners: p.srv.Runners(),
-		MCPBase: p.cfg.MCPBase, Projects: p.localProjects(), Scopes: p.srv.HeldScopes(),
+		MCPBase: p.cfg.MCPBase, Projects: p.hostProjects(), Scopes: p.srv.HeldScopes(),
 	}
 	for _, k := range p.srv.Kinds() {
 		info.Kinds = append(info.Kinds, k.Name)

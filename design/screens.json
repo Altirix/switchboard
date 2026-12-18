@@ -20,13 +20,13 @@
         {"role": "link", "name": "Endpoints"},
         {"role": "link", "name": "Scopes"},
         {"role": "heading", "level": 2, "name": "/^Needs you/i"},
-        {"text": "Sessions, all hosts", "drift": "The first tile is Sessions and counts this host only. The board counts all hosts."},
+        {"text": "Sessions, all hosts"},
         {"text": "Managed by Nix"},
-        {"role": "heading", "level": 2, "name": "/^Hosts$/i", "drift": "No Hosts card. The board lists each host with its kinds, sessions, memory, gateway and state."},
+        {"role": "heading", "level": 2, "name": "/^Hosts$/i"},
         {"role": "heading", "level": 2, "name": "/^Projects$/i"},
         {"role": "columnheader", "name": "Project"},
         {"role": "columnheader", "name": "Sessions"},
-        {"role": "columnheader", "name": "Relay", "drift": "The projects card has Kind and State columns. The board has Host and Relay."},
+        {"role": "columnheader", "name": "Relay"},
         {"role": "heading", "level": 2, "name": "/^Recent$/i"},
         {"role": "link", "name": "Audit"}
       ]
@@ -42,7 +42,7 @@
       },
       "elements": [
         {"role": "heading", "level": 1, "name": "Hosts"},
-        {"role": "heading", "level": 2, "name": "/^Gateways/i", "drift": "No Gateways section head with a count. The table sits under the page head."},
+        {"role": "heading", "level": 2, "name": "/^Gateways/i"},
         {"role": "columnheader", "name": "Host"},
         {"role": "columnheader", "name": "Kinds"},
         {"role": "columnheader", "name": "Sessions"},

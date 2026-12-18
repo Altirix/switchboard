@@ -1,0 +1,10 @@
+{{/* The state of a host: a hostRow of the Hosts page. */}}
+{{define "hoststate"}}{{if .BadToken}}<span class="status tone-danger"><span aria-hidden="true">⚠</span> Token file</span><br><span class="muted small">{{.Down}}</span>
+{{- else if .Down}}<span class="status tone-warn" title="{{.Down}}"><span aria-hidden="true">⚠</span> Unreachable</span>
+{{- else if .Other}}<span class="status tone-warn"><span aria-hidden="true">⚠</span> Calls itself {{.Other}}</span>
+{{- else if .Older}}<span class="status tone-warn"><span aria-hidden="true">⚠</span> Older gateway</span>
+{{- else if .Info.Draining}}<span class="status tone-warn">{{template "mark" "⏸"}} Draining</span>
+{{- else}}<span class="status tone-ok"><span aria-hidden="true">●</span> Up</span>{{end}}{{end}}
+
+{{/* The relay's state of a project: a value with Relay and RelayKnown. */}}
+{{define "relay"}}{{if .Relay}}{{if not .RelayKnown}}<span class="muted">Waiting</span>{{else if .Relay.SyncError}}<span class="status tone-warn" title="{{.Relay.SyncError}}"><span aria-hidden="true">⚠</span> fetch failed</span>{{else if .Relay.Refused}}<span class="status tone-warn"><span aria-hidden="true">⚠</span> {{.Relay.Refused}} {{if eq .Relay.Refused 1}}push{{else}}pushes{{end}} failed</span>{{else}}<span class="status tone-ok">{{template "mark" "✔"}} OK</span>{{end}}{{else}}-{{end}}{{end}}

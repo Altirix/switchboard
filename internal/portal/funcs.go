@@ -120,6 +120,14 @@ func percent(used, limit int64) int64 {
 	return min(100, used*100/limit)
 }
 
+// plural is a count and its word, with an s when the count is not one: "1 host", "3 hosts".
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return strconv.Itoa(n) + " " + word + "s"
+}
+
 var funcs = template.FuncMap{
 	"state":   uiState,
 	"ago":     ago,
@@ -144,7 +152,8 @@ var funcs = template.FuncMap{
 		d := max(0, (timeout - now.Sub(s.LastActive)).Round(time.Second))
 		return fmt.Sprintf("%d:%02d", int(d.Minutes()), int(d.Seconds())%60)
 	},
-	"int64": func(n int) int64 { return int64(n) },
+	"int64":  func(n int) int64 { return int64(n) },
+	"plural": plural,
 	// bytes writes a size as a form takes it back, such as 2G, or "" for none.
 	"bytes": func(n int64) string { return runner.Limits{MemoryMax: n}.MemoryText() },
 }

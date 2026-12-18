@@ -210,8 +210,8 @@ The wireframes are first sketches. The boards (section 8) win where they differ.
 |---|---|---|
 | 1 to 3 | Needs-you items | One line per waiting item, most urgent first, with the action that fixes it. |
 | 4 | Summary | Sessions on all hosts against their caps, hosts up, endpoints up, open changes. |
-| 4a | Hosts | One row per host: kinds, sessions, memory, gateway version, state. A host that does not answer shows "Unreachable" and its rows show last known values (PD21). |
-| 5 | Project rows | Session count against the cap, units held, health of cache and relay. A row opens the project. |
+| 4a | Hosts | One row per host: kinds, sessions, memory, gateway version, state. Memory is a share of the gateway's memory budget, or a size without one. A host that does not answer shows "Unreachable" and its rows show last known values (PD21). |
+| 5 | Project rows | The projects of all hosts: host, session count against the cap, and the relay state. A row opens the project on its host. |
 | 6 | Recent activity | The last 5 audit events. "More" opens Audit. |
 
 Order of the needs-you list: host down, endpoint down, parked session, browser challenge, conflict, change request, near cap.
@@ -538,7 +538,7 @@ edge gives it, and the last start error if the kind's process failed to start.
 
 | # | Element | Purpose |
 |---|---|---|
-| 1 | Host rows | One per peer and the hub itself. A host that does not answer shows "Unreachable N min", its values as last known, and Drain off. An older gateway shows a warning with what is hidden for it. A host of `portal.peers` has the "Managed by Nix" tag (PD20). A host whose token file is missing or bad shows "Token file" and the reason, and Drain off. |
+| 1 | Host rows | Under the head "Gateways" with their count. One per peer and the hub itself. A host that does not answer shows "Unreachable N min", its values as last known, and Drain off. An older gateway shows a warning with what is hidden for it. A host of `portal.peers` has the "Managed by Nix" tag (PD20). A host whose token file is missing or bad shows "Token file" and the reason, and Drain off. |
 | 2 | Added in the portal | One card for each host that the owner added. Change its address or the name of its token file. Remove needs the host's name typed. |
 | 3 | Add a host | Name, address and token file of a peer. The name is the peer's `portal.host`. The token file is a file name in the hub's token folder, which the hint shows. The page never asks for a token. |
 | 4 | Hub facts | Where the portal runs and how it reads its peers. Read-only (PD20). |
