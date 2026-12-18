@@ -206,6 +206,9 @@ func (s *Server) RemoveProject(name string) error {
 		return err
 	}
 	s.forgetDeployKey(p.Name)
+	if err := s.scopes.forget(p.Name); err != nil {
+		s.opt.Log.Error("scopes of a removed project", "project", p.Name, "error", err.Error())
+	}
 	if p.kind.Has("relay") {
 		s.Emit(Event{Type: EventProjectRemoved, Project: p.Name})
 	}

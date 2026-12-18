@@ -13,7 +13,8 @@ test('add a project, then remove it with its name typed', async ({ page }) => {
   await page.getByLabel('Name').fill('scratchpad');
   await page.getByLabel('Kind').selectOption('firmware');
   await page.getByRole('button', { name: /create|add/i }).click();
-  await expect(banner(page)).toContainText('The project was added.');
+  await expect(banner(page)).toContainText('Copy the key now.');
+  await expect(page.locator('main')).toContainText('The project scratchpad was added. Its scope has a key.');
 
   await open(page, `/${host}/projects/scratchpad`);
   await page.getByLabel('Project name').fill('wrong');
@@ -22,6 +23,26 @@ test('add a project, then remove it with its name typed', async ({ page }) => {
   await page.getByLabel('Project name').fill('scratchpad');
   await page.getByRole('button', { name: 'Remove…' }).click();
   await expect(banner(page)).toContainText('The project was removed.');
+});
+
+test('add a scope, see the rule of web and data, then remove it with its name typed', async ({ page }) => {
+  await open(page, '/scopes');
+  await page.getByLabel('Name', { exact: true }).fill('pair');
+  await page.getByLabel('local/controller').check();
+  await page.getByLabel('local/mainboard').check();
+  await page.getByLabel(/Fetch web pages/).check();
+  await page.getByRole('button', { name: 'Add scope' }).click();
+  await expect(banner(page)).toContainText('The scope was not added.');
+  await expect(banner(page)).toContainText('project local/mainboard holds your data');
+
+  await page.getByLabel(/Fetch web pages/).uncheck();
+  await page.getByRole('button', { name: 'Add scope' }).click();
+  await expect(banner(page)).toContainText('Copy the key now.');
+
+  await open(page, '/scopes/pair');
+  await page.getByLabel('Name of the scope, to remove it').fill('pair');
+  await page.getByRole('button', { name: 'Remove…' }).click();
+  await expect(banner(page)).toContainText('The scope was removed.');
 });
 
 test('add a host with its token file, change its address, then remove it with its name typed', async ({ page }) => {

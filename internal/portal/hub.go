@@ -64,6 +64,13 @@ type HostInfo struct {
 	Draining bool    `json:"draining"`
 	// Ready is the result of the gateway's readiness probe. It is nil from a gateway older than the probe.
 	Ready *gateway.Readiness `json:"ready,omitempty"`
+	// MCPBase is the address that agents use for this gateway. Its path is where the edge's check finds the host's
+	// projects.
+	MCPBase string `json:"mcpBase,omitempty"`
+	// Projects are the gateway's projects, for the scopes of the hub. A gateway before 0.5 sends none, not an empty
+	// list. Scopes are the scopes that hold each project, as the hub last sent them.
+	Projects []HostProject       `json:"projects"`
+	Scopes   map[string][]string `json:"scopes,omitempty"`
 }
 
 // hubAuth is, on a peer, the hub that may call this portal.
@@ -263,6 +270,7 @@ func (p *Portal) RunPeers(ctx context.Context) {
 	defer t.Stop()
 	for {
 		p.PollPeers(ctx)
+		p.flushScopes()
 		select {
 		case <-ctx.Done():
 			return
@@ -292,14 +300,19 @@ func (p *Portal) poll(ctx context.Context, pe *peer) {
 		pe.tokenFailed(err)
 		return
 	}
+	asked := p.opt.Now()
 	info, err := p.readPeer(ctx, pe, token)
 	if err != nil {
 		pe.failed(p.opt.Now(), err)
 		return
 	}
 	pe.mu.Lock()
-	defer pe.mu.Unlock()
 	pe.info, pe.contact, pe.err, pe.badToken, pe.wait, pe.next = info, p.opt.Now(), "", false, 0, time.Time{}
+	pe.mu.Unlock()
+	if p.scopes != nil && info.Projects != nil {
+		p.pruneHost(ctx, pe.name, info.Projects, asked)
+		p.sendHeld(ctx, pe, token)
+	}
 }
 
 func (p *Portal) readPeer(ctx context.Context, pe *peer, token []byte) (HostInfo, error) {
@@ -356,6 +369,7 @@ func (p *Portal) hostInfo() HostInfo {
 	info := HostInfo{
 		VersionInfo: p.versionInfo(), Budget: p.budget, Cores: runtime.NumCPU(),
 		Draining: d.Draining, Live: d.Live, Parked: d.Parked, Ready: &ready,
+		MCPBase: p.cfg.MCPBase, Projects: p.localProjects(), Scopes: p.srv.HeldScopes(),
 	}
 	for _, k := range p.srv.Kinds() {
 		info.Kinds = append(info.Kinds, k.Name)
@@ -489,5 +503,8 @@ func (p *Portal) hubRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/host", p.apiHost)
 	if p.hosts.open {
 		p.hostRoutes(m)
+	}
+	if p.hub != nil {
+		m.HandleFunc("PUT /api/v1/scopes/held", p.apiSetHeld)
 	}
 }
