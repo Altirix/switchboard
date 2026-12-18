@@ -39,6 +39,10 @@ let
     (lib.optionalAttrs (portalSettings != { }) {
       portal.hostTokenDir = cfg.gateway.hostTokenDir;
     })
+    # The profiles that a scope may open, on the hub (docs/gateway.md, section 10.4).
+    (lib.optionalAttrs (cfg.gateway.profiles != { }) {
+      portal.profiles = cfg.gateway.profiles;
+    })
     (lib.optionalAttrs (portalSettings ? peers) {
       portal.peers = lib.mapAttrs (name: _: {
         tokenFile = credential gatewayUnit "peer-${name}-token";
@@ -181,6 +185,54 @@ in
           On the hub: the folder outside the Nix store with a token file for each host that the owner adds in the
           portal. The Hosts page names a file in it. Each file holds one token, with mode 0600 or 0400, and the
           gateway's user must read it. The module makes the default folder with mode 0700.
+        '';
+      };
+
+      profiles = lib.mkOption {
+        type = lib.types.attrsOf (
+          lib.types.submodule {
+            options = {
+              description = lib.mkOption {
+                type = lib.types.str;
+                default = "";
+                description = "What the server does, for the scope forms.";
+              };
+              paths = lib.mkOption {
+                type = lib.types.listOf lib.types.str;
+                description = ''
+                  The edge's paths of the server. A path matches from its start, and `*` matches any characters, `/`
+                  too. End a prefix with `/`.
+                '';
+              };
+              web = lib.mkOption {
+                type = lib.types.bool;
+                default = false;
+                description = "The server's tools read untrusted content from the web.";
+              };
+              data = lib.mkOption {
+                type = lib.types.bool;
+                default = false;
+                description = "The server's tools reach the owner's private data.";
+              };
+            };
+          }
+        );
+        default = { };
+        example = {
+          docs = {
+            description = "Datasheets";
+            paths = [ "/docs/" ];
+          };
+          web = {
+            description = "Fetch web pages";
+            paths = [ "/fetch/mcp" ];
+            web = true;
+          };
+        };
+        description = ''
+          On the hub: the privileged servers outside Switchboard that a scope's key may also open. The owner picks
+          them for each scope in the portal. A scope cannot mix a `web` profile with a `data` profile, or with a
+          project that pushes to git or holds data.
         '';
       };
 

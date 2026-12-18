@@ -18,7 +18,7 @@
         {"role": "navigation", "name": "Pages"},
         {"role": "link", "name": "Hosts"},
         {"role": "link", "name": "Endpoints"},
-        {"role": "link", "name": "Scopes", "drift": "The side nav has no Scopes link: the portal has no Scopes page yet."},
+        {"role": "link", "name": "Scopes"},
         {"role": "heading", "level": 2, "name": "/^Needs you/i"},
         {"text": "Sessions, all hosts", "drift": "The first tile is Sessions and counts this host only. The board counts all hosts."},
         {"text": "Managed by Nix"},
@@ -372,9 +372,9 @@
       },
       "elements": [
         {"role": "heading", "level": 1, "name": "/^Evidence/"},
-        {"role": "link", "name": "Download JSON", "drift": "No Download JSON button."},
-        {"role": "textbox", "name": "Filter", "drift": "No Filter box or Kind select. Chips pick the project and the sample."},
-        {"role": "heading", "level": 2, "name": "/^Files per session$/i", "drift": "No Files per session head."}
+        {"role": "link", "name": "Download JSON"},
+        {"role": "searchbox", "name": "Filter"},
+        {"role": "heading", "level": 2, "name": "/^Files per session$/i"}
       ]
     },
     {
@@ -438,8 +438,8 @@
         {"role": "columnheader", "name": "CPU"},
         {"role": "columnheader", "name": "Sessions"},
         {"text": "Memory reserved"},
-        {"text": "Evictions", "drift": "No Evictions tile. The app shows three tiles."},
-        {"role": "heading", "level": 2, "name": "/^Memory used$/i", "drift": "The chart head is Memory, last 24h, with no range buttons."}
+        {"text": "Evictions"},
+        {"role": "heading", "level": 2, "name": "/^Memory used$/i"}
       ]
     },
     {

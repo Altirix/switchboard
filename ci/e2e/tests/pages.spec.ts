@@ -1,6 +1,6 @@
 // axe (WCAG 2.2 AA) on each portal page of support.ts, in light and dark, and the HTML rules of .htmlvalidate.json.
 import { expect, test } from '@playwright/test';
-import { expectAccessible, expectValidHTML, host, open, pages } from './support';
+import { expectAccessible, expectValidHTML, formPages, host, open, pages } from './support';
 
 for (const colorScheme of ['light', 'dark'] as const) {
   test.describe(`${colorScheme} mode`, () => {
@@ -16,6 +16,16 @@ for (const colorScheme of ['light', 'dark'] as const) {
         }
         await expectAccessible(page, name);
         await expectValidHTML(page, name);
+      });
+    }
+
+    for (const [name, path, send] of formPages) {
+      test(`${name} passes axe`, async ({ page }) => {
+        await open(page, path);
+        const answer = page.waitForResponse((r) => r.request().method() === 'POST');
+        await send(page);
+        await expectAccessible(page, name);
+        await expectValidHTML(page, name, await (await answer).text());
       });
     }
 
