@@ -23,10 +23,20 @@
     <div><dt>Protected</dt><dd class="mono">{{with $p.Protected}}{{join . ", "}}{{else}}Only the base branch{{end}}</dd></div>
     <div><dt>Sessions</dt><dd>{{len $d.Sessions}} of {{$p.MaxSessions}}</dd></div>
     <div><dt>Capabilities</dt><dd>{{join $d.Kind.Capabilities ", "}}</dd></div>
-    {{if $d.Quota}}<div><dt>Samples</dt><dd>{{size $d.Used}} of {{size $d.Quota}} <meter min="0" max="100" value="{{percent $d.Used $d.Quota}}" aria-label="Quota used"></meter></dd></div>{{end}}
+    {{with $d.Kind.Limits}}<div><dt>Memory per session</dt><dd>{{with bytes $p.MemoryMax}}{{.}}{{else}}{{or .Applied.MemoryText "No limit"}}, the kind's{{end}}</dd></div>{{end}}
   </dl></div>
 </section>
 </div>
+
+{{if $d.Quota}}<section aria-labelledby="quota-h">
+  <div class="section-head"><h2 id="quota-h">Samples quota</h2><a href="/{{.Host}}/samples?project={{$p.Name}}">Samples</a></div>
+  <div class="card quota">
+    <p class="muted small">Used</p>
+    <p class="quota-value">{{size $d.Used}} of {{size $d.Quota}}</p>
+    <meter min="0" max="100" value="{{percent $d.Used $d.Quota}}" aria-label="Samples quota used"></meter>
+    <p class="muted small">{{$d.Files}} {{if eq $d.Files 1}}file{{else}}files{{end}}.</p>
+  </div>
+</section>{{end}}
 
 {{if $d.Editable}}<section aria-labelledby="edit-h">
 <div class="section-head"><h2 id="edit-h">Change the project</h2></div>
@@ -35,10 +45,8 @@
   <div class="field"><label for="repo">Repository</label>
     <input type="text" id="repo" name="repo" value="{{$d.Edit.Repo}}" placeholder="git@github.com:owner/repo.git" autocomplete="off" aria-describedby="repo-hint">
     <p class="hint" id="repo-hint">A new repository or base branch needs a project with no live or parked session. A new repository starts a new cache. The old cache stays in the project's folder.</p></div>
-  <div class="field-row">
-    <div class="field"><label for="base">Base branch</label><input type="text" id="base" name="baseBranch" value="{{$d.Edit.BaseBranch}}" autocomplete="off"></div>
-    <div class="field"><label for="max">Sessions</label><input id="max" name="maxSessions" type="number" min="1" value="{{with $d.Edit.MaxSessions}}{{.}}{{end}}" placeholder="The kind's limit"></div>
-  </div>
+  <div class="field"><label for="base">Base branch</label><input type="text" id="base" name="baseBranch" value="{{$d.Edit.BaseBranch}}" autocomplete="off"></div>
+  {{template "caps" (dict "P" $d.Edit "Kinds" $d.Kinds "Mem" $d.Mem)}}
   <div class="field"><label for="protected">Protected branches</label>
     <input type="text" id="protected" name="protected" value="{{join $d.Edit.Protected ", "}}" autocomplete="off" aria-describedby="protected-hint">
     <p class="hint" id="protected-hint">No session may push these. The base branch is always protected. A change applies to the next push.</p></div>

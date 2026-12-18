@@ -104,7 +104,7 @@ func (s *Session) start(ctx context.Context) (*child.Process, error) {
 	if err := s.startSidecars(ctx, expand); err != nil {
 		return nil, err
 	}
-	req := runner.Request{Kind: s.project.Kind, Project: s.project.Name, Session: s.id, Locked: s.locked(ctx), Limits: s.srv.spawnLimits(s.project.Kind)}
+	req := runner.Request{Kind: s.project.Kind, Project: s.project.Name, Session: s.id, Locked: s.locked(ctx), Limits: s.srv.spawnLimits(s.project.Project)}
 	proc, err := s.srv.startServer(ctx, req, child.Spec{
 		Path:      s.endpoint.server.Command[0],
 		Args:      s.endpoint.args(expand),

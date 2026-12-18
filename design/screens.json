@@ -220,7 +220,7 @@
         {"role": "heading", "level": 2, "name": "/^Repository$/i", "drift": "No Repository card. The repository and base branch are in the Project card."},
         {"role": "heading", "level": 2, "name": "/^Kind$/i", "drift": "No Kind card. The kind is in the line under the title."},
         {"role": "heading", "level": 2, "name": "/^Caps$/i", "drift": "No Caps card. The session cap is a field of Change the project."},
-        {"role": "heading", "level": 2, "name": "/^Samples quota$/i", "drift": "No Samples quota card."},
+        {"role": "heading", "level": 2, "name": "/^Samples quota$/i"},
         {"role": "heading", "level": 2, "name": "/^Last 10 events$/i", "drift": "The events card is Recent."},
         {"role": "button", "name": "Stop", "drift": "No Stop button. The app has Drain in the page head."},
         {"role": "button", "name": "Archive…", "drift": "No archive. The app removes a project with its name typed."}
@@ -242,7 +242,7 @@
         {"role": "textbox", "name": "Repository"},
         {"role": "textbox", "name": "Base branch"},
         {"text": "Sessions"},
-        {"text": "Memory per session", "drift": "No Memory per session field."},
+        {"text": "Memory per session"},
         {"role": "heading", "level": 2, "name": "/^Deploy key$/i", "drift": "No Deploy key card. The key shows on the project page after Create."},
         {"role": "heading", "level": 2, "name": "/^Check access$/i", "drift": "No Check access card on this page."},
         {"role": "heading", "level": 2, "name": "/^MCP address$/i", "drift": "No MCP address card on this page."},

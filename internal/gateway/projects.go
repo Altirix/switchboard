@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Altirix/switchboard/internal/gate"
+	"github.com/Altirix/switchboard/internal/runner"
 )
 
 // DefaultBaseBranch is a project's base branch when it names none.
@@ -28,6 +29,9 @@ type Project struct {
 	Protected []string `json:"protected,omitempty"`
 	// MaxSessions may lower the kind's limit, never raise it.
 	MaxSessions int `json:"maxSessions,omitempty"`
+	// MemoryMax, in bytes, may lower the memory of each unit of a session below the kind's limit, never raise it
+	// over the cap that Nix sets. 0 takes the kind's limit. It needs the runner.
+	MemoryMax int64 `json:"memoryMax,omitempty"`
 }
 
 // ErrProjectExists is returned when a project or kind already has the name.
@@ -59,6 +63,23 @@ func (p *Project) complete(cfg *Config) error {
 	}
 	if p.MaxSessions <= 0 || p.MaxSessions > k.MaxSessions {
 		p.MaxSessions = k.MaxSessions
+	}
+	return p.checkMemory(cfg)
+}
+
+// checkMemory refuses a memory per session that is negative, that has no runner to apply it, or that is over the
+// kind's cap.
+func (p *Project) checkMemory(cfg *Config) error {
+	switch {
+	case p.MemoryMax == 0:
+		return nil
+	case p.MemoryMax < 0:
+		return fmt.Errorf("project %s: memory per session %d is below 0", p.Name, p.MemoryMax)
+	case cfg.Runner == nil:
+		return fmt.Errorf("project %s: memory per session needs the runner", p.Name)
+	}
+	if err := cfg.capOf(p.Kind).Allows(runner.Limits{MemoryMax: p.MemoryMax}); err != nil {
+		return fmt.Errorf("project %s: memory per session: %w", p.Name, err)
 	}
 	return nil
 }
