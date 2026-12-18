@@ -31,6 +31,9 @@ type PortalListener struct {
 	Hub *PortalHub `json:"hub,omitempty"`
 	// Peers, on the hub, are the other gateways that its portal shows, by their host name.
 	Peers map[string]PortalPeer `json:"peers,omitempty"`
+	// HostTokenDir, on the hub, holds a token file for each host that the owner adds in the portal. It is an absolute
+	// path outside the Nix store. The default is the folder host-tokens in the state folder.
+	HostTokenDir string `json:"hostTokenDir,omitempty"`
 	// Endpoints is where the Endpoints page reads its data (docs/design.md, section 12.5). Without it, there is no page.
 	Endpoints *PortalEndpoints `json:"endpoints,omitempty"`
 }
@@ -88,7 +91,7 @@ func (p *PortalListener) Prefixes() ([]netip.Prefix, error) { return ParsePrefix
 // reservedHosts are the first parts of the portal's own paths, so a host cannot use them.
 var reservedHosts = []string{"api", "static", "hosts", "endpoints"}
 
-func (p *PortalListener) complete() error {
+func (p *PortalListener) complete(stateDir string) error {
 	if p.Listen == "" || len(p.TrustedProxies) == 0 {
 		return errors.New("portal: listen and trustedProxies are required")
 	}
@@ -102,6 +105,12 @@ func (p *PortalListener) complete() error {
 		return fmt.Errorf("portal: host %q: use 1 to 63 of a-z, 0-9 and -, but not %s", p.Host, strings.Join(reservedHosts, " or "))
 	}
 	p.MCPBase = strings.TrimSuffix(p.MCPBase, "/")
+	if p.HostTokenDir == "" {
+		p.HostTokenDir = filepath.Join(stateDir, "host-tokens")
+	}
+	if !filepath.IsAbs(p.HostTokenDir) || strings.HasPrefix(filepath.Clean(p.HostTokenDir), "/nix/store/") {
+		return fmt.Errorf("portal: hostTokenDir %q must be an absolute path outside the Nix store", p.HostTokenDir)
+	}
 	if e := p.Endpoints; e != nil {
 		if !httpURL(e.MetricsURL) || (e.DashboardURL != "" && !httpURL(strings.ReplaceAll(e.DashboardURL, "{target}", "t"))) {
 			return errors.New("portal: endpoints.metricsUrl and endpoints.dashboardUrl must be http or https addresses")

@@ -12,7 +12,8 @@
     <td data-label="CPU">{{if .Known}}{{printf "%.1f" .Info.CPU}} of {{.Info.Cores}}{{else}}-{{end}}</td>
     <td data-label="Gateway" class="mono">{{or .Info.Version "-"}}</td>
     <td data-label="Last contact">{{if .Self}}This portal{{else if .Known}}<time datetime="{{iso .Contact}}" title="{{when .Contact}}">{{ago .Contact $v.Now}}</time>{{else}}Never{{end}}</td>
-    <td data-label="State">{{if .Down}}<span class="status tone-warn" title="{{.Down}}"><span aria-hidden="true">⚠</span> Unreachable</span>
+    <td data-label="State">{{if .BadToken}}<span class="status tone-danger"><span aria-hidden="true">⚠</span> Token file</span><br><span class="muted small">{{.Down}}</span>
+      {{else if .Down}}<span class="status tone-warn" title="{{.Down}}"><span aria-hidden="true">⚠</span> Unreachable</span>
       {{else if .Other}}<span class="status tone-warn"><span aria-hidden="true">⚠</span> Calls itself {{.Other}}</span>
       {{else if .Older}}<span class="status tone-warn"><span aria-hidden="true">⚠</span> Older gateway</span>
       {{else if .Info.Draining}}<span class="status tone-warn"><span aria-hidden="true">⏸</span> Draining</span>
@@ -29,9 +30,9 @@
   <form method="post" action="/hosts/{{.Name}}">{{template "csrf" $v.CSRF}}
     <div class="field"><label for="{{$id}}-url">Address of {{.Name}}</label>
       <input type="url" id="{{$id}}-url" name="url" required value="{{if eq $d.Form.Host .Name}}{{$d.Form.URL}}{{else}}{{.URL}}{{end}}" autocomplete="off"></div>
-    <div class="field"><label for="{{$id}}-token">New token for {{.Name}}</label>
-      <input type="password" id="{{$id}}-token" name="token" minlength="16" autocomplete="new-password" aria-describedby="{{$id}}-token-hint">
-      <p class="hint" id="{{$id}}-token-hint">Leave it empty to keep the token. The portal never shows a token.</p></div>
+    <div class="field"><label for="{{$id}}-token">Token file of {{.Name}}</label>
+      <input type="text" id="{{$id}}-token" name="tokenFile" required pattern="[a-z0-9_\-][a-z0-9._\-]{0,63}" maxlength="64" value="{{if eq $d.Form.Host .Name}}{{$d.Form.TokenFile}}{{else}}{{.TokenFile}}{{end}}" autocomplete="off" aria-describedby="{{$id}}-token-hint">
+      <p class="hint" id="{{$id}}-token-hint">A file in <code>{{$d.TokenDir}}</code> on the hub. The hub reads it again each time it calls the host.</p></div>
     <div class="form-actions"><button class="btn" type="submit">Save {{.Name}}</button></div>
   </form>
   <div class="danger-zone">
@@ -52,9 +53,9 @@
   <div class="field"><label for="host-url">Address</label>
     <input type="url" id="host-url" name="url" required value="{{if not $d.Form.Host}}{{$d.Form.URL}}{{end}}" placeholder="http://192.0.2.14:8102" autocomplete="off" aria-describedby="host-url-hint">
     <p class="hint" id="host-url-hint">The peer's portal listener, http or https, with no path.</p></div>
-  <div class="field"><label for="host-token">Token</label>
-    <input type="password" id="host-token" name="token" required minlength="16" autocomplete="new-password" aria-describedby="host-token-hint">
-    <p class="hint" id="host-token-hint">The token in the peer's <code>hubTokenFile</code>. The hub keeps it in its state folder and never shows it again.</p></div>
+  <div class="field"><label for="host-token">Token file</label>
+    <input type="text" id="host-token" name="tokenFile" required pattern="[a-z0-9_\-][a-z0-9._\-]{0,63}" maxlength="64" value="{{if not $d.Form.Host}}{{$d.Form.TokenFile}}{{end}}" autocomplete="off" aria-describedby="host-token-hint">
+    <p class="hint" id="host-token-hint">The name of a file in <code>{{$d.TokenDir}}</code> on the hub. Put the token of the peer's <code>hubTokenFile</code> in it first, with mode 0600. Use a-z, 0-9, -, _ and ., and no dot first.</p></div>
   <div class="form-actions"><button class="btn primary" type="submit">Add host</button></div>
 </form>
 </section>

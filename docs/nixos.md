@@ -50,6 +50,7 @@ This document tells you how to run the gateway and the relay on NixOS. The flake
 | `gateway.relaySecretFile` | None | A file outside the Nix store with the relay's secret. Set it with `settings.relay.listen`. |
 | `gateway.hubTokenFile` | None | On a peer: a file outside the Nix store with the hub's token. Set it with `settings.portal.hub`. |
 | `gateway.peerTokenFiles` | None | On the hub: for each peer of `settings.portal.peers`, a file outside the Nix store with its token |
+| `gateway.hostTokenDir` | `/var/lib/switchboard-host-tokens` | On the hub: the folder of the token files of the hosts that the Hosts page adds. It must be outside the Nix store. The module sets `settings.portal.hostTokenDir` to it. |
 | `gateway.path` | None | More packages on the gateway's `PATH` |
 | `gateway.stopTimeout` | `5min` | The time for a stop. Each live session pushes its work first. |
 
@@ -134,6 +135,18 @@ A sidecar can give a session's display to the portal on its socket (docs/gateway
 ## 5. Secrets
 
 The module writes each config to the Nix store. Every user of the host can read the Nix store, so put no secret in `settings`. The module loads each secret file as a systemd credential. The config then names the credential's path in `/run/credentials`. A secret file must not be in the Nix store: the module refuses it.
+
+The tokens of the hosts that the Hosts page adds are not credentials. They are files in `gateway.hostTokenDir`, so you can add a host with no rebuild. With the default, systemd makes the folder with mode 0700, and the user `switchboard` owns it. Write each file with mode 0600 or 0400, owned by `switchboard`. With a secrets tool, set the file's path in that folder and its owner to `switchboard`. The file can be a link to the tool's own folder. For example, with sops-nix:
+
+```nix
+sops.secrets."host-lab4" = {
+  owner = "switchboard";
+  mode = "0400";
+  path = "/var/lib/switchboard-host-tokens/lab4";
+};
+```
+
+Then give `lab4` as the token file on the Hosts page. The gateway also writes to the folder once, to move the tokens of an older `hosts.json`. See [gateway.md](gateway.md), section 10.1.
 
 ## 6. Stop and reset
 

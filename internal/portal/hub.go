@@ -71,13 +71,16 @@ type hubAuth struct {
 	bearer []byte
 }
 
-// peer is, on the hub, a gateway whose portal the hub shows. Its name, address and token never change: a change of
-// the host makes a new peer.
+// peer is, on the hub, a gateway whose portal the hub shows. Its name, address and token file never change: a change
+// of the host makes a new peer.
 type peer struct {
-	name  string
-	base  *url.URL
-	token []byte
-	proxy *httputil.ReverseProxy
+	name string
+	base *url.URL
+	// token is the token of a peer of portal.peers in the Nix config, read at the start. tokenFile names the token
+	// file of a host added in the portal, which the hub reads each time it calls the host.
+	token     []byte
+	tokenFile string
+	proxy     *httputil.ReverseProxy
 	// nix is true for a peer of portal.peers in the Nix config. The others were added in the portal.
 	nix bool
 
@@ -85,6 +88,8 @@ type peer struct {
 	info    HostInfo
 	contact time.Time
 	err     string
+	// badToken is true when err is a problem of the token file, not of the peer.
+	badToken bool
 	// next is when to read the peer again, and wait the time after a failed read.
 	next time.Time
 	wait time.Duration
@@ -109,13 +114,9 @@ func (p *Portal) hubOf(cfg *gateway.PortalListener) error {
 		if err != nil {
 			return err
 		}
-		pe, err := p.newPeer(name, c.URL, token, true)
-		if err != nil {
-			return err
-		}
-		peers[name] = pe
+		peers[name] = p.newPeer(name, c.URL, "", token)
 	}
-	p.hosts = hostBook{path: hostsPath(p.stateDir), wake: make(chan struct{}, 1)}
+	p.hosts = hostBook{path: hostsPath(p.stateDir), tokens: tokenFolder{dir: cfg.HostTokenDir, uid: p.opt.UID()}, wake: make(chan struct{}, 1)}
 	// A peer shows only itself, unless Nix gives it peers too.
 	p.hosts.open = cfg.Hub == nil || len(cfg.Peers) > 0
 	if p.hosts.open {
@@ -127,19 +128,40 @@ func (p *Portal) hubOf(cfg *gateway.PortalListener) error {
 	return nil
 }
 
-// newPeer makes a peer, with its proxy.
-func (p *Portal) newPeer(name, rawURL string, token []byte, nix bool) (*peer, error) {
-	base, err := url.Parse(rawURL)
-	if err != nil {
-		return nil, fmt.Errorf("portal peer %s: %w", name, err)
-	}
-	pe := &peer{name: name, base: base, token: token, nix: nix}
+// newPeer makes a peer, with its proxy. A Nix peer has its token, and a host added in the portal its token file.
+// The caller has checked the address with gateway.CheckPeerURL, so it parses.
+func (p *Portal) newPeer(name, rawURL, tokenFile string, token []byte) *peer {
+	base, _ := url.Parse(rawURL)
+	pe := &peer{name: name, base: base, token: token, tokenFile: tokenFile, nix: tokenFile == ""}
 	pe.proxy = &httputil.ReverseProxy{
 		// The proxy sends each write of the event stream to the browser at once, as it does for any stream.
 		Rewrite:      func(r *httputil.ProxyRequest) { p.toPeer(pe, r) },
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) { p.peerDown(w, r, pe, err) },
 	}
-	return pe, nil
+	return pe
+}
+
+// tokenOf gives the token that the hub sends to a peer. For a host added in the portal, it reads the token file.
+func (p *Portal) tokenOf(pe *peer) ([]byte, error) {
+	if pe.nix {
+		return pe.token, nil
+	}
+	return p.hosts.tokens.read(pe.tokenFile)
+}
+
+type peerTokenKey struct{}
+
+// passToPeer passes a request on to a peer with the peer's token. Without a good token file, it answers with the
+// problem and passes nothing on.
+func (p *Portal) passToPeer(w http.ResponseWriter, r *http.Request, pe *peer) {
+	token, err := p.tokenOf(pe)
+	if err != nil {
+		pe.tokenFailed(err)
+		p.render(w, r, http.StatusBadGateway, "notfound", "No token", "hosts",
+			fmt.Sprintf("The hub cannot call host %s. Fix its token file on the hub: %s.", pe.name, problemText(err)))
+		return
+	}
+	pe.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), peerTokenKey{}, token)))
 }
 
 // peers gives the hub's peers now. The map never changes: a change of the hosts makes a new one.
@@ -173,7 +195,8 @@ func (p *Portal) hostsOf() []string {
 func (p *Portal) toPeer(pe *peer, r *httputil.ProxyRequest) {
 	r.SetURL(pe.base)
 	r.Out.Host = r.In.Host
-	r.Out.Header.Set("Authorization", "Bearer "+string(pe.token))
+	token, _ := r.In.Context().Value(peerTokenKey{}).([]byte)
+	r.Out.Header.Set("Authorization", "Bearer "+string(token))
 	r.Out.Header.Set(HeaderHub, p.cfg.Host)
 	r.Out.Header.Set(HeaderHosts, strings.Join(p.hostsOf(), ","))
 }
@@ -262,22 +285,27 @@ func (p *Portal) PollPeers(ctx context.Context) {
 func (p *Portal) poll(ctx context.Context, pe *peer) {
 	ctx, cancel := context.WithTimeout(ctx, peerTimeout)
 	defer cancel()
-	info, err := p.readPeer(ctx, pe)
+	token, err := p.tokenOf(pe)
+	if err != nil {
+		pe.tokenFailed(err)
+		return
+	}
+	info, err := p.readPeer(ctx, pe, token)
 	if err != nil {
 		pe.failed(p.opt.Now(), err)
 		return
 	}
 	pe.mu.Lock()
 	defer pe.mu.Unlock()
-	pe.info, pe.contact, pe.err, pe.wait, pe.next = info, p.opt.Now(), "", 0, time.Time{}
+	pe.info, pe.contact, pe.err, pe.badToken, pe.wait, pe.next = info, p.opt.Now(), "", false, 0, time.Time{}
 }
 
-func (p *Portal) readPeer(ctx context.Context, pe *peer) (HostInfo, error) {
+func (p *Portal) readPeer(ctx context.Context, pe *peer, token []byte) (HostInfo, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pe.base.JoinPath("/api/v1/host").String(), nil)
 	if err != nil {
 		return HostInfo{}, err
 	}
-	req.Header.Set("Authorization", "Bearer "+string(pe.token))
+	req.Header.Set("Authorization", "Bearer "+string(token))
 	req.Header.Set(HeaderUser, hubUser)
 	req.Header.Set(HeaderHub, p.cfg.Host)
 	resp, err := p.opt.Client.Do(req)
@@ -306,9 +334,17 @@ func (pe *peer) due(now time.Time) bool {
 func (pe *peer) failed(now time.Time, err error) {
 	pe.mu.Lock()
 	defer pe.mu.Unlock()
-	pe.err = err.Error()
+	pe.err, pe.badToken = err.Error(), false
 	pe.wait = min(max(2*pe.wait, peerEvery), peerBackoff)
 	pe.next = now.Add(pe.wait)
+}
+
+// tokenFailed keeps the problem of the peer's token file. The hub does not wait longer, as it does for a peer that
+// does not answer: it reads the file again at the next read, so a fixed file shows at once.
+func (pe *peer) tokenFailed(err error) {
+	pe.mu.Lock()
+	defer pe.mu.Unlock()
+	pe.err, pe.badToken = problemText(err), true
 }
 
 // hostInfo is this gateway's own row of the Hosts page.
@@ -358,16 +394,18 @@ type hostRow struct {
 	Self    bool
 	Known   bool
 	Contact time.Time
-	// Down is the error of the last read, when the peer did not answer it.
-	Down string
+	// Down is the error of the last read, when the peer did not answer it. BadToken is true when Down is a problem
+	// of the host's token file on the hub.
+	Down     string
+	BadToken bool
 	// Older is true when the peer's gateway is older than the hub's. Other is the name that the peer gives itself,
 	// when it is not the name in the hub's config.
 	Older bool
 	Other string
 	// Nix is true for a peer of the Nix config. The owner can change only the other peers in the portal.
 	Nix bool
-	// URL is the peer's address as the owner gave it.
-	URL string
+	// URL is the peer's address as the owner gave it, and TokenFile the name of its token file.
+	URL, TokenFile string
 }
 
 func (p *Portal) hostRows() []hostRow {
@@ -379,7 +417,7 @@ func (p *Portal) hostRows() []hostRow {
 		pe.mu.Lock()
 		row := hostRow{
 			Name: name, Address: pe.base.Host, Info: pe.info, Known: !pe.contact.IsZero(), Contact: pe.contact, Down: pe.err,
-			Nix: pe.nix, URL: pe.base.String(),
+			Nix: pe.nix, URL: pe.base.String(), TokenFile: pe.tokenFile, BadToken: pe.badToken,
 		}
 		pe.mu.Unlock()
 		row.Older = row.Known && older(row.Info.Version, p.opt.Version)
@@ -423,6 +461,11 @@ func (p *Portal) hostNeeds() []need {
 	for _, row := range p.hostRows() {
 		switch {
 		case row.Self:
+		case row.BadToken:
+			needs = append(needs, need{
+				Tone: "danger", Label: "Token file", Title: "The hub cannot call host " + row.Name,
+				Text: "Fix its token file on the hub: " + row.Down + ".", Link: "/hosts", LinkText: "Hosts", Since: row.Contact,
+			})
 		case row.Down != "":
 			needs = append(needs, need{
 				Tone: "warn", Label: "Unreachable", Title: "Host " + row.Name + " does not answer",

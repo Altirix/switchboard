@@ -88,6 +88,13 @@ func run(ctx context.Context, listen string, ready func(addr string)) error {
 	if cfg.Portal.Peers, err = demoPeers(ctx, state, self, log); err != nil {
 		return err
 	}
+	// The flows add the host lab4 with the token file "lab4" of the hub's token folder.
+	if err := os.MkdirAll(cfg.Portal.HostTokenDir, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(cfg.Portal.HostTokenDir, "lab4"), []byte("a-demo-token-of-enough-characters\n"), 0o600); err != nil {
+		return err
+	}
 	metrics, err := serve(ctx, "127.0.0.1:0", demoMetrics())
 	if err != nil {
 		return err

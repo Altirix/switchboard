@@ -35,6 +35,10 @@ let
     (lib.optionalAttrs (portalSettings ? hub) {
       portal.hub.tokenFile = credential gatewayUnit "hub-token";
     })
+    # The hub reads the token files of the hosts that the owner adds in the portal from this folder.
+    (lib.optionalAttrs (portalSettings != { }) {
+      portal.hostTokenDir = cfg.gateway.hostTokenDir;
+    })
     (lib.optionalAttrs (portalSettings ? peers) {
       portal.peers = lib.mapAttrs (name: _: {
         tokenFile = credential gatewayUnit "peer-${name}-token";
@@ -146,6 +150,16 @@ in
         '';
       };
 
+      hostTokenDir = lib.mkOption {
+        type = lib.types.str;
+        default = "/var/lib/switchboard-host-tokens";
+        description = ''
+          On the hub: the folder outside the Nix store with a token file for each host that the owner adds in the
+          portal. The Hosts page names a file in it. Each file holds one token, with mode 0600 or 0400, and the
+          gateway's user must read it. The module makes the default folder with mode 0700.
+        '';
+      };
+
       path = lib.mkOption {
         type = lib.types.listOf lib.types.package;
         default = [ ];
@@ -253,6 +267,12 @@ in
           );
           message = "services.switchboard.gateway: hubTokenFile and peerTokenFiles must not be in the Nix store.";
         }
+        {
+          assertion =
+            lib.hasPrefix "/" cfg.gateway.hostTokenDir
+            && !lib.hasPrefix builtins.storeDir cfg.gateway.hostTokenDir;
+          message = "services.switchboard.gateway.hostTokenDir must be an absolute path outside the Nix store.";
+        }
       ];
 
       services.switchboard.gateway.settings = {
@@ -282,9 +302,17 @@ in
           ExecStart = "${lib.getExe cfg.package} gateway -config ${json.generate "gateway.json" gatewaySettings}";
           User = "switchboard";
           Group = "switchboard";
-          StateDirectory = lib.mkIf (cfg.gateway.settings.stateDir == "/var/lib/switchboard") "switchboard";
+          StateDirectory =
+            lib.optional (cfg.gateway.settings.stateDir == "/var/lib/switchboard") "switchboard"
+            ++ lib.optional (
+              portalSettings != { } && cfg.gateway.hostTokenDir == "/var/lib/switchboard-host-tokens"
+            ) "switchboard-host-tokens";
           StateDirectoryMode = "0700";
-          ReadWritePaths = [ "-${cfg.gateway.settings.stateDir}" ];
+          # The gateway writes the token folder only to move the tokens of an older hosts.json (docs/nixos.md).
+          ReadWritePaths = [
+            "-${cfg.gateway.settings.stateDir}"
+          ]
+          ++ lib.optional (portalSettings != { }) "-${cfg.gateway.hostTokenDir}";
           # With the runner, the session folders are shared with the servers' group.
           UMask = if cfg.runner.enable then "0007" else "0077";
           LoadCredential =

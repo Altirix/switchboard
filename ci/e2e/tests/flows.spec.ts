@@ -24,14 +24,20 @@ test('add a project, then remove it with its name typed', async ({ page }) => {
   await expect(banner(page)).toContainText('The project was removed.');
 });
 
-test('add a host, change its address, then remove it with its name typed', async ({ page }) => {
+test('add a host with its token file, change its address, then remove it with its name typed', async ({ page }) => {
   await open(page, '/hosts');
   await page.getByLabel('Name', { exact: true }).fill('lab4');
   await page.getByLabel('Address', { exact: true }).fill('http://127.0.0.1:9');
-  await page.getByLabel('Token', { exact: true }).fill('a-demo-token-of-enough-characters');
+  await page.getByLabel('Token file', { exact: true }).fill('missing');
+  await page.getByRole('button', { name: 'Add host' }).click();
+  await expect(banner(page)).toContainText('The host was not added.');
+  await expect(banner(page)).toContainText('token file missing: there is no such file');
+  // The form keeps what the owner typed. It names a file on the hub, never a token.
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('lab4');
+  await page.getByLabel('Token file', { exact: true }).fill('lab4');
   await page.getByRole('button', { name: 'Add host' }).click();
   await expect(banner(page)).toContainText('The host was added.');
-  await expect(page.getByLabel('New token for lab4')).toHaveValue('');
+  await expect(page.getByLabel('Token file of lab4')).toHaveValue('lab4');
 
   await page.getByLabel('Address of lab4').fill('http://127.0.0.1:7');
   await page.getByRole('button', { name: 'Save lab4' }).click();

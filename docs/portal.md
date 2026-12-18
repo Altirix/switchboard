@@ -50,7 +50,7 @@ IDs: decisions PD01 to PD25, features PF01 to PF15, open questions PO1 to PO12.
 | PD17 | Card titles sit above their cards, as small uppercase headings. The card holds only content. | Owner feedback on the first boards. |
 | PD18 | Notes, legends and explanations sit outside the boards, as canvas notes. A board shows only what the page shows. | Owner feedback. Boards stay true pictures of the page. |
 | PD19 | No sign-in, password or token screens. The edge's SSO signs the owner in. The owner menu shows the SSO name and a "Sign out" link to the edge's sign-out address. | The portal is only reachable behind SSO (design.md 12.3). |
-| PD20 | Setup is Nix, user data is the portal's (design.md 14a). Projects belong to the gateway alone, never to Nix. Hosts added on the Hosts page are user data too. So are the limits of a kind's units below the cap of Nix. Kinds, the hosts of `portal.peers` and other settings belong to Nix. They show read-only, tagged "Managed by Nix", with the option path. | One source of truth per setting. The portal never writes Nix. |
+| PD20 | Setup is Nix, user data is the portal's (design.md 14a). Projects belong to the gateway alone, never to Nix. Hosts added on the Hosts page are user data too. So are the limits of a kind's units below the cap of Nix. The tokens of those hosts are not user data: each one is a file in the hub's token folder, and the page names the file. Kinds, the hosts of `portal.peers` and other settings belong to Nix. They show read-only, tagged "Managed by Nix", with the option path. | One source of truth per setting. The portal never writes Nix. A token stays with the secrets tool, not in the portal's data. |
 | PD21 | One portal for all hosts, served by the hub. A host that does not answer keeps its last known values, in muted text with "last known" and an "Unreachable" badge. Its actions are off, with the reason on hover. | A down host must not hide what was on it, and must not look live. |
 | PD22 | One accent colour (indigo) marks what the owner can act on and where they are: links, primary buttons, the current nav item, focus, and meters. Status colours (ok, warn, danger, conflict) mark state only, in badges and status text, never on links or buttons, except the destructive button of a confirm dialog. | Owner feedback: the first boards used colour without a rule. |
 | PD23 | Large content has limits, and the page says so: diffs, file lists and tables page or fold past a limit (section 10, "Size limits"). The page shows the totals first and offers the full data as a download or a link. | A change request of 300 files must not freeze the page or hide what is in it. |
@@ -97,7 +97,7 @@ A page shows only when a project on the host has its capability (design.md secti
 | PF11 | Memory and CPU per project and for the slice, with 24 h of history. |
 | PF13 | "New project" with a kind, name and repo URL shows a public deploy key. After the key is added on GitHub, "Check access" passes and an agent can connect to `/<host>/<project>/mcp` with no deploy. "Export" downloads every project as JSON, and "Import" of that file on an empty gateway recreates them. |
 | PF14 | Every kind declared in Nix shows with its capabilities, caps, address and live session count. A kind added in Nix shows after the deploy with no portal change. With the runner, each kind has a form for the memory and tasks of its units. They stay at or below the cap of Nix. The next unit of the kind gets them. The page has no other edit actions. |
-| PF15 | Every host shows with its address, kinds, sessions, memory, CPU, gateway version, last contact and state. A host that stops answering shows "Unreachable" within 30 s, and its rows elsewhere show last known values. A peer with an older gateway shows "Older gateway", and pages it cannot serve are hidden for it. A host added on the page is read at once, with no restart. A removed host leaves every page. A host of `portal.peers` shows "Managed by Nix" and has no forms. No page, API, log or audit entry shows a token. |
+| PF15 | Every host shows with its address, kinds, sessions, memory, CPU, gateway version, last contact and state. A host that stops answering shows "Unreachable" within 30 s, and its rows elsewhere show last known values. A peer with an older gateway shows "Older gateway", and pages it cannot serve are hidden for it. A host added on the page is read at once, with no restart. A removed host leaves every page. A host of `portal.peers` shows "Managed by Nix" and has no forms. A host added on the page names a token file in the hub's token folder. A missing or bad token file shows "Token file" with the reason, and the hub does not call that host. No page, API, log or audit entry shows a token. |
 | PF12 | Every owner action shows in the audit with who, what, target and result. Filter by project, actor and action. |
 
 ## 4. Personas and situations
@@ -519,19 +519,21 @@ edge gives it, and the last start error if the kind's process failed to start.
            Managed by Nix
     kicad                    kicad              2 of 6    22%     9%   0.3.0    This portal   ● Up              [Drain…]
     tools  192.0.2.16:8102   playwright-*       2 of 8    30%     12%  0.2.9    3 s           ⚠ Older gateway   [Drain…]
+    lab5   192.0.2.17:8102   -                  -         -       -    -        Never         ⚠ Token file
+                                                                                              token file lab5: there is no such file
   ② Added in the portal
-    tools   Address [ http://192.0.2.16:8102 ]  New token [        ]  [Save tools]
+    tools   Address [ http://192.0.2.16:8102 ]  Token file [ tools ]  [Save tools]
             Remove: type tools [      ]  [Remove tools…]
   ③ Add a host
-    Name [      ]  Address [      ]  Token [      ]  [Add host]
+    Name [      ]  Address [      ]  Token file [      ]  [Add host]
   ④ This portal: kicad (hub) · peers polled every 15 s · each peer checks the hub's token
 ```
 
 | # | Element | Purpose |
 |---|---|---|
-| 1 | Host rows | One per peer and the hub itself. A host that does not answer shows "Unreachable N min", its values as last known, and Drain off. An older gateway shows a warning with what is hidden for it. A host of `portal.peers` has the "Managed by Nix" tag (PD20). |
-| 2 | Added in the portal | One card for each host that the owner added. Change its address or its token. An empty token keeps the old one. Remove needs the host's name typed. |
-| 3 | Add a host | Name, address and token of a peer. The name is the peer's `portal.host`. The token field never shows a saved token. |
+| 1 | Host rows | One per peer and the hub itself. A host that does not answer shows "Unreachable N min", its values as last known, and Drain off. An older gateway shows a warning with what is hidden for it. A host of `portal.peers` has the "Managed by Nix" tag (PD20). A host whose token file is missing or bad shows "Token file" and the reason, and Drain off. |
+| 2 | Added in the portal | One card for each host that the owner added. Change its address or the name of its token file. Remove needs the host's name typed. |
+| 3 | Add a host | Name, address and token file of a peer. The name is the peer's `portal.host`. The token file is a file name in the hub's token folder, which the hint shows. The page never asks for a token. |
 | 4 | Hub facts | Where the portal runs and how it reads its peers. Read-only (PD20). |
 
 A gateway that is not a peer is a hub, also with no peers yet. So its Hosts page can add the first peer. A peer has no Hosts page of its own.

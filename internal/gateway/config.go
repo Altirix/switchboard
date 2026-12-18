@@ -205,7 +205,7 @@ func (c *Config) complete() error {
 		return errors.New("relay: listen and an absolute secretFile are required")
 	}
 	if c.Portal != nil {
-		return c.Portal.complete()
+		return c.Portal.complete(c.StateDir)
 	}
 	return nil
 }
