@@ -1,6 +1,7 @@
 {{define "content"}}{{$v := .}}{{$d := .Data}}
 <p class="back"><a href="/{{.Host}}/views">← Views</a></p>
-<div class="page-head"><div><h1>{{$d.Kind}}</h1><p class="sub">Images of a commit, made by the kind's render command. One commit renders once.</p></div></div>
+<div class="page-head"><div><h1>{{$d.Kind}}</h1><p class="sub">Images of a commit, made by the kind's render command. One commit renders once.</p></div>
+  {{with $d.Session}}<div class="actions"><a class="btn" href="/{{$v.Host}}/sessions/{{.}}">Open session</a></div>{{end}}</div>
 {{if not $d.Projects}}{{template "empty" (dict "Title" "No projects." "Text" "Add a project of this kind to render its commits.")}}{{else}}
 <div class="chips" role="group" aria-label="Project">
   {{range $d.Projects}}<a class="chip" href="/{{$v.Host}}/views/{{$d.Kind}}?project={{.Name}}"{{if eq .Name $d.Project}} aria-current="true"{{end}}>{{.Name}}</a>{{end}}
@@ -41,5 +42,14 @@
   </figure>{{end}}</div>
 {{if and $b (eq $b.State "ready")}}<p class="muted small">The overlay shows the difference to the base branch: what is the same is dark, and a change is bright. An image without the same name in the base shows as is.</p>{{end}}
 {{else}}{{template "empty" (dict "Title" "No images." "Text" "The render command made no SVG, PNG, JPEG or WebP file.")}}{{end}}{{end}}
+{{if $d.Base}}<section aria-labelledby="changed-h">
+  <div class="section-head"><h2 id="changed-h">Changed since {{index $d.Branches 0}} <span class="count tone-neutral">{{len $d.Changed}}{{if $d.More}}+{{end}}</span></h2></div>
+  {{if $d.Changed}}<div class="card"><table class="list" data-cards>
+    <caption class="sr-only">Files that this commit changed since {{index $d.Branches 0}}</caption>
+    <thead><tr><th scope="col">File</th><th scope="col">Change</th></tr></thead>
+    <tbody>{{range $d.Changed}}<tr><td data-label="File" class="mono wrap">{{.Path}}</td><td data-label="Change" class="nowrap">{{.Change}}</td></tr>{{end}}</tbody>
+  </table>{{if $d.More}}<p class="muted small pad">The first {{len $d.Changed}} files show.</p>{{end}}</div>
+  {{else}}{{template "empty" (dict "Title" "No changed files." "Text" "This commit is on the base branch.")}}{{end}}
+</section>{{end}}
 {{end}}{{end}}
 {{end}}

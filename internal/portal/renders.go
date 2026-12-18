@@ -45,7 +45,24 @@ type renderView struct {
 	Render     render.Render
 	BaseRender *render.Render
 	Error      string
+	// Session is the live session that writes the branch, or "".
+	Session string
+	// Changed are the files that differ from the base branch, at most maxChanged. More says that there are more.
+	Changed []changedFile
+	More    bool
 }
+
+// maxChanged is how many changed files the render view lists.
+const maxChanged = 50
+
+// changedFile is a file that a commit changed since the base branch.
+type changedFile struct {
+	Path   string
+	Change string
+}
+
+// changeWords name the status letters of git diff --name-status.
+var changeWords = map[byte]string{'A': "Added", 'D': "Deleted", 'M': "Changed", 'T': "Type changed"}
 
 // renderRoutes are the render endpoints, when a kind has a render view.
 func (p *Portal) renderRoutes(m *http.ServeMux, h string) {
@@ -178,8 +195,14 @@ func (p *Portal) renderData(ctx context.Context, kind string, q url.Values) rend
 		v.Error = err.Error()
 		return v
 	}
+	for _, s := range p.srv.Sessions(pr.Name) {
+		if s.Branch() == v.Branch {
+			v.Session = s.Session
+		}
+	}
 	if head, err := p.git.RevParse(ctx, cache, "refs/heads/"+base); err == nil && head != v.Commit {
 		v.Base = head
+		v.Changed, v.More = p.changedSince(ctx, cache, head, v.Commit)
 		if v.Diff {
 			if b, err := p.renders.Get(ctx, pr, head); err == nil {
 				v.BaseRender = &b
@@ -205,6 +228,24 @@ func (p *Portal) commitsOf(ctx context.Context, cache, branch string) []commitRo
 		rows = append(rows, commitRow{Hash: f[0], Short: f[0][:min(len(f[0]), 10)], When: time.Unix(unix, 0).UTC(), Subject: f[2]})
 	}
 	return rows
+}
+
+// changedSince gives the files that commit changed since it left base, at most maxChanged, and whether there are
+// more.
+func (p *Portal) changedSince(ctx context.Context, cache, base, commit string) ([]changedFile, bool) {
+	out, err := p.git.Run(ctx, cache, "diff", "--name-status", "--no-renames", base+"..."+commit, "--")
+	if err != nil {
+		return nil, false
+	}
+	var files []changedFile
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+		f := strings.SplitN(line, "\t", 2)
+		if len(f) != 2 {
+			continue
+		}
+		files = append(files, changedFile{Path: f[1], Change: cmp.Or(changeWords[f[0][0]], f[0])})
+	}
+	return files[:min(len(files), maxChanged)], len(files) > maxChanged
 }
 
 // renderPage is the page of a kind with a render view.

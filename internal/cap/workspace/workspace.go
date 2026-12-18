@@ -74,6 +74,8 @@ type state struct {
 	Base     string `json:"base,omitempty"`
 	ReadOnly bool   `json:"readOnly,omitempty"`
 	Derived  bool   `json:"derived,omitempty"`
+	// Start is the commit that the clone started from, or "" for a new branch in an empty cache.
+	Start string `json:"start,omitempty"`
 	// Published is the last commit that reached the cache.
 	Published string `json:"published,omitempty"`
 	// publishSeq is the number of the branch_updated event of the last publish, or 0 when the session has not
@@ -448,6 +450,7 @@ func (c *Capability) Status(s *gateway.Session) any {
 			out["bound"] = false
 		} else {
 			out["branch"], out["base"], out["readOnly"], out["derived"], out["published"] = st.Branch, st.Base, st.ReadOnly, st.Derived, st.Published
+			out["start"] = st.Start
 		}
 	}
 	return out

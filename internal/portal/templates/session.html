@@ -22,13 +22,14 @@
 {{end}}
 
 <section aria-labelledby="calls-h">
-  <div class="section-head"><h2 id="calls-h">Tool calls</h2><span class="muted small">last 50</span></div>
+  <div class="section-head"><h2 id="calls-h">Tool calls</h2><div class="head-actions"><span class="muted small">last 50</span>
+    <form method="get"><button class="chip" type="submit" name="args" value="{{if $v.Data.Args}}0{{else}}1{{end}}" aria-pressed="{{if $v.Data.Args}}true{{else}}false{{end}}">Show arguments</button></form></div></div>
   {{if $s.Calls}}
   <div class="card"><table class="list" data-cards>
     <thead><tr><th scope="col">Time</th><th scope="col">Tool</th><th scope="col" class="right">Duration</th><th scope="col" class="right">Size</th><th scope="col">Result</th></tr></thead>
     <tbody>{{range $s.Calls}}<tr>
       <td class="mono" data-label="Time"><time datetime="{{iso .Time}}">{{clock .Time}}</time></td>
-      <td class="mono" data-label="Tool">{{.Tool}}</td>
+      <td class="mono" data-label="Tool">{{.Tool}}{{if $v.Data.Args}}<div class="args muted small">{{or .Args "-"}}</div>{{end}}</td>
       <td class="right" data-label="Duration">{{dur .Duration}}</td>
       <td class="right" data-label="Size">{{size (int64 .Size)}}</td>
       <td data-label="Result">{{if eq .Result "ok"}}<span class="status tone-ok">{{template "mark" "✔"}} ok</span>{{else}}<span class="status tone-danger">{{template "mark" "✖"}} {{.Result}}</span>{{with .Detail}}<div class="muted small">{{.}}</div>{{end}}{{end}}</td>
@@ -36,6 +37,40 @@
   </table></div>
   {{else}}{{template "empty" (dict "Title" "No tool calls yet.")}}{{end}}
 </section>
+
+<div class="three">
+<section aria-labelledby="commits-h">
+  <div class="section-head"><h2 id="commits-h">Commits</h2>{{with $v.Data.Compare}}<a class="small" href="{{.}}" rel="noreferrer">Compare ↗</a>{{end}}</div>
+  {{with $v.Data.Work}}{{if .Commits}}
+  <div class="card"><table class="list" data-cards>
+    <caption class="sr-only">Commits on this branch, newest first</caption>
+    <thead><tr><th scope="col">Commit</th><th scope="col">Message</th><th scope="col">Time</th></tr></thead>
+    <tbody>{{range .Commits}}<tr>
+      <td data-label="Commit" class="mono nowrap" title="{{.ID}}">{{slice .ID 0 7}}</td>
+      <td data-label="Message">{{.Subject}}</td>
+      <td data-label="Time" class="muted nowrap"><time datetime="{{iso .When}}" title="{{when .When}}">{{clock .When}}</time></td>
+    </tr>{{end}}</tbody>
+  </table></div>
+  {{else}}{{template "empty" (dict "Title" "No commits yet.")}}{{end}}
+  {{else}}{{template "empty" (dict "Title" "No clone to read." "Text" (or $v.Data.WorkError "The session has no git clone now."))}}{{end}}
+</section>
+
+<section aria-labelledby="work-h">
+  <div class="section-head"><h2 id="work-h">Workspace</h2></div>
+  <div class="card"><dl class="kv">
+    <div><dt>Changed files</dt><dd>{{with $v.Data.Work}}{{.Changed}}{{else}}-{{end}}</dd></div>
+    <div><dt>Base commit</dt><dd>{{with $v.Data.Start}}<span class="mono" title="{{.}}">{{slice . 0 7}}</span><div class="muted small">clone of cache</div>{{else}}-{{end}}</dd></div>
+    <div><dt>Kind</dt><dd>{{$s.Kind}}</dd></div>
+  </dl></div>
+</section>
+
+<section aria-labelledby="notices-h">
+  <div class="section-head"><h2 id="notices-h">Notices <span class="count tone-{{if $s.Notices}}warn{{else}}neutral{{end}}">{{len $s.Notices}}</span></h2></div>
+  {{if $s.Notices}}
+  <div class="card"><ul class="notices">{{range $s.Notices}}<li>{{template "badge" (dict "Tone" "warn" "Mark" "⚠" "Word" "Notice")}} <span>{{.}}</span></li>{{end}}</ul></div>
+  {{else}}{{template "empty" (dict "Title" "No notices wait." "Text" "The agent gets a notice with its next call.")}}{{end}}
+</section>
+</div>
 
 <section aria-labelledby="ws-h">
   <div class="section-head"><h2 id="ws-h">Session</h2></div>

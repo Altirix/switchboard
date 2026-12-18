@@ -266,10 +266,10 @@ States and their marks:
 | # | Element | Purpose |
 |---|---|---|
 | 1 | Session head | Project, endpoint, client, unit, role, start. The same actions as the row menu. The endpoint shows only for a session of a named endpoint. |
-| 2 | Tool calls | Name, time, duration, result size, result. Arguments only after the toggle (PD12). |
-| 3 | Commits | Last 10 commits of the branch, with a compare link. |
-| 4 | Workspace | Changed file count, base commit, workspace kind. |
-| 5 | Notices | Messages queued for the agent's next call (claim broken, stale interface). |
+| 2 | Tool calls | Name, time, duration, result size, result. Arguments only after the "Show arguments" chip (PD12). The gateway keeps the first 2 KiB of the arguments of each call. The API does not give them. The audit logs each request to show them, as `session.arguments`. |
+| 3 | Commits | Last 10 commits of the session's clone, newest first, with a compare link when the repository is on GitHub. A session without a git clone shows "No clone to read". |
+| 4 | Workspace | Files changed since the last commit, the commit that the clone started from, and the kind. |
+| 5 | Notices | Messages queued for the agent's next call (claim broken, stale interface), with a count. The next tool call takes them. |
 | 6 | View | The session's view if its project has one. |
 
 ### d. Projects (PF04, PF13)
@@ -332,9 +332,9 @@ The page is hidden when `endpoints.metricsUrl` is not set.
 | 2 | Display page (`vnc`) | The noVNC view embedded, full width. A side list of the agents' windows by page title, from the sessions' last browser calls (PO3). "Open in new tab" for a full screen. |
 | 2a | Kind page with a display per session | A table of the live sessions. Each row has "Open display". |
 | 2b | Session display page (`/<host>/views/<kind>/<session>`) | The display of one session, full width, with a link to the session and "Open in new tab". The session's page links here. |
-| 3 | Render page (`render`) | Board and sheet images at the last commit. A toggle "Diff to main" overlays changes. A commit picker for history. |
+| 3 | Render page (`render`) | Board and sheet images at the last commit. A toggle "Diff to main" overlays changes. A commit picker for history. "Open session" goes to the live session that writes the branch. "Changed since main" lists the files that the commit changed since it left the base branch, up to 50. |
 
-On a phone the display scales to the width. A "Keyboard" button opens the phone keyboard for the view.
+On a phone the display scales to the width. A "Keyboard" button gives the keys to the display, which opens the phone keyboard for the view.
 
 ### g. Units (PF07)
 

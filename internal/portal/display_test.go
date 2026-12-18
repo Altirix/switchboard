@@ -87,7 +87,7 @@ func TestViewURLWithTheSessionGivesEachSessionItsDisplay(t *testing.T) {
 
 	page := e.get("/local/views/browser/"+sid, http.StatusOK)
 
-	contains(t, page, `<iframe class="display" src="https://edge.example/novnc/vnc.html?path=vnc/browser/`+sid+`"`, `href="/local/sessions/`+sid+`"`)
+	contains(t, page, `<iframe id="display" class="display" src="https://edge.example/novnc/vnc.html?path=vnc/browser/`+sid+`"`, `href="/local/sessions/`+sid+`"`)
 }
 
 func TestViewsPageLinksToTheDisplayOfEachLiveSession(t *testing.T) {
@@ -177,7 +177,7 @@ func TestSidecarViewEmbedsTheSessionsDisplayOfThePortal(t *testing.T) {
 	resp := e.do(http.MethodGet, "/local/views/screen/"+sid, nil, nil)
 
 	root := "/local/views/screen/" + sid + "/display"
-	contains(t, resp.Body, `<iframe class="display" src="`+root+`/vnc.html?autoconnect=1&amp;resize=remote&amp;path=`+strings.TrimPrefix(root, "/")+`/websockify"`)
+	contains(t, resp.Body, `<iframe id="display" class="display" src="`+root+`/vnc.html?autoconnect=1&amp;resize=remote&amp;path=`+strings.TrimPrefix(root, "/")+`/websockify"`)
 	if csp := resp.Header.Get("Content-Security-Policy"); !strings.HasSuffix(csp, "; frame-src 'self'") {
 		t.Errorf("CSP = %q", csp)
 	}

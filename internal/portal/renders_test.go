@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -141,5 +142,80 @@ func TestAHostWithOnlyVNCViewsHasNoRenders(t *testing.T) {
 	contains(t, body, `href="/local/views/browser"`)
 	if strings.Contains(body, ">render<") {
 		t.Error("a vnc view is listed as a render")
+	}
+}
+
+func TestTheRenderViewListsTheFilesChangedSinceTheBaseBranch(t *testing.T) {
+	t.Parallel()
+	// Arrange
+	e := newEnv(t)
+	e.seedRender()
+
+	// Act
+	page := e.get("/local/views/cad?project=board&branch=agent", http.StatusOK)
+
+	// Assert
+	contains(t, page, "Changed since main", `<span class="count tone-neutral">1</span>`, ">top.svg<", ">Changed<")
+	if strings.Contains(page, ">notes.txt<") || strings.Contains(page, "Open session") {
+		t.Error("the page lists a file that did not change, or a session that does not write the branch")
+	}
+}
+
+func TestTheRenderViewOpensTheSessionThatWritesTheBranch(t *testing.T) {
+	t.Parallel()
+	// Arrange
+	e := newEnv(t)
+	e.addProject("board", "cad")
+	e.seedRepo("board", map[string]string{"top.svg": `<svg xmlns="http://www.w3.org/2000/svg"/>`}, nil)
+	sid := e.mcp.Open("board", "")
+	e.mcp.OK("board", sid, "write", `{"path":"new.txt","content":"x"}`)
+	e.mcp.OK("board", sid, "workspace_save", `{"message":"add a file"}`)
+	branch, _ := e.mcp.Status("board", sid, "workspace")["branch"].(string)
+
+	// Act
+	page := e.get("/local/views/cad?project=board&branch="+url.QueryEscape(branch), http.StatusOK)
+
+	// Assert
+	contains(t, page, `href="/local/sessions/`+sid+`">Open session</a>`, ">new.txt<", ">Added<")
+}
+
+func TestTheChangedListShowsFiftyFilesAndSaysWhenThereAreMore(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		files int
+		more  bool
+	}{
+		{name: "exactly the limit", files: 50, more: false},
+		{name: "one over the limit", files: 51, more: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			// Arrange
+			e := newEnv(t)
+			e.addProject("board", "cad")
+			seed, cache := e.seedRepo("board", map[string]string{"top.svg": `<svg xmlns="http://www.w3.org/2000/svg"/>`}, nil)
+			gitRun(t, seed, nil, "checkout", "--quiet", "-b", "agent/many")
+			for i := range tc.files {
+				if err := os.WriteFile(filepath.Join(seed, fmt.Sprintf("f%02d.txt", i)), []byte("x"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			gitRun(t, seed, nil, "add", ".")
+			gitRun(t, seed, nil, "commit", "--quiet", "-m", "many files")
+			gitRun(t, seed, nil, "push", "--quiet", cache, "agent/many")
+
+			// Act
+			page := e.get("/local/views/cad?project=board&branch=agent/many", http.StatusOK)
+
+			// Assert
+			contains(t, page, ">f00.txt<", ">f49.txt<")
+			if got := strings.Contains(page, "The first 50 files show."); got != tc.more {
+				t.Errorf("the note that more files changed shows: %v, want %v", got, tc.more)
+			}
+			if strings.Contains(page, ">f50.txt<") {
+				t.Error("the list has more than 50 files")
+			}
+		})
 	}
 }

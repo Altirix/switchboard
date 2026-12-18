@@ -347,7 +347,11 @@ func seed(ctx context.Context, state, web, mcp string) error {
 		return err
 	}
 	for _, project := range []string{"controller", "controller/cli", "mainboard", "browser", "screen"} {
-		if err := session(ctx, mcp+"/"+project+"/mcp", project == "mainboard"); err != nil {
+		url := mcp + "/" + project + "/mcp"
+		if project == "mainboard" {
+			url += "?branch=" + boardBranch // The session writes the branch that the render view shows.
+		}
+		if err := session(ctx, url, project == "mainboard"); err != nil {
 			return err
 		}
 	}
