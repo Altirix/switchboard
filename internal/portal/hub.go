@@ -1,7 +1,6 @@
 package portal
 
 import (
-	"cmp"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -72,12 +71,15 @@ type hubAuth struct {
 	bearer []byte
 }
 
-// peer is, on the hub, a gateway whose portal the hub shows.
+// peer is, on the hub, a gateway whose portal the hub shows. Its name, address and token never change: a change of
+// the host makes a new peer.
 type peer struct {
 	name  string
 	base  *url.URL
 	token []byte
 	proxy *httputil.ReverseProxy
+	// nix is true for a peer of portal.peers in the Nix config. The others were added in the portal.
+	nix bool
 
 	mu      sync.Mutex
 	info    HostInfo
@@ -88,7 +90,7 @@ type peer struct {
 	wait time.Duration
 }
 
-// hubOf reads the hub and peer settings of the portal's config.
+// hubOf reads the hub and peer settings of the portal's config, and the hosts added in the portal.
 func (p *Portal) hubOf(cfg *gateway.PortalListener) error {
 	if h := cfg.Hub; h != nil {
 		token, err := gateway.ReadSecret(h.TokenFile, "portal hub token")
@@ -101,23 +103,49 @@ func (p *Portal) hubOf(cfg *gateway.PortalListener) error {
 		}
 		p.hub = &hubAuth{addr: addr.Unmap(), bearer: append([]byte("Bearer "), token...)}
 	}
-	p.peers = map[string]*peer{}
+	peers := map[string]*peer{}
 	for name, c := range cfg.Peers {
 		token, err := gateway.ReadSecret(c.TokenFile, "portal peer "+name+" token")
 		if err != nil {
 			return err
 		}
-		base, err := url.Parse(c.URL)
+		pe, err := p.newPeer(name, c.URL, token, true)
 		if err != nil {
-			return fmt.Errorf("portal peer %s: %w", name, err)
+			return err
 		}
-		pe := &peer{name: name, base: base, token: token}
-		pe.proxy = &httputil.ReverseProxy{
-			// The proxy sends each write of the event stream to the browser at once, as it does for any stream.
-			Rewrite:      func(r *httputil.ProxyRequest) { p.toPeer(pe, r) },
-			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) { p.peerDown(w, r, pe, err) },
+		peers[name] = pe
+	}
+	p.hosts = hostBook{path: hostsPath(p.stateDir), wake: make(chan struct{}, 1)}
+	// A peer shows only itself, unless Nix gives it peers too.
+	p.hosts.open = cfg.Hub == nil || len(cfg.Peers) > 0
+	if p.hosts.open {
+		if err := p.loadHosts(peers); err != nil {
+			return err
 		}
-		p.peers[name] = pe
+	}
+	p.hosts.peers.Store(&peers)
+	return nil
+}
+
+// newPeer makes a peer, with its proxy.
+func (p *Portal) newPeer(name, rawURL string, token []byte, nix bool) (*peer, error) {
+	base, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("portal peer %s: %w", name, err)
+	}
+	pe := &peer{name: name, base: base, token: token, nix: nix}
+	pe.proxy = &httputil.ReverseProxy{
+		// The proxy sends each write of the event stream to the browser at once, as it does for any stream.
+		Rewrite:      func(r *httputil.ProxyRequest) { p.toPeer(pe, r) },
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) { p.peerDown(w, r, pe, err) },
+	}
+	return pe, nil
+}
+
+// peers gives the hub's peers now. The map never changes: a change of the hosts makes a new one.
+func (p *Portal) peers() map[string]*peer {
+	if m := p.hosts.peers.Load(); m != nil {
+		return *m
 	}
 	return nil
 }
@@ -137,7 +165,7 @@ func (p *Portal) fromHub(r *http.Request) (fromAddr, ok bool) {
 
 // hostsOf gives, on the hub, the hub's host and every peer, sorted, with the hub first.
 func (p *Portal) hostsOf() []string {
-	return append([]string{p.cfg.Host}, slices.Sorted(maps.Keys(p.peers))...)
+	return append([]string{p.cfg.Host}, slices.Sorted(maps.Keys(p.peers()))...)
 }
 
 // toPeer passes a request on to a peer, with the hub's token and the hub's hosts. The owner's name stays in its
@@ -160,7 +188,7 @@ func (p *Portal) peerDown(w http.ResponseWriter, r *http.Request, pe *peer, err 
 // peerOf gives the peer that a path is under, or nil.
 func (p *Portal) peerOf(path string) *peer {
 	first, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
-	return p.peers[first]
+	return p.peers()[first]
 }
 
 // hubView is what a page shows of the hub: the hub's host, and the hosts for the host switch. Both are empty when
@@ -173,9 +201,10 @@ type hubView struct {
 type hubKey struct{}
 
 // hubFromRequest gives the hub view of a request. On the hub, it is the hub's own. On a peer, it is the hub's
-// headers, which only a request with the hub's token keeps.
+// headers, which only a request with the hub's token keeps. A portal that is not a peer is a hub, even with no
+// peers yet, so that its owner can add one.
 func (p *Portal) hubFromRequest(r *http.Request, viaHub bool) hubView {
-	if len(p.peers) > 0 {
+	if p.hosts.open {
 		return hubView{Hub: p.cfg.Host, Hosts: p.hostsOf()}
 	}
 	if !viaHub {
@@ -199,9 +228,10 @@ func hubOfContext(ctx context.Context) hubView {
 	return h
 }
 
-// RunPeers reads each peer until ctx ends. It returns at once when the portal has no peers.
+// RunPeers reads each peer until ctx ends. A new or changed host is read at once. It returns at once when the
+// portal is a peer with no peers of its own.
 func (p *Portal) RunPeers(ctx context.Context) {
-	if len(p.peers) == 0 {
+	if !p.hosts.open {
 		return
 	}
 	t := time.NewTicker(peerEvery)
@@ -212,6 +242,7 @@ func (p *Portal) RunPeers(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-p.hosts.wake:
 		}
 	}
 }
@@ -220,7 +251,7 @@ func (p *Portal) RunPeers(ctx context.Context) {
 func (p *Portal) PollPeers(ctx context.Context) {
 	var wg sync.WaitGroup
 	now := p.opt.Now()
-	for _, pe := range p.peers {
+	for _, pe := range p.peers() {
 		if pe.due(now) {
 			wg.Go(func() { p.poll(ctx, pe) })
 		}
@@ -333,15 +364,23 @@ type hostRow struct {
 	// when it is not the name in the hub's config.
 	Older bool
 	Other string
+	// Nix is true for a peer of the Nix config. The owner can change only the other peers in the portal.
+	Nix bool
+	// URL is the peer's address as the owner gave it.
+	URL string
 }
 
 func (p *Portal) hostRows() []hostRow {
-	rows := make([]hostRow, 1, 1+len(p.peers))
-	rows[0] = hostRow{Name: p.cfg.Host, Info: p.hostInfo(), Self: true, Known: true}
-	for _, name := range slices.Sorted(maps.Keys(p.peers)) {
-		pe := p.peers[name]
+	peers := p.peers()
+	rows := make([]hostRow, 1, 1+len(peers))
+	rows[0] = hostRow{Name: p.cfg.Host, Info: p.hostInfo(), Self: true, Known: true, Nix: true}
+	for _, name := range slices.Sorted(maps.Keys(peers)) {
+		pe := peers[name]
 		pe.mu.Lock()
-		row := hostRow{Name: name, Address: pe.base.Host, Info: pe.info, Known: !pe.contact.IsZero(), Contact: pe.contact, Down: pe.err}
+		row := hostRow{
+			Name: name, Address: pe.base.Host, Info: pe.info, Known: !pe.contact.IsZero(), Contact: pe.contact, Down: pe.err,
+			Nix: pe.nix, URL: pe.base.String(),
+		}
 		pe.mu.Unlock()
 		row.Older = row.Known && older(row.Info.Version, p.opt.Version)
 		if row.Known && row.Info.Host != name {
@@ -375,15 +414,9 @@ func semver(v string) ([]int, bool) {
 	return out, true
 }
 
-func (p *Portal) hostsPage(w http.ResponseWriter, r *http.Request) {
-	p.render(w, r, http.StatusOK, "hosts", "Hosts", "hosts", map[string]any{
-		"Rows": p.hostRows(), "Every": peerEvery, "Version": cmp.Or(p.opt.Version, "dev"),
-	})
-}
-
 // hostNeeds are the overview's items for the peers: one that does not answer, and one with parked sessions.
 func (p *Portal) hostNeeds() []need {
-	if len(p.peers) == 0 {
+	if len(p.peers()) == 0 {
 		return nil
 	}
 	var needs []need
@@ -408,7 +441,7 @@ func (p *Portal) hostNeeds() []need {
 func (p *Portal) hubRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/version", p.apiVersion)
 	m.HandleFunc("GET /api/v1/host", p.apiHost)
-	if len(p.peers) > 0 {
-		m.HandleFunc("GET /hosts", p.hostsPage)
+	if p.hosts.open {
+		p.hostRoutes(m)
 	}
 }

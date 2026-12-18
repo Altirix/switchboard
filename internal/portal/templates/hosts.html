@@ -1,10 +1,11 @@
 {{define "content"}}{{$v := .}}{{$d := .Data}}
-<div class="page-head"><div><h1>Hosts</h1><p class="sub">Hosts come from <code>portal.peers</code> in the Nix config.</p></div><span class="tag">Managed by Nix</span></div>
+<div class="page-head"><div><h1>Hosts</h1><p class="sub">Hosts come from <code>portal.peers</code> in the Nix config, or from this page.</p></div></div>
+{{with $d.Form.Problem}}<div class="banner tone-danger" role="alert"><strong>{{if $d.Form.Host}}Host {{$d.Form.Host}} was not changed.{{else}}The host was not added.{{end}}</strong> <span>{{.}}</span></div>{{end}}
 <div class="card"><table class="list" data-cards>
   <caption class="sr-only">Hosts</caption>
   <thead><tr><th scope="col">Host</th><th scope="col">Kinds</th><th scope="col">Sessions</th><th scope="col">Memory</th><th scope="col">CPU cores</th><th scope="col">Gateway</th><th scope="col">Last contact</th><th scope="col">State</th><th scope="col" class="right"><span class="sr-only">Actions</span></th></tr></thead>
   <tbody>{{range $d.Rows}}<tr{{if or .Down .Other}} class="row-warn"{{end}}>
-    <td data-label="Host">{{if .Known}}<a href="/{{.Name}}/sessions">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{with .Address}}<br><span class="muted small mono">{{.}}</span>{{end}}</td>
+    <td data-label="Host">{{if .Known}}<a href="/{{.Name}}/sessions">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{with .Address}}<br><span class="muted small mono">{{.}}</span>{{end}}{{if and .Nix (not .Self)}}<br><span class="tag">Managed by Nix</span>{{end}}</td>
     <td data-label="Kinds">{{with .Info.Kinds}}{{join . ", "}}{{else}}-{{end}}</td>
     <td data-label="Sessions">{{if .Known}}{{.Info.Live}} of {{.Info.Max}}{{if .Info.Parked}}, {{.Info.Parked}} parked{{end}}{{else}}-{{end}}</td>
     <td data-label="Memory">{{if .Known}}{{size .Info.Memory}}{{if .Info.Budget}} of {{size .Info.Budget}}{{end}}{{else}}-{{end}}</td>
@@ -19,5 +20,43 @@
     <td data-label="Actions" class="right">{{if and .Known (not .Down) (not .Other)}}<a class="btn" href="/{{.Name}}/drain">Drain…</a>{{end}}</td>
   </tr>{{end}}</tbody>
 </table></div>
+{{$added := false}}{{range $d.Rows}}{{if not .Nix}}{{$added = true}}{{end}}{{end}}
+{{if $added}}<section aria-labelledby="added-h">
+<div class="section-head"><h2 id="added-h">Added in the portal</h2></div>
+{{range $d.Rows}}{{if not .Nix}}{{$id := printf "host-%s" .Name}}
+<div class="card form">
+  <h3>{{.Name}}</h3>
+  <form method="post" action="/hosts/{{.Name}}">{{template "csrf" $v.CSRF}}
+    <div class="field"><label for="{{$id}}-url">Address of {{.Name}}</label>
+      <input type="url" id="{{$id}}-url" name="url" required value="{{if eq $d.Form.Host .Name}}{{$d.Form.URL}}{{else}}{{.URL}}{{end}}" autocomplete="off"></div>
+    <div class="field"><label for="{{$id}}-token">New token for {{.Name}}</label>
+      <input type="password" id="{{$id}}-token" name="token" minlength="16" autocomplete="new-password" aria-describedby="{{$id}}-token-hint">
+      <p class="hint" id="{{$id}}-token-hint">Leave it empty to keep the token. The portal never shows a token.</p></div>
+    <div class="form-actions"><button class="btn" type="submit">Save {{.Name}}</button></div>
+  </form>
+  <div class="danger-zone">
+    <div><strong>Remove</strong><p>The hub stops reading this host. Its gateway and sessions go on running. Type <code>{{.Name}}</code> to confirm.</p></div>
+    <form method="post" action="/hosts/{{.Name}}/remove">{{template "csrf" $v.CSRF}}
+      <label><span class="sr-only">Host name of {{.Name}}</span><input type="text" name="confirm" required autocomplete="off" placeholder="{{.Name}}"></label>
+      <button class="btn danger" type="submit">Remove {{.Name}}…</button></form>
+  </div>
+</div>
+{{end}}{{end}}
+</section>{{end}}
+<section aria-labelledby="add-h">
+<div class="section-head"><h2 id="add-h">Add a host</h2></div>
+<form class="card form" method="post" action="/hosts">{{template "csrf" .CSRF}}
+  <div class="field"><label for="host-name">Name</label>
+    <input type="text" id="host-name" name="name" required pattern="[a-z0-9][a-z0-9\-]{0,62}" maxlength="63" value="{{if not $d.Form.Host}}{{$d.Form.Name}}{{end}}" autocomplete="off" aria-describedby="host-name-hint">
+    <p class="hint" id="host-name-hint">The peer's <code>portal.host</code>. Lower case, a-z 0-9 and -.</p></div>
+  <div class="field"><label for="host-url">Address</label>
+    <input type="url" id="host-url" name="url" required value="{{if not $d.Form.Host}}{{$d.Form.URL}}{{end}}" placeholder="http://192.0.2.14:8102" autocomplete="off" aria-describedby="host-url-hint">
+    <p class="hint" id="host-url-hint">The peer's portal listener, http or https, with no path.</p></div>
+  <div class="field"><label for="host-token">Token</label>
+    <input type="password" id="host-token" name="token" required minlength="16" autocomplete="new-password" aria-describedby="host-token-hint">
+    <p class="hint" id="host-token-hint">The token in the peer's <code>hubTokenFile</code>. The hub keeps it in its state folder and never shows it again.</p></div>
+  <div class="form-actions"><button class="btn primary" type="submit">Add host</button></div>
+</form>
+</section>
 <p class="muted small">This portal: {{.Host}} (hub), gateway {{$d.Version}}. It reads each peer every {{$d.Every}}, and waits longer after a peer does not answer. Each peer checks the hub's token. An unreachable host shows its last known values, and its actions are off. An older gateway shows only the pages it has.</p>
 {{end}}

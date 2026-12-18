@@ -458,7 +458,7 @@ Each host runs its own gateway. One gateway's portal can also show the others. T
 
 | Part | Does |
 |---|---|
-| The hub | Has `portal.peers`. It reads each peer's `GET /api/v1/host` every 15 seconds. It passes each request under `/<peer>/` on to that peer. |
+| The hub | Any gateway that is not a peer. Its peers come from `portal.peers` or from its Hosts page. It reads each peer's `GET /api/v1/host` every 15 seconds. It passes each request under `/<peer>/` on to that peer. |
 | A peer | Has `portal.hub`. It makes its own pages, under `/<peer>/`, as without a hub. |
 | The token | The hub sends a token for each peer. A request from the hub's address without the token gets HTTP 403. |
 | The owner | The hub sends the owner's name from the edge. The peer checks and audits a change as if the owner made it. |
@@ -476,6 +476,20 @@ openssl rand -hex 32
 ```
 
 Put the same token in the hub's `peerTokenFiles.<host>` and the peer's `hubTokenFile`. See [nixos.md](nixos.md).
+
+You can also add a peer on the hub's Hosts page, with no Nix rebuild. Give its name, its address and its token. The peer still needs `portal.hub` with the same token. The hub reads a new or changed host at once.
+
+| Rule | Detail |
+|---|---|
+| Where | `<stateDir>/hosts.json`, one file for all hosts the portal added. It has mode 0600, and the gateway's user owns it. |
+| Why one file | One atomic write keeps each address with its token. A removed host leaves no token file behind. |
+| The token | At least 16 characters, with no spaces. The portal never shows it again. No log, event or audit entry holds it. |
+| The name | The peer's `portal.host`. Not the name of a Nix peer, not this host's own, and not `api`, `static`, `hosts` or `endpoints`. |
+| The address | `http` or `https` with a host, and no user, path or query. `portal.peers` has the same rule. |
+| Change | A new address, a new token, or both. An empty token keeps the old one. |
+| Nix peers | They show "Managed by Nix" and have no forms. A saved host with the name of a later Nix peer is left out, with a warning in the log. |
+
+The API is `GET` and `POST /api/v1/hosts`, then `PUT` and `DELETE /api/v1/hosts/<host>`. The body of `POST` is `{"name", "url", "token"}`, and of `PUT` is `{"url", "token"}`. The audit records `host.create`, `host.replace` and `host.remove`. A replace names what changed, `new url` or `new token`, never the token.
 
 ### 10.2 Endpoints
 
