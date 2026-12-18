@@ -166,6 +166,8 @@ func holder(claims []unitscap.Claim, unit string) (unitscap.Claim, bool) {
 func (c *Capability) sharedUnit(list []units.Unit, id string) (units.Unit, error) {
 	u, ok := units.Find(list, id)
 	switch {
+	case !units.ValidID(id):
+		return u, errors.New("that is not a unit id: call list_units")
 	case !ok:
 		return u, fmt.Errorf("%s is not a unit of this project: call list_units", id)
 	case !c.cfg.IsShared(id):

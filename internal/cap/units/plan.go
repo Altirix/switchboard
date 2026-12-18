@@ -83,7 +83,7 @@ func (c *Capability) edit(s *gateway.Session, list []units.Unit, a planArgs) (st
 	}
 	defer root.Close()
 	var p units.Plan
-	switch b, err := root.ReadFile(units.PlanFile); {
+	switch b, err := workspace.ReadFile(root, units.PlanFile, maxPlanBytes); {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
 		return "", err
@@ -128,7 +128,7 @@ func (c *Capability) edit(s *gateway.Session, list []units.Unit, a planArgs) (st
 	if err := root.MkdirAll(path.Dir(units.PlanFile), 0o770); err != nil {
 		return "", err
 	}
-	if err := root.WriteFile(units.PlanFile, append(b, '\n'), 0o660); err != nil {
+	if err := workspace.WriteFile(root, units.PlanFile, append(b, '\n'), 0o660); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("Wrote %s with %d units. Save, then merge your branch into %s: the units change then.",

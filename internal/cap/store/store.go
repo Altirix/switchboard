@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Altirix/switchboard/internal/cap/kit"
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/store"
@@ -53,10 +54,10 @@ func (c *Capability) Tools() []gateway.Tool {
 }
 
 func (c *Capability) list(_ context.Context, s *gateway.Session, args json.RawMessage) (string, error) {
-	var r struct {
+	r, err := kit.Args[struct {
 		Tag string `json:"tag"`
-	}
-	if err := json.Unmarshal(args, &r); err != nil {
+	}](args)
+	if err != nil {
 		return "", err
 	}
 	list, err := c.store.List(s.Project().Name)

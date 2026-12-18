@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Altirix/switchboard/internal/cap/kit"
 	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gate"
@@ -101,7 +102,7 @@ func (c *Capability) list(ctx context.Context, s *gateway.Session, _ json.RawMes
 	}
 	var out []unitView
 	lead := false
-	branch, _ := workspace.Branch(s)
+	branch := claimBranch(s)
 	err = c.m.read(p.Name, func(t *Table) {
 		lead = t.IsLead(s.ID())
 		for _, u := range list {
@@ -138,14 +139,16 @@ func (c *Capability) list(ctx context.Context, s *gateway.Session, _ json.RawMes
 }
 
 func unitArg(args json.RawMessage) (string, error) {
-	var a struct {
+	a, err := kit.Args[struct {
 		Unit string `json:"unit"`
-	}
-	if err := json.Unmarshal(args, &a); err != nil {
-		return "", fmt.Errorf("arguments: %w", err)
-	}
-	if a.Unit == "" {
+	}](args)
+	switch {
+	case err != nil:
+		return "", err
+	case a.Unit == "":
 		return "", errors.New("unit is empty: call list_units for the ids")
+	case !units.ValidID(a.Unit):
+		return "", errors.New("unit is not a unit id: call list_units for the ids")
 	}
 	return a.Unit, nil
 }
@@ -170,7 +173,7 @@ func (c *Capability) claim(ctx context.Context, s *gateway.Session, args json.Ra
 
 // take claims a unit for a session, or says why it cannot.
 func (c *Capability) take(s *gateway.Session, id string, list []units.Unit) error {
-	branch, _ := workspace.Branch(s)
+	branch := claimBranch(s)
 	claim := Claim{Unit: id, Session: s.ID(), Branch: branch, Client: s.Client(), Since: c.m.Now().UTC()}
 	var holder Claim
 	taken := false
@@ -296,8 +299,11 @@ func (c *Capability) checkCall(ctx context.Context, s *gateway.Session, tool str
 	}
 	rule := c.cfg.Claims[i]
 	values := Arguments(args, rule.Arg)
-	if len(values) == 0 {
+	switch {
+	case len(values) == 0:
 		return nil // the server answers a call without the argument
+	case len(values) > maxValues:
+		return fmt.Errorf("%s has %d values; the gateway checks at most %d in one call", rule.Arg, len(values), maxValues)
 	}
 	list, err := c.m.Units(ctx, s.Project())
 	if err != nil {
@@ -320,6 +326,9 @@ func (c *Capability) checkCall(ctx context.Context, s *gateway.Session, tool str
 	}
 	return nil
 }
+
+// maxValues is the most values of a claimed argument in one call. Each value is checked against every unit.
+const maxValues = 1000
 
 func (c *Capability) needsAClaim(s *gateway.Session, tool string) error {
 	n := 0
@@ -384,26 +393,69 @@ func unitOf(s *gateway.Session, kind, value string, list []units.Unit) (units.Un
 		u, ok := units.RangeOwner(list, a)
 		return u, ok, nil
 	}
-	rel := value
-	if filepath.IsAbs(value) {
-		r, err := filepath.Rel(s.Workdir(), value)
-		if err != nil {
-			return units.Unit{}, false, err
-		}
-		rel = r
-	}
-	rel = filepath.ToSlash(filepath.Clean(rel))
-	if rel == ".." || strings.HasPrefix(rel, "../") {
-		return units.Unit{}, false, fmt.Errorf("%s is outside the workspace", value)
+	rel, err := inWorkspace(s.Workdir(), value)
+	if err != nil {
+		return units.Unit{}, false, err
 	}
 	u, ok := units.Owner(list, rel)
 	return u, ok, nil
 }
 
-// Prepare writes the session's branch into its claims: a claim made before the session bound has none.
+// inWorkspace gives a path argument relative to the work tree. The server follows symbolic links, so the path is
+// read as the server reads it: a link in the work tree cannot lead the path into another unit or out of the tree.
+func inWorkspace(work, value string) (string, error) {
+	p := value
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(work, p)
+	}
+	rel, err := filepath.Rel(realPath(work), realPath(p))
+	if err != nil {
+		return "", err
+	}
+	if rel = filepath.ToSlash(rel); rel == ".." || strings.HasPrefix(rel, "../") {
+		return "", fmt.Errorf("%s is outside the workspace", value)
+	}
+	return rel, nil
+}
+
+// realPath follows the symbolic links of the longest part of p that can be read. The rest does not exist yet, so it
+// has no links.
+func realPath(p string) string {
+	rest := ""
+	for {
+		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(resolved, rest)
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return filepath.Join(p, rest)
+		}
+		rest, p = filepath.Join(filepath.Base(p), rest), parent
+	}
+}
+
+// claimBranch gives the branch that the session's claims cover: the branch that it writes, or "" when it writes none.
+// The gate gives a unit's paths to the branch of its claim, so a session that only reads a branch must not give
+// that branch the units that it claims.
+func claimBranch(s *gateway.Session) string {
+	if branch, writable := workspace.Branch(s); writable {
+		return branch
+	}
+	return ""
+}
+
+// Prepare writes the session's branch into its claims: a claim made before the session bound has none. It refuses a
+// branch that the claims of another session cover, such as the branch of a parked session: the gate would give the
+// new session that session's units.
 func (c *Capability) Prepare(_ context.Context, s *gateway.Session) error {
-	branch, _ := workspace.Branch(s)
-	return c.m.with(s.Project().Name, func(t *Table) (bool, error) { return t.SetBranch(s.ID(), branch), nil })
+	branch := claimBranch(s)
+	return c.m.with(s.Project().Name, func(t *Table) (bool, error) {
+		if i := slices.IndexFunc(t.Claims, func(cl Claim) bool { return branch != "" && cl.Branch == branch && cl.Session != s.ID() }); i >= 0 {
+			return false, fmt.Errorf("branch %s holds the unsaved claim of another session on %s. Start a new session on another branch",
+				branch, t.Claims[i].Unit)
+		}
+		return t.SetBranch(s.ID(), branch), nil
+	})
 }
 
 // Release frees the session's units. A parked session keeps them for ParkedFor, so no one else changes its

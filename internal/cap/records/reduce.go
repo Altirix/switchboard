@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Altirix/switchboard/internal/cap/kit"
+	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/reduce/records"
 	"github.com/Altirix/switchboard/internal/units"
@@ -34,13 +36,11 @@ type folderResult struct {
 
 // reduce runs reduce_records.
 func (c *Capability) reduce(ctx context.Context, s *gateway.Session, raw json.RawMessage) (string, error) {
-	var a struct {
+	a, err := kit.Args[struct {
 		Pick string `json:"pick"`
-	}
-	d := json.NewDecoder(strings.NewReader(string(raw)))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&a); err != nil {
-		return "", fmt.Errorf("arguments: %w", err)
+	}](raw)
+	if err != nil {
+		return "", err
 	}
 	if l, err := c.units.LeadOf(s.Project().Name); err != nil || l == nil || l.Session != s.ID() {
 		return "", errors.Join(err, errors.New("only the lead may merge records. The owner names the lead in the portal"))
@@ -111,8 +111,8 @@ func reduceFolder(root *os.Root, dir string, owner records.Owner, write bool) (f
 	merged, conflicts := records.Reduce(list, owner)
 	if write {
 		if err := errors.Join(
-			root.WriteFile(dir+MergedFile, records.Lines(merged), 0o660),
-			root.WriteFile(dir+ConflictsFile, records.Markdown(conflicts), 0o660),
+			workspace.WriteFile(root, dir+MergedFile, records.Lines(merged), 0o660),
+			workspace.WriteFile(root, dir+ConflictsFile, records.Markdown(conflicts), 0o660),
 		); err != nil {
 			return folderResult{}, err
 		}
@@ -206,10 +206,7 @@ func read(root *os.Root, dir string) ([]records.Record, error) {
 		if !e.Type().IsRegular() || !strings.HasSuffix(n, ".jsonl") || strings.HasPrefix(n, rejectedFile) {
 			continue
 		}
-		if info, err := e.Info(); err != nil || info.Size() > maxFile {
-			return nil, fmt.Errorf("%s%s is larger than %d bytes", dir, n, maxFile)
-		}
-		b, err := root.ReadFile(dir + n)
+		b, err := workspace.ReadFile(root, dir+n, maxFile)
 		if err != nil {
 			return nil, err
 		}

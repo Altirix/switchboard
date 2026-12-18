@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/cap/kit"
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
@@ -386,9 +387,9 @@ func (c *Capability) Tools() []gateway.Tool {
 }
 
 func (c *Capability) checkout(ctx context.Context, s *gateway.Session, args json.RawMessage) (string, error) {
-	var r request
-	if err := json.Unmarshal(args, &r); err != nil {
-		return "", fmt.Errorf("arguments: %w", err)
+	r, err := kit.Args[request](args)
+	if err != nil {
+		return "", err
 	}
 	if s.State() != gateway.StateNew {
 		b, _ := Branch(s)
@@ -403,16 +404,23 @@ func (c *Capability) checkout(ctx context.Context, s *gateway.Session, args json
 	return fmt.Sprintf("The session works on branch %s when the server starts.", r.Branch), nil
 }
 
+// maxMessage is the longest commit message of workspace_save, in bytes. git gets the message as one argument, and
+// an error of git repeats its arguments.
+const maxMessage = 8 << 10
+
 func (c *Capability) save(ctx context.Context, s *gateway.Session, args json.RawMessage) (string, error) {
-	var a struct {
+	a, err := kit.Args[struct {
 		Message string `json:"message"`
-	}
-	if err := json.Unmarshal(args, &a); err != nil {
-		return "", fmt.Errorf("arguments: %w", err)
+	}](args)
+	if err != nil {
+		return "", err
 	}
 	a.Message = strings.TrimSpace(a.Message)
-	if a.Message == "" {
+	switch {
+	case a.Message == "":
 		return "", errors.New("message is empty: say what changed and why")
+	case len(a.Message) > maxMessage || strings.ContainsRune(a.Message, 0):
+		return "", fmt.Errorf("message must be at most %d KiB of text", maxMessage>>10)
 	}
 	branch, writable := Branch(s)
 	switch {
