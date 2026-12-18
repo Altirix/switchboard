@@ -372,7 +372,9 @@ func (s *Server) limits(r *Request) (Limits, error) {
 }
 
 // lockable gives the locked paths of a spawn that are in the working folder, there, and not links. systemd follows
-// a link, so a locked link could show the server another folder.
+// a link, so a locked link could show the server another folder. systemd reads BindReadOnlyPaths as a list: it splits
+// it at white space and at ":", which starts a destination, and reads quotes and backslashes. A path with one of these
+// is left out, so its name cannot bind a folder of the session over another path of the unit.
 func (s *Server) lockable(work string, paths []string) []string {
 	var out []string
 	for _, p := range paths {
@@ -380,6 +382,8 @@ func (s *Server) lockable(work string, paths []string) []string {
 		switch {
 		case !strings.HasPrefix(p, work+"/"):
 			s.log.Warn("a locked path is outside the working folder", "path", p)
+		case strings.ContainsAny(p, " \t:\"'\\"):
+			s.log.Warn("a locked path has a character that systemd reads in a list of paths", "path", p)
 		case errors.Is(err, fs.ErrNotExist):
 		case err != nil || resolved != p:
 			s.log.Warn("a locked path is a link, or cannot be read", "path", p)
