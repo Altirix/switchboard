@@ -41,10 +41,15 @@ func (r *Relay) remote(ctx context.Context, dir string, p gateway.RelayProject, 
 	return r.git.Run(ctx, dir, append(pre, args...)...)
 }
 
-// gatewayGit runs git against the gateway's git endpoint. The secret goes in the environment, not on the command
-// line, so other users of the host cannot read it.
-func (r *Relay) gatewayGit(ctx context.Context, dir string, args ...string) (string, error) {
-	env := []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Bearer " + r.secret}
+// gatewayGit runs git against the gateway's git endpoint of the project. The secret goes in the environment, not on
+// the command line, so other users of the host cannot read it. The second header names the project's remote as the
+// relay knows it: the gateway refuses a push to the cache when the owner changed the remote since.
+func (r *Relay) gatewayGit(ctx context.Context, dir string, p gateway.RelayProject, args ...string) (string, error) {
+	env := []string{
+		"GIT_CONFIG_COUNT=2",
+		"GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Bearer " + r.secret,
+		"GIT_CONFIG_KEY_1=http.extraHeader", "GIT_CONFIG_VALUE_1=" + gateway.HeaderRemote + ": " + gateway.RemoteID(p.Repo),
+	}
 	all := append([]string{"-c", "protocol.http.allow=always", "-c", "protocol.https.allow=always"}, args...)
 	return r.git.RunEnv(ctx, dir, env, all...)
 }
@@ -76,7 +81,7 @@ func (r *Relay) sync(ctx context.Context, p gateway.RelayProject) (string, error
 	}
 	if len(specs) > 0 {
 		args := append([]string{"push", "--quiet", "--no-verify", "--end-of-options", r.cacheURL(p)}, specs...)
-		if _, err := r.gatewayGit(ctx, dir, args...); err != nil {
+		if _, err := r.gatewayGit(ctx, dir, p, args...); err != nil {
 			return "", err
 		}
 	}
@@ -97,7 +102,7 @@ func (r *Relay) sessionBranches(ctx context.Context, p gateway.RelayProject) ([]
 	if err != nil {
 		return nil, err
 	}
-	out, err := r.gatewayGit(ctx, dir, "ls-remote", "--heads", "--end-of-options", r.cacheURL(p), "refs/heads/"+gate.AgentPrefix+"*")
+	out, err := r.gatewayGit(ctx, dir, p, "ls-remote", "--heads", "--end-of-options", r.cacheURL(p), "refs/heads/"+gate.AgentPrefix+"*")
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +129,7 @@ func (r *Relay) push(ctx context.Context, p gateway.RelayProject, branch string)
 		return "", "", err
 	}
 	// Every object that the fetch brings is checked: transfer.fsckObjects is on for every git command.
-	if _, err := r.gatewayGit(ctx, dir, "fetch", "--quiet", "--no-tags", "--end-of-options", r.cacheURL(p),
+	if _, err := r.gatewayGit(ctx, dir, p, "fetch", "--quiet", "--no-tags", "--end-of-options", r.cacheURL(p),
 		"+refs/heads/"+branch+":"+sessionRefs+branch); err != nil {
 		return "", "", err
 	}

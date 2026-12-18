@@ -15,6 +15,8 @@ func (p *Portal) keyRoutes(m *http.ServeMux, h string) {
 	m.HandleFunc("GET /api/v1/projects/{project}/deploy-key", p.apiDeployKey)
 	m.HandleFunc("POST /api/v1/projects/{project}/access-check", p.apiAccessCheck)
 	m.HandleFunc("POST "+h+"/projects/{project}/access-check", p.accessCheckForm)
+	m.HandleFunc("POST /api/v1/projects/{project}/deploy-key/rotate", p.apiRotateKey)
+	m.HandleFunc("POST "+h+"/projects/{project}/deploy-key/rotate", p.rotateKeyForm)
 }
 
 // relayProject gives the stored name of a project whose kind uses the relay.
@@ -62,6 +64,38 @@ func (p *Portal) accessCheckForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.redirect(w, r, here, "access-check")
+}
+
+// rotateKey asks the relay to delete the project's deploy key and make a new one. The request is in the audit.
+func (p *Portal) rotateKey(r *http.Request, project string) (gateway.DeployKey, error) {
+	name, err := p.relayProject(project)
+	if err != nil {
+		return gateway.DeployKey{}, err
+	}
+	k, err := p.srv.RequestKeyRotation(name)
+	return k, p.record(r, gateway.AuditEntry{Project: name, Action: "project.key_rotation"}, "refused", err)
+}
+
+func (p *Portal) apiRotateKey(w http.ResponseWriter, r *http.Request) {
+	k, err := p.rotateKey(r, r.PathValue("project"))
+	answer(w, http.StatusAccepted, k, err)
+}
+
+// rotateKeyForm needs the project's name typed: the old key stops working at once, and the relay cannot reach the
+// remote until the owner puts the new key on the git host.
+func (p *Portal) rotateKeyForm(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("project")
+	here := p.link("/projects/" + url.PathEscape(name))
+	switch {
+	case r.PostFormValue("confirm") != name:
+		p.redirect(w, r, here, "name-mismatch")
+	default:
+		if _, err := p.rotateKey(r, name); err != nil {
+			p.redirect(w, r, here, "refused")
+			return
+		}
+		p.redirect(w, r, here, "key-rotation")
+	}
 }
 
 // keyData adds the deploy key panel's data to a project page, when the project's kind uses the relay.

@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Altirix/switchboard/internal/gateway"
 )
@@ -94,6 +95,7 @@ var messages = map[string]banner{
 	"discarded":        {"ok", "The parked session was discarded.", "Its folder and its work are gone."},
 	"created":          {"ok", "The project was added.", "It is live now. Give agents its MCP address."},
 	"removed":          {"ok", "The project was removed.", "Its folder stays in the state folder."},
+	"updated":          {"ok", "The project was changed.", "New sessions use the change. A new repository starts a new cache."},
 	"uploaded":         {"ok", "The sample was uploaded.", "Its sha256 is below."},
 	"saved":            {"ok", "The tags and notes were saved.", ""},
 	"deleted":          {"ok", "The sample was deleted.", "When no project uses its content, the blob goes to the trash."},
@@ -122,6 +124,7 @@ var messages = map[string]banner{
 	"cache-purge":      {"ok", "The cache was deleted.", "Analyse makes it again."},
 	"render-started":   {"ok", "The render started.", "Reload the page to see the images when it ends."},
 	"access-check":     {"ok", "The relay checks the deploy key.", "Reload the page in a few seconds to see the result."},
+	"key-rotation":     {"warn", "The relay deletes the deploy key and makes a new one.", "Reload the page to see the new key. Then replace the deploy key on the git host."},
 }
 
 func (p *Portal) render(w http.ResponseWriter, r *http.Request, status int, name, title, nav string, data any) {
@@ -345,6 +348,11 @@ func (p *Portal) projectPage(w http.ResponseWriter, r *http.Request) {
 		p.render(w, r, http.StatusNotFound, "notfound", "Not found", "projects", "That project does not exist.")
 		return
 	}
+	p.showProject(w, r, http.StatusOK, pr, pr, "")
+}
+
+// showProject shows a project's page. The edit form holds edit, and problem says why the last edit was refused.
+func (p *Portal) showProject(w http.ResponseWriter, r *http.Request, status int, pr, edit gateway.Project, problem string) {
 	var kind gateway.KindInfo
 	for _, k := range p.srv.Kinds() {
 		if k.Name == pr.Kind {
@@ -354,14 +362,38 @@ func (p *Portal) projectPage(w http.ResponseWriter, r *http.Request) {
 	data := map[string]any{
 		"P": pr, "Kind": kind, "MCP": p.mcpAddress(pr.Name), "Sessions": p.srv.Sessions(pr.Name),
 		"Recent":   p.srv.AuditTail(10, func(e gateway.AuditEntry) bool { return e.Project == pr.Name }),
-		"Draining": p.srv.Drained(pr.Name).Draining,
+		"Draining": p.srv.Drained(pr.Name).Draining, "Edit": edit, "Problem": problem, "Editable": kind.Projects,
 	}
 	if p.stores[pr.Kind] {
 		used, _ := p.store.Used(pr.Name)
 		data["Used"], data["Quota"] = used, p.store.Quota
 	}
 	p.keyData(pr, data)
-	p.render(w, r, http.StatusOK, "project", pr.Name, "projects", data)
+	p.render(w, r, status, "project", pr.Name, "projects", data)
+}
+
+// editProject takes the edit form of a project's page. The form sends every field, so each is in the change. A
+// refused change shows the page again with the typed values and the reason.
+func (p *Portal) editProject(w http.ResponseWriter, r *http.Request) {
+	pr, err := p.project(r.PathValue("project"))
+	if err != nil {
+		p.render(w, r, http.StatusNotFound, "notfound", "Not found", "projects", "That project does not exist.")
+		return
+	}
+	edit := pr
+	edit.Repo = strings.TrimSpace(r.PostFormValue("repo"))
+	edit.BaseBranch = strings.TrimSpace(r.PostFormValue("baseBranch"))
+	edit.Protected = strings.FieldsFunc(r.PostFormValue("protected"), func(c rune) bool { return c == ',' || unicode.IsSpace(c) })
+	edit.MaxSessions = 0 // Empty gives the kind's limit.
+	if n, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("maxSessions"))); err == nil {
+		edit.MaxSessions = n
+	}
+	change := gateway.ProjectChange{Repo: &edit.Repo, BaseBranch: &edit.BaseBranch, Protected: &edit.Protected, MaxSessions: &edit.MaxSessions}
+	if _, err := p.updateProject(r, pr.Name, projectEdit{ProjectChange: change}); err != nil {
+		p.showProject(w, r, statusOf(err), pr, edit, strings.TrimPrefix(err.Error(), errBadRequest.Error()+": "))
+		return
+	}
+	p.redirect(w, r, p.link("/projects/"+url.PathEscape(pr.Name)), "updated")
 }
 
 func (p *Portal) removeProject(w http.ResponseWriter, r *http.Request) {

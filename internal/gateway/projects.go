@@ -192,11 +192,9 @@ func (s *Server) RemoveProject(name string) error {
 		s.mu.Unlock()
 		return fmt.Errorf("project %s: not found", name)
 	}
-	for _, sess := range s.sessions {
-		if sess.project == p {
-			s.mu.Unlock()
-			return fmt.Errorf("project %s: %w", name, ErrProjectBusy)
-		}
+	if s.liveIn(name) {
+		s.mu.Unlock()
+		return fmt.Errorf("project %s: %w", name, ErrProjectBusy)
 	}
 	delete(s.projects, name)
 	delete(s.drainingProjects, name)
@@ -212,6 +210,17 @@ func (s *Server) RemoveProject(name string) error {
 		s.Emit(Event{Type: EventProjectRemoved, Project: p.Name})
 	}
 	return nil
+}
+
+// liveIn reports whether a live session of the project is in the table. It needs s.mu. It compares names, not
+// pointers: a session keeps the project as it was when the session started, and an edit puts a new one in the table.
+func (s *Server) liveIn(project string) bool {
+	for _, sess := range s.sessions {
+		if sess.project.Name == project {
+			return true
+		}
+	}
+	return false
 }
 
 // Projects gives every project, sorted by name.

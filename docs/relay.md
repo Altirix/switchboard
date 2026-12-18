@@ -83,7 +83,7 @@ The gateway serves this API on `relay.listen`. Every request needs the header `A
 | `GET /v1/events?since=N` | The events after `N`. It waits up to 25 seconds for one. |
 | `GET /v1/projects` | The projects whose kind uses the relay |
 | `GET /v1/policy?project=P&branch=B` | The gate policy of a branch. HTTP 403 when no session may push it. |
-| `POST /v1/reports` | A report: `synced`, `branch_pushed`, `push_refused`, `deploy_key` or `access_checked` |
+| `POST /v1/reports` | A report: `synced`, `branch_pushed`, `push_refused`, `deploy_key`, `access_checked` or `key_rotation_failed` |
 | `/v1/git/<project>/cache.git` | Git smart HTTP for the project's cache |
 
 A new session of a project asks for a fetch with a `sync_requested` event. The `synced` report that answers it gives the event's number in `answers`. The session waits only for that report. An older report can come from a fetch that started before the remote moved. A sync that no session asked for has no `answers`. The gateway coalesces the requests of a project: the sessions that ask while one request waits share the next one.
@@ -94,12 +94,16 @@ The reply also has `last`, the number to send as `since` in the next request. It
 
 When the relay starts, or sees a new epoch, it reads the gateway's events from the first one. It then acts on what still waits:
 
-- A sync or access check request that has no answer. A session or the portal may wait for it.
+- A sync, access check or key rotation request that has no answer. A session or the portal may wait for it.
 - A project removal that no later addition of the project undid. The relay deletes the project's deploy key.
 
 It does not act on the other events again. It then goes on from the newest event, and looks at every branch again. The gateway keeps the last 10000 events. When the relay falls behind, it sees a gap in the numbers. It then also looks at every branch again.
 
 The cache refuses deletes and updates that are not fast-forwards, also from the relay.
+
+Each git request of the relay to the cache has the header `X-Switchboard-Remote`. It holds the sha256 of the project's `repo` as the relay read it. The gateway compares it with the project's `repo` now. On a mismatch, it refuses a push to the cache with HTTP 409. Thus a sync that started before a change of the repo cannot fill the new cache.
+
+When the owner changes a project, the gateway makes a `project_updated` event. The relay then reads the projects again and syncs the project. A new repo gets a new cache in the gateway (see [the gateway guide](gateway.md), section 5.1). The relay's fetch has `--prune`, so the quarantine repository drops the old remote's branches.
 
 ## 5. Deploy keys
 
@@ -110,6 +114,14 @@ With `deployKeys`, the relay makes one ed25519 key for each project. You then ne
 3. You add the public key to the repository's deploy keys, with write access.
 4. "Check access" on the project's page makes an `access_check_requested` event. The relay reads the remote's branches. Then it makes a dry-run push of an empty commit to `switchboard-access-check`. The remote checks the write access, but takes nothing.
 5. The relay answers with `access_checked`: `ok`, `read_only` or `refused`, with the reason.
+
+To replace a key, for example after a leak, use "New key" on the project's page. It makes a `key_rotation_requested` event.
+
+1. The relay deletes the project's key, then makes a new one.
+2. It sends the new public key in a `deploy_key` report. The report's `answers` is the number of the request.
+3. You replace the deploy key on the git host with the new key. The old key no longer works, so the relay cannot reach the remote until then.
+
+When the relay makes no new key, it answers with `key_rotation_failed` and the reason. For example, `deployKeys` is off.
 
 A project's key goes with `sshCommand`, which must then name no key. An entry in `sshCommands` still wins for its project. When you remove a project, the relay deletes its key. Remove the key from the repository too.
 

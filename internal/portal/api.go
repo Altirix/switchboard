@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
 	recordscap "github.com/Altirix/switchboard/internal/cap/records"
@@ -54,6 +55,7 @@ func (p *Portal) routes() {
 func (p *Portal) coreRoutes(m *http.ServeMux, h string) {
 	m.HandleFunc("GET /api/v1/projects", p.apiProjects)
 	m.HandleFunc("POST /api/v1/projects", p.apiAddProject)
+	m.HandleFunc("PATCH /api/v1/projects/{project}", p.apiUpdateProject)
 	m.HandleFunc("DELETE /api/v1/projects/{project}", p.apiRemoveProject)
 	m.HandleFunc("GET /api/v1/projects/{project}/sessions", p.apiSessions)
 	m.HandleFunc("GET /api/v1/sessions", p.apiSessions)
@@ -77,6 +79,7 @@ func (p *Portal) coreRoutes(m *http.ServeMux, h string) {
 	m.HandleFunc("GET "+h+"/projects/new", p.newProjectPage)
 	m.HandleFunc("POST "+h+"/projects", p.createProject)
 	m.HandleFunc("GET "+h+"/projects/{project}", p.projectPage)
+	m.HandleFunc("POST "+h+"/projects/{project}/edit", p.editProject)
 	m.HandleFunc("POST "+h+"/projects/{project}/remove", p.removeProject)
 	m.HandleFunc("GET "+h+"/kinds", p.kindsPage)
 	m.HandleFunc("GET "+h+"/audit", p.auditPage)
@@ -129,7 +132,8 @@ func statusOf(err error) int {
 	case errors.Is(err, gateway.ErrNoSession), errors.Is(err, store.ErrNotFound), errors.Is(err, errNoProject),
 		errors.Is(err, unitscap.ErrNotHeld), errors.Is(err, sharedcap.ErrNoChange), errors.Is(err, recordscap.ErrNoConflict), errors.Is(err, render.ErrNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, gateway.ErrProjectExists), errors.Is(err, gateway.ErrProjectBusy), errors.Is(err, store.ErrExists),
+	case errors.Is(err, gateway.ErrProjectExists), errors.Is(err, gateway.ErrProjectBusy), errors.Is(err, gateway.ErrProjectChanged),
+		errors.Is(err, store.ErrExists),
 		errors.Is(err, cachecap.ErrBuilding):
 		return http.StatusConflict
 	case errors.Is(err, store.ErrTooLarge), errors.Is(err, store.ErrQuota), errors.As(err, &mbe):
@@ -177,10 +181,15 @@ func (p *Portal) apiProjects(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// badRequestUnless marks err as a bad request, unless it is the error keep.
-func badRequestUnless(err, keep error) error {
-	if err == nil || errors.Is(err, keep) {
-		return err
+// badRequestUnless marks err as a bad request, unless it is one of the errors keep.
+func badRequestUnless(err error, keep ...error) error {
+	if err == nil {
+		return nil
+	}
+	for _, k := range keep {
+		if errors.Is(err, k) {
+			return err
+		}
 	}
 	return badRequest("%s", err.Error())
 }
@@ -199,6 +208,42 @@ func (p *Portal) apiAddProject(w http.ResponseWriter, r *http.Request) {
 	}
 	added, err := p.addProject(r, pr)
 	answer(w, http.StatusCreated, ProjectInfo{Project: added, MCPAddress: p.mcpAddress(added.Name)}, err)
+}
+
+// projectEdit is the body of PATCH /api/v1/projects/{project}. The name and the kind may be in it, as GET gives
+// them, but they must not change.
+type projectEdit struct {
+	gateway.ProjectChange
+	Name *string `json:"name,omitempty"`
+	Kind *string `json:"kind,omitempty"`
+}
+
+// updateProject changes a project and audits the change with the names of the changed fields.
+func (p *Portal) updateProject(r *http.Request, name string, edit projectEdit) (gateway.Project, error) {
+	pr, err := p.project(name)
+	if err != nil {
+		return gateway.Project{}, err
+	}
+	var updated gateway.Project
+	var changed []string
+	if (edit.Name != nil && *edit.Name != pr.Name) || (edit.Kind != nil && *edit.Kind != pr.Kind) {
+		err = errors.New("the name and the kind of a project cannot change: remove the project and add it again")
+	} else {
+		updated, changed, err = p.srv.UpdateProject(pr.Name, edit.ProjectChange)
+	}
+	entry := gateway.AuditEntry{Project: pr.Name, Action: "project.update", Detail: cmp.Or(strings.Join(changed, ", "), "no change")}
+	err = p.record(r, entry, "refused", err)
+	return updated, badRequestUnless(err, gateway.ErrProjectBusy, gateway.ErrProjectChanged)
+}
+
+func (p *Portal) apiUpdateProject(w http.ResponseWriter, r *http.Request) {
+	var edit projectEdit
+	if err := decodeJSON(w, r, "project", &edit); err != nil {
+		apiError(w, err)
+		return
+	}
+	updated, err := p.updateProject(r, r.PathValue("project"), edit)
+	answer(w, http.StatusOK, ProjectInfo{Project: updated, Live: p.srv.Live(updated.Name), MCPAddress: p.mcpAddress(updated.Name)}, err)
 }
 
 // removeProjectNamed removes a project, then its samples, so that a new project with the same name starts empty.

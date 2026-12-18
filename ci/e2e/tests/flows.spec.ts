@@ -24,6 +24,21 @@ test('add a project, then remove it with its name typed', async ({ page }) => {
   await expect(banner(page)).toContainText('The project was removed.');
 });
 
+test('change a project, and see why a change waits for its sessions', async ({ page }) => {
+  await open(page, `/${host}/projects/controller`);
+  await page.getByLabel('Protected branches').fill('release');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(banner(page)).toContainText('The project was changed.');
+  await expect(page.getByLabel('Protected branches')).toHaveValue('release');
+
+  // The project has a live session, so its base branch cannot change.
+  await page.getByLabel('Base branch').fill('trunk');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(banner(page)).toContainText('The project was not changed.');
+  await expect(banner(page)).toContainText('live or parked');
+  await expect(page.getByLabel('Base branch')).toHaveValue('trunk');
+});
+
 test('break a claim', async ({ page }) => {
   await open(page, `/${host}/units?project=mainboard`);
   await expect(page.getByText('Held')).toBeVisible();

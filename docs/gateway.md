@@ -197,7 +197,7 @@ The sockets are in `<stateDir>/sock/<session>`. A socket path can have at most 1
 
 ## 5. Projects
 
-A project is user data, not setup. The gateway keeps projects in `<stateDir>/projects.json`. The portal will add and remove them. A new project is live at once.
+A project is user data, not setup. The gateway keeps projects in `<stateDir>/projects.json`. The portal adds, changes and removes them. A new project is live at once.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -210,6 +210,25 @@ A project is user data, not setup. The gateway keeps projects in `<stateDir>/pro
 
 A project cannot use the name of another project or of a kind. You cannot remove a project while it has sessions.
 When the portal removes a project, it also removes the project's samples. Thus a new project with the same name starts empty.
+
+### 5.1 Change a project
+
+The owner can change a project in the portal after it was added. The name and the kind cannot change. To change them, remove the project and add it again. The checks of a new project apply to a change too.
+
+| Field | When it can change | What happens |
+|---|---|---|
+| `repo` | Only when the project has no live or parked session | The gateway moves the cache aside. The relay fills a new cache from the new remote. |
+| `baseBranch` | Only when the project has no live or parked session | New sessions start from the new base branch. The cache stays. |
+| `protected` | At any time | The relay's gate uses the new list for the next push. |
+| `maxSessions` | At any time | Admission uses the new limit for the next session. No live session ends. |
+
+A session works on a clone of the cache, and its end step pushes to the remote. Thus a new remote or base branch while a session runs is not safe. End each session first, and push or discard each parked session.
+
+A live session keeps the project as it was when it started, for its own checks of branch names. The relay's gate reads the protected branches for each push. So it refuses a push to a new protected branch.
+
+The cache can hold session branches that never reached the old remote. Thus the gateway deletes no cache. A new repo moves `cache.git` to `cache.git.replaced-<random>` in the project's folder. Delete it when you no longer need its branches. No branch of the old remote reaches the new one: the cache refuses a push from a sync of the old remote. See the relay's `X-Switchboard-Remote` header in [the relay guide](relay.md).
+
+Each change makes a `project_updated` event with the names of the changed fields. The relay then reads the projects again and syncs the project.
 
 ## 6. Workspaces
 
@@ -405,7 +424,7 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 |---|---|
 | `/` | The overview, and what needs you |
 | `/<host>/sessions` and `/<host>/sessions/<id>` | Sessions. You can end, restart or discard a session. |
-| `/<host>/projects` and `/<host>/projects/new` | Projects. You can add and remove a project. |
+| `/<host>/projects` and `/<host>/projects/new` | Projects. You can add, change and remove a project. See section 5.1. |
 | `/<host>/kinds` | Kinds, read-only |
 | `/<host>/samples` | Samples, when a kind has the `store` capability. A sample's page shows its cache, with Analyse and Purge. |
 | `/<host>/audit` | The audit log |
@@ -422,6 +441,10 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/<host>/units` | Units and their holders, when a kind has the `units` capability. You can break a claim, and mark a ready unit as reviewed. With `records`, it also shows the record conflicts, and you can pick a winner. |
 
 A project whose kind uses the relay has a deploy key panel on its page. It shows the public key that the relay made, and its fingerprint. It links to the deploy keys page on GitHub. "Check access" asks the relay to check the key. The result is OK, Read only or Refused, with the reason. The API is `GET /api/v1/projects/<p>/deploy-key` and `POST /api/v1/projects/<p>/access-check`. Each check is in the audit as `project.access_check`.
+
+"New key" asks the relay to delete the project's deploy key and make a new one. Type the project's name to confirm. The old key stops working at once. The panel shows the new key when the relay reports it. It tells you to replace the deploy key on the git host. Until you do, the relay cannot reach the remote. When the relay makes no keys, the panel shows the reason. The API is `POST /api/v1/projects/<p>/deploy-key/rotate`. Each request is in the audit as `project.key_rotation`.
+
+The project's page has a form to change the project (section 5.1). The API is `PATCH /api/v1/projects/<p>` with a JSON body. It changes only the fields that the body names: `repo`, `baseBranch`, `protected` and `maxSessions`. The body may hold `name` and `kind` as `GET` gives them, but they must not change. A change while sessions block it gives HTTP 409. Each change is in the audit as `project.update`, with the names of the changed fields.
 
 The branches page reads the project's cache, not GitHub. It shows no pull request state. A branch without a session, with a last commit older than 14 days, shows "Old". The `?filter=old` query shows only these. The portal deletes no branch. The API is `GET /api/v1/projects/<p>/branches`.
 

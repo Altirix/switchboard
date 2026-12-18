@@ -189,7 +189,8 @@ func (r *Relay) wait(ctx context.Context, msg string, err error) {
 
 func (r *Relay) handle(ctx context.Context, e gateway.Event) {
 	switch e.Type {
-	case gateway.EventProjectAdded:
+	case gateway.EventProjectAdded, gateway.EventProjectUpdated:
+		// A changed project may have a new remote: the sync fetches from the repo that the gateway lists now.
 		if err := r.refresh(ctx); err != nil {
 			r.log.Warn("cannot read the projects", "error", err.Error())
 		}
@@ -199,6 +200,8 @@ func (r *Relay) handle(ctx context.Context, e gateway.Event) {
 		r.removeKey(e.Project)
 	case gateway.EventAccessCheckRequested:
 		r.accessReport(ctx, e.Project, e.Seq)
+	case gateway.EventKeyRotationRequested:
+		r.rotateKey(ctx, e.Project, e.Seq)
 	case gateway.EventSyncRequested:
 		r.syncReport(ctx, e.Project, e.Seq)
 	case gateway.EventBranchUpdated:
