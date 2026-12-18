@@ -40,16 +40,6 @@ type branchRow struct {
 	Compare string `json:"compare,omitempty"`
 }
 
-// gitProjects gives the projects whose kind has a git workspace, and the one the request names.
-func (p *Portal) gitProjects(r *http.Request) ([]gateway.Project, string) {
-	out := slices.DeleteFunc(p.srv.Projects(), func(pr gateway.Project) bool { return !p.gitKinds[pr.Kind] })
-	project := r.URL.Query().Get("project")
-	if project == "" && len(out) > 0 {
-		project = out[0].Name
-	}
-	return out, project
-}
-
 // gitProject gives a project whose kind has a git workspace, by its stored name.
 func (p *Portal) gitProject(name string) (gateway.Project, error) {
 	pr, err := p.project(name)
@@ -144,7 +134,7 @@ var branchFilters = map[string]func(branchRow) bool{
 }
 
 func (p *Portal) branchesPage(w http.ResponseWriter, r *http.Request) {
-	projects, project := p.gitProjects(r)
+	projects, project := p.pickProject(r, func(kind string) bool { return p.gitKinds[kind] })
 	filter := r.URL.Query().Get("filter")
 	if branchFilters[filter] == nil {
 		filter = ""

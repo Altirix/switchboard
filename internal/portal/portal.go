@@ -317,12 +317,19 @@ func (p *Portal) audit(r *http.Request, e gateway.AuditEntry) {
 	p.srv.Audit(e)
 }
 
-// record audits e and gives err back. When err is not nil, the entry has the result and the error's text.
+// record audits e as the request's user and gives err back. When err is not nil, the entry has the result and the
+// error's text.
 func (p *Portal) record(r *http.Request, e gateway.AuditEntry, result string, err error) error {
+	return p.recordAs(user(r.Context()), e, result, err)
+}
+
+// recordAs is record for an actor that is not a request's user, such as the hub.
+func (p *Portal) recordAs(actor string, e gateway.AuditEntry, result string, err error) error {
+	e.Actor = actor
 	if err != nil {
 		e.Result, e.Detail = result, err.Error()
 	}
-	p.audit(r, e)
+	p.srv.Audit(e)
 	return err
 }
 

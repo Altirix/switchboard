@@ -88,8 +88,8 @@ type scopeEdit struct {
 
 // The errors of the scopes.
 var (
-	ErrNoScope     = errors.New("no such scope")
-	ErrScopeExists = errors.New("a scope with this name exists")
+	errNoScope     = errors.New("no such scope")
+	errScopeExists = errors.New("a scope with this name exists")
 	errScopeName   = errors.New("a scope name is 1 to 63 of a-z, 0-9 and -")
 )
 
@@ -201,7 +201,7 @@ func (b *scopeBook) get(name string) (storedScope, error) {
 			return sc, nil
 		}
 	}
-	return storedScope{}, ErrNoScope
+	return storedScope{}, errNoScope
 }
 
 // match finds the scope of a key and marks it used, in memory only. A map read by the key's SHA-256 finds it: the

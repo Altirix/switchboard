@@ -376,7 +376,7 @@ func (p *Portal) createProject(w http.ResponseWriter, r *http.Request) {
 		added, err = p.addProject(r, pr)
 	}
 	if err != nil {
-		p.renderNewProject(w, r, statusOf(err), pr, r.PostFormValue("memoryMax"), strings.TrimPrefix(err.Error(), errBadRequest.Error()+": "))
+		p.renderNewProject(w, r, statusOf(err), pr, r.PostFormValue("memoryMax"), problemText(err))
 		return
 	}
 	if ns, _ := p.projectScope(r, p.cfg.Host, added.Name); ns != nil {
@@ -452,7 +452,7 @@ func (p *Portal) editProject(w http.ResponseWriter, r *http.Request) {
 		_, err = p.updateProject(r, pr.Name, projectEdit{ProjectChange: change})
 	}
 	if err != nil {
-		p.showProject(w, r, statusOf(err), pr, edit, r.PostFormValue("memoryMax"), strings.TrimPrefix(err.Error(), errBadRequest.Error()+": "))
+		p.showProject(w, r, statusOf(err), pr, edit, r.PostFormValue("memoryMax"), problemText(err))
 		return
 	}
 	p.redirect(w, r, p.link("/projects/"+url.PathEscape(pr.Name)), "updated")
@@ -483,14 +483,10 @@ func (p *Portal) auditPage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// pickProject gives the projects whose kind has the capability, and the project that the page shows: the one in
-// the query, or else the first.
-func (p *Portal) pickProject(r *http.Request, capability string) ([]gateway.Project, string) {
-	has := map[string]bool{}
-	for _, k := range p.srv.Kinds() {
-		has[k.Name] = k.Has(capability)
-	}
-	out := slices.DeleteFunc(p.srv.Projects(), func(pr gateway.Project) bool { return !has[pr.Kind] })
+// pickProject gives the projects whose kind passes keep, and the project that the page shows: the one in the query,
+// or else the first.
+func (p *Portal) pickProject(r *http.Request, keep func(kind string) bool) ([]gateway.Project, string) {
+	out := slices.DeleteFunc(p.srv.Projects(), func(pr gateway.Project) bool { return !keep(pr.Kind) })
 	project := r.URL.Query().Get("project")
 	if project == "" && len(out) > 0 {
 		project = out[0].Name

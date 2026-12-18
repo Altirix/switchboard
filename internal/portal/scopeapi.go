@@ -23,9 +23,9 @@ import (
 // scopeRoutes are the scope endpoints, on the hub only.
 func (p *Portal) scopeRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/scopes", p.apiScopes)
-	m.HandleFunc("POST /api/v1/scopes", p.apiCreateScope)
+	m.HandleFunc("POST /api/v1/scopes", jsonAPI("scope", http.StatusCreated, p.apiCreateScope))
 	m.HandleFunc("GET /api/v1/scopes/{scope}", p.apiScope)
-	m.HandleFunc("PATCH /api/v1/scopes/{scope}", p.apiUpdateScope)
+	m.HandleFunc("PATCH /api/v1/scopes/{scope}", jsonAPI("scope", http.StatusOK, p.apiUpdateScope))
 	m.HandleFunc("DELETE /api/v1/scopes/{scope}", p.apiRemoveScope)
 	m.HandleFunc("POST /api/v1/scopes/{scope}/rotate", p.apiRotateScope)
 	p.scopePageRoutes(m)
@@ -55,33 +55,10 @@ func (p *Portal) info(sc storedScope) ScopeInfo {
 	}
 }
 
-// scopeStatus gives the HTTP status of a scope error, or 0 when it is not one.
-func scopeStatus(err error) int {
-	switch {
-	case errors.Is(err, ErrNoScope):
-		return http.StatusNotFound
-	case errors.Is(err, ErrScopeExists):
-		return http.StatusConflict
-	case errors.Is(err, errScopeName):
-		return http.StatusBadRequest
-	}
-	return statusOf(err)
-}
-
-// scopeAnswer is answer with the status of the scope errors.
-func scopeAnswer(w http.ResponseWriter, status int, v any, err error) {
-	if err != nil {
-		writeJSON(w, scopeStatus(err), map[string]string{"error": err.Error()})
-		return
-	}
-	answer(w, status, v, nil)
-}
-
 // createScope makes a scope with a new key. own names the project that the scope is made for, or is nil.
 func (p *Portal) createScope(ctx context.Context, actor string, name string, members []ScopeMember, profiles []string, own *ScopeMember) (NewScope, error) {
 	key, err := p.storeScope(name, members, profiles, own)
-	p.srv.Audit(gateway.AuditEntry{Actor: actor, Action: "scope.create", Target: name, Result: resultOf(err), Detail: errText(err, membersText(members, profiles))})
-	if err != nil {
+	if err = p.recordAs(actor, gateway.AuditEntry{Action: "scope.create", Target: name, Detail: membersText(members, profiles)}, "refused", err); err != nil {
 		return NewScope{}, err
 	}
 	p.pushHeld(ctx)
@@ -110,26 +87,11 @@ func (p *Portal) storeScope(name string, members []ScopeMember, profiles []strin
 	}
 	return key, p.scopes.change(func(scopes map[string]*storedScope) error {
 		if _, ok := scopes[name]; ok {
-			return ErrScopeExists
+			return errScopeExists
 		}
 		scopes[name] = sc
 		return nil
 	})
-}
-
-// resultOf and errText fill an audit entry from an error.
-func resultOf(err error) string {
-	if err != nil {
-		return "refused"
-	}
-	return "ok"
-}
-
-func errText(err error, ok string) string {
-	if err != nil {
-		return err.Error()
-	}
-	return ok
 }
 
 // membersText names the members and profiles of a scope for the audit.
@@ -160,7 +122,7 @@ func (p *Portal) updateScope(ctx context.Context, actor, name string, edit scope
 		err = p.scopes.change(func(scopes map[string]*storedScope) error {
 			sc := scopes[name]
 			if sc == nil {
-				return ErrNoScope
+				return errNoScope
 			}
 			now := p.opt.Now().UTC().Truncate(time.Second)
 			for _, m := range members {
@@ -175,8 +137,7 @@ func (p *Portal) updateScope(ctx context.Context, actor, name string, edit scope
 			return nil
 		})
 	}
-	p.srv.Audit(gateway.AuditEntry{Actor: actor, Action: "scope.update", Target: name, Result: resultOf(err), Detail: errText(err, membersText(members, profiles))})
-	if err != nil {
+	if err = p.recordAs(actor, gateway.AuditEntry{Action: "scope.update", Target: name, Detail: membersText(members, profiles)}, "refused", err); err != nil {
 		return ScopeInfo{}, err
 	}
 	p.pushHeld(ctx)
@@ -193,13 +154,12 @@ func (p *Portal) rotateScope(actor, name string) (NewScope, error) {
 	err = p.scopes.change(func(scopes map[string]*storedScope) error {
 		sc := scopes[name]
 		if sc == nil {
-			return ErrNoScope
+			return errNoScope
 		}
 		sc.Hash, sc.Created, sc.LastUsed = hash, p.opt.Now().UTC().Truncate(time.Second), time.Time{}
 		return nil
 	})
-	p.srv.Audit(gateway.AuditEntry{Actor: actor, Action: "scope.rotate", Target: name, Result: resultOf(err), Detail: errText(err, "")})
-	if err != nil {
+	if err = p.recordAs(actor, gateway.AuditEntry{Action: "scope.rotate", Target: name}, "refused", err); err != nil {
 		return NewScope{}, err
 	}
 	sc, err := p.scopes.get(name)
@@ -210,13 +170,12 @@ func (p *Portal) rotateScope(actor, name string) (NewScope, error) {
 func (p *Portal) removeScope(ctx context.Context, actor, name string) error {
 	err := p.scopes.change(func(scopes map[string]*storedScope) error {
 		if scopes[name] == nil {
-			return ErrNoScope
+			return errNoScope
 		}
 		delete(scopes, name)
 		return nil
 	})
-	p.srv.Audit(gateway.AuditEntry{Actor: actor, Action: "scope.remove", Target: name, Result: resultOf(err), Detail: errText(err, "")})
-	if err == nil {
+	if err = p.recordAs(actor, gateway.AuditEntry{Action: "scope.remove", Target: name}, "refused", err); err == nil {
 		p.pushHeld(ctx)
 	}
 	return err
@@ -230,7 +189,7 @@ func (p *Portal) ownScope(ctx context.Context, actor, host, project string) (New
 	for _, name := range []string{project, host + "-" + project} {
 		var ns NewScope
 		ns, err = p.createOwn(ctx, actor, name, m)
-		if !errors.Is(err, ErrScopeExists) && !errors.Is(err, errScopeName) {
+		if !errors.Is(err, errScopeExists) && !errors.Is(err, errScopeName) {
 			return ns, err
 		}
 	}
@@ -251,16 +210,15 @@ func (p *Portal) createOwn(ctx context.Context, actor, name string, m ScopeMembe
 	sc := &storedScope{Name: name, Members: []ScopeMember{m}, Own: &m, Hash: hash, Created: now, Added: map[string]time.Time{m.String(): now}}
 	err = p.scopes.change(func(scopes map[string]*storedScope) error {
 		if _, ok := scopes[name]; ok {
-			return ErrScopeExists
+			return errScopeExists
 		}
 		scopes[name] = sc
 		return nil
 	})
-	if errors.Is(err, ErrScopeExists) {
+	if errors.Is(err, errScopeExists) {
 		return NewScope{}, err
 	}
-	p.srv.Audit(gateway.AuditEntry{Actor: actor, Project: m.Project, Action: "scope.create", Target: name, Result: resultOf(err), Detail: errText(err, m.String())})
-	if err != nil {
+	if err = p.recordAs(actor, gateway.AuditEntry{Project: m.Project, Action: "scope.create", Target: name, Detail: m.String()}, "refused", err); err != nil {
 		return NewScope{}, err
 	}
 	p.pushHeld(ctx)
@@ -421,20 +379,14 @@ func (p *Portal) apiScopes(w http.ResponseWriter, _ *http.Request) {
 func (p *Portal) apiScope(w http.ResponseWriter, r *http.Request) {
 	sc, err := p.scopes.get(r.PathValue("scope"))
 	if err != nil {
-		scopeAnswer(w, 0, nil, err)
+		apiError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, p.info(sc))
 }
 
-func (p *Portal) apiCreateScope(w http.ResponseWriter, r *http.Request) {
-	var edit scopeEdit
-	if err := decodeJSON(w, r, "scope", &edit); err != nil {
-		apiError(w, err)
-		return
-	}
-	ns, err := p.createScope(r.Context(), user(r.Context()), edit.Name, deref(edit.Members), deref(edit.Profiles), nil)
-	scopeAnswer(w, http.StatusCreated, ns, err)
+func (p *Portal) apiCreateScope(r *http.Request, edit scopeEdit) (any, error) {
+	return p.createScope(r.Context(), user(r.Context()), edit.Name, deref(edit.Members), deref(edit.Profiles), nil)
 }
 
 // deref gives the slice of a pointer, or nil.
@@ -445,25 +397,18 @@ func deref[T any](s *[]T) []T {
 	return *s
 }
 
-func (p *Portal) apiUpdateScope(w http.ResponseWriter, r *http.Request) {
-	var edit scopeEdit
-	if err := decodeJSON(w, r, "scope", &edit); err != nil {
-		apiError(w, err)
-		return
-	}
+func (p *Portal) apiUpdateScope(r *http.Request, edit scopeEdit) (any, error) {
 	if edit.Name != "" && edit.Name != r.PathValue("scope") {
-		apiError(w, badRequest("the name of a scope cannot change: remove it and add it again"))
-		return
+		return nil, badRequest("the name of a scope cannot change: remove it and add it again")
 	}
-	info, err := p.updateScope(r.Context(), user(r.Context()), r.PathValue("scope"), edit)
-	scopeAnswer(w, http.StatusOK, info, err)
+	return p.updateScope(r.Context(), user(r.Context()), r.PathValue("scope"), edit)
 }
 
 func (p *Portal) apiRotateScope(w http.ResponseWriter, r *http.Request) {
 	ns, err := p.rotateScope(user(r.Context()), r.PathValue("scope"))
-	scopeAnswer(w, http.StatusCreated, ns, err)
+	answer(w, http.StatusCreated, ns, err)
 }
 
 func (p *Portal) apiRemoveScope(w http.ResponseWriter, r *http.Request) {
-	scopeAnswer(w, http.StatusNoContent, nil, p.removeScope(r.Context(), user(r.Context()), r.PathValue("scope")))
+	answer(w, http.StatusNoContent, nil, p.removeScope(r.Context(), user(r.Context()), r.PathValue("scope")))
 }

@@ -95,8 +95,8 @@ func (p *Portal) createScopeForm(w http.ResponseWriter, r *http.Request) {
 	form := scopeForm{Name: strings.TrimSpace(r.PostFormValue("name")), Members: formMembers(r), Profiles: r.PostForm["profile"]}
 	ns, err := p.createScope(r.Context(), user(r.Context()), form.Name, form.Members, form.Profiles, nil)
 	if err != nil {
-		form.Problem = strings.TrimPrefix(err.Error(), errBadRequest.Error()+": ")
-		p.renderScopes(w, r, scopeStatus(err), form)
+		form.Problem = problemText(err)
+		p.renderScopes(w, r, statusOf(err), form)
 		return
 	}
 	p.showKey(w, r, ns, "The scope was added.")
@@ -165,7 +165,7 @@ func (p *Portal) editScopeForm(w http.ResponseWriter, r *http.Request) {
 			p.render(w, r, http.StatusNotFound, "notfound", "Not found", "scopes", "That scope does not exist.")
 			return
 		}
-		p.renderScope(w, r, scopeStatus(err), sc, scopeForm{Name: name, Members: members, Profiles: profiles, Problem: strings.TrimPrefix(err.Error(), errBadRequest.Error()+": ")})
+		p.renderScope(w, r, statusOf(err), sc, scopeForm{Name: name, Members: members, Profiles: profiles, Problem: problemText(err)})
 		return
 	}
 	p.redirect(w, r, "/scopes/"+url.PathEscape(name), "scope-updated")

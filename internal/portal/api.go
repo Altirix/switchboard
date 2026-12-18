@@ -59,15 +59,15 @@ func (p *Portal) routes() {
 // coreRoutes are the projects, the sessions, the kinds, the audit and the overview.
 func (p *Portal) coreRoutes(m *http.ServeMux, h string) {
 	m.HandleFunc("GET /api/v1/projects", p.apiProjects)
-	m.HandleFunc("POST /api/v1/projects", p.apiAddProject)
-	m.HandleFunc("PATCH /api/v1/projects/{project}", p.apiUpdateProject)
+	m.HandleFunc("POST /api/v1/projects", jsonAPI("project", http.StatusCreated, p.apiAddProject))
+	m.HandleFunc("PATCH /api/v1/projects/{project}", jsonAPI("project", http.StatusOK, p.apiUpdateProject))
 	m.HandleFunc("DELETE /api/v1/projects/{project}", p.apiRemoveProject)
 	m.HandleFunc("GET /api/v1/projects/{project}/sessions", p.apiSessions)
 	m.HandleFunc("GET /api/v1/sessions", p.apiSessions)
 	m.HandleFunc("GET /api/v1/sessions/{id}", p.apiSession)
-	m.HandleFunc("POST /api/v1/sessions/{id}/end", p.apiEnd)
-	m.HandleFunc("POST /api/v1/sessions/{id}/restart", p.apiRestart)
-	m.HandleFunc("DELETE /api/v1/sessions/{id}", p.apiDiscard)
+	m.HandleFunc("POST /api/v1/sessions/{id}/end", p.apiSessionDo("end"))
+	m.HandleFunc("POST /api/v1/sessions/{id}/restart", p.apiSessionDo("restart"))
+	m.HandleFunc("DELETE /api/v1/sessions/{id}", p.apiSessionDo("discard"))
 	m.HandleFunc("GET /api/v1/kinds", p.apiKinds)
 	m.HandleFunc("GET /api/v1/audit", p.apiAudit)
 	m.HandleFunc("GET /api/v1/events", p.apiEvents)
@@ -113,6 +113,20 @@ func answer(w http.ResponseWriter, status int, v any, err error) {
 	}
 }
 
+// jsonAPI makes an API handler that reads a JSON body into a T, gives it to do, and answers with do's result and
+// the status, or with the error.
+func jsonAPI[T any](what string, status int, do func(r *http.Request, body T) (any, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body T
+		if err := decodeJSON(w, r, what, &body); err != nil {
+			apiError(w, err)
+			return
+		}
+		v, err := do(r, body)
+		answer(w, status, v, err)
+	}
+}
+
 // decodeJSON reads a small JSON body with known fields only into v.
 func decodeJSON(w http.ResponseWriter, r *http.Request, what string, v any) error {
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
@@ -141,17 +155,17 @@ func statusOf(err error) int {
 	switch {
 	case errors.Is(err, gateway.ErrNoSession), errors.Is(err, store.ErrNotFound), errors.Is(err, errNoProject),
 		errors.Is(err, unitscap.ErrNotHeld), errors.Is(err, sharedcap.ErrNoChange), errors.Is(err, recordscap.ErrNoConflict), errors.Is(err, render.ErrNotFound),
-		errors.Is(err, gateway.ErrNoKind):
+		errors.Is(err, gateway.ErrNoKind), errors.Is(err, errNoHost), errors.Is(err, errNoScope):
 		return http.StatusNotFound
 	case errors.Is(err, gateway.ErrProjectExists), errors.Is(err, gateway.ErrProjectBusy), errors.Is(err, gateway.ErrProjectChanged),
-		errors.Is(err, store.ErrExists),
+		errors.Is(err, store.ErrExists), errors.Is(err, errHostExists), errors.Is(err, errHostNix), errors.Is(err, errScopeExists),
 		errors.Is(err, cachecap.ErrBuilding), errors.Is(err, gateway.ErrNoRunner):
 		return http.StatusConflict
 	case errors.Is(err, store.ErrTooLarge), errors.Is(err, store.ErrQuota), errors.As(err, &mbe):
 		return http.StatusRequestEntityTooLarge
 	case errors.Is(err, errNoDownload):
 		return http.StatusForbidden
-	case errors.Is(err, store.ErrName), errors.Is(err, store.ErrBadTags), errors.Is(err, store.ErrNotesSize), errors.Is(err, errBadRequest):
+	case errors.Is(err, store.ErrName), errors.Is(err, store.ErrBadTags), errors.Is(err, store.ErrNotesSize), errors.Is(err, errBadRequest), errors.Is(err, errScopeName):
 		return http.StatusBadRequest
 	}
 	return http.StatusInternalServerError
@@ -165,6 +179,11 @@ var (
 
 func badRequest(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", errBadRequest, fmt.Sprintf(format, a...))
+}
+
+// problemText is an error's text for a page, without its "bad request" start.
+func problemText(err error) string {
+	return strings.TrimPrefix(err.Error(), errBadRequest.Error()+": ")
 }
 
 // ProjectInfo is a project as the API gives it.
@@ -213,20 +232,14 @@ func (p *Portal) addProject(r *http.Request, pr gateway.Project) (gateway.Projec
 	return added, badRequestUnless(err, gateway.ErrProjectExists)
 }
 
-func (p *Portal) apiAddProject(w http.ResponseWriter, r *http.Request) {
-	var pr gateway.Project
-	if err := decodeJSON(w, r, "project", &pr); err != nil {
-		apiError(w, err)
-		return
-	}
+func (p *Portal) apiAddProject(r *http.Request, pr gateway.Project) (any, error) {
 	added, err := p.addProject(r, pr)
 	if err != nil {
-		apiError(w, err)
-		return
+		return nil, err
 	}
 	created := ProjectCreated{ProjectInfo: ProjectInfo{Project: added, MCPAddress: p.mcpAddress(added.Name)}}
 	created.Scope, created.ScopeError = p.projectScope(r, p.cfg.Host, added.Name)
-	writeJSON(w, http.StatusCreated, created)
+	return created, nil
 }
 
 // projectEdit is the body of PATCH /api/v1/projects/{project}. The name and the kind may be in it, as GET gives
@@ -255,14 +268,9 @@ func (p *Portal) updateProject(r *http.Request, name string, edit projectEdit) (
 	return updated, badRequestUnless(err, gateway.ErrProjectBusy, gateway.ErrProjectChanged)
 }
 
-func (p *Portal) apiUpdateProject(w http.ResponseWriter, r *http.Request) {
-	var edit projectEdit
-	if err := decodeJSON(w, r, "project", &edit); err != nil {
-		apiError(w, err)
-		return
-	}
+func (p *Portal) apiUpdateProject(r *http.Request, edit projectEdit) (any, error) {
 	updated, err := p.updateProject(r, r.PathValue("project"), edit)
-	answer(w, http.StatusOK, ProjectInfo{Project: updated, Live: p.srv.Live(updated.Name), MCPAddress: p.mcpAddress(updated.Name)}, err)
+	return ProjectInfo{Project: updated, Live: p.srv.Live(updated.Name), MCPAddress: p.mcpAddress(updated.Name)}, err
 }
 
 // removeProjectNamed removes a project, then its samples, so that a new project with the same name starts empty.
@@ -314,13 +322,11 @@ func (p *Portal) sessionDo(r *http.Request, id, action string) error {
 	return p.record(r, gateway.AuditEntry{Project: s.Project, Session: id, Action: "session." + action, Target: s.Branch()}, "failed", err)
 }
 
-func (p *Portal) apiEnd(w http.ResponseWriter, r *http.Request)     { p.apiSessionDo(w, r, "end") }
-func (p *Portal) apiRestart(w http.ResponseWriter, r *http.Request) { p.apiSessionDo(w, r, "restart") }
-
-func (p *Portal) apiDiscard(w http.ResponseWriter, r *http.Request) { p.apiSessionDo(w, r, "discard") }
-
-func (p *Portal) apiSessionDo(w http.ResponseWriter, r *http.Request, action string) {
-	answer(w, http.StatusAccepted, nil, p.sessionDo(r, r.PathValue("id"), action))
+// apiSessionDo is the API of one action on a session.
+func (p *Portal) apiSessionDo(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		answer(w, http.StatusAccepted, nil, p.sessionDo(r, r.PathValue("id"), action))
+	}
 }
 
 func (p *Portal) apiKinds(w http.ResponseWriter, _ *http.Request) {
