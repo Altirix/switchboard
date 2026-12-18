@@ -107,21 +107,30 @@ func projectsPath(stateDir string) string { return filepath.Join(stateDir, "proj
 
 // loadProjects reads projects.json. A missing file means no projects.
 func loadProjects(stateDir string) ([]Project, error) {
-	b, err := os.ReadFile(projectsPath(stateDir))
+	var f projectsFile
+	err := readStateFile(projectsPath(stateDir), "projects", &f)
+	return f.Projects, err
+}
+
+// readStateFile reads a JSON file of the state folder, of version 1, into v. A missing file leaves v as it is.
+func readStateFile(path, what string, v any) error {
+	b, err := os.ReadFile(path) //nolint:gosec // G304: the path is in the config's state folder.
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil
+	}
+	var head struct {
+		Version int `json:"version"`
+	}
+	if err == nil {
+		err = errors.Join(json.Unmarshal(b, &head), json.Unmarshal(b, v))
 	}
 	if err != nil {
-		return nil, fmt.Errorf("projects: %w", err)
+		return fmt.Errorf("%s: %w", what, err)
 	}
-	var f projectsFile
-	if err := json.Unmarshal(b, &f); err != nil {
-		return nil, fmt.Errorf("projects: %w", err)
+	if head.Version != 1 {
+		return fmt.Errorf("%s: version %d is not known", what, head.Version)
 	}
-	if f.Version != 1 {
-		return nil, fmt.Errorf("projects: version %d is not known", f.Version)
-	}
-	return f.Projects, nil
+	return nil
 }
 
 // saveProjects writes projects.json in one step: a crash leaves the old file or the new one, never a part.

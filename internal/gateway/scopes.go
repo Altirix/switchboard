@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -52,25 +51,14 @@ func scopesPath(stateDir string) string { return filepath.Join(stateDir, "scopes
 
 // loadScopes reads the scopes that the hub last sent. A missing file means no scope holds a project yet.
 func loadScopes(stateDir string) (*scopeBook, error) {
-	b := &scopeBook{path: scopesPath(stateDir), held: map[string][]string{}}
-	raw, err := os.ReadFile(b.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return b, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("scopes: %w", err)
-	}
 	var f scopesFile
-	if err := json.Unmarshal(raw, &f); err != nil {
-		return nil, fmt.Errorf("scopes: %w", err)
+	if err := readStateFile(scopesPath(stateDir), "scopes", &f); err != nil {
+		return nil, err
 	}
-	if f.Version != 1 {
-		return nil, fmt.Errorf("scopes: version %d is not known", f.Version)
+	if f.Held == nil {
+		f.Held = map[string][]string{}
 	}
-	if f.Held != nil {
-		b.held = f.Held
-	}
-	return b, nil
+	return &scopeBook{path: scopesPath(stateDir), held: f.Held}, nil
 }
 
 // HeldScopes gives the scopes that hold each project, as the hub last sent them.
