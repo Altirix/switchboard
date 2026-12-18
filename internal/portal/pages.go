@@ -277,8 +277,13 @@ func (p *Portal) sessionPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := map[string]any{"S": s}
-	if p.views && slices.ContainsFunc(p.viewKinds(), func(v viewRow) bool { return v.Kind == s.Kind }) {
-		data["View"] = p.link("/views/" + s.Kind)
+	if v := p.viewOf(s.Kind); v != nil {
+		switch {
+		case !v.PerSession():
+			data["View"] = p.link("/views/" + s.Kind)
+		case hasDisplay(s):
+			data["View"] = p.link("/views/" + s.Kind + "/" + s.Session)
+		}
 	}
 	if p.opt.Units != nil {
 		if lead, err := p.opt.Units.LeadOf(s.Project); err == nil {

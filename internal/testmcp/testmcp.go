@@ -41,7 +41,8 @@ const EnvVar = "SWITCHBOARD_TEST_MCP"
 // Mode values for EnvVar. ModeNoise writes a line that is not JSON before it starts. ModeHuge answers whoami with a
 // line of 2 MiB. ModeStubborn ignores SIGTERM and does not exit when its input ends. ModePaged gives tools/list in
 // pages of two tools. ModeBadInit answers initialize with an error. ModeHangInit does not answer initialize, except
-// in the gateway's probe. ModeDeaf stops reading its input at the first tools/call, until SIGTERM.
+// in the gateway's probe. ModeDeaf stops reading its input at the first tools/call, until SIGTERM. ModeDisplay is a
+// sidecar that serves a display over HTTP: see Display.
 const (
 	ModeServe    = "serve"
 	ModeNoise    = "noise"
@@ -52,6 +53,7 @@ const (
 	ModeHangInit = "hanginit"
 	ModeDeaf     = "deaf"
 	ModeSidecar  = "sidecar"
+	ModeDisplay  = "display"
 )
 
 // SocketVar names the socket of a sidecar in ModeSidecar. When StubbornVar is set too, the sidecar ignores SIGTERM.

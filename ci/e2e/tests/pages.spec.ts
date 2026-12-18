@@ -19,6 +19,7 @@ const pages: [string, string][] = [
   ['Resources', `/${host}/resources`],
   ['Views', `/${host}/views`],
   ['View', `/${host}/views/browser`],
+  ['View with a display per session', `/${host}/views/screen`],
   ['Render', `/${host}/views/boards`],
   ['Render diff', `/${host}/views/boards?diff=1`],
   ['Drain', `/${host}/drain`],
@@ -44,12 +45,18 @@ for (const colorScheme of ['light', 'dark'] as const) {
       });
     }
 
-    test('a session and a sample pass axe', async ({ page }) => {
+    test('a session, a session display and a sample pass axe', async ({ page }) => {
       await open(page, `/${host}/sessions`);
       await page.locator('table a[href*="/sessions/"]').first().click();
       await expect(page.locator('h1')).toBeVisible();
       await expectAccessible(page, 'Session');
       await expectValidHTML(page, 'Session');
+
+      await open(page, `/${host}/views/screen`);
+      await page.locator('table a[href*="/views/screen/"]').first().click();
+      await expect(page.locator('iframe.display')).toBeVisible();
+      await expectAccessible(page, 'Session display');
+      await expectValidHTML(page, 'Session display');
 
       await open(page, `/${host}/samples`);
       await page.locator('table a[href*="/samples/"]').first().click();

@@ -451,7 +451,7 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | `/<host>/branches` | The branches of each project's cache, when a kind has a git workspace. It shows ahead and behind the base branch, the session, and a GitHub compare link. |
 | `/<host>/evidence` | The evidence of a sample, when a kind has a git workspace with `records` or units for each sample. It shows the merged records, the files, and a link to the conflicts. |
 | `/<host>/resources` | The memory and CPU of each project now, against its caps and the memory budget. A chart shows the last 1, 6 or 24 hours, with evictions and drains. |
-| `/<host>/views` and `/<host>/views/<kind>` | The display or the renders of each kind with a view. See section 10.3. |
+| `/<host>/views`, `/<host>/views/<kind>` and `/<host>/views/<kind>/<session>` | The display or the renders of each kind with a view, and the display of each session. See section 10.3. |
 | `/<host>/units` | Units and their holders, when a kind has the `units` capability. You can break a claim, and mark a ready unit as reviewed. With `records`, it also shows the record conflicts, and you can pick a winner. |
 
 A project whose kind uses the relay has a deploy key panel on its page. It shows the public key that the relay made, and its fingerprint. It links to the deploy keys page on GitHub. "Check access" asks the relay to check the key. The result is OK, Read only or Refused, with the reason. The API is `GET /api/v1/projects/<p>/deploy-key` and `POST /api/v1/projects/<p>/access-check`. Each check is in the audit as `project.access_check`.
@@ -523,7 +523,11 @@ The portal cannot restart or change an endpoint. History, graphs and alerts stay
 
 ### 10.3 Views
 
-A view shows the display of a kind's servers, such as a browser that an agent drives. The display runs on its own host, behind the edge. The portal does not run it. The portal embeds it in a frame.
+A view shows the display of a kind's servers, such as a browser that an agent drives. A `vnc` view has one of these displays:
+
+1. One display for the kind. It runs on its own host, behind the edge. The portal embeds it in a frame.
+2. One display for each session, at an address that holds the session. See "A display for each session".
+3. One display for each session, from a sidecar of the session. The portal serves the page and passes the WebSocket on to the sidecar. See "A display in a sidecar".
 
 ```json
 "browser": {
@@ -536,16 +540,68 @@ A view shows the display of a kind's servers, such as a browser that an agent dr
 | Field | Default | Meaning |
 |---|---|---|
 | `view.type` | Required | `vnc` or `render` |
-| `view.url` | Required for `vnc` | The `http` or `https` address of the display page, such as noVNC |
+| `view.url` | `vnc` needs `url` or `sidecar` | The `http` or `https` address of the display page, such as noVNC. Its path and query can hold `{session}` and `{project}`. |
+| `view.sidecar` | `vnc` needs `url` or `sidecar` | The name of the kind's sidecar that serves the display's WebSocket. Do not set it with `url`. |
+| `view.web` | Required with `sidecar` | The absolute path of the folder of the display's page and files, such as noVNC's |
+| `view.path` | `vnc.html?autoconnect=1&resize=remote&path={display}/websockify` | The display page in `view.web`. Only with `sidecar`. |
 | `view.command` | Required for `render` | An absolute path, then the arguments. They can hold `{src}`, `{out}` and `{commit}`. |
 | `view.env` | None | The whole environment of the render command |
 | `view.version` | None | The versions of the render tools. A new version or command makes new renders. |
 | `view.timeout` | 5m | A longer render fails |
 | `view.maxBytes` | 256 MiB | The most that the files of one render can use |
 
-The Views page shows a card for each kind with a view. A card shows the kind's live sessions and links to its view. The view page has the frame and a link that opens the display in a new tab. A session's page has a View link when its kind has a view.
+The Views page shows a row for each kind with a view. A row shows the kind's sessions and links to its view. The view page has the frame and a link that opens the display in a new tab. A session's page has a View link when its kind has a view.
 
 The portal adds the origin of each view address to the `frame-src` of its Content-Security-Policy. A frame from another origin does not load. Put the display behind the same sign-on as the portal. The display's own server must let the portal's origin frame it.
+
+#### A display for each session
+
+When `view.url` holds `{session}` or `{project}`, each session has its own display. The portal fills in the values of the session. It escapes each value, so the value is one part of the path or the query. The templates must not be in the scheme or the host.
+
+```json
+"view": { "type": "vnc", "url": "https://edge.example/novnc/vnc.html?path=vnc/{session}" }
+```
+
+The Views page then lists the live sessions of the kind. Each one links to `/<host>/views/<kind>/<session>`. That page embeds the display of the session. A session's page links to its own display. A session that ends has no display page.
+
+#### A display in a sidecar
+
+With `view.sidecar`, a sidecar of each session gives the session's display. The sidecar takes a WebSocket on its socket, `{sidecar.<name>.socket}`, such as websockify does. The portal serves the display's page and files itself, from `view.web`:
+
+```json
+"capabilities": ["sidecars", "view"],
+"sidecars": {
+  "display": {
+    "command": ["/run/current-system/sw/bin/display-sidecar", "{sidecar.display.socket}"]
+  }
+},
+"view": { "type": "vnc", "sidecar": "display", "web": "/nix/store/...-novnc-1.7.0/share/webapps/novnc" }
+```
+
+In NixOS, set `view.web = "${pkgs.novnc}/share/webapps/novnc"`. Here `display-sidecar` is a script of your own. It starts Xvnc on a display of the session, then this command:
+
+```bash
+websockify --unix-listen=<socket> --unix-listen-mode=0660 --unix-target=<Xvnc socket>
+```
+
+websockify needs no `--web`, because the portal serves the files. Its socket mode is 0600 by default. Set 0660, so that the gateway's group can connect.
+
+The portal serves the folder `/<host>/views/<kind>/<session>/display/` of each session:
+
+- `display/websockify` is the WebSocket. The portal passes it on to the socket of that session. A request to this path without `Upgrade: websocket` is not found.
+- Each other path is a file of `view.web`. A folder or a missing file is not found. The portal serves only `GET` and `HEAD`.
+- The page of the session embeds `view.path` in that folder. In `view.path`, `{display}` is the portal's path of the folder, without the first slash. noVNC needs it to find its WebSocket.
+
+The portal trusts only the bytes of the WebSocket from the sidecar. The server of a session runs as the same user as its sidecar, and both can write the socket folder. So the server can replace the sidecar's socket. A page from that socket would run as the portal's site, with the owner's sign-in. Thus the portal never shows a page or a header from the sidecar. The portal also protects the display like its own pages:
+
+- Only the signed-in owner gets through the edge to the portal.
+- The portal refuses a session that is not of the kind, or that ended. The path picks the socket of that session only.
+- A WebSocket must have the `Origin` header of the portal's own site.
+- The portal removes the owner's headers and cookies from the request. It removes the sidecar's cookies from the response.
+- When the sidecar does not switch to the WebSocket, the portal gives "Bad Gateway" with its own text.
+- The portal sets its own Content-Security-Policy on the files. Only the portal's pages can frame them. A page of `view.web` can run its own inline scripts, by their hashes, and no other inline script.
+
+With the runner, the sidecar runs as the servers' user, in the group of the gateway. Without the runner, the sidecar runs as the gateway's user. When the sidecar does not answer, the WebSocket gets "Bad Gateway".
 
 #### Render views
 

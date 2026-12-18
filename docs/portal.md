@@ -171,7 +171,7 @@ Lab pages have no host in the path. Host pages start with the host: `/<host>`. T
 | `/<host>/samples?project=<p>` | Samples |
 | `/<host>/samples/<sha256>` | Sample details |
 | `/<host>/evidence?project=<p>&sample=<sha256>` | Evidence |
-| `/<host>/views` and `/<host>/views/<name>` | Views |
+| `/<host>/views`, `/<host>/views/<name>` and `/<host>/views/<name>/<session>` | Views |
 | `/endpoints` | Endpoints (all hosts) |
 | `/<host>/resources` | Resources |
 | `/<host>/audit` | Audit |
@@ -321,8 +321,10 @@ The page is hidden when `endpoints.metricsUrl` is not set.
 
 | # | Element | Purpose |
 |---|---|---|
-| 1 | View list | One card per view: name, kind (`vnc` or `render`), sessions using it. |
+| 1 | View list | One row per view: name, kind (`vnc` or `render`), sessions using it. A view with a display per session also lists a link to each live session's display. |
 | 2 | Display page (`vnc`) | The noVNC view embedded, full width. A side list of the agents' windows by page title, from the sessions' last browser calls (PO3). "Open in new tab" for a full screen. |
+| 2a | Kind page with a display per session | A table of the live sessions. Each row has "Open display". |
+| 2b | Session display page (`/<host>/views/<kind>/<session>`) | The display of one session, full width, with a link to the session and "Open in new tab". The session's page links here. |
 | 3 | Render page (`render`) | Board and sheet images at the last commit. A toggle "Diff to main" overlays changes. A commit picker for history. |
 
 On a phone the display scales to the width. A "Keyboard" button opens the phone keyboard for the view.
