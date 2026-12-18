@@ -55,7 +55,7 @@ switchboard relay -config /etc/switchboard/relay.json -check
 | `deployKeys` | `false` | The relay makes a deploy key for each project. See section 5. |
 | `syncEvery` | 5m | The time between two syncs of every project |
 
-The project's `repo` is the remote. The relay reads the projects from the gateway.
+The project's `repo` is the remote. The relay reads the projects from the gateway. A repo on the relay's host must be an absolute path outside `stateDir`. The relay ignores a project whose name or branch is not valid, and logs a warning. Each git command against a remote stops after one hour.
 
 ## 3. Gate rules
 

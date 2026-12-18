@@ -318,7 +318,7 @@ A project is user data, not setup. The gateway keeps projects in `<stateDir>/pro
 |---|---|---|
 | `name` | Required | 1 to 63 of `a-z`, `0-9` and `-`. The MCP address is `/<name>/mcp`. |
 | `kind` | Required | A kind with `projects` set to true |
-| `repo` | None | The remote repository |
+| `repo` | None | The remote repository. A repo on the gateway's host must be an absolute path outside `stateDir`. |
 | `baseBranch` | `main` | New branches start from this branch |
 | `protected` | None | More branches that no session can write. The base branch is always protected. |
 | `maxSessions` | The kind's limit | It can lower the kind's limit, but not raise it |
@@ -429,9 +429,9 @@ To stop a server, the gateway closes its input and waits for `stopGrace`. Then i
 
 | HTTP status | Cause |
 |---|---|
-| 400 | No `Mcp-Session-Id`, a body that is not JSON, an unsupported `Mcp-Protocol-Version`, a bad `initialize`, or a bad `?branch=`. Also a batch of more than 100 messages. |
-| 403 | An `Origin` that is not in `allowedOrigins` |
-| 404 | An unknown project or session. Send `initialize` again. |
+| 400 | No `Mcp-Session-Id`, a body that is not JSON, an unsupported `Mcp-Protocol-Version`, a bad `initialize`, or a bad `?branch=`. Also a batch of more than 100 messages. Also a request from the edge with `X-MCP-Client` or `X-Switchboard-Scope` two times. |
+| 403 | An `Origin` that is not in `allowedOrigins`. Also a scope that does not hold the project, whether the project exists or not. |
+| 404 | An unknown project or session, or a session that another client opened. Send `initialize` again. |
 | 406 | A GET without `text/event-stream` in `Accept` |
 | 409 | A second GET stream for one session |
 | 413 | A body over `maxBody` |
@@ -1087,7 +1087,9 @@ At a limit, the gateway ends the session that is idle longest. It does this only
 
 Each session has a client name. The gateway shows it in the portal, the audit and the log. By default the name comes from `clientInfo.name` in `initialize`. The agent chooses that name.
 
-Set `trustedProxies` to the addresses of the edge. Then the edge can name the client with the `X-MCP-Client` header, for example from the name of the token. The gateway reads the header only from those addresses. From other addresses, it ignores the header.
+Set `trustedProxies` to the addresses of the edge. Then the edge can name the client with the `X-MCP-Client` header, for example from the name of the token. The gateway reads the header only from those addresses. From other addresses, it ignores the header. The edge must set the header, not add it: a request with the header two times gets HTTP 400.
+
+A session answers only the client that the edge named when it opened. A request with the session's id from another client gets HTTP 404. Without names from the edge, the session id alone opens the session, so keep it secret.
 
 A scope from the edge also names the client: `scope:<name>`. See section 10.4.
 
@@ -1181,7 +1183,7 @@ It changes each rune that is not printable to a space, such as a control, bidi o
 
 ## 14. Connection limits
 
-These limits apply to each listener: the MCP listener, the relay API and the portal. They are fixed in this version.
+These limits apply to each listener: the MCP listener, the relay API, the portal and the remote runners. They are fixed in this version.
 
 | Limit | Value | Result |
 |---|---|---|
