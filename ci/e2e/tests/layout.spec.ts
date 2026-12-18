@@ -5,7 +5,7 @@
 // - No page scrolls sideways, and no box cuts off its content at the side.
 // - On a phone the list tables read as cards: a cell uses the width of its card, never a thin column.
 import { expect, test, type Page } from '@playwright/test';
-import { linkedPages, open, pages } from './support';
+import { follow, linkedPages, open, pages } from './support';
 
 const sizes = {
   desktop: { width: 1280, height: 900 },
@@ -87,8 +87,7 @@ const targets: [string, Opener][] = [
     name,
     async (page) => {
       await open(page, list);
-      await page.locator(link).first().click();
-      await expect(page.locator('h1')).toBeVisible();
+      await follow(page, link);
     },
   ]),
 ];
