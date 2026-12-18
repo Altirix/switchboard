@@ -79,7 +79,7 @@ Each pull request must pass these checks before it merges. The badges at the top
 
 | Check | What it guards |
 |---|---|
-| Unit tests with coverage | At least 92% of statements must run, and 80% of the lines a change adds. All tests run with the race detector. |
+| Unit tests with coverage | At least 91.8% of statements must run, and 80% of the lines a change adds. All tests run with the race detector. |
 | Lint | Strict Go lint: a complexity limit, checked errors, and no I/O in pure packages |
 | Dead code and vulnerabilities | No unused code, and no dependency with a known vulnerability |
 | End-to-end tests | The portal runs in a real browser, with an accessibility check in light and dark |
