@@ -370,10 +370,11 @@ func (r *Relay) contents(ctx context.Context, dir string, ids []string, sizes ma
 	}
 	for _, id := range ids {
 		header, rest, _ := strings.Cut(out, "\n")
-		size := int(sizes[id])
-		if !strings.HasPrefix(header, id+" ") || len(rest) < size+1 {
+		n := sizes[id]
+		if !strings.HasPrefix(header, id+" ") || n < 0 || n >= int64(len(rest)) {
 			return nil, fmt.Errorf("cat-file --batch: unexpected %q", header)
 		}
+		size := int(n)
 		contents[id], out = rest[:size], rest[size+1:]
 	}
 	return contents, nil

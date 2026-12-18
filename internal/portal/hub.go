@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/logtext"
 )
 
 // This file is the hub: one portal for the gateways of several hosts (docs/design.md, section 12.7). The hub reads
@@ -239,7 +240,7 @@ func (p *Portal) toPeer(pe *peer, r *httputil.ProxyRequest) {
 // refuses.
 func (p *Portal) peerDown(w http.ResponseWriter, r *http.Request, pe *peer, err error) {
 	if refused := (refusedAnswerError{}); errors.As(err, &refused) {
-		p.opt.Log.Warn("portal hub: refused an answer of a peer", "host", pe.name, "path", r.URL.Path, "reason", refused.why)
+		p.opt.Log.Warn("portal hub: refused an answer of a peer", "host", pe.name, "path", logtext.Clean(r.URL.Path), "reason", logtext.Clean(refused.why))
 		p.render(w, r, http.StatusBadGateway, "notfound", "Refused", "hosts",
 			fmt.Sprintf("Host %s gave an answer that the hub does not pass on: %s.", pe.name, refused.why))
 		return
