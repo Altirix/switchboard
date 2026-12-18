@@ -5,6 +5,7 @@
 package gate
 
 import (
+	"cmp"
 	"fmt"
 	"path"
 	"slices"
@@ -13,6 +14,9 @@ import (
 
 // DefaultMaxBlobSize is the blob size limit when a Policy sets none: 1 MiB (docs/design.md, section 12.8).
 const DefaultMaxBlobSize int64 = 1 << 20
+
+// DefaultMaxCommits is the commit limit of an update that sets none.
+const DefaultMaxCommits = 1000
 
 // AgentPrefix is the only branch prefix that sessions may push (docs/design.md, section 8.5).
 const AgentPrefix = "agent/"
@@ -32,6 +36,7 @@ const (
 	Delete         Reason = "delete"
 	NonFastForward Reason = "non-fast-forward"
 	WrongBranch    Reason = "wrong-branch"
+	TooManyCommits Reason = "too-many-commits"
 	BadPath        Reason = "bad-path"
 	PathNotAllowed Reason = "path-not-allowed"
 	BadSymlink     Reason = "bad-symlink"
@@ -71,14 +76,34 @@ type Update struct {
 	Old, New string
 	// FastForward is true when New descends from Old. The caller asks git. It is not read when Old is zero.
 	FastForward bool
-	// Paths lists every path that changed between Old and New.
-	Paths []string
-	// IDs gives the object id of each changed path at New. A deleted path has an id of only zeros.
-	IDs map[string]string
+	// Change is the change of the whole branch: from Old, or from where a new branch left its base, to New.
+	Change
+	// Commits lists every commit that the push brings, each with its own change. A path that a commit changes and a
+	// later commit changes back is not in the branch's change, but it is in the history that the remote gets.
+	Commits []Commit
+	// MaxCommits is the most commits that may pass. Zero or less means DefaultMaxCommits. The caller gives at most
+	// one commit more than the limit.
+	MaxCommits int
 	// Blobs lists every new blob that the push brings.
 	Blobs []Blob
-	// Symlinks lists every symbolic link that is new or changed between Old and New, with its target.
+}
+
+// Change is what one diff changes.
+type Change struct {
+	// Paths lists every changed path.
+	Paths []string
+	// IDs gives the object id of each changed path after the change. A deleted path has an id of only zeros.
+	IDs map[string]string
+	// Symlinks lists every symbolic link that is new or changed, with its target.
 	Symlinks []Symlink
+}
+
+// Commit is one commit of a push. Its change is against its parent. The change of a merge holds only the paths
+// whose content differs from every parent, as in git's combined diff: a path that is the same as in one parent
+// takes that parent's content, which the gate checks with that parent or which the remote has.
+type Commit struct {
+	ID string
+	Change
 }
 
 // Symlink is one symbolic link of a push: its path in the tree, and the target that its blob holds. Size is the
@@ -130,13 +155,26 @@ func Check(p Policy, u Update) *Refusal {
 	if r := checkRef(p, u); r != nil {
 		return r
 	}
-	if r := checkPaths(p, u); r != nil {
+	if limit := cmp.Or(max(u.MaxCommits, 0), DefaultMaxCommits); len(u.Commits) > limit {
+		return &Refusal{TooManyCommits, fmt.Sprintf("the push brings more than %d new commits", limit)}
+	}
+	if r := checkChange(p, u.Change); r != nil {
 		return r
 	}
-	if r := checkSymlinks(u.Symlinks); r != nil {
-		return r
+	for _, c := range u.Commits {
+		if r := checkChange(p, c.Change); r != nil {
+			r.Detail = fmt.Sprintf("commit %s: %s", c.ID, r.Detail)
+			return r
+		}
 	}
 	return checkBlobs(p, u.Blobs)
+}
+
+func checkChange(p Policy, c Change) *Refusal {
+	if r := checkPaths(p, c); r != nil {
+		return r
+	}
+	return checkSymlinks(c.Symlinks)
 }
 
 func checkRef(p Policy, u Update) *Refusal {
@@ -159,7 +197,7 @@ func checkRef(p Policy, u Update) *Refusal {
 	return nil
 }
 
-func checkPaths(p Policy, u Update) *Refusal {
+func checkPaths(p Policy, u Change) *Refusal {
 	for _, changed := range u.Paths {
 		if !validPath(changed) {
 			return &Refusal{BadPath, fmt.Sprintf("%q is not a clean relative path", changed)}

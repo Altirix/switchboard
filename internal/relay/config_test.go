@@ -22,8 +22,8 @@ func TestParseConfig(t *testing.T) {
 	if c.Gateway != "http://10.0.0.5:8412" || time.Duration(c.SyncEvery) != 5*time.Minute {
 		t.Errorf("config = %+v", c)
 	}
-	c, err = ParseConfig([]byte(`{"gateway":"https://g","secretFile":"/s","stateDir":"/d","syncEvery":"1m","sshCommand":"ssh","sshCommands":{"a":"ssh -i k"}}`))
-	if err != nil || time.Duration(c.SyncEvery) != time.Minute || c.SSHCommands["a"] != "ssh -i k" {
+	c, err = ParseConfig([]byte(`{"gateway":"https://g","secretFile":"/s","stateDir":"/d","syncEvery":"1m","sshCommand":"ssh","sshCommands":{"a":"ssh -i k"},"maxCommits":50}`))
+	if err != nil || time.Duration(c.SyncEvery) != time.Minute || c.SSHCommands["a"] != "ssh -i k" || c.MaxCommits != 50 {
 		t.Errorf("config = %+v, %v", c, err)
 	}
 	for name, body := range map[string]string{
@@ -37,6 +37,7 @@ func TestParseConfig(t *testing.T) {
 		"relative state":  `{"gateway":"http://g","secretFile":"/s","stateDir":"d"}`,
 		"key and keys":    `{"gateway":"http://g","secretFile":"/s","stateDir":"/d","deployKeys":true,"sshCommand":"ssh -i /k"}`,
 		"quoted state":    `{"gateway":"http://g","secretFile":"/s","stateDir":"/d'x","deployKeys":true}`,
+		"negative limit":  `{"gateway":"http://g","secretFile":"/s","stateDir":"/d","maxCommits":-1}`,
 	} {
 		if _, err := ParseConfig([]byte(body)); err == nil {
 			t.Errorf("%s: no error", name)

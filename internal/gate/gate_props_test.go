@@ -57,9 +57,14 @@ func genUpdate() *rapid.Generator[Update] {
 				SHA256: rapid.SampledFrom([]string{"aa", "bb", "cc"}).Draw(t, "sha"),
 			})
 		}
+		var commits []Commit
+		for range rapid.IntRange(0, 3).Draw(t, "commits") {
+			commits = append(commits, Commit{ID: tipA, Change: Change{Paths: rapid.SliceOfN(genPath(), 0, 2).Draw(t, "commit paths")}})
+		}
 		return Update{
 			Ref: ref, Old: genID().Draw(t, "old"), New: genID().Draw(t, "new"),
-			FastForward: rapid.Bool().Draw(t, "ff"), Paths: paths, Blobs: blobs,
+			FastForward: rapid.Bool().Draw(t, "ff"), Change: Change{Paths: paths}, Blobs: blobs,
+			Commits: commits, MaxCommits: rapid.IntRange(-1, 3).Draw(t, "max commits"),
 		}
 	})
 }
@@ -73,7 +78,16 @@ func mayPass(p Policy, u Update) bool {
 	}
 	ok := strings.HasPrefix(u.Ref, branchRefPrefix) && branch != "" && branch == p.AllowedBranch &&
 		!slices.Contains(p.Protected, branch) && !isZeroID(u.New) && (isZeroID(u.Old) || u.FastForward)
-	for _, path := range u.Paths {
+	maxCommits := u.MaxCommits
+	if maxCommits <= 0 {
+		maxCommits = DefaultMaxCommits
+	}
+	ok = ok && len(u.Commits) <= maxCommits
+	changed := slices.Clone(u.Paths)
+	for _, c := range u.Commits {
+		changed = append(changed, c.Paths...)
+	}
+	for _, path := range changed {
 		ok = ok && validPath(path) && Covered(p.AllowedPaths, path)
 	}
 	for _, b := range u.Blobs {
@@ -111,6 +125,7 @@ func genPassing(t *rapid.T) (Policy, Update) {
 	for range rapid.IntRange(0, 4).Draw(t, "files") {
 		path := rapid.SampledFrom(folders).Draw(t, "folder") + rapid.SampledFrom([]string{"x", "y/z"}).Draw(t, "file")
 		u.Paths = append(u.Paths, path)
+		u.Commits = append(u.Commits, Commit{ID: tipB, Change: Change{Paths: []string{path}}})
 		u.Blobs = append(u.Blobs, Blob{Path: path, Size: rapid.Int64Range(0, p.MaxBlobSize).Draw(t, "size"), SHA256: "bb"})
 	}
 	return p, u
