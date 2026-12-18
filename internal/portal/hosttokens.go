@@ -43,7 +43,7 @@ type tokenFolder struct {
 	uid int
 }
 
-// read reads the token file name. The folder must be the gateway's or root's, and only its owner may write to it.
+// read reads the token file name. It reports a problem of the file before a problem of the folder. The folder must be the gateway's or root's, and only its owner may write to it.
 // The file may be a link, also to a file outside the folder, as a secrets tool makes. The file that it names must be
 // a regular file of the gateway's user, and the group and other users must have no access to it. Root needs no rule
 // of its own: the gateway's user could not read a file of root with such a mode. It gives the token, trimmed.
@@ -52,12 +52,15 @@ func (tf tokenFolder) read(name string) ([]byte, error) {
 	if err := checkTokenName(name); err != nil {
 		return nil, err
 	}
-	if err := tf.check(name); err != nil {
-		return nil, err
-	}
 	// The name has no "/" and no dot first, so the path stays in dir. O_NONBLOCK keeps a named pipe from stopping
 	// the read. The checks below refuse it.
 	f, err := os.OpenFile(filepath.Join(dir, name), os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: a checked name.
+	if err != nil {
+		// A problem of the folder can be the cause, so it comes first.
+		if ferr := tf.check(name); ferr != nil {
+			return nil, ferr
+		}
+	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, tokenProblem(name, "there is no such file in %s, or its link points to no file", dir)
@@ -81,6 +84,10 @@ func (tf tokenFolder) read(name string) ([]byte, error) {
 		return nil, tokenProblem(name, "its mode %04o lets the group or other users use it: use 0600 or 0400", info.Mode().Perm())
 	case uid != tf.uid:
 		return nil, tokenProblem(name, "user %d owns it: the gateway's user %d must own it", uid, tf.uid)
+	}
+	// The folder is checked before a byte of the file is read.
+	if err := tf.check(name); err != nil {
+		return nil, err
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxToken+2))
 	if err != nil {

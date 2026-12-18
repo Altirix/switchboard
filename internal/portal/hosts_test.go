@@ -424,19 +424,6 @@ func TestATokenFileOfAnotherUserIsRefused(t *testing.T) {
 	}
 }
 
-func TestATokenFolderOfRootIsTaken(t *testing.T) {
-	t.Parallel()
-	hub := bareHub(t)
-	// The root folder belongs to root, and only root may write to it. It has no token file of this name.
-	asOther := restartedAs(t, hub, os.Geteuid()+1, func(c *gateway.PortalListener) { c.HostTokenDir = "/" })
-
-	_, reply := asOther.api(http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "no-such-token-file"}))
-
-	if !strings.Contains(reply, "there is no such file in /") {
-		t.Errorf("add with a token folder of root = %s", reply)
-	}
-}
-
 func TestAnAddWithABadTokenFileIsRefusedWithTheReason(t *testing.T) {
 	t.Parallel()
 	hub := newEnv(t)

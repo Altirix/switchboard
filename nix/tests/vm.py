@@ -67,6 +67,14 @@ with subtest("a project is data"):
     portal("POST", "/api/v1/projects", {"name": "app", "kind": "code", "repo": "/srv/remote.git"})
     machine.wait_until_succeeds("test -e /var/lib/switchboard/projects/app/cache.git/refs/heads/main", timeout=60)
 
+with subtest("a host's token file: the gateway's file in a folder of root is taken, a file of root is not"):
+    portal("POST", "/api/v1/hosts", {"name": "rea", "url": "http://192.0.2.14:8102", "tokenFile": "of-gateway"})
+    reply = machine.succeed(
+        "curl -s -X POST -H 'X-Forwarded-User: owner' -H 'X-Portal-Request: 1' -H 'Content-Type: application/json' "
+        f"""-d '{{"name":"kicad","url":"http://192.0.2.15:8102","tokenFile":"of-root"}}' {PORTAL}/api/v1/hosts"""
+    )
+    assert "user 0 owns it" in reply, reply
+
 if RUNNER:
     with subtest("the owner sets a limit below the cap of Nix"):
         limits = json.loads(portal("PUT", "/api/v1/kinds/code/limits", {"memoryMax": "", "tasksMax": "256"}))
