@@ -38,7 +38,7 @@ func (c *Capability) Prepare(ctx context.Context, s *gateway.Session) error {
 		return err
 	}
 	st.mu.Lock()
-	st.Branch, st.Base, st.ReadOnly, st.Derived, st.Published = b.branch, b.base, b.readOnly, b.derived, b.start
+	st.Branch, st.Base, st.ReadOnly, st.Derived, st.Published, st.Start = b.branch, b.base, b.readOnly, b.derived, b.start, b.start
 	st.capability = c
 	saved := st.saved()
 	st.mu.Unlock()

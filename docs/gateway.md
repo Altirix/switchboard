@@ -390,6 +390,8 @@ The end path makes a commit `WIP: session <id> (<reason>)` when files changed, t
 
 `workspace_status` shows the relay's last report on the branch: `pushed`, `refused` with the reason, or `waiting for the relay`.
 
+The workspace part of `workspace_status` also gives `start`: the commit that the clone started from. It is empty for a new branch in an empty cache. The session page shows it as the base commit.
+
 ## 7. Behaviour
 
 | Event | Result |

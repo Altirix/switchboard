@@ -263,6 +263,7 @@ func (p *Portal) sessionPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := map[string]any{"S": s}
+	p.sessionWork(r, s, data)
 	if v := p.viewOf(s.Kind); v != nil {
 		switch {
 		case !v.PerSession():

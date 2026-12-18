@@ -30,6 +30,9 @@ type Call struct {
 	// Result is "ok", "error" (the tool's result has isError) or "failed" (a JSON-RPC error).
 	Result string `json:"result"`
 	Detail string `json:"detail,omitempty"`
+	// Args are the call's arguments, cut to maxArgs. They stay out of the JSON: the portal shows them only after
+	// the owner asks, and audits that (docs/portal.md, PD12).
+	Args string `json:"-"`
 }
 
 // maxCalls is how many calls a session keeps.
@@ -40,6 +43,7 @@ const (
 	maxClient = 64
 	maxTool   = 128
 	maxDetail = 512
+	maxArgs   = 2048
 )
 
 // bounded makes a string from an agent or its server safe to keep and show. It cuts s to at most n bytes, drops
@@ -64,6 +68,8 @@ type SessionInfo struct {
 	Ended       time.Time `json:"ended,omitzero"`
 	DeleteAfter time.Time `json:"deleteAfter,omitzero"`
 	Calls       []Call    `json:"calls,omitempty"`
+	// Notices are the notices that wait for the agent's next call, oldest first.
+	Notices []string `json:"notices,omitempty"`
 }
 
 // Branch gives the session's branch from the workspace capability's status, or "".
@@ -92,9 +98,10 @@ func appendCapped[T any](s []T, v T, limit int) []T {
 
 func (s *Session) info() SessionInfo {
 	st := s.status()
-	calls := locked(&s.mu, func() []Call { return slices.Clone(s.calls) })
+	var notices []string
+	calls := locked(&s.mu, func() []Call { notices = slices.Clone(s.notices); return slices.Clone(s.calls) })
 	slices.Reverse(calls)
-	return SessionInfo{Status: st, Calls: calls}
+	return SessionInfo{Status: st, Calls: calls, Notices: notices}
 }
 
 // Sessions gives the live and parked sessions of a project, or of every project when project is "". Parked

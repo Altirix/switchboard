@@ -47,6 +47,11 @@
     root.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", () => {
       navigator.clipboard.writeText(b.dataset.copy).then(() => { b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy"; }, 1500); });
     }));
+    // Keyboard: give the keys to an element, such as the display's frame.
+    root.querySelectorAll("[data-focus]").forEach((b) => b.addEventListener("click", () => {
+      const t = document.getElementById(b.dataset.focus);
+      if (t) { t.focus(); }
+    }));
     root.querySelectorAll("[data-autosubmit]").forEach((s) => s.addEventListener("change", () => s.form.submit()));
     root.querySelectorAll("form[data-upload]").forEach(bindUpload);
   }

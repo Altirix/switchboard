@@ -18,8 +18,8 @@
 </section>
 {{else}}
 <div class="page-head"><div><h1>{{$d.Kind}}</h1><p class="sub">The live display. It takes your keyboard and mouse, so the agent sees what you do.</p></div>
-  <div class="actions"><a class="btn" href="{{$d.URL}}" rel="noopener noreferrer" target="_blank">Open in new tab ↗</a></div></div>
-<iframe class="display" src="{{$d.URL}}" title="Display of {{$d.Kind}}" allow="clipboard-read; clipboard-write; fullscreen"></iframe>
+  <div class="actions"><button class="btn" type="button" data-focus="display" title="Send your keys to the display">Keyboard</button><a class="btn" href="{{$d.URL}}" rel="noopener noreferrer" target="_blank">Open in new tab ↗</a></div></div>
+<iframe id="display" class="display" src="{{$d.URL}}" title="Display of {{$d.Kind}}" allow="clipboard-read; clipboard-write; fullscreen"></iframe>
 <section aria-labelledby="sessions-h">
   <div class="section-head"><h2 id="sessions-h">Sessions on this display</h2></div>
   {{if $d.Sessions}}<div class="card"><table class="list" data-cards>

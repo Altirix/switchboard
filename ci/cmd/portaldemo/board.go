@@ -53,7 +53,10 @@ func copySVG(src, out string) error {
 	return nil
 }
 
-// seedBoard fills a project's bare cache: main with the board, and the branch "agent" one commit ahead. It gives
+// boardBranch is the demo board's agent branch.
+const boardBranch = "agent/board"
+
+// seedBoard fills a project's bare cache: main with the board, and the branch "agent/board" one commit ahead. It gives
 // the two commits.
 func seedBoard(ctx context.Context, cache string) ([]string, error) {
 	g := gitx.Git{Name: "Demo Agent", Email: "agent@example.invalid"}
@@ -72,7 +75,7 @@ func seedBoard(ctx context.Context, cache string) ([]string, error) {
 	var commits []string
 	for _, step := range []struct{ dir, branch, message string }{
 		{"board/main", "main", "Place U1 and U2"},
-		{"board/agent", "agent", "Move U2 away from the connector"},
+		{"board/agent", boardBranch, "Move U2 away from the connector"},
 	} {
 		if step.branch != "main" {
 			if _, err := g.Run(ctx, work, "checkout", "--quiet", "-b", step.branch); err != nil {

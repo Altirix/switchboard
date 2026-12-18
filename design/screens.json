@@ -177,10 +177,10 @@
         {"role": "columnheader", "name": "Result"},
         {"role": "button", "name": "End with WIP push"},
         {"role": "button", "name": "Restart"},
-        {"role": "button", "name": "Show arguments", "drift": "No Show arguments button."},
-        {"role": "heading", "level": 2, "name": "/^Commits$/i", "drift": "No Commits card."},
-        {"role": "heading", "level": 2, "name": "/^Workspace$/i", "drift": "No Workspace card. The app shows a Session card with the session's keys and values."},
-        {"role": "heading", "level": 2, "name": "/^Notices/i", "drift": "No Notices card."}
+        {"role": "button", "name": "Show arguments"},
+        {"role": "heading", "level": 2, "name": "/^Commits$/i"},
+        {"role": "heading", "level": 2, "name": "/^Workspace$/i"},
+        {"role": "heading", "level": 2, "name": "/^Notices/i"}
       ]
     },
     {
@@ -405,7 +405,7 @@
       "elements": [
         {"role": "link", "name": "← Views"},
         {"role": "link", "name": "Open in new tab ↗"},
-        {"role": "button", "name": "Keyboard", "drift": "No Keyboard button."},
+        {"role": "button", "name": "Keyboard"},
         {"role": "heading", "level": 2, "name": "/^Sessions on this display/i"}
       ]
     },
@@ -418,9 +418,9 @@
       "elements": [
         {"role": "link", "name": "← Views"},
         {"text": "Commit"},
-        {"role": "link", "name": "Open session", "drift": "No Open session button."},
+        {"role": "link", "name": "Open session"},
         {"role": "checkbox", "name": "Diff to the base branch"},
-        {"role": "heading", "level": 2, "name": "/^Changed since/i", "drift": "No Changed since list."}
+        {"role": "heading", "level": 2, "name": "/^Changed since/i"}
       ]
     },
     {

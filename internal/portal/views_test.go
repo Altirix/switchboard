@@ -18,7 +18,7 @@ func TestViews(t *testing.T) {
 	}
 	contains(t, resp.Body, `href="/local/views"`, `href="/local/views/browser"`, ">vnc<", ">1<")
 	page := e.get("/local/views/browser", http.StatusOK)
-	contains(t, page, `<iframe class="display" src="https://edge.example/novnc/vnc.html?path=browser"`, "Open in new tab", `href="/local/sessions/`+sid+`"`)
+	contains(t, page, `<iframe id="display" class="display" src="https://edge.example/novnc/vnc.html?path=browser"`, `data-focus="display"`, ">Keyboard<", "Open in new tab", `href="/local/sessions/`+sid+`"`)
 	contains(t, e.get("/local/sessions/"+sid, http.StatusOK), `href="/local/views/browser"`)
 	e.get("/local/views/notes", http.StatusNotFound)
 }

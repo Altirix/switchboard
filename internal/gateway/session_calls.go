@@ -76,13 +76,17 @@ func (s *Session) request(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 	return s.forward(ctx, m)
 }
 
-// callOf describes a tools/call and its reply for the portal, without the arguments.
+// callOf describes a tools/call and its reply for the portal.
 func callOf(m, reply jsonrpc.Message, start, end time.Time) Call {
 	var p struct {
 		Name string `json:"name"`
 	}
-	p.Name, _, _ = callParams(m.Params)
-	c := Call{Time: start.UTC(), Tool: bounded(p.Name, maxTool), Duration: end.Sub(start), Size: len(reply.Result), Result: "ok"}
+	var args json.RawMessage
+	p.Name, args, _ = callParams(m.Params)
+	c := Call{
+		Time: start.UTC(), Tool: bounded(p.Name, maxTool), Duration: end.Sub(start), Size: len(reply.Result), Result: "ok",
+		Args: bounded(string(args), maxArgs),
+	}
 	if reply.Error != nil {
 		c.Result, c.Detail = "failed", bounded(reply.Error.Message, maxDetail)
 		return c
