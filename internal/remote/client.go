@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/child"
+	"github.com/Altirix/switchboard/internal/logtext"
 )
 
 // This file is the gateway's side: it takes a runner's connection and calls the runner's API over it.
@@ -96,10 +97,11 @@ func (c *Client) call(ctx context.Context, method, path string, body any) (*http
 	return resp, nil
 }
 
-// refusal is the runner's answer to a request that it did not run.
+// refusal is the runner's answer to a request that it did not run. The runner wrote it: it is cut short, and has no
+// line break that could forge a line of the gateway's log.
 func refusal(resp *http.Response) error {
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-	return fmt.Errorf("runner: %s", strings.TrimSpace(string(b)))
+	return fmt.Errorf("runner: %s", logtext.Clean(strings.TrimSpace(string(b))))
 }
 
 // Signal sends TERM or KILL to a unit that the runner started.

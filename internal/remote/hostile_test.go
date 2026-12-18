@@ -139,3 +139,18 @@ func TestLogStreamKeepsASidecarLineOfControlCharacters(t *testing.T) {
 		t.Fatalf("lines = %.40q, want the long line, then the next one", got)
 	}
 }
+
+func TestRunnersRefusalCannotForgeALogLine(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+PathSignal, func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "no\n{\"level\":\"ERROR\",\"msg\":\"forged\"}", http.StatusNotFound)
+	})
+	c := hostileRunner(t, mux)
+
+	err := c.Signal(ctx(t), "switchboard-s1.service", "TERM")
+
+	if err == nil || strings.ContainsAny(err.Error(), "\r\n") {
+		t.Fatalf("err = %q, want the refusal on one line", err)
+	}
+}
