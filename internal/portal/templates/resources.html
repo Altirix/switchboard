@@ -9,6 +9,8 @@
   <div class="tile"><p class="tile-label">Memory reserved</p><p class="tile-value">{{size $r.Reserved}}</p>
     {{if $r.Budget}}<meter min="0" max="100" value="{{percent $r.Reserved $r.Budget}}" aria-label="{{size $r.Reserved}} reserved of {{size $r.Budget}}"></meter><p class="muted small">A new session waits or evicts past {{size $r.Budget}}</p>{{else}}<p class="muted small">By memoryReserve of each kind</p>{{end}}</div>
   <div class="tile"><p class="tile-label">CPU now</p><p class="tile-value">{{cores $r.CPU}}</p><p class="muted small">Cores, over the last minute</p></div>
+  <div class="tile"><p class="tile-label">Evictions</p><p class="tile-value">{{len $d.Evictions}}</p>
+    <p class="muted small">{{with $d.Evictions}}Last 24 h, the last at <time datetime="{{iso (index . 0).Time}}" title="{{when (index . 0).Time}}">{{clock (index . 0).Time}}</time>{{else}}None in the last 24 h{{end}}</p></div>
 </div>
 
 <section aria-labelledby="projects-h">
@@ -27,13 +29,13 @@
 </section>
 
 <section aria-labelledby="chart-h">
-  <div class="section-head"><h2 id="chart-h">{{if $d.CPU}}CPU{{else}}Memory{{end}}, last {{$d.Range}}</h2></div>
+  <div class="section-head"><h2 id="chart-h">{{if $d.CPU}}CPU{{else}}Memory{{end}} used</h2>
+    <div class="chips" role="group" aria-label="Range">
+      {{range $d.Ranges}}<a class="chip" href="/{{$v.Host}}/resources?range={{.}}{{if $d.CPU}}&amp;metric=cpu{{end}}"{{if eq . $d.Range}} aria-current="true"{{end}}>{{.}}</a>{{end}}
+    </div></div>
   <div class="chips" role="group" aria-label="Measure">
     <a class="chip" href="/{{$v.Host}}/resources?range={{$d.Range}}"{{if not $d.CPU}} aria-current="true"{{end}}>Memory</a>
     <a class="chip" href="/{{$v.Host}}/resources?range={{$d.Range}}&amp;metric=cpu"{{if $d.CPU}} aria-current="true"{{end}}>CPU</a>
-  </div>
-  <div class="chips" role="group" aria-label="Range">
-    {{range $d.Ranges}}<a class="chip" href="/{{$v.Host}}/resources?range={{.}}{{if $d.CPU}}&amp;metric=cpu{{end}}"{{if eq . $d.Range}} aria-current="true"{{end}}>{{.}}</a>{{end}}
   </div>
   {{if $c.Lines}}
   {{if gt (len $c.Lines) 1}}<ul class="legend" aria-label="Legend">{{range $c.Lines}}<li><span class="swatch {{.Class}}" aria-hidden="true"></span>{{.Name}}</li>{{end}}</ul>{{end}}

@@ -25,14 +25,14 @@
   <div class="section-head"><h2 id="calls-h">Tool calls</h2><div class="head-actions"><span class="muted small">last 50</span>
     <form method="get"><button class="chip" type="submit" name="args" value="{{if $v.Data.Args}}0{{else}}1{{end}}" aria-pressed="{{if $v.Data.Args}}true{{else}}false{{end}}">Show arguments</button></form></div></div>
   {{if $s.Calls}}
-  <div class="card"><table class="list">
+  <div class="card"><table class="list" data-cards>
     <thead><tr><th scope="col">Time</th><th scope="col">Tool</th><th scope="col" class="right">Duration</th><th scope="col" class="right">Size</th><th scope="col">Result</th></tr></thead>
     <tbody>{{range $s.Calls}}<tr>
-      <td class="mono"><time datetime="{{iso .Time}}">{{clock .Time}}</time></td>
-      <td class="mono">{{.Tool}}{{if $v.Data.Args}}<div class="args muted small">{{or .Args "-"}}</div>{{end}}</td>
-      <td class="right">{{dur .Duration}}</td>
-      <td class="right">{{size (int64 .Size)}}</td>
-      <td>{{if eq .Result "ok"}}<span class="status tone-ok">{{template "mark" "✔"}} ok</span>{{else}}<span class="status tone-danger">{{template "mark" "✖"}} {{.Result}}</span>{{with .Detail}}<div class="muted small">{{.}}</div>{{end}}{{end}}</td>
+      <td class="mono" data-label="Time"><time datetime="{{iso .Time}}">{{clock .Time}}</time></td>
+      <td class="mono" data-label="Tool">{{.Tool}}{{if $v.Data.Args}}<div class="args muted small">{{or .Args "-"}}</div>{{end}}</td>
+      <td class="right" data-label="Duration">{{dur .Duration}}</td>
+      <td class="right" data-label="Size">{{size (int64 .Size)}}</td>
+      <td data-label="Result">{{if eq .Result "ok"}}<span class="status tone-ok">{{template "mark" "✔"}} ok</span>{{else}}<span class="status tone-danger">{{template "mark" "✖"}} {{.Result}}</span>{{with .Detail}}<div class="muted small">{{.}}</div>{{end}}{{end}}</td>
     </tr>{{end}}</tbody>
   </table></div>
   {{else}}{{template "empty" (dict "Title" "No tool calls yet.")}}{{end}}

@@ -2,6 +2,7 @@
 <div class="page-head">
   <div><h1>Evidence{{with $d.Project}} · {{.}}{{end}}</h1>
   <p class="sub">{{with $d.View}}{{if .Commit}}Read from {{.Branch}} at <span class="mono" title="{{.Commit}}">{{short .Commit}}</span>. Sessions write their own files. The lead's merge writes merged.jsonl.{{else if not .NeedSample}}The project's cache has no {{.Branch}} branch yet.{{end}}{{else}}No project keeps evidence.{{end}}</p></div>
+  {{with $d.View}}{{if not .NeedSample}}<div class="actions"><a class="btn" href="{{$d.JSON}}" download>Download JSON</a></div>{{end}}{{end}}
 </div>
 {{if $d.Projects}}
 <div class="chips" role="group" aria-label="Project">
@@ -15,8 +16,14 @@
 {{template "empty" (dict "Title" "Pick a sample." "Text" "This project keeps a folder of evidence for each sample.")}}
 {{else}}
 {{if .Conflicts}}<div class="banner tone-warn" role="status"><strong>{{.Conflicts}} record conflicts in {{.Records}}.</strong> <a href="/{{$v.Host}}/units?project={{$d.Project}}">Pick a winner on the Units page</a></div>{{end}}
+<form class="filter-bar start" method="get" action="/{{$v.Host}}/evidence" aria-label="Filter the evidence">
+  <input type="hidden" name="project" value="{{$d.Project}}"><input type="hidden" name="sample" value="{{$d.SHA}}"><input type="hidden" name="name" value="{{$d.Name}}">
+  <label class="field"><span>Filter</span><input type="search" name="q" value="{{$d.Q}}" placeholder="Address, value or path"></label>
+  {{if $d.Kinds}}<label class="field"><span>Kind</span><select name="kind"><option value="">all</option>{{range $d.Kinds}}<option value="{{.}}"{{if eq . $d.Kind}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{end}}
+  <button class="btn" type="submit">Filter</button>
+</form>
 {{if .Records}}<section aria-labelledby="merged-h">
-  <div class="section-head"><h2 id="merged-h">Merged records</h2></div>
+  <div class="section-head"><h2 id="merged-h">Merged records</h2>{{if $d.Total}}<span class="muted small">{{len .Merged}} of {{$d.Total}} shown</span>{{end}}</div>
   {{if .TooBig}}{{template "empty" (dict "Title" "merged.jsonl is too large to show." "Text" "Download it from the files below.")}}
   {{else if .Merged}}<div class="card"><table class="list" data-cards>
     <caption class="sr-only">Merged records in {{.Records}}</caption>
@@ -33,7 +40,7 @@
   {{else}}{{template "empty" (dict "Title" "No merged records." "Text" "The lead writes them with reduce_records, then saves.")}}{{end}}
 </section>{{end}}
 <section aria-labelledby="files-h">
-  <div class="section-head"><h2 id="files-h">Files</h2></div>
+  <div class="section-head"><h2 id="files-h">Files per session</h2><span class="muted small">Each session writes its own file. merged.jsonl is the lead's merge.</span></div>
   {{if .Files}}<div class="card"><table class="list" data-cards>
     <caption class="sr-only">Evidence files</caption>
     <thead><tr><th scope="col">Path</th><th scope="col" class="right">Size</th><th scope="col" class="right">Download</th></tr></thead>

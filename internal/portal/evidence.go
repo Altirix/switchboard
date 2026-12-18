@@ -274,19 +274,46 @@ func (p *Portal) evidencePage(w http.ResponseWriter, r *http.Request) {
 		return ""
 	}())
 	sha, name := evidenceQuery(r)
-	data := map[string]any{"Projects": projects, "Project": project, "SHA": sha}
+	data := map[string]any{"Projects": projects, "Project": project, "SHA": sha, "Name": name}
 	if project != "" {
 		view, err := p.evidenceOf(r.Context(), project, sha, name)
 		if err != nil {
 			p.render(w, r, statusOf(err), "notfound", "Not found", "evidence", "That project or sample does not exist, or the project keeps no evidence.")
 			return
 		}
-		data["View"] = view
+		q, kind := r.URL.Query().Get("q"), r.URL.Query().Get("kind")
+		data["Total"], data["Kinds"] = len(view.Merged), recordKinds(view.Merged)
+		filterEvidence(&view, q, kind)
+		data["View"], data["Q"], data["Kind"] = view, q, kind
+		data["JSON"] = "/api/v1/projects/" + url.PathEscape(project) + "/evidence?" + url.Values{"sample": {sha}, "name": {name}}.Encode()
 		if p.stores[p.kindOf(project)] {
 			data["Samples"], _ = p.samplesOf(project)
 		}
 	}
 	p.render(w, r, http.StatusOK, "evidence", "Evidence", "evidence", data)
+}
+
+// recordKinds gives the kinds of the records, in order, once each.
+func recordKinds(list []records.Record) []string {
+	var kinds []string
+	for _, r := range list {
+		if !slices.Contains(kinds, r.Kind) {
+			kinds = append(kinds, r.Kind)
+		}
+	}
+	slices.Sort(kinds)
+	return kinds
+}
+
+// filterEvidence keeps the merged records of a kind, or of every kind when kind is "", whose address or value holds
+// q, and the files whose path holds q. Case does not matter.
+func filterEvidence(view *evidenceView, q, kind string) {
+	q = strings.ToLower(strings.TrimSpace(q))
+	has := func(s string) bool { return strings.Contains(strings.ToLower(s), q) }
+	view.Merged = slices.DeleteFunc(view.Merged, func(r records.Record) bool {
+		return (kind != "" && r.Kind != kind) || (!has(r.Addr) && !has(r.Value))
+	})
+	view.Files = slices.DeleteFunc(view.Files, func(f evidenceFile) bool { return !has(f.Path) })
 }
 
 func (p *Portal) evidenceRoutes(m *http.ServeMux, h string) {
