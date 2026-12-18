@@ -68,11 +68,11 @@ with subtest("a project is data"):
     portal("POST", "/api/v1/projects", {"name": "app", "kind": "code", "repo": "/srv/remote.git"})
     machine.wait_until_succeeds("test -e /var/lib/switchboard/projects/app/cache.git/refs/heads/main", timeout=60)
 
-with subtest("the readiness probe passes once the relay calls"):
-    machine.wait_until_succeeds(f"curl -sf {READY}", timeout=60)
+with subtest("the readiness probe passes, and its relay warning passes once the relay calls"):
+    machine.wait_until_succeeds(f"curl -sf {READY} | jq -e '.warnings[] | select(.name == \"relay\") | .ok'", timeout=60)
     ready = json.loads(machine.succeed(f"curl -sf {READY}"))
     names = [c["name"] for c in ready["checks"]]
-    assert ready["ready"] and "relay" in names and ("runner" in names) == RUNNER, ready
+    assert ready["ready"] and ("runner" in names) == RUNNER, ready
 
 with subtest("a host's token file: the gateway's file in a folder of root is taken, a file of root is not"):
     portal("POST", "/api/v1/hosts", {"name": "rea", "url": "http://192.0.2.14:8102", "tokenFile": "of-gateway"})

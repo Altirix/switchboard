@@ -38,19 +38,20 @@ func readyz(t *testing.T, e *env, query string) (int, Readiness, string) {
 	return resp.StatusCode, rd, string(b)
 }
 
-// checkOf gives the check of the name, and fails the test when the result has none.
+// checkOf gives the check or warning of the name, and fails the test when the result has none.
 func checkOf(t *testing.T, rd Readiness, name string) Check {
 	t.Helper()
-	i := slices.IndexFunc(rd.Checks, func(c Check) bool { return c.Name == name })
+	all := slices.Concat(rd.Checks, rd.Warnings)
+	i := slices.IndexFunc(all, func(c Check) bool { return c.Name == name })
 	if i < 0 {
 		t.Fatalf("no check %q in %+v", name, rd)
 	}
-	return rd.Checks[i]
+	return all[i]
 }
 
 func checkNames(rd Readiness) []string {
 	var names []string
-	for _, c := range rd.Checks {
+	for _, c := range slices.Concat(rd.Checks, rd.Warnings) {
 		names = append(names, c.Name)
 	}
 	return names
@@ -239,14 +240,25 @@ func TestReadyzDoesNotWaitForARunnerThatHangs(t *testing.T) {
 	}
 }
 
-func TestReadyzFailsUntilTheRelayCalls(t *testing.T) {
+func TestReadyzWarnsUntilTheRelayCalls(t *testing.T) {
+	t.Parallel()
+	e, _ := relayEnv(t)
+
+	_, rd, _ := readyz(t, e, "")
+
+	if !slices.Equal(rd.Warned(), []string{CheckRelay}) || slices.Contains(rd.Failed(), CheckRelay) {
+		t.Fatalf("%+v", rd)
+	}
+}
+
+func TestReadyzStaysReadyWithoutTheRelay(t *testing.T) {
 	t.Parallel()
 	e, _ := relayEnv(t)
 
 	status, rd, _ := readyz(t, e, "")
 
-	if status != http.StatusServiceUnavailable || !slices.Contains(rd.Failed(), CheckRelay) {
-		t.Fatalf("status %d, %+v", status, rd)
+	if status != http.StatusOK || !rd.Ready {
+		t.Fatalf("a relay that has not called made the host not ready: status %d, %+v", status, rd)
 	}
 }
 

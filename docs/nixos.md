@@ -152,6 +152,8 @@ Then give `lab4` as the token file on the Hosts page. The gateway also writes to
 
 When the gateway stops, each live session makes a WIP commit and pushes it. Then the gateway stops each server. Before a host reset, drain the host in the portal. When the portal says "Safe to reset", no work is left on the host.
 
+When the gateway stops without its end path, the next start ends the orphaned sessions. See [gateway.md](gateway.md), section 13.
+
 ### 6.1 A health check at the edge
 
 The gateway's `GET /readyz` on `settings.listen` gives HTTP 503 when a new session cannot start, or while the host drains. See [gateway.md](gateway.md), section 12.3. The module does not use it. Give it to the edge, so that the edge stops sending sessions to a host that is not ready. For example, with Caddy:
@@ -165,9 +167,7 @@ services.caddy.virtualHosts."mcp.example.com".extraConfig = ''
 '';
 ```
 
-The probe needs no token, and it tells only the names and the states of its checks. To see why a check fails, run `curl http://127.0.0.1:8411/readyz?verbose` on the host. Set `settings.minFreeSpace` to change the free space that the `space` check asks for.
-
-When the gateway stops without its end path, the next start ends the orphaned sessions. See [gateway.md](gateway.md), section 13.
+A relay that does not call is only a warning in the body. It does not give HTTP 503, as new sessions still start. Watch `warnings` in your monitoring to see it. The probe needs no token, and it tells only the names and the states of its checks. To see why a check fails, run `curl http://127.0.0.1:8411/readyz?verbose` on the host. Set `settings.minFreeSpace` to change the free space that the `space` check asks for.
 
 ## 7. The VM test
 

@@ -48,16 +48,23 @@ type Check struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// Readiness is the result of the readiness probe. Ready is true when every check passes.
+// Readiness is the result of the readiness probe. Ready is true when every check in Checks passes. Warnings are
+// checks that do not decide Ready: a new session still starts when one fails, as with the relay.
 type Readiness struct {
-	Ready  bool    `json:"ready"`
-	Checks []Check `json:"checks"`
+	Ready    bool    `json:"ready"`
+	Checks   []Check `json:"checks"`
+	Warnings []Check `json:"warnings,omitempty"`
 }
 
 // Failed gives the names of the checks that failed.
-func (r Readiness) Failed() []string {
+func (r Readiness) Failed() []string { return failed(r.Checks) }
+
+// Warned gives the names of the warnings that failed.
+func (r Readiness) Warned() []string { return failed(r.Warnings) }
+
+func failed(checks []Check) []string {
 	var out []string
-	for _, c := range r.Checks {
+	for _, c := range checks {
 		if !c.OK {
 			out = append(out, c.Name)
 		}
@@ -67,9 +74,13 @@ func (r Readiness) Failed() []string {
 
 // Brief gives the result without the reasons.
 func (r Readiness) Brief() Readiness {
-	out := Readiness{Ready: r.Ready, Checks: slices.Clone(r.Checks)}
-	for i := range out.Checks {
-		out.Checks[i].Reason = ""
+	return Readiness{Ready: r.Ready, Checks: withoutReasons(r.Checks), Warnings: withoutReasons(r.Warnings)}
+}
+
+func withoutReasons(checks []Check) []Check {
+	out := slices.Clone(checks)
+	for i := range out {
+		out[i].Reason = ""
 	}
 	return out
 }
@@ -106,18 +117,20 @@ func (s *Server) newReadyBook() *readyBook {
 }
 
 // Ready runs the readiness checks. The slow checks come from the last run when it is newer than a few seconds. The
-// relay and drain checks are read each time, so a drain shows at once.
+// relay and drain checks are read each time, so a drain shows at once. The relay is a warning: without it, a new
+// session still starts, and its work waits in the end path.
 func (s *Server) Ready() Readiness {
 	checks := s.ready.results(s)
+	var warnings []Check
 	if s.usesRelay() {
-		checks = append(checks, s.checkRelay())
+		warnings = append(warnings, s.checkRelay())
 	}
 	d := Check{Name: CheckDrain, OK: !locked(&s.mu, func() bool { return s.draining })}
 	if !d.OK {
 		d.Reason = "the host drains"
 	}
 	checks = append(checks, d)
-	return Readiness{Ready: !slices.ContainsFunc(checks, func(c Check) bool { return !c.OK }), Checks: checks}
+	return Readiness{Ready: len(failed(checks)) == 0, Checks: checks, Warnings: warnings}
 }
 
 // results gives the results of the slow checks, from the cache or from a new run.

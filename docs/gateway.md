@@ -904,16 +904,21 @@ A project that drains refuses new sessions with code -32007, and the error names
 | `state` | The gateway can write and remove a file in `stateDir` | Always |
 | `space` | `stateDir` has at least `minFreeSpace` bytes free | Always |
 | `runner` | The runner answers a ping on its socket | With `runner` |
-| `relay` | The relay called the relay API in the last 2 minutes | When a kind uses the `relay` capability |
 | `drain` | The host does not drain. A drain of one project does not count. | Always |
 
-The answer is HTTP 200 when each check passes, else HTTP 503. The body is JSON:
+The answer is HTTP 200 when each check passes, else HTTP 503. The body also has `warnings`. A warning is a check that does not change the answer:
+
+| Warning | Passes when | Present |
+|---|---|---|
+| `relay` | The relay called the relay API in the last 2 minutes | When a kind uses the `relay` capability |
+
+A new session starts without the relay, so `relay` is a warning. The body is JSON:
 
 ```json
-{"ready":false,"checks":[{"name":"state","ok":true},{"name":"space","ok":true},{"name":"drain","ok":false}]}
+{"ready":false,"checks":[{"name":"state","ok":true},{"name":"space","ok":true},{"name":"drain","ok":false}],"warnings":[{"name":"relay","ok":true}]}
 ```
 
-With `?verbose`, each failed check also has a `reason`. A reason is a fixed text. It names no path, no address and no secret. The log has the full error, once when a check starts to fail.
+With `?verbose`, each failed check and warning also has a `reason`. A reason is a fixed text. It names no path, no address and no secret. The log has the full error, once when a check starts to fail.
 
 The probe needs no token, as it tells only the names and the states. It does not change with the project or the client. It answers `GET` and `HEAD` only.
 
@@ -924,9 +929,9 @@ The probe is cheap and has a time limit:
 - A check that hangs, such as on a disk that does not answer, keeps one run at most. The next probes fail it until that run returns.
 - The `relay` and `drain` checks read the gateway's memory at each probe. So a drain shows at once.
 
-The relay long-polls the events for 25 seconds at a time. So a live relay calls much more often than every 2 minutes. When the relay stops, the gateway cannot push, and new work stays on the host. A gateway that has just started fails `relay` until the relay calls for the first time.
+The relay long-polls the events for 25 seconds at a time. So a live relay calls much more often than every 2 minutes. When the relay stops, sessions still start and work. Their pushes wait in the end path, or the session parks. Kinds without the relay do not change. A gateway that has just started fails `relay` until the relay calls for the first time.
 
-The hub's Hosts page shows "Not ready" and the failed checks for each host that is not ready. A host that drains shows "Draining" only. `GET /api/v1/host` gives the result in `ready`, with the reasons. A gateway older than 0.5 gives no `ready`.
+The hub's Hosts page shows "Not ready" and the failed checks for each host that is not ready. It shows "Warning" and the failed warnings, such as `relay`. A host that drains shows "Draining" only. `GET /api/v1/host` gives the result in `ready`, with the reasons. A gateway older than 0.5 gives no `ready`.
 
 ## 13. Crash recovery
 
