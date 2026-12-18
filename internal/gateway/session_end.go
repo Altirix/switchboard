@@ -69,7 +69,7 @@ func (s *Session) finishEnd(reason string, proc *child.Process, stream chan []by
 	s.mu.Unlock()
 	s.srv.remove(s.id)
 	s.Emit(Event{Type: EventSessionEnd, Detail: string(final) + ": " + reason})
-	entry := AuditEntry{Actor: s.actor(), Project: s.project.Name, Session: s.id, Action: "session.end", Detail: reason}
+	entry := AuditEntry{Actor: s.actor(), Project: s.project.Name, Session: s.id, Action: "session.end", Target: s.auditTarget(), Detail: reason}
 	if final == StateParked {
 		entry.Result = "parked"
 	}

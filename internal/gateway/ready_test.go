@@ -78,8 +78,9 @@ func TestReadyzLeavesOutTheChecksThatTheConfigDoesNotNeed(t *testing.T) {
 
 	_, rd, _ := readyz(t, e, "")
 
-	if names := checkNames(rd); slices.Contains(names, CheckRunner) || slices.Contains(names, CheckRelay) {
-		t.Fatalf("a gateway without runner and relay has checks %v", names)
+	names := checkNames(rd)
+	if slices.Contains(names, CheckRunner) || slices.Contains(names, CheckRelay) || slices.Contains(names, CheckRunners) {
+		t.Fatalf("a gateway without runners and relay has checks %v", names)
 	}
 }
 

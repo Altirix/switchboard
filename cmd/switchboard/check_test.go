@@ -29,7 +29,16 @@ func TestCheckPassesAConfigWhoseHostIsNotReady(t *testing.T) {
 				"capabilities": []string{"sidecars", "view"}, "server": map[string]any{"command": []string{filepath.Join(absent, "server")}},
 				"sidecars": map[string]any{"display": map[string]any{"command": []string{filepath.Join(absent, "websockify")}}},
 				"view":     map[string]any{"type": "vnc", "sidecar": "display", "web": filepath.Join(absent, "novnc")},
-			}},
+			}, "web": map[string]any{}},
+			"runners": map[string]any{
+				"listen": "127.0.0.1:0", "certFile": filepath.Join(absent, "runners.crt"), "keyFile": filepath.Join(absent, "runners.key"),
+				"remote": map[string]any{"web": map[string]any{"tokenFile": filepath.Join(absent, "runner-web"), "kinds": []string{"web"}}},
+			},
+		},
+		"remote-runner": {
+			"gateway": "https://192.0.2.1:8403", "name": "web", "tokenFile": filepath.Join(absent, "runner-web"),
+			"caFile": filepath.Join(absent, "ca.pem"), "stateDir": filepath.Join(absent, "state"), "group": "no-such-group-x",
+			"kinds": map[string]any{"web": map[string]any{"user": "no-such-user-x", "server": map[string]any{"command": []string{filepath.Join(absent, "server")}}}},
 		},
 		"relay": {
 			"gateway": "http://192.0.2.1:8412", "secretFile": filepath.Join(absent, "relay-secret"),
@@ -87,6 +96,14 @@ func TestCheckReportsEveryProblem(t *testing.T) {
 			},
 			want: []string{"group", "kind \"alpha\"", "kind beta"},
 		},
+		"remote-runner": {
+			cfg: map[string]any{
+				"gateway": "https://192.0.2.1", "name": "web", "tokenFile": "/run/token", "caFile": "/etc/ca.pem",
+				"stateDir": "/var/lib/sbr", "group": "",
+				"kinds": map[string]any{"alpha": map[string]any{"user": "root"}, "beta": map[string]any{"user": "u", "memoryMax": "lots"}},
+			},
+			want: []string{"gateway", "group", "kind alpha", "kind beta"},
+		},
 	} {
 		t.Run(role, func(t *testing.T) {
 			t.Parallel()
@@ -133,7 +150,7 @@ func TestCheckRefusesAConfigThatCannotBeRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, path := range map[string]string{"missing file": filepath.Join(dir, "none.json"), "not JSON": notJSON} {
-		for _, role := range []string{"gateway", "relay", "runner"} {
+		for _, role := range []string{"gateway", "relay", "runner", "remote-runner"} {
 			t.Run(name+"/"+role, func(t *testing.T) {
 				t.Parallel()
 				var errOut bytes.Buffer

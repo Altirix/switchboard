@@ -123,6 +123,11 @@ func (s *Session) startSidecars(ctx context.Context, expand func(string) string)
 
 // stopSidecars stops the session's sidecars and removes their sockets.
 func (s *Session) stopSidecars() {
+	if s.project.kind.runner != "" {
+		// At the end, the runner also deletes the session's folders. A restart keeps them.
+		s.endRemote(s.leaving())
+		return
+	}
 	s.mu.Lock()
 	g := s.sidecars
 	s.sidecars = nil

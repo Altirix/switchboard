@@ -83,20 +83,24 @@ func (k *Kind) completeEndpoints() error {
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(k.Endpoints)) {
-		if err := k.Endpoints[name].check(name); err != nil {
+		if err := k.Endpoints[name].check(name, k.runner != ""); err != nil {
 			return fmt.Errorf("endpoint %s: %w", name, err)
 		}
 	}
 	return nil
 }
 
-func (e EndpointConfig) check(name string) error {
+// check checks one endpoint. An endpoint of a kind on a remote runner takes its server from the runner's config, so it
+// may have no tools and no server here.
+func (e EndpointConfig) check(name string, remote bool) error {
 	switch {
+	case remote && e.Server != nil:
+		return errors.New("server is set, but the kind runs on a remote runner: the runner's config holds the endpoint's server")
 	case !endpointName.MatchString(name):
 		return errors.New("use 1 to 32 of a-z, 0-9 and -, starting with a letter or digit")
 	case slices.Contains(reservedEndpoints, name):
 		return fmt.Errorf("the name is kept for the gateway's own paths: do not use %v", reservedEndpoints)
-	case e.Server == nil && e.Tools == nil:
+	case e.Server == nil && e.Tools == nil && !remote:
 		return errors.New("give a server, tools, or both: without them it is the same as the project's own endpoint")
 	case e.Server != nil && (len(e.Server.Command) == 0 || !filepath.IsAbs(e.Server.Command[0])):
 		return errors.New("server.command must start with an absolute path")

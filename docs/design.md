@@ -447,6 +447,40 @@ The runner:
    slice's total `MemoryMax`, and optionally `TasksMax`, `CPUWeight` and `CPUQuota`. Thus all the units together
    cannot take the whole machine (gateway.md 15.2).
 
+### 6.6 Remote runners
+
+A gateway and its runner of section 6.5 share one host. A lab whose kinds need different hosts would need one gateway
+per host. Each would have its own portal, MCP address and projects. The hub joins the portals, but the hub dials each
+peer. That breaks a host that must open nothing.
+
+So a remote runner runs on another host and dials the gateway, as the relay does. The gateway's host opens no
+connection. The gateway uses the remote runner as it uses the local one.
+
+| Choice | Decision | Why |
+|---|---|---|
+| Who dials | The runner | The gateway's host may have no egress. |
+| Transport | TLS, then HTTP/2 over the same connection, with the gateway as the HTTP/2 client | One connection has many streams: control, each session's stdio, each view, the sidecars' lines. The standard library has all of it. |
+| Check of the gateway | A pinned certificate, or a CA file | The runner sends its token only to the right gateway. |
+| Check of the runner | A token of at least 32 characters, in a file on each side, compared in constant time | As the relay's secret. A refusal goes to the audit. |
+| Commands | The runner's own config | A start names the kind, the project, the session, the client and limits. Nothing else is accepted. |
+| Templates | The runner fills them in | The paths are the runner's own. |
+| Kinds | One runner a kind | The gateway refuses a config with a kind on two runners. At connect, it refuses a runner that does not offer its kinds. |
+| Workspace | `scratch` only | A `git` work tree and the samples are on the gateway's host. A later version can sync them. |
+
+The gateway probes a remote kind when its runner connects, not at start. Until then, a new session of the kind gets a
+retryable error.
+
+Threat model:
+
+| Who is taken over | Can | Cannot |
+|---|---|---|
+| The gateway | Start, stop and signal sessions of the runner's kinds. Read their memory and CPU. Talk to their servers and sidecars. | Run another command, user or environment on the runner's host. Start a kind that the runner does not offer. Pass the runner's caps. Reach a unit that the runner did not start. |
+| The runner | Run any command as root on its own host. Answer the gateway's calls for its kinds with false data. | Reach the gateway's other kinds, projects, project keys, deploy keys or other runners. Run a command on the gateway's host. Connect without its token. |
+| The network between | Stop the connection | Read or change it, when TLS and the pin or the CA hold. |
+| A session's server on the runner | What a local server can, in its unit | Reach the runner's token or the gateway's port, when the host's firewall holds. |
+
+The runner keeps its sessions only while it is connected in this version. Section 16 of gateway.md has the protocol.
+
 ## 7. Implementation stack
 
 | Option | For | Against |

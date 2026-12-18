@@ -81,7 +81,7 @@ func TestToolsListBeforeBindUsesTheProbe(t *testing.T) {
 func TestProbeReadsEveryPage(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *Config, _ *Options) { c.Kinds["p"].Server.Env[testmcp.EnvVar] = testmcp.ModePaged })
-	if n := len(e.srv.kinds["p"].main().probe.Tools); n != 10 {
+	if n := len(e.srv.kinds["p"].main().probed().Tools); n != 10 {
 		t.Fatalf("probe found %d tools, want 10", n)
 	}
 	sid := e.open()

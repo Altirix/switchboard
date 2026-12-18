@@ -105,6 +105,8 @@ type Server struct {
 	// nanoseconds, or 0.
 	ready     *readyBook
 	relaySeen atomic.Int64
+	// runners are the remote runners, or nil when the config has none.
+	runners *remoteRunners
 	// scopes are the scopes that hold each project, from the hub. They have their own lock.
 	scopes *scopeBook
 }
@@ -157,6 +159,9 @@ func New(cfg Config, opt Options) (*Server, error) {
 	s.limits = limits
 	s.ready = s.newReadyBook()
 	if s.scopes, err = loadScopes(cfg.StateDir); err != nil {
+		return nil, err
+	}
+	if s.runners, err = newRemoteRunners(s); err != nil {
 		return nil, err
 	}
 	edge, err := ParsePrefixes(cfg.TrustedProxies)
@@ -376,6 +381,10 @@ func (s *Server) initialize(w http.ResponseWriter, r *http.Request, p *project, 
 		badRequest(w, "initialize must be a request with params")
 		return
 	}
+	if err := s.kindReady(p.kind, ep); err != nil {
+		writeError(w, http.StatusServiceUnavailable, m.ID, CodeRunnerAway, err.Error())
+		return
+	}
 	version := negotiate(params.ProtocolVersion)
 	sess := newSession(s, p, s.opt.NewID(), params.ClientInfo.Name, version, m.Params)
 	sess.endpoint = ep
@@ -395,9 +404,9 @@ func (s *Server) initialize(w http.ResponseWriter, r *http.Request, p *project, 
 	}
 	s.opt.Log.Info("session start", "session", sess.id, "project", p.Name, "endpoint", ep.name, "client", logtext.Clean(sess.client), "version", logtext.Clean(version))
 	sess.Emit(Event{Type: EventSessionStart, Detail: sess.client})
-	s.Audit(AuditEntry{Actor: sess.actor(), Project: p.Name, Session: sess.id, Action: "session.start", Target: ep.name})
+	s.Audit(AuditEntry{Actor: sess.actor(), Project: p.Name, Session: sess.id, Action: "session.start", Target: sess.auditTarget()})
 
-	probe := ep.probe
+	probe := ep.probed()
 	res := map[string]any{"protocolVersion": version, "capabilities": probe.Capabilities, "serverInfo": probe.ServerInfo}
 	if probe.Instructions != "" {
 		res["instructions"] = probe.Instructions

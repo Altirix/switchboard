@@ -36,10 +36,13 @@ func (s *Server) Probe(ctx context.Context) error {
 	}
 	for _, name := range s.cfg.KindNames() {
 		k := s.kinds[name]
+		if k.runner != "" {
+			continue // probeRemote probes it when its runner connects.
+		}
 		for _, epName := range append([]string{""}, k.endpointNames()...) {
 			ep := k.endpoints[epName]
 			if !ep.own {
-				ep.setProbe(k.main().probe)
+				ep.setProbe(k.main().probed())
 				s.warnMissing(k, ep)
 				continue
 			}
@@ -120,6 +123,20 @@ func (s *Server) probeSidecars(ctx context.Context, k *kindState, req runner.Req
 		g.Stop(grace)
 		_ = os.RemoveAll(sockDir)
 	}, nil
+}
+
+// auditTarget is the target of the session's start and end in the audit: its endpoint, and the runner of a remote
+// kind, such as "cli, runner web".
+func (s *Session) auditTarget() string {
+	return strings.TrimPrefix(strings.TrimSuffix(s.endpoint.name+", "+s.project.kind.where(), ", "), ", ")
+}
+
+// where names the host that runs the kind, for the audit: "runner <name>", or "" for the gateway's own host.
+func (k *kindState) where() string {
+	if k.runner == "" {
+		return ""
+	}
+	return "runner " + k.runner
 }
 
 func probeCalls(ctx context.Context, proc *child.Process) (probeResult, error) {
