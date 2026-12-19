@@ -14,6 +14,7 @@ import (
 	"time"
 
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 
 	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
@@ -95,7 +96,7 @@ func newWorld(t *testing.T) *world {
 	}
 	w.gwCfg = cfg
 	w.startGateway()
-	if _, err := w.srv.AddProject(gateway.Project{Name: "app", Kind: "code", Repo: w.remote}); err != nil {
+	if _, err := w.srv.AddProject(t.Context(), gateway.Project{Name: "app", Kind: "code", Repo: w.remote}); err != nil {
 		t.Fatal(err)
 	}
 	w.api = httptest.NewServer(&w.apiH)
@@ -369,13 +370,10 @@ func TestAGatewayRestart(t *testing.T) {
 	head := w.head(sid)
 	w.waitFor("the push after the restart", func() bool { return w.remoteTip("agent/after") == head })
 	w.waitPush("the push report", sid, pushed)
-	if !strings.Contains(w.log.String(), "the gateway restarted") {
-		t.Error("the relay must see the new epoch")
-	}
 }
 
-// A session of a new gateway run can ask for a sync before the relay sees the restart. The relay answers it, so the
-// session does not wait for the sync to time out.
+// A session of a new gateway run can ask for a sync while the relay cannot reach the gateway. The command waits in the
+// outbox, and the relay answers it when it is back, so the session does not wait for the sync to time out.
 func TestARequestMadeBeforeTheRelaySeesARestartIsAnswered(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -388,13 +386,14 @@ func TestARequestMadeBeforeTheRelaySeesARestartIsAnswered(t *testing.T) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), wait)
 		defer cancel()
-		for since := int64(0); ctx.Err() == nil; {
-			for _, e := range srv.EventsSince(ctx, since) {
-				if e.Type == gateway.EventSyncRequested {
+		for after := int64(0); ctx.Err() == nil; {
+			cmds, _ := srv.State().WaitOutbox(ctx, after)
+			for _, c := range cmds {
+				if c.Type == relayapi.CommandSync {
 					w.apiH.set(api)
 					return
 				}
-				since = e.Seq
+				after = c.ID
 			}
 		}
 	}()
@@ -436,7 +435,7 @@ func TestAPolicyRefusalAndANewProject(t *testing.T) {
 	w := newWorld(t)
 	w.cfg.SSHCommand = "ssh -o BatchMode=yes"
 	w.cfg.SSHCommands = map[string]string{"app": "ssh -o BatchMode=yes -o IdentitiesOnly=yes"}
-	if _, err := w.srv.AddProject(gateway.Project{Name: "locked", Kind: "code", Repo: w.remote, Protected: []string{"agent/locked"}}); err != nil {
+	if _, err := w.srv.AddProject(t.Context(), gateway.Project{Name: "locked", Kind: "code", Repo: w.remote, Protected: []string{"agent/locked"}}); err != nil {
 		t.Fatal(err)
 	}
 	// A branch in the cache that no session may push, as if written by hand.
@@ -455,7 +454,7 @@ func TestAPolicyRefusalAndANewProject(t *testing.T) {
 	}
 	// A project added while the relay runs, without a repo: its sync fails, and the relay says so.
 	seq = w.srv.LastEvent()
-	if _, err := w.srv.AddProject(gateway.Project{Name: "empty", Kind: "code"}); err != nil {
+	if _, err := w.srv.AddProject(t.Context(), gateway.Project{Name: "empty", Kind: "code"}); err != nil {
 		t.Fatal(err)
 	}
 	ev, err = w.srv.WaitEvent(ctx, seq, func(e gateway.Event) bool { return e.Type == gateway.EventSynced && e.Project == "empty" })

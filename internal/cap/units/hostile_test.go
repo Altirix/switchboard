@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 )
 
 // These tests hold what a hostile agent sends or leaves in its work tree.
@@ -94,7 +95,9 @@ func TestTheBranchOfAParkedHolderIsRefused(t *testing.T) {
 	e.mcp.OK("app", a, "claim_unit", `{"unit":"board:main"}`)
 	e.mcp.OK("app", a, "write", `{"path":"boards/main/a.txt","content":"x"}`)
 	e.mcp.OK("app", a, "workspace_save", `{"message":"a"}`)
-	e.srv.Emit(gateway.Event{Type: gateway.EventPushRefused, Project: "app", Branch: "agent/holder", Detail: "no"})
+	if err := e.srv.Report(t.Context(), relayapi.Report{Type: relayapi.ReportRefused, Project: "app", Branch: "agent/holder", Detail: "no"}); err != nil {
+		t.Error(err)
+	}
 	seq := e.srv.LastEvent()
 	e.mcp.End("app", a)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

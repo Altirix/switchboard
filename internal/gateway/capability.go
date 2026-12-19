@@ -7,6 +7,7 @@ import (
 	"net/url"
 
 	"github.com/Altirix/switchboard/internal/gate"
+	"github.com/Altirix/switchboard/internal/state"
 )
 
 // Capability is one module of docs/design.md, section 3. The core imports no capability. The command builds them
@@ -24,7 +25,9 @@ type CapabilityEnv struct {
 	KindName string
 	Kind     Kind
 	Config   *Config
-	Log      *slog.Logger
+	// State is the gateway's store. A capability keeps what must survive a restart in its own collections there.
+	State *state.Store
+	Log   *slog.Logger
 }
 
 // Opener is called when a session starts, with the query of its initialize request. It may refuse the session.

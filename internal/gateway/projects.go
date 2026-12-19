@@ -1,9 +1,14 @@
 package gateway
 
 import (
+	"cmp"
+	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,8 +17,11 @@ import (
 
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gitx"
-	"github.com/Altirix/switchboard/internal/logtext"
+	"github.com/Altirix/switchboard/internal/guard"
+	"github.com/Altirix/switchboard/internal/names"
 	"github.com/Altirix/switchboard/internal/runner"
+	"github.com/Altirix/switchboard/internal/state"
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 )
 
 // DefaultBaseBranch is a project's base branch when it names none.
@@ -22,6 +30,9 @@ const DefaultBaseBranch = "main"
 // Project is one project. It is user data, kept in projects.json in the state folder, not in Nix (docs/design.md,
 // section 14b). A kind without projects has one implicit project with the kind's name.
 type Project struct {
+	// ID is made with the project and never used again, so that a new project with the name of a removed one is
+	// not taken for it, for example by the relay's deploy keys.
+	ID   string `json:"id,omitempty"`
 	Name string `json:"name"`
 	Kind string `json:"kind"`
 	// Repo is the remote that the relay pushes to and fetches from, such as git@github.com:owner/repo.git.
@@ -45,7 +56,7 @@ var ErrProjectExists = errors.New("a project or a kind already has this name")
 // complete checks a project against its kind and fills in the defaults. A project may never widen what the kind
 // allows (docs/design.md, section 14a, rule 4).
 func (p *Project) complete(cfg *Config) error {
-	if !ValidName(p.Name) {
+	if !names.Valid(p.Name) {
 		return fmt.Errorf("project name %q: use 1 to 63 of a-z, 0-9 and -, starting with a letter or digit", p.Name)
 	}
 	k, ok := cfg.Kinds[p.Kind]
@@ -105,33 +116,78 @@ func (p *Project) ProtectedBranches() []string {
 	return slices.Compact(out)
 }
 
+// projectDocs holds the projects of kinds with projects, by name.
+var projectDocs state.Coll[Project] = "projects"
+
+// projectsPath is the readable list of the projects that the gateway writes after each change, for backups
+// (docs/design.md, section 14b). The store is the truth. A state folder with an empty store and this file, such as
+// one of an older version or a restore, takes its projects from it.
+func projectsPath(stateDir string) string { return filepath.Join(stateDir, "projects.json") }
+
+// projectsFile is the format of projects.json.
 type projectsFile struct {
 	Version  int       `json:"version"`
 	Projects []Project `json:"projects"`
 }
 
-func projectsPath(stateDir string) string { return filepath.Join(stateDir, "projects.json") }
-
-// loadProjects reads projects.json. A missing file means no projects.
-func loadProjects(stateDir string) ([]Project, error) {
+// loadProjects reads the projects. When the store has none, it takes them from projects.json.
+func loadProjects(ctx context.Context, st *state.Store, stateDir string) ([]Project, error) {
+	all, err := projectDocs.ReadAll(ctx, st, "")
+	if err != nil || len(all) > 0 {
+		return slices.SortedFunc(maps.Values(all), byName), err
+	}
+	b, err := readStateFile(stateDir, "projects.json")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	var f projectsFile
-	err := readStateFile(projectsPath(stateDir), "projects", &f)
+	if err == nil {
+		err = decodeV1(b, "projects", &f)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("projects: %w", err)
+	}
+	err = st.Update(ctx, func(tx *state.Tx) error {
+		for i := range f.Projects {
+			f.Projects[i].ID = cmp.Or(f.Projects[i].ID, newProjectID())
+			if err := projectDocs.Put(tx, f.Projects[i].Name, f.Projects[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	return f.Projects, err
 }
 
-// readStateFile reads a JSON file of the state folder, of version 1, into v. A missing file leaves v as it is.
-func readStateFile(path, what string, v any) error {
-	b, err := os.ReadFile(path) //nolint:gosec // G304: the path is in the config's state folder.
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+// readStateFile reads a file in the state folder through an os.Root, so that a link cannot lead out of it.
+func readStateFile(stateDir, name string) ([]byte, error) {
+	root, err := os.OpenRoot(stateDir)
+	if err != nil {
+		return nil, err
 	}
+	defer root.Close()
+	return root.ReadFile(name)
+}
+
+// writeProjectsFile writes projects.json from the projects of kinds with projects. The store has the change
+// already, so a failure is only logged.
+func (s *Server) writeProjectsFile() {
+	f := projectsFile{Version: 1, Projects: slices.DeleteFunc(s.Projects(), func(p Project) bool { return !s.kinds[p.Kind].Projects })}
+	b, err := json.MarshalIndent(f, "", "  ")
+	if err == nil {
+		err = guard.WriteFile(projectsPath(s.cfg.StateDir), append(b, '\n'))
+	}
+	if err != nil {
+		s.opt.Log.Error("cannot write projects.json", "error", err.Error())
+	}
+}
+
+// decodeV1 reads an old state file of version 1 into v.
+func decodeV1(b []byte, what string, v any) error {
 	var head struct {
 		Version int `json:"version"`
 	}
-	if err == nil {
-		err = errors.Join(json.Unmarshal(b, &head), json.Unmarshal(b, v))
-	}
-	if err != nil {
+	if err := errors.Join(json.Unmarshal(b, &head), json.Unmarshal(b, v)); err != nil {
 		return fmt.Errorf("%s: %w", what, err)
 	}
 	if head.Version != 1 {
@@ -140,48 +196,8 @@ func readStateFile(path, what string, v any) error {
 	return nil
 }
 
-// saveProjects writes projects.json in one step: a crash leaves the old file or the new one, never a part.
-func saveProjects(stateDir string, projects []Project) error {
-	sorted := slices.Clone(projects)
-	slices.SortFunc(sorted, byName)
-	return writeJSONFile(projectsPath(stateDir), projectsFile{Version: 1, Projects: sorted})
-}
-
-// writeJSONFile writes v as indented JSON with WriteFileAtomic.
-func writeJSONFile(path string, v any) error {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	return WriteFileAtomic(path, append(b, '\n'))
-}
-
-// WriteFileAtomic writes a file through a temporary file, a sync and a rename.
-func WriteFileAtomic(path string, b []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return fmt.Errorf("write %s: %w", path, err)
-	}
-	if err := writeSyncRename(f, b, path); err != nil {
-		_ = f.Close()
-		_ = os.Remove(f.Name())
-		return fmt.Errorf("write %s: %w", path, err)
-	}
-	return nil
-}
-
-func writeSyncRename(f *os.File, b []byte, path string) error {
-	if _, err := f.Write(b); err != nil {
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
-}
+// newProjectID makes the ID of a new project: 26 characters of a-z and 2-7, so that it is also a valid file name.
+func newProjectID() string { return strings.ToLower(rand.Text()) }
 
 func byName(a, b Project) int { return strings.Compare(a.Name, b.Name) }
 
@@ -209,19 +225,27 @@ func (s *Server) addProject(p Project) (Project, error) {
 	return p, nil
 }
 
-// AddProject adds a project and saves projects.json. The project is live at once (docs/design.md, section 14b).
-func (s *Server) AddProject(p Project) (Project, error) {
-	p.Added = s.opt.Now().UTC().Truncate(time.Second)
+// AddProject adds a project and saves it. The project is live at once (docs/design.md, section 14b). A project of a
+// kind that uses the relay gets a sync from its remote.
+func (s *Server) AddProject(ctx context.Context, p Project) (Project, error) {
+	p.Added, p.ID = s.opt.Now().UTC().Truncate(time.Second), newProjectID()
 	added, err := s.addProject(p)
 	if err != nil {
 		return Project{}, err
 	}
-	if err := s.saveProjects(); err != nil {
+	err = s.opt.State.Update(ctx, func(tx *state.Tx) error {
+		if err := projectDocs.Put(tx, added.Name, added); err != nil {
+			return err
+		}
+		return s.enqueue(tx, added, relayapi.CommandSync, "")
+	})
+	if err != nil {
 		s.mu.Lock()
 		delete(s.projects, p.Name)
 		s.mu.Unlock()
 		return Project{}, err
 	}
+	s.writeProjectsFile()
 	s.Emit(Event{Type: EventProjectAdded, Project: added.Name})
 	return added, nil
 }
@@ -229,35 +253,30 @@ func (s *Server) AddProject(p Project) (Project, error) {
 // ErrProjectBusy is returned when a project to remove has sessions.
 var ErrProjectBusy = errors.New("the project has sessions: end them first")
 
-// RemoveProject removes a project of a kind with projects. Its folder stays in the state folder.
-func (s *Server) RemoveProject(name string) error {
+// RemoveProject removes a project of a kind with projects, with what the store keeps of it. Its folder stays in the
+// state folder. Its commands for the relay go too. The relay deletes its deploy key at its next look at the projects.
+func (s *Server) RemoveProject(ctx context.Context, name string) error {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	p := s.projects[name]
 	if p == nil || !p.kind.Projects {
-		s.mu.Unlock()
 		return fmt.Errorf("project %s: not found", name)
 	}
 	if s.liveIn(name) {
-		s.mu.Unlock()
 		return fmt.Errorf("project %s: %w", name, ErrProjectBusy)
+	}
+	err := s.opt.State.Update(ctx, func(tx *state.Tx) error {
+		return errors.Join(projectDocs.Delete(tx, name), deployKeys.Delete(tx, name), relayStates.Delete(tx, name),
+			pushes.DeletePrefix(tx, name+"/"), heldScopes.Delete(tx, name), tx.DropCommands(name))
+	})
+	if err != nil {
+		return err
 	}
 	delete(s.projects, name)
 	delete(s.drainingProjects, name)
 	s.mu.Unlock()
-	if err := s.saveProjects(); err != nil {
-		s.mu.Lock()
-		s.projects[name] = p
-		s.mu.Unlock()
-		return err
-	}
-	s.forgetDeployKey(p.Name)
-	s.relays.forget(p.Name)
-	if err := s.scopes.forget(p.Name); err != nil {
-		s.opt.Log.Error("scopes of a removed project", "project", logtext.Clean(p.Name), "error", logtext.Clean(err.Error()))
-	}
-	if p.kind.Has("relay") {
-		s.Emit(Event{Type: EventProjectRemoved, Project: p.Name})
-	}
+	s.writeProjectsFile()
+	s.mu.Lock() // For the deferred unlock.
 	return nil
 }
 
@@ -282,19 +301,6 @@ func (s *Server) Projects() []Project {
 	}
 	slices.SortFunc(out, byName)
 	return out
-}
-
-func (s *Server) saveProjects() error {
-	var stored []Project
-	for _, p := range s.Projects() {
-		if s.kinds[p.Kind].Projects {
-			stored = append(stored, p)
-		}
-	}
-	if err := os.MkdirAll(s.cfg.StateDir, 0o700); err != nil {
-		return fmt.Errorf("projects: %w", err)
-	}
-	return saveProjects(s.cfg.StateDir, stored)
 }
 
 func (s *Server) project(name string) *project {

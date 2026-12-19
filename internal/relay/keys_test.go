@@ -53,9 +53,20 @@ func silent([]string) int {
 	return 0
 }
 
+// idOf gives the ID of a project, which names its deploy key.
+func (w *world) idOf(name string) string {
+	for _, p := range w.srv.Projects() {
+		if p.Name == name {
+			return p.ID
+		}
+	}
+	w.t.Fatalf("no project %s", name)
+	return ""
+}
+
 func (w *world) check(project string) gateway.AccessCheck {
 	w.t.Helper()
-	if _, err := w.srv.RequestAccessCheck(project); err != nil {
+	if _, err := w.srv.RequestAccessCheck(w.t.Context(), project); err != nil {
 		w.t.Fatal(err)
 	}
 	var k gateway.DeployKey
@@ -72,14 +83,14 @@ func TestDeployKeys(t *testing.T) {
 	w.cfg.DeployKeys = true
 	w.cfg.SSHCommands = map[string]string{"ro": readOnlySSH(t, w.remote)}
 	for name, repo := range map[string]string{"ro": "ssh://example.invalid/x.git", "gone": filepath.Join(t.TempDir(), "none.git")} {
-		if _, err := w.srv.AddProject(gateway.Project{Name: name, Kind: "code", Repo: repo}); err != nil {
+		if _, err := w.srv.AddProject(t.Context(), gateway.Project{Name: name, Kind: "code", Repo: repo}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	w.startRelay()
 	var k gateway.DeployKey
 	w.waitFor("the key of app", func() bool { k, _ = w.srv.DeployKey("app"); return k.PublicKey != "" })
-	keyFile := filepath.Join(w.cfg.StateDir, "keys", "app")
+	keyFile := filepath.Join(w.cfg.StateDir, "keys", w.idOf("app"))
 	fi, err := os.Stat(keyFile)
 	if err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("private key = %v, %v", fi, err)
@@ -102,13 +113,18 @@ func TestDeployKeys(t *testing.T) {
 	if tip := w.remoteTip("switchboard-access-check"); tip != "" {
 		t.Errorf("the check pushed %s", tip)
 	}
-	if err := w.srv.RemoveProject("gone"); err != nil {
+	gone := w.idOf("gone")
+	if _, err := os.Stat(filepath.Join(w.cfg.StateDir, "keys", gone)); err != nil {
+		t.Fatalf("the key is named by the project's ID: %v", err)
+	}
+	if err := w.srv.RemoveProject(t.Context(), "gone"); err != nil {
 		t.Fatal(err)
 	}
-	w.waitFor("the removed project's key to go", func() bool {
-		_, err := os.Stat(filepath.Join(w.cfg.StateDir, "keys", "gone"))
-		return os.IsNotExist(err)
-	})
+	// The next look at the projects deletes the key, before a check of another project.
+	w.check("app")
+	if _, err := os.Stat(filepath.Join(w.cfg.StateDir, "keys", gone)); !os.IsNotExist(err) {
+		t.Errorf("the removed project's key is still there: %v", err)
+	}
 	w.waitFor("the note to remove the key from the repository", func() bool {
 		return strings.Contains(w.log.String(), "remove it from the repository too")
 	})
@@ -124,7 +140,7 @@ func TestRemovingAProjectWithNoDeployKeySaysNothingOfKeys(t *testing.T) {
 	t.Parallel()
 	// Arrange: a relay that makes no keys, and a second project.
 	w := newWorld(t)
-	if _, err := w.srv.AddProject(gateway.Project{Name: "other", Kind: "code", Repo: filepath.Join(t.TempDir(), "none.git")}); err != nil {
+	if _, err := w.srv.AddProject(t.Context(), gateway.Project{Name: "other", Kind: "code", Repo: filepath.Join(t.TempDir(), "none.git")}); err != nil {
 		t.Fatal(err)
 	}
 	w.startRelay()
@@ -132,7 +148,7 @@ func TestRemovingAProjectWithNoDeployKeySaysNothingOfKeys(t *testing.T) {
 	w.waitFor("the relay's first sync", func() bool { return strings.Contains(w.log.String(), "type=synced project=app") })
 
 	// Act: remove the project. The relay handles events in order, so the answer to a later check comes after it.
-	if err := w.srv.RemoveProject("other"); err != nil {
+	if err := w.srv.RemoveProject(t.Context(), "other"); err != nil {
 		t.Fatal(err)
 	}
 	w.check("app")

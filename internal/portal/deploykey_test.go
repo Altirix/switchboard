@@ -35,7 +35,7 @@ func htmlText(s string) string { return strings.ReplaceAll(s, "+", "&#43;") }
 func TestDeployKeyPanel(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	if _, err := e.srv.AddProject(gateway.Project{Name: "fw", Kind: "flaky", Repo: "git@github.com:owner/fw.git"}); err != nil {
+	if _, err := e.srv.AddProject(t.Context(), gateway.Project{Name: "fw", Kind: "flaky", Repo: "git@github.com:owner/fw.git"}); err != nil {
 		t.Fatal(err)
 	}
 	relayAPI, err := e.srv.NewRelayAPI()
@@ -61,7 +61,7 @@ func TestDeployKeyPanel(t *testing.T) {
 	if err != nil || k.Check == nil {
 		t.Fatalf("key = %+v, %v", k, err)
 	}
-	e.relayReport(api, `{"type":"access_checked","project":"fw","detail":"read_only: marked as read only","answers":`+strconv.FormatInt(k.Check.Seq, 10)+`}`)
+	e.relayReport(api, `{"type":"access_checked","project":"fw","detail":"read_only: marked as read only","command":`+strconv.FormatInt(k.Check.Command, 10)+`}`)
 	contains(t, e.get("/local/projects/fw", http.StatusOK), "Read only", "marked as read only")
 
 	status, body := e.api(http.MethodGet, "/api/v1/projects/fw/deploy-key", "")

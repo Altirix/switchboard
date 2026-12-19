@@ -13,7 +13,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/guard"
 )
 
 // Args reads a tool's arguments. The agent is not trusted: a key that T does not have is refused, so a typo is not
@@ -100,7 +100,7 @@ func (s *States[T]) With(path string, f func(st *T, loaded bool) (bool, error)) 
 		merr = os.MkdirAll(filepath.Dir(path), 0o750)
 	}
 	if merr == nil {
-		merr = gateway.WriteFileAtomic(path, append(b, '\n'))
+		merr = guard.WriteFile(path, append(b, '\n'))
 	}
 	return errors.Join(err, merr)
 }

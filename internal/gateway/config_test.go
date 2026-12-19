@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/conf"
 )
 
 func TestParseConfigDefaults(t *testing.T) {
@@ -323,7 +325,7 @@ func TestLoadConfig(t *testing.T) {
 
 func TestDurationMarshal(t *testing.T) {
 	t.Parallel()
-	b, err := json.Marshal(Duration(90 * time.Second))
+	b, err := json.Marshal(conf.Duration(90 * time.Second))
 	if err != nil || string(b) != `"1m30s"` {
 		t.Errorf("Marshal = %s, %v", b, err)
 	}

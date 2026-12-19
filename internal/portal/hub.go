@@ -25,6 +25,7 @@ import (
 
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/logtext"
+	"github.com/Altirix/switchboard/internal/names"
 )
 
 // This file is the hub: one portal for the gateways of several hosts (docs/design.md, section 12.7). The hub reads
@@ -276,12 +277,12 @@ func (p *Portal) hubFromRequest(r *http.Request, viaHub bool) hubView {
 		return hubView{}
 	}
 	hub := r.Header.Get(HeaderHub)
-	if !gateway.ValidName(hub) {
+	if !names.Valid(hub) {
 		return hubView{}
 	}
 	var hosts []string
 	for h := range strings.SplitSeq(r.Header.Get(HeaderHosts), ",") {
-		if gateway.ValidName(h) {
+		if names.Valid(h) {
 			hosts = append(hosts, h)
 		}
 	}

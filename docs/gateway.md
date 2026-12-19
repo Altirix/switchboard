@@ -313,7 +313,7 @@ An X server also listens on TCP and on an abstract socket by default. Every user
 
 ## 5. Projects
 
-A project is user data, not setup. The gateway keeps projects in `<stateDir>/projects.json`. The portal adds, changes and removes them. A new project is live at once.
+A project is user data, not setup. The gateway keeps projects in its store, `<stateDir>/state.db` (section 13). Each project gets an ID that is never used again. The portal adds, changes and removes them. A new project is live at once.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -349,7 +349,7 @@ A live session keeps the project as it was when it started, for its own checks o
 
 The cache can hold session branches that never reached the old remote. Thus the gateway deletes no cache. A new repo moves `cache.git` to `cache.git.replaced-<random>` in the project's folder. Delete it when you no longer need its branches. No branch of the old remote reaches the new one: the cache refuses a push from a sync of the old remote. See the relay's `X-Switchboard-Remote` header in [the relay guide](relay.md).
 
-Each change makes a `project_updated` event with the names of the changed fields. The relay then reads the projects again and syncs the project.
+A project's kind can use the relay. Then each change of the project writes a `sync` command for the relay ([the relay guide](relay.md), section 4). The relay then reads the projects again and syncs the project.
 
 ## 6. Workspaces
 
@@ -840,7 +840,7 @@ Set the edge's own `proxy_set_header X-Switchboard-Scope` on each MCP location, 
 
 #### The gateway's own check
 
-Each gateway checks again, in case the edge is wrong. The hub sends each gateway the scopes that hold its projects, but no key and no hash. The hub's own gateway gets them at once. A peer gets them with `PUT /api/v1/scopes/held` from the hub, after each change and at each read. The peer keeps them in `<stateDir>/scopes-held.json`.
+Each gateway checks again, in case the edge is wrong. The hub sends each gateway the scopes that hold its projects, but no key and no hash. The hub's own gateway gets them at once. A peer gets them with `PUT /api/v1/scopes/held` from the hub, after each change and at each read. The peer keeps them in its store.
 
 | Request | Result |
 |---|---|
@@ -1176,20 +1176,22 @@ The hub's Hosts page shows "Not ready" and the failed checks for each host that 
 
 ## 13. Crash recovery
 
-Each session has a private directory, `<stateDir>/projects/<project>/private/<session>`. The server does not use it. The gateway writes `session.json` there when the session is prepared. The workspace capability writes `workspace.json` next to it, with the branch. A parked session also has `parked.json` there. At start, the gateway reads each session directory. It reads the records only from the private directory, never from the session's own directory.
+The gateway keeps its state in one SQLite database, `<stateDir>/state.db`, in WAL mode. It holds the projects, the session records, the parked sessions, the kind limits and the held scopes. It also holds the deploy keys, the relay's reports and the outbox of commands for the relay. A change that touches more than one of them is one transaction. A failed change leaves the store as it was. At start, the gateway moves each JSON file of an older version into the store once. Then it renames the file to `<name>.imported`. The file `projects.json` is the exception. The gateway reads it only into an empty store. It keeps the file as a readable copy of the projects. It writes the file again after each change.
 
-| Directory | Result |
+Each session has a private directory, `<stateDir>/projects/<project>/private/<session>`. The server does not use it. The gateway writes the session's record to the store when the session is prepared. The workspace capability writes `workspace.json` in the private directory, with the branch. At start, the gateway reads each session directory, and the records of the store.
+
+| Session | Result |
 |---|---|
-| Has `parked.json` | The session shows as parked again |
-| Has `session.json` of a known project | An orphan. The gateway runs its end path with the reason `orphaned`, so its WIP commit is pushed. |
-| Has `session.json`, but a capability cannot read its own state | Parked, with the reason `orphaned` |
-| Has no `session.json`, a bad one, or its project is gone | Parked, with the reason `orphaned`. The directory stays for the owner. |
+| Parked | The session shows as parked again |
+| Has a record of a known project | An orphan. The gateway runs its end path with the reason `orphaned`, so its WIP commit is pushed. |
+| Has a record, but a capability cannot read its own state | Parked, with the reason `orphaned` |
+| Has no record, a bad one, or its project is gone | Parked, with the reason `orphaned`. The directory stays for the owner. |
 | `workspace.json` names a branch that a session may not write | Parked, with the reason `orphaned`. The branch does not move. |
 | A private directory with no session directory | Deleted. It is left from a crash in the end path. |
 
-A parked session keeps its directory for `parkedRetention`, a week by default, from when it ended. After a restart, that time still counts from the end in `parked.json`. A session that the gateway parks at start, with no `parked.json`, counts from the start. The session page in the portal shows when the time ends. Then the gateway deletes the session's directories, with the work in them. The audit log gets `session.discard`, with the actor `gateway`. To keep the work, push it by hand, or set `parkedRetention` to `0s`.
+A parked session keeps its directory for `parkedRetention`, a week by default, from when it ended. After a restart, that time still counts from the end in the store. A session that the gateway parks at start counts from the start. The session page in the portal shows when the time ends. Then the gateway deletes the session's directories, with the work in them. The audit log gets `session.discard`, with the actor `gateway`. To keep the work, push it by hand, or set `parkedRetention` to `0s`.
 
-The audit log has `session.start` and `session.end` for each session, with the client as the actor. The record and `parked.json` name the session's endpoint. A recovered session keeps it. When the config no longer has the endpoint, the end path runs as for the project's own endpoint.
+The audit log has `session.start` and `session.end` for each session, with the client as the actor. The session's record names its endpoint. A recovered session keeps it. When the config no longer has the endpoint, the end path runs as for the project's own endpoint.
 The actor is `client:<name>`. Thus an agent cannot pick a name that shows as an SSO user, such as `owner`.
 
 The agent chooses its client name and its tool names, and its server chooses its error texts.
@@ -1318,7 +1320,7 @@ The runner's `memoryMax` and `tasksMax` are a cap. The owner can set lower limit
 curl -X PUT -H 'X-Portal-Request: 1' -d '{"memoryMax":"1G","tasksMax":"256"}' https://<edge>/api/v1/kinds/firmware/limits
 ```
 
-An empty field takes the cap. The gateway keeps the limits in `limits.json` in the state directory. Each spawn of a session's server or sidecar sends them to the runner. The runner refuses a spawn above the cap. A project's `memoryMax` can lower the memory of its own sessions more (section 5). The probe and the cache builds always get the cap. Only units that start after a change get it. If Nix lowers the cap below a saved limit, the cap applies.
+An empty field takes the cap. The gateway keeps the limits in its store. Each spawn of a session's server or sidecar sends them to the runner. The runner refuses a spawn above the cap. A project's `memoryMax` can lower the memory of its own sessions more (section 5). The probe and the cache builds always get the cap. Only units that start after a change get it. If Nix lowers the cap below a saved limit, the cap applies.
 
 The gateway reads the caps from its own config, to check a change and to show it:
 

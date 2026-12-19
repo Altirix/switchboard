@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/conf"
 )
 
 // waitEnd waits for the session_end event of a session and gives its detail.
@@ -41,7 +43,7 @@ func TestANewSessionWithAHandleInUseIsRefused(t *testing.T) {
 func TestEvictTheIdlest(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *Config, _ *Options) {
-		editKind(c, func(k *Kind) { k.MaxSessions = 2; k.EvictAfterIdle = Duration(30 * time.Second) })
+		editKind(c, func(k *Kind) { k.MaxSessions = 2; k.EvictAfterIdle = conf.Duration(30 * time.Second) })
 	})
 	older := e.open()
 	e.clock.Add(40 * time.Second)
@@ -82,7 +84,7 @@ func TestAnEndedSessionIsNotCounted(t *testing.T) {
 func TestRefuseWhenNoneIsIdle(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *Config, _ *Options) {
-		editKind(c, func(k *Kind) { k.MaxSessions = 2; k.EvictAfterIdle = Duration(time.Minute) })
+		editKind(c, func(k *Kind) { k.MaxSessions = 2; k.EvictAfterIdle = conf.Duration(time.Minute) })
 	})
 	e.open()
 	e.clock.Add(20 * time.Second)
@@ -140,7 +142,11 @@ func TestReserveOverBudgetEvictsNothing(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *Config, _ *Options) {
 		c.MemoryBudget = 7 << 20
-		editKind(c, func(k *Kind) { k.MaxSessions = 10; k.EvictAfterIdle = Duration(time.Second); k.MemoryReserve = 1 << 20 })
+		editKind(c, func(k *Kind) {
+			k.MaxSessions = 10
+			k.EvictAfterIdle = conf.Duration(time.Second)
+			k.MemoryReserve = 1 << 20
+		})
 	})
 	a, b := e.open(), e.open()
 	e.clock.Add(time.Minute)

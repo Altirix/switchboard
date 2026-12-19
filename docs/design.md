@@ -306,9 +306,9 @@ Idle means no JSON-RPC request and no running call. An open GET stream does not 
 
 ### 5.6 Crash recovery
 
-State for each session is a small `session.json` plus the SQLite row. Both live on the persistent volume.
-`session.json`, `workspace.json` and `parked.json` are in the private directory, `<state>/projects/<p>/private/<id>`.
-The session cannot write there. Recovery reads only that directory, and it checks the saved branch with the rules of
+The session record and the parked record of each session are in the state store, `<state>/state.db`. The file
+`workspace.json` is in the private directory, `<state>/projects/<p>/private/<id>`. Both are on the persistent volume.
+The session cannot write to either. Recovery reads only these, and it checks the saved branch with the rules of
 `workspace_checkout`. A saved branch that is protected or outside `agent/` parks the session.
 
 1. Gateway restart: the manager scans the session directories. A session without a live unit is `orphaned`.
@@ -571,12 +571,12 @@ Cost: a long-poll per project and one extra local listener on the KiCad VM. The 
 
 Pull relay details:
 
-1. The REA gateway serves git smart HTTP for the cache on an internal port, and a long-poll event stream
-   (`GET /v1/events?since=N`).
-2. The relay long-polls events. On `branch_updated` it fetches `refs/heads/agent/*` into a quarantine repo on its own VM.
+1. The REA gateway serves git smart HTTP for the cache on an internal port. It also serves a long-poll of commands
+   (`GET /v1/commands?after=N`). The commands come from an outbox in the state store.
+2. The relay long-polls commands. On `push` it fetches `refs/heads/agent/*` into a quarantine repo on its own VM.
 3. It runs `git fsck`, the blob policy of 8.3, and a path check against the claim data from the API. The path
    check applies to the branch and to each new commit.
-4. It pushes through the gate to GitHub. It acks the commit id to the gateway.
+4. It pushes through the gate to GitHub. Its report acks the command and gives the commit id to the gateway.
 5. It also pushes the project's default branch from GitHub into the REA cache, so new sessions start from current main.
 
 Router impact: one new inbound rule from the key-holding VM to the REA VM on one port. The current rule "REA opens
@@ -995,7 +995,7 @@ JSON over HTTP under `/api/v1/`. The UI uses the same API. No other client is re
 | `GET /resources` | Memory and CPU. |
 | `POST /projects/{p}/drain` | Stop new sessions and end live ones with push. |
 | `GET /events` | Server-sent events for the UI. |
-| `GET /v1/events?since=N` (relay listener only) | Event stream for the pull relay. |
+| `GET /v1/commands?after=N` (relay listener only) | Command outbox for the pull relay. See relay.md, section 4. |
 | `GET /readyz` (MCP listener only, no token) | Readiness for the edge: 200 or 503, with the name and state of each check. See gateway.md, section 12.3. |
 
 ### 12.3 Authentication

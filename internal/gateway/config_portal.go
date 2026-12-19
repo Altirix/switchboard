@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/Altirix/switchboard/internal/names"
 )
 
 // This file is the portal part of the config (docs/gateway.md, section 10).
@@ -122,7 +124,7 @@ func (p *PortalListener) complete(stateDir string) error {
 	if p.Host == "" {
 		p.Host = "local"
 	}
-	if !ValidName(p.Host) || slices.Contains(reservedHosts, p.Host) {
+	if !names.Valid(p.Host) || slices.Contains(reservedHosts, p.Host) {
 		return fmt.Errorf("portal: host %q: use 1 to 63 of a-z, 0-9 and -, but not %s", p.Host, strings.Join(reservedHosts, " or "))
 	}
 	p.MCPBase = strings.TrimSuffix(p.MCPBase, "/")
@@ -150,7 +152,7 @@ func (p *PortalListener) complete(stateDir string) error {
 // checkProfiles checks the profiles and the key header.
 func (p *PortalListener) checkProfiles() error {
 	for name, pr := range p.Profiles {
-		if !ValidName(name) {
+		if !names.Valid(name) {
 			return fmt.Errorf("portal: profile %q: use 1 to 63 of a-z, 0-9 and -", name)
 		}
 		if len(pr.Paths) == 0 {
@@ -195,7 +197,7 @@ func (p *PortalListener) checkHub() error {
 // CheckPeerName checks the name of a peer on the hub whose own host is self. The name is a path's first part, so it
 // is a valid name, not the hub's own and not a path of the portal.
 func CheckPeerName(name, self string) error {
-	if !ValidName(name) || slices.Contains(reservedHosts, name) || name == self {
+	if !names.Valid(name) || slices.Contains(reservedHosts, name) || name == self {
 		return fmt.Errorf("use a host name of 1 to 63 of a-z, 0-9 and -, not this host's own, and not %s", strings.Join(reservedHosts, " or "))
 	}
 	return nil

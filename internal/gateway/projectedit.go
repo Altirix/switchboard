@@ -1,15 +1,17 @@
 package gateway
 
 import (
+	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/Altirix/switchboard/internal/state"
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 )
 
 // This file is the owner's change of a project after it was added (docs/design.md, section 14b). The name and the
@@ -94,7 +96,7 @@ var ErrProjectChanged = errors.New("another change of the project came first; tr
 // New protected branches and a new session limit apply at once. The relay's gate reads the protected branches for
 // each push, and admission reads the limit for each new session. A live session keeps the project as it was when it
 // started, for its own checks of branch names.
-func (s *Server) UpdateProject(name string, c ProjectChange) (Project, []string, error) {
+func (s *Server) UpdateProject(ctx context.Context, name string, c ProjectChange) (Project, []string, error) {
 	old := s.project(name)
 	if old == nil || !old.kind.Projects {
 		return Project{}, nil, fmt.Errorf("project %s: %w", name, ErrNoProjectToEdit)
@@ -111,7 +113,13 @@ func (s *Server) UpdateProject(name string, c ProjectChange) (Project, []string,
 	if err := s.swapProject(old, swapped); err != nil {
 		return Project{}, nil, err
 	}
-	if err := s.saveProjects(); err != nil {
+	err := s.opt.State.Update(ctx, func(tx *state.Tx) error {
+		if err := projectDocs.Put(tx, name, next); err != nil {
+			return err
+		}
+		return s.enqueue(tx, next, relayapi.CommandSync, "")
+	})
+	if err != nil {
 		s.mu.Lock()
 		if s.projects[name] == swapped {
 			s.projects[name] = old
@@ -119,7 +127,7 @@ func (s *Server) UpdateProject(name string, c ProjectChange) (Project, []string,
 		s.mu.Unlock()
 		return Project{}, nil, err
 	}
-	s.Emit(Event{Type: EventProjectUpdated, Project: next.Name, Detail: strings.Join(changed, ",")})
+	s.writeProjectsFile()
 	return next, changed, nil
 }
 
@@ -180,15 +188,4 @@ func (s *Server) retireCache(project string) error {
 // cacheDir is the project's bare cache. The workspace capability names the same folder.
 func cacheDir(stateDir, project string) string {
 	return filepath.Join(ProjectDir(stateDir, project), "cache.git")
-}
-
-// HeaderRemote names the remote that the relay synced from, in each git request to a project's cache. The gateway
-// refuses a push to the cache from another remote: it comes from a sync that started before the owner changed the
-// project's repo.
-const HeaderRemote = "X-Switchboard-Remote"
-
-// RemoteID is the value of HeaderRemote for a repo. It is a hash, so the header never holds the URL's own text.
-func RemoteID(repo string) string {
-	sum := sha256.Sum256([]byte(repo))
-	return hex.EncodeToString(sum[:])
 }

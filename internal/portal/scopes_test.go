@@ -641,7 +641,7 @@ func TestAPeerProjectThatIsGoneLeavesItsScopesAtTheNextRead(t *testing.T) {
 	token := hubToken(t, "a-hub-token-of-enough-characters")
 	hub, rea := hubAndPeer(t, token, token)
 	hub.apiTo(http.StatusCreated, http.MethodPost, "/rea/api/v1/projects", `{"name":"fw","kind":"code"}`)
-	if err := rea.srv.RemoveProject("fw"); err != nil {
+	if err := rea.srv.RemoveProject(t.Context(), "fw"); err != nil {
 		t.Fatal(err)
 	}
 	hub.portal.peers()["rea"].next = hub.portal.opt.Now()
@@ -761,7 +761,7 @@ func TestAScopeWhoseProjectLeftItsHostOpensNoProfile(t *testing.T) {
 	e := scopeEnvWith(t, testProfiles)
 	e.newProject("app", "code")
 	key := e.newScope(`{"name":"s","members":[{"host":"local","project":"app"}],"profiles":["web"]}`)
-	if err := e.srv.RemoveProject("app"); err != nil {
+	if err := e.srv.RemoveProject(t.Context(), "app"); err != nil {
 		t.Fatal(err)
 	}
 

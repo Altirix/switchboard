@@ -77,7 +77,7 @@ func newEnvWith(t *testing.T, caps, kind string, files map[string]string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "rea", Repo: gittest.Remote(t, files), BaseBranch: "main"}); err != nil {
+	if _, err := srv.AddProject(t.Context(), gateway.Project{Name: "app", Kind: "rea", Repo: gittest.Remote(t, files), BaseBranch: "main"}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

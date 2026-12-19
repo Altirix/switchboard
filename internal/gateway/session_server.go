@@ -14,6 +14,7 @@ import (
 	"github.com/Altirix/switchboard/internal/child"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
 	"github.com/Altirix/switchboard/internal/runner"
+	"github.com/Altirix/switchboard/internal/state"
 )
 
 // This file is a session's server process: its start on the first call that needs it, its messages, and a restart.
@@ -88,7 +89,7 @@ func (s *Session) prepare(ctx context.Context) error {
 	s.prepared = true
 	rec := sessionRecord{ID: s.id, Project: s.project.Name, Endpoint: s.endpoint.name, Client: s.client, Version: s.version, Created: s.created.UTC(), Workdir: s.workdir}
 	s.mu.Unlock()
-	return writeJSONFile(filepath.Join(s.PrivateDir(), recordFile), rec)
+	return s.srv.opt.State.Update(ctx, func(tx *state.Tx) error { return sessionRecords.Put(tx, s.id, rec) })
 }
 
 // start runs the server process in the session's work directory and replays the client's initialize to it.

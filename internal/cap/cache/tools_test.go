@@ -36,7 +36,7 @@ func TestTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.AddProject(e.p); err != nil {
+	if _, err := srv.AddProject(t.Context(), e.p); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

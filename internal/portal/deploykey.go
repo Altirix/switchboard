@@ -47,7 +47,7 @@ func (p *Portal) accessCheck(r *http.Request, project string) (gateway.DeployKey
 	if err != nil {
 		return gateway.DeployKey{}, err
 	}
-	k, err := p.srv.RequestAccessCheck(name)
+	k, err := p.srv.RequestAccessCheck(r.Context(), name)
 	return k, p.record(r, gateway.AuditEntry{Project: name, Action: "project.access_check"}, "refused", err)
 }
 
@@ -72,7 +72,7 @@ func (p *Portal) rotateKey(r *http.Request, project string) (gateway.DeployKey, 
 	if err != nil {
 		return gateway.DeployKey{}, err
 	}
-	k, err := p.srv.RequestKeyRotation(name)
+	k, err := p.srv.RequestKeyRotation(r.Context(), name)
 	return k, p.record(r, gateway.AuditEntry{Project: name, Action: "project.key_rotation"}, "refused", err)
 }
 

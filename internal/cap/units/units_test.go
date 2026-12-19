@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/gittest"
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 
 	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
@@ -99,7 +100,7 @@ func newEnvWith(t *testing.T, relay, withRunner bool) *env {
 		t.Fatal(err)
 	}
 	repo := gittest.Remote(t, gittest.Files("README", "boards/main/main.kicad_pcb", "boards/io/io.kicad_pcb"))
-	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "eda", Repo: repo}); err != nil {
+	if _, err := srv.AddProject(t.Context(), gateway.Project{Name: "app", Kind: "eda", Repo: repo}); err != nil {
 		t.Fatal(err)
 	}
 	if relay {
@@ -380,17 +381,19 @@ func TestReleaseWaitsForThePush(t *testing.T) {
 		if denied := e.denied("agent/holder"); slices.Contains(denied, "boards/main/") { //nolint:contextcheck // Policy is a hook of the relay API, with no context.
 			t.Errorf("policy during the push denies %v", denied)
 		}
-		e.srv.Emit(gateway.Event{Type: typ, Project: "app", Branch: "agent/holder", Commit: ev.Commit, Detail: "too big"})
+		if err := e.srv.Report(ctx, relayapi.Report{Type: typ, Project: "app", Branch: "agent/holder", Commit: ev.Commit, Detail: "too big"}); err != nil {
+			t.Error(err)
+		}
 		return <-done
 	}
-	if r := report(gateway.EventPushRefused); !r.isErr || !strings.Contains(r.out, "you still hold board:main") || !strings.Contains(r.out, "too big") {
+	if r := report(relayapi.ReportRefused); !r.isErr || !strings.Contains(r.out, "you still hold board:main") || !strings.Contains(r.out, "too big") {
 		t.Errorf("release after a refusal = %v", r)
 	}
 	if got := e.list(sid)["board:main"]["state"]; got != "yours" {
 		t.Errorf("after a refused push the unit is %v", got)
 	}
 	e.mcp.OK("app", sid, "write", `{"path":"boards/main/b.txt","content":"y"}`)
-	if r := report(gateway.EventBranchPushed); r.isErr || !strings.HasPrefix(r.out, "Saved ") || !strings.HasSuffix(r.out, ". Pushed. Released board:main.") {
+	if r := report(relayapi.ReportPushed); r.isErr || !strings.HasPrefix(r.out, "Saved ") || !strings.HasSuffix(r.out, ". Pushed. Released board:main.") {
 		t.Errorf("release after the push = %v", r)
 	}
 }

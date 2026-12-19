@@ -100,7 +100,7 @@ func TestOverviewCounts(t *testing.T) {
 	e := newEnv(t)
 	// Capacity counts app (2), one (1), the browser kind (3) and the notes kind (3).
 	e.addProject("app", "code")
-	if _, err := e.srv.AddProject(gateway.Project{Name: "one", Kind: "code", MaxSessions: 1}); err != nil {
+	if _, err := e.srv.AddProject(t.Context(), gateway.Project{Name: "one", Kind: "code", MaxSessions: 1}); err != nil {
 		t.Fatal(err)
 	}
 	e.mcp.Open("app", "")

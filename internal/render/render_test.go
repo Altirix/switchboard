@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Altirix/switchboard/internal/cap/workspace"
+	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gittest"
 	"github.com/Altirix/switchboard/internal/gitx"
@@ -61,7 +62,7 @@ func setup(t *testing.T, env map[string]string) (*Manager, gateway.Project, stri
 	cfg := gateway.Config{StateDir: state, Kinds: map[string]gateway.Kind{
 		"cad": {View: &gateway.ViewConfig{
 			Type: gateway.ViewRender, Command: testcmd.Command(t, "render", "{src}", "{out}"),
-			Env: env, Timeout: gateway.Duration(30e9), MaxBytes: 1 << 20,
+			Env: env, Timeout: conf.Duration(30e9), MaxBytes: 1 << 20,
 		}},
 		"plain": {},
 	}}

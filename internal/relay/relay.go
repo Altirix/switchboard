@@ -25,11 +25,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/gate"
-	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
 	"github.com/Altirix/switchboard/internal/guard"
 	"github.com/Altirix/switchboard/internal/logtext"
+	"github.com/Altirix/switchboard/internal/names"
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 )
 
 // Config is the relay's config file.
@@ -50,7 +52,7 @@ type Config struct {
 	// gateway. A project's key then goes with sshCommand, unless sshCommands names the project.
 	DeployKeys bool `json:"deployKeys,omitempty"`
 	// SyncEvery is the time between two syncs of every project. Zero means 5 minutes.
-	SyncEvery gateway.Duration `json:"syncEvery,omitempty"`
+	SyncEvery conf.Duration `json:"syncEvery,omitempty"`
 	// MaxCommits is the most new commits of one push. The gate checks each of them. Zero means
 	// gate.DefaultMaxCommits.
 	MaxCommits int `json:"maxCommits,omitempty"`
@@ -79,7 +81,7 @@ func ParseConfig(b []byte) (Config, error) {
 	}
 	c.Gateway = strings.TrimSuffix(c.Gateway, "/")
 	if c.SyncEvery <= 0 {
-		c.SyncEvery = gateway.Duration(5 * time.Minute)
+		c.SyncEvery = conf.Duration(5 * time.Minute)
 	}
 	return c, nil
 }
@@ -116,14 +118,14 @@ type Relay struct {
 	git    gitx.Git
 	http   *http.Client
 	log    *slog.Logger
-	// Retry is the wait after a failed events request. New sets it to 2 seconds.
+	// Retry is the wait after a failed request for commands. New sets it to 2 seconds.
 	Retry time.Duration
 	// remoteWait is the longest time of one git command against a remote. Zero means remoteTimeout.
 	remoteWait time.Duration
 
 	mu       sync.Mutex
-	projects map[string]gateway.RelayProject
-	// reported holds the public key that this gateway run has from each project.
+	projects map[string]relayapi.Project
+	// reported holds the public key that the gateway has of each project, as far as the relay knows.
 	reported map[string]string
 }
 
@@ -142,59 +144,45 @@ func New(cfg Config, log *slog.Logger) (*Relay, error) {
 		git:      gitx.Git{Path: cfg.Git, Name: "switchboard relay", Email: "relay@localhost"},
 		http:     &http.Client{Timeout: 2 * time.Minute},
 		log:      log,
-		projects: map[string]gateway.RelayProject{},
+		projects: map[string]relayapi.Project{},
 		reported: map[string]string{},
 		Retry:    2 * time.Second,
 	}, nil
 }
 
-// Run relays until ctx ends.
+// Run reads the gateway's commands until ctx ends. At start, and every SyncEvery, it reads the projects again, makes
+// any missing deploy key, deletes the keys of projects that are gone, syncs each project and pushes each session
+// branch, so that it misses no work. A command stays in the gateway's outbox until the relay reports on it. After a
+// failed request the relay reads the outbox again from its start, so a lost report only repeats the work.
 func (r *Relay) Run(ctx context.Context) error {
-	epoch, last := "", int64(0)
+	after := int64(0)
 	var nextSync time.Time
 	for ctx.Err() == nil {
-		if epoch == "" {
-			// A gateway run that this relay did not read: answer what waits in its log, then go on from its newest
-			// event and look at every branch, so nothing is missed.
-			var err error
-			if epoch, last, err = r.catchUp(ctx); err != nil {
-				r.wait(ctx, "cannot reach the gateway", err)
-				continue
-			}
-			nextSync = time.Time{}
-			// The new gateway run may have lost no key, but a report costs little: report each key again.
-			r.mu.Lock()
-			clear(r.reported)
-			r.mu.Unlock()
-		}
 		if time.Now().After(nextSync) {
 			r.syncAll(ctx)
 			nextSync = time.Now().Add(time.Duration(r.cfg.SyncEvery))
 		}
-		ev, err := r.events(ctx, last)
+		cmds, err := r.commands(ctx, after)
 		if err != nil {
-			r.wait(ctx, "cannot read events", err)
+			r.wait(ctx, "cannot read the commands", err)
+			after = 0
+			r.mu.Lock()
+			clear(r.reported)
+			r.mu.Unlock()
 			continue
 		}
-		if ev.Epoch != epoch {
-			r.log.Info("the gateway restarted; looking at every branch again")
-			epoch = ""
-			continue
+		for _, c := range cmds {
+			if !r.handle(ctx, c) {
+				after = 0
+				break
+			}
+			after = c.ID
 		}
-		if len(ev.Events) > 0 && ev.Events[0].Seq > last+1 {
-			// The gateway's log dropped events that this relay did not read. A sync of every project finds the
-			// branches of those events.
-			r.log.Info("the relay fell behind the gateway's events; looking at every branch again")
-			nextSync = time.Time{}
-		}
-		for _, e := range ev.Events {
-			r.handle(ctx, e)
-		}
-		last = ev.Last
 	}
 	return nil
 }
 
+// wait logs a failure and waits for Retry, or until ctx ends.
 func (r *Relay) wait(ctx context.Context, msg string, err error) {
 	if ctx.Err() != nil {
 		return
@@ -206,27 +194,24 @@ func (r *Relay) wait(ctx context.Context, msg string, err error) {
 	}
 }
 
-func (r *Relay) handle(ctx context.Context, e gateway.Event) {
-	switch e.Type {
-	case gateway.EventProjectAdded, gateway.EventProjectUpdated:
-		// A changed project may have a new remote: the sync fetches from the repo that the gateway lists now.
+// handle does one command and reports on it. It reports whether the gateway has the report.
+func (r *Relay) handle(ctx context.Context, c relayapi.Command) bool {
+	switch c.Type {
+	case relayapi.CommandSync:
 		r.refreshAndReportKeys(ctx)
-		r.syncReport(ctx, e.Project, 0)
-	case gateway.EventProjectRemoved:
-		r.removeKey(e.Project)
-	case gateway.EventAccessCheckRequested:
-		r.accessReport(ctx, e.Project, e.Seq)
-	case gateway.EventKeyRotationRequested:
-		r.rotateKey(ctx, e.Project, e.Seq)
-	case gateway.EventSyncRequested:
-		r.syncReport(ctx, e.Project, e.Seq)
-	case gateway.EventBranchUpdated:
-		r.pushReport(ctx, e.Project, e.Branch)
-	default:
+		return r.syncReport(ctx, c.Project, c.ID)
+	case relayapi.CommandPush:
+		return r.pushReport(ctx, c.Project, c.Branch, c.ID)
+	case relayapi.CommandAccessCheck:
+		return r.accessReport(ctx, c.Project, c.ID)
+	case relayapi.CommandRotateKey:
+		return r.rotateKey(ctx, c.Project, c.ID)
 	}
+	r.log.Warn("ignored a command of an unknown type", "type", logtext.Clean(c.Type))
+	return r.report(ctx, relayapi.Report{Type: relayapi.ReportDone, Project: c.Project, Command: c.ID})
 }
 
-// syncAll syncs every project. It also pushes every session branch that the remote does not have.
+// syncAll reads the projects, then syncs each project and pushes each session branch of the cache.
 func (r *Relay) syncAll(ctx context.Context) {
 	if !r.refreshAndReportKeys(ctx) {
 		return
@@ -239,7 +224,7 @@ func (r *Relay) syncAll(ctx context.Context) {
 			continue
 		}
 		for _, b := range branches {
-			r.pushReport(ctx, p.Name, b)
+			r.pushReport(ctx, p.Name, b, 0)
 		}
 	}
 }
@@ -254,13 +239,13 @@ func (r *Relay) refreshAndReportKeys(ctx context.Context) bool {
 	return err == nil
 }
 
-func (r *Relay) projectList() []gateway.RelayProject {
+func (r *Relay) projectList() []relayapi.Project {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Collect(maps.Values(r.projects))
 }
 
-func (r *Relay) project(name string) (gateway.RelayProject, bool) {
+func (r *Relay) project(name string) (relayapi.Project, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p, ok := r.projects[name]
@@ -268,62 +253,74 @@ func (r *Relay) project(name string) (gateway.RelayProject, bool) {
 }
 
 func (r *Relay) refresh(ctx context.Context) error {
-	var ps []gateway.RelayProject
+	var ps []relayapi.Project
 	if err := r.getJSON(ctx, "/v1/projects", &ps); err != nil {
 		return err
 	}
-	m := make(map[string]gateway.RelayProject, len(ps))
+	m := make(map[string]relayapi.Project, len(ps))
 	for _, p := range ps {
 		// The name goes into paths and into the ssh command, and the branches into git's arguments: take only what
 		// the gateway itself accepts.
-		if !gateway.ValidName(p.Name) || slices.ContainsFunc(append([]string{p.BaseBranch}, p.Protected...), func(b string) bool { return !gate.ValidBranch(b) }) {
-			r.log.Warn("ignored a project with a name or a branch that is not valid", "project", logtext.Clean(p.Name))
+		if !names.Valid(p.Name) || !names.Valid(p.ID) || slices.ContainsFunc(append([]string{p.BaseBranch}, p.Protected...), func(b string) bool { return !gate.ValidBranch(b) }) {
+			r.log.Warn("ignored a project with a name, an ID or a branch that is not valid", "project", logtext.Clean(p.Name))
 			continue
 		}
 		m[p.Name] = p
 	}
+	r.reconcileKeys(m)
 	r.mu.Lock()
 	r.projects = m
 	r.mu.Unlock()
 	return nil
 }
 
-// syncReport syncs a project and reports it. answers is the seq of the request that it answers, or 0.
-func (r *Relay) syncReport(ctx context.Context, name string, answers int64) {
+// syncReport syncs a project and reports it. command is the ID of the command that it answers, or 0. It reports
+// whether the gateway has the report.
+func (r *Relay) syncReport(ctx context.Context, name string, command int64) bool {
 	p, ok := r.project(name)
 	if !ok {
-		return
+		return r.done(ctx, name, command)
 	}
 	base, err := r.sync(ctx, p)
 	if err != nil {
 		r.log.Warn("sync failed", "project", name, "error", err.Error())
 		// The waiting session starts from the cache as it is.
-		r.report(ctx, gateway.Report{Type: gateway.EventSynced, Project: name, Detail: "failed: " + err.Error(), Answers: answers})
-		return
+		return r.report(ctx, relayapi.Report{Type: relayapi.ReportSynced, Project: name, Detail: "failed: " + err.Error(), Command: command})
 	}
-	r.report(ctx, gateway.Report{Type: gateway.EventSynced, Project: name, Commit: base, Answers: answers})
+	return r.report(ctx, relayapi.Report{Type: relayapi.ReportSynced, Project: name, Commit: base, Command: command})
 }
 
-func (r *Relay) pushReport(ctx context.Context, name, branch string) {
+// pushReport pushes a session branch and reports it. command is the ID of the command that it answers, or 0. It
+// reports whether the gateway has the report.
+func (r *Relay) pushReport(ctx context.Context, name, branch string, command int64) bool {
 	p, ok := r.project(name)
 	if !ok && r.refresh(ctx) == nil {
 		p, ok = r.project(name)
 	}
 	if !ok {
-		return
+		return r.done(ctx, name, command)
 	}
 	commit, refusal, err := r.push(ctx, p, branch)
+	rep := relayapi.Report{Type: relayapi.ReportRefused, Project: name, Branch: branch, Commit: commit, Command: command}
 	switch {
 	case err != nil:
 		r.log.Warn("push failed", "project", name, "branch", branch, "error", err.Error())
-		r.report(ctx, gateway.Report{Type: gateway.EventPushRefused, Project: name, Branch: branch, Commit: commit, Detail: err.Error()})
+		rep.Detail = err.Error()
 	case refusal != "":
 		r.log.Warn("push refused", "project", name, "branch", branch, "commit", commit, "reason", refusal)
-		r.report(ctx, gateway.Report{Type: gateway.EventPushRefused, Project: name, Branch: branch, Commit: commit, Detail: refusal})
+		rep.Detail = refusal
 	case commit != "":
 		r.log.Info("pushed", "project", name, "branch", branch, "commit", commit)
-		r.report(ctx, gateway.Report{Type: gateway.EventBranchPushed, Project: name, Branch: branch, Commit: commit})
+		rep.Type = relayapi.ReportPushed
+	default:
+		return r.done(ctx, name, command)
 	}
+	return r.report(ctx, rep)
+}
+
+// done acknowledges a command that needs no other report. With no command, there is nothing to send.
+func (r *Relay) done(ctx context.Context, project string, command int64) bool {
+	return command == 0 || r.report(ctx, relayapi.Report{Type: relayapi.ReportDone, Project: project, Command: command})
 }
 
 // The gateway's API.
@@ -369,14 +366,15 @@ func (r *Relay) getJSON(ctx context.Context, path string, v any) error {
 	return nil
 }
 
-func (r *Relay) events(ctx context.Context, since int64) (gateway.Events, error) {
-	var ev gateway.Events
-	err := r.getJSON(ctx, fmt.Sprintf("/v1/events?since=%d", since), &ev)
-	return ev, err
+// commands long-polls the gateway's outbox for the commands after the ID after.
+func (r *Relay) commands(ctx context.Context, after int64) ([]relayapi.Command, error) {
+	var c relayapi.Commands
+	err := r.getJSON(ctx, fmt.Sprintf("/v1/commands?after=%d", after), &c)
+	return c.Commands, err
 }
 
 // report sends a report to the gateway. It tells whether the gateway took it.
-func (r *Relay) report(ctx context.Context, rep gateway.Report) bool {
+func (r *Relay) report(ctx context.Context, rep relayapi.Report) bool {
 	b, _ := json.Marshal(rep) // A Report holds only strings and numbers, so it always encodes.
 	resp, err := r.do(ctx, http.MethodPost, "/v1/reports", bytes.NewReader(b))
 	if err != nil {

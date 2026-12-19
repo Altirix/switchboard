@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/guard"
 )
 
 // This file keeps the scopes on the hub (docs/design.md, section 12.3). A scope holds projects, maybe of several
@@ -152,7 +152,7 @@ func (b *scopeBook) save() error {
 	if err != nil {
 		return err
 	}
-	if err := gateway.WriteFileAtomic(b.path, append(raw, '\n')); err != nil {
+	if err := guard.WriteFile(b.path, append(raw, '\n')); err != nil {
 		return err
 	}
 	b.dirty = false

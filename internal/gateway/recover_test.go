@@ -45,14 +45,7 @@ func TestPrepareWritesTheRecord(t *testing.T) {
 	e := newEnv(t, nil)
 	sid := e.open()
 	e.tool(sid, "whoami")
-	root, err := os.OpenRoot(e.srv.session(sid).PrivateDir())
-	must(t, err)
-	defer root.Close()
-	b, err := root.ReadFile(recordFile)
-	var rec sessionRecord
-	if err == nil {
-		err = json.Unmarshal(b, &rec)
-	}
+	rec, _, err := sessionRecords.Read(t.Context(), e.srv.State(), e.srv.session(sid).ID())
 	if err != nil || rec.ID != sid || rec.Project != "p" || rec.Client != "tester" {
 		t.Errorf("record %+v: %v", rec, err)
 	}
@@ -62,7 +55,7 @@ func TestRecoverOrphan(t *testing.T) {
 	t.Parallel()
 	f := &fakeCap{}
 	e := capEnv(t, f)
-	dir := e.sessionDir("p", "S0099", map[string]string{recordFile: record(t, "S0099")})
+	dir := e.sessionDir("p", "S0099", map[string]string{"session.json": record(t, "S0099")})
 	n, err := e.srv.Recover()
 	if n != 1 || err != nil {
 		t.Fatalf("Recover = %d, %v", n, err)
@@ -84,7 +77,7 @@ func TestRecoverHookErrorParks(t *testing.T) {
 	t.Parallel()
 	f := &fakeCap{recoverErr: errors.New("no state")}
 	e := capEnv(t, f)
-	e.sessionDir("p", "S0099", map[string]string{recordFile: record(t, "S0099")})
+	e.sessionDir("p", "S0099", map[string]string{"session.json": record(t, "S0099")})
 	if n, err := e.srv.Recover(); n != 0 || err != nil {
 		t.Fatalf("Recover = %d, %v", n, err)
 	}
@@ -99,21 +92,22 @@ func TestRecoverParkedAndUnreadable(t *testing.T) {
 	e := newEnv(t, nil)
 	parked, err := json.Marshal(SessionInfo{Status: Status{Session: "S0001", Project: "p", State: StateParked}, Reason: "idle", Error: "push failed"})
 	must(t, err)
-	e.sessionDir("p", "S0001", map[string]string{parkedFile: string(parked)})
+	e.sessionDir("p", "S0001", map[string]string{"parked.json": string(parked)})
 	e.sessionDir("p", "S0002", nil)
-	e.sessionDir("p", "S0003", map[string]string{recordFile: "{"})
-	e.sessionDir("p", "S0004", map[string]string{recordFile: record(t, "S0005")})
-	e.sessionDir("gone", "S0006", map[string]string{recordFile: record(t, "S0006")})
-	e.sessionDir("p", "S0007", map[string]string{parkedFile: "{"})
+	e.sessionDir("p", "S0003", map[string]string{"session.json": "{"})
+	e.sessionDir("p", "S0004", map[string]string{"session.json": record(t, "S0005")})
+	e.sessionDir("gone", "S0006", map[string]string{"session.json": record(t, "S0006")})
+	e.sessionDir("p", "S0007", map[string]string{"parked.json": "{"})
+	// A record that cannot be read leaves the session's work, as an orphan that is parked.
 	n, err := e.srv.Recover()
-	if n != 0 || err == nil || !strings.Contains(err.Error(), "S0007") {
+	if n != 0 || err != nil {
 		t.Errorf("Recover = %d, %v", n, err)
 	}
 	reasons := map[string]string{}
 	for _, p := range e.parked() {
 		reasons[p.Session] = p.Reason
 	}
-	want := map[string]string{"S0001": "idle", "S0002": "orphaned", "S0003": "orphaned", "S0004": "orphaned", "S0006": "orphaned"}
+	want := map[string]string{"S0001": "idle", "S0002": "orphaned", "S0003": "orphaned", "S0004": "orphaned", "S0006": "orphaned", "S0007": "orphaned"}
 	if len(reasons) != len(want) {
 		t.Errorf("parked = %v", reasons)
 	}
@@ -132,10 +126,10 @@ func TestRecoverDoesNotTrustTheSessionsDirectory(t *testing.T) {
 	dir := e.sessionDir("p", "S0001", nil)
 	rec := record(t, "S0001")
 	rec = strings.Replace(rec, `"created"`, `"workdir":"/etc","created"`, 1)
-	writeFile(t, filepath.Join(dir, recordFile), rec)
+	writeFile(t, filepath.Join(dir, "session.json"), rec)
 	parked, err := json.Marshal(SessionInfo{Status: Status{Session: "S0002", Project: "../../..", State: StateParked}, Reason: "idle"})
 	must(t, err)
-	e.sessionDir("p", "S0002", map[string]string{parkedFile: string(parked)})
+	e.sessionDir("p", "S0002", map[string]string{"parked.json": string(parked)})
 	// A private directory with no session directory is a leftover of a crash in the end path.
 	leftover := filepath.Join(e.cfg.StateDir, "projects", "p", "private", "S0003")
 	must(t, os.MkdirAll(leftover, 0o700))

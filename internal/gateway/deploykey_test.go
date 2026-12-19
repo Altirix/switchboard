@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Altirix/switchboard/internal/sshkey"
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 )
 
 // newKey gives a new public key line.
@@ -20,14 +21,14 @@ func newKey(t *testing.T) string {
 // reportKey sends the relay's report of the project app's deploy key.
 func reportKey(t *testing.T, e *env, pub string) {
 	t.Helper()
-	must(t, e.srv.setDeployKey("app", pub))
+	must(t, e.srv.Report(t.Context(), relayapi.Report{Type: relayapi.ReportDeployKey, Project: "app", Detail: pub}))
 }
 
-// answer sends the relay's answer to the access check with the seq answers, and gives the status.
-func answer(t *testing.T, ts *httptest.Server, detail string, answers int64) int {
+// answer sends the relay's answer to the access check with the ID command, and gives the status.
+func answer(t *testing.T, ts *httptest.Server, detail string, command int64) int {
 	t.Helper()
 	status, _ := relayDo(t, ts, http.MethodPost, "/v1/reports",
-		`{"type":"access_checked","project":"app","detail":"`+detail+`","answers":`+strconv.FormatInt(answers, 10)+`}`, testSecret)
+		`{"type":"access_checked","project":"app","detail":"`+detail+`","command":`+strconv.FormatInt(command, 10)+`}`, testSecret)
 	return status
 }
 
@@ -53,7 +54,7 @@ func TestABadKeyOrAccessReportIsRefused(t *testing.T) {
 	_, ts := relayEnv(t)
 	for name, body := range map[string]string{
 		"not an ed25519 key": `{"type":"deploy_key","project":"app","detail":"ssh-rsa AAAA"}`,
-		"an unknown result":  `{"type":"access_checked","project":"app","detail":"maybe","answers":1}`,
+		"an unknown result":  `{"type":"access_checked","project":"app","detail":"maybe","command":1}`,
 	} {
 		if status, out := relayDo(t, ts, http.MethodPost, "/v1/reports", body, testSecret); status != http.StatusBadRequest {
 			t.Errorf("%s: %d %s", name, status, out)
@@ -84,7 +85,7 @@ func TestAnAccessCheckWaitsForTheRelay(t *testing.T) {
 	reportKey(t, e, newKey(t))
 
 	// Act
-	k, err := e.srv.RequestAccessCheck("app")
+	k, err := e.srv.RequestAccessCheck(t.Context(), "app")
 
 	// Assert
 	if err != nil || k.Check == nil || k.Check.Result != AccessWaiting || !k.Check.Done.IsZero() {
@@ -97,11 +98,11 @@ func TestTheAnswerToTheCheckGivesItsResult(t *testing.T) {
 	// Arrange
 	e, ts := relayEnv(t)
 	reportKey(t, e, newKey(t))
-	k, err := e.srv.RequestAccessCheck("app")
+	k, err := e.srv.RequestAccessCheck(t.Context(), "app")
 	must(t, err)
 
 	// Act
-	status := answer(t, ts, "read_only: no write", k.Check.Seq)
+	status := answer(t, ts, "read_only: no write", k.Check.Command)
 
 	// Assert
 	k, _ = e.srv.DeployKey("app")
@@ -115,11 +116,11 @@ func TestAnAnswerToAnotherCheckChangesNothing(t *testing.T) {
 	// Arrange
 	e, ts := relayEnv(t)
 	reportKey(t, e, newKey(t))
-	k, err := e.srv.RequestAccessCheck("app")
+	k, err := e.srv.RequestAccessCheck(t.Context(), "app")
 	must(t, err)
 
 	// Act: an answer to an older check comes late.
-	status := answer(t, ts, "ok", k.Check.Seq-1)
+	status := answer(t, ts, "ok", k.Check.Command-1)
 
 	// Assert: it is not an error, and the check still waits for its own answer.
 	k, _ = e.srv.DeployKey("app")
@@ -133,9 +134,9 @@ func TestANewKeyClearsTheCheck(t *testing.T) {
 	// Arrange
 	e, ts := relayEnv(t)
 	reportKey(t, e, newKey(t))
-	k, err := e.srv.RequestAccessCheck("app")
+	k, err := e.srv.RequestAccessCheck(t.Context(), "app")
 	must(t, err)
-	answer(t, ts, "ok", k.Check.Seq)
+	answer(t, ts, "ok", k.Check.Command)
 	pub := newKey(t)
 
 	// Act

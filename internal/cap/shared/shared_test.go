@@ -71,7 +71,7 @@ func newEnvWith(t *testing.T, caps, kind string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "eda", Repo: gittest.Remote(t, gittest.Files("boards/main/main.kicad_pcb", "boards/io/io.kicad_pcb", "interfaces/a.yaml", "interfaces/b.yaml"))}); err != nil {
+	if _, err := srv.AddProject(t.Context(), gateway.Project{Name: "app", Kind: "eda", Repo: gittest.Remote(t, gittest.Files("boards/main/main.kicad_pcb", "boards/io/io.kicad_pcb", "interfaces/a.yaml", "interfaces/b.yaml"))}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

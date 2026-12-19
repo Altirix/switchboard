@@ -270,7 +270,7 @@ func (e *env) formTo(want, path string, values url.Values) {
 
 func (e *env) addProject(name, kind string) {
 	e.t.Helper()
-	if _, err := e.srv.AddProject(gateway.Project{Name: name, Kind: kind}); err != nil {
+	if _, err := e.srv.AddProject(e.t.Context(), gateway.Project{Name: name, Kind: kind}); err != nil {
 		e.t.Fatal(err)
 	}
 }

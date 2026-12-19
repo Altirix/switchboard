@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
@@ -55,7 +56,7 @@ func TestTheEndCancelsACallInFlight(t *testing.T) {
 func TestCallTimeout(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *Config, _ *Options) {
-		editKind(c, func(k *Kind) { k.CallTimeout = Duration(time.Second) })
+		editKind(c, func(k *Kind) { k.CallTimeout = conf.Duration(time.Second) })
 	})
 	sid := e.open()
 	if m := e.tool(sid, "whoami"); m.Error != nil {
@@ -71,7 +72,9 @@ func TestCallTimeout(t *testing.T) {
 
 func TestBindTimeout(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, func(c *Config, _ *Options) { editKind(c, func(k *Kind) { k.CallTimeout = Duration(time.Nanosecond) }) })
+	e := newEnv(t, func(c *Config, _ *Options) {
+		editKind(c, func(k *Kind) { k.CallTimeout = conf.Duration(time.Nanosecond) })
+	})
 	sid := e.open()
 	m := e.tool(sid, "whoami")
 	if m.Error == nil || m.Error.Code != CodeServerStart {
@@ -106,7 +109,7 @@ func TestBindFailures(t *testing.T) {
 	}
 	// The work directory cannot be made.
 	s.init = json.RawMessage(`{}`)
-	s.srv = mustNew(t, Config{StateDir: "/proc/switchboard-cannot-write"}, Options{})
+	s.srv = mustNew(t, Config{StateDir: "/proc/switchboard-cannot-write"}, Options{State: e.srv.State()})
 	if m := e.tool(sid, "whoami"); m.Error == nil || m.Error.Code != CodeServerStart {
 		t.Errorf("no work directory: %+v", m)
 	}

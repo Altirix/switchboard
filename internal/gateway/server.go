@@ -5,7 +5,6 @@ package gateway
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -25,6 +25,7 @@ import (
 	"github.com/Altirix/switchboard/internal/jsonrpc"
 
 	"github.com/Altirix/switchboard/internal/logtext"
+	"github.com/Altirix/switchboard/internal/state"
 )
 
 // SupportedVersions are the MCP protocol versions that the gateway offers, newest first (docs/design.md, section
@@ -73,6 +74,8 @@ type Options struct {
 	// Usage reads what a session's server uses, for the meter. Nil means the server's own reading. The demo portal
 	// gives fixed values, so that its pictures do not change from one run to the next.
 	Usage func(*child.Process) (child.Usage, error)
+	// State is the gateway's store. Nil means the file state.db in the config's state folder.
+	State *state.Store
 }
 
 // Server is the gateway. It implements http.Handler.
@@ -84,15 +87,12 @@ type Server struct {
 	edge []netip.Prefix
 
 	events *eventLog
-	epoch  string
 	// base is the context of work that no request owns, such as the end steps of a session.
 	base context.Context //nolint:containedctx // Work that outlives a request, such as the end steps of a session, needs a context of its own.
 	// ending counts the end paths that run in the background, so that Shutdown waits for them too.
 	ending sync.WaitGroup
 	// meter keeps what the servers use (docs/gateway.md, section 12).
 	meter meter
-	// keyMu guards the deploy-key.json files of the projects.
-	keyMu sync.Mutex
 
 	mu       sync.Mutex
 	projects map[string]*project
@@ -102,17 +102,12 @@ type Server struct {
 	// drainingProjects are the projects that drain on their own, without the host.
 	drainingProjects map[string]bool
 	audit            *auditLog
-	limits           *limitBook
 	// ready keeps the results of the slow readiness checks. relaySeen is the time of the relay's last call, in Unix
 	// nanoseconds, or 0.
 	ready     *readyBook
 	relaySeen atomic.Int64
-	// relays is the relay's state of each project, from its reports.
-	relays relayBook
 	// runners are the remote runners, or nil when the config has none.
 	runners *remoteRunners
-	// scopes are the scopes that hold each project, from the hub. They have their own lock.
-	scopes *scopeBook
 }
 
 // kindState is a kind with what the gateway made for it: the probe result, its capabilities and its tools.
@@ -129,24 +124,12 @@ type kindState struct {
 // New makes a server: it checks the files of the host that the config names, builds each kind's capabilities and
 // reads projects.json. Call Probe before it serves.
 func New(cfg Config, opt Options) (*Server, error) {
-	opt.Log = cmp.Or(opt.Log, slog.New(slog.DiscardHandler))
-	if opt.Now == nil {
-		opt.Now = time.Now
-	}
-	if opt.NewID == nil {
-		opt.NewID = newHandle
-	}
-	if opt.Usage == nil {
-		opt.Usage = (*child.Process).Usage
-	}
-	if opt.Heartbeat <= 0 {
-		opt.Heartbeat = 25 * time.Second
-	}
-	if opt.ReadyTimeout <= 0 {
-		opt.ReadyTimeout = DefaultReadyTimeout
+	opt, err := opt.complete(cfg.StateDir)
+	if err != nil {
+		return nil, err
 	}
 	s := &Server{
-		cfg: cfg, opt: opt, kinds: map[string]*kindState{}, events: newEventLog(10000), epoch: rand.Text(), base: context.Background(), projects: map[string]*project{}, sessions: map[string]*Session{},
+		cfg: cfg, opt: opt, kinds: map[string]*kindState{}, events: newEventLog(10000), base: context.Background(), projects: map[string]*project{}, sessions: map[string]*Session{},
 		parked: map[string]SessionInfo{}, drainingProjects: map[string]bool{}, meter: meter{history: map[string][]UsePoint{}}, audit: &auditLog{path: filepath.Join(cfg.StateDir, "audit", "audit.jsonl")},
 	}
 	if err := cfg.checkViewFolders(); err != nil {
@@ -155,15 +138,10 @@ func New(cfg Config, opt Options) (*Server, error) {
 	if err := s.audit.load(); err != nil {
 		return nil, err
 	}
-	limits, err := loadLimits(cfg.StateDir)
-	if err != nil {
+	if err := errors.Join(loadLimits(s.base, opt.State, cfg.StateDir), loadScopes(s.base, opt.State, cfg.StateDir)); err != nil {
 		return nil, err
 	}
-	s.limits = limits
 	s.ready = s.newReadyBook()
-	if s.scopes, err = loadScopes(cfg.StateDir); err != nil {
-		return nil, err
-	}
 	if s.runners, err = newRemoteRunners(s); err != nil {
 		return nil, err
 	}
@@ -180,10 +158,10 @@ func New(cfg Config, opt Options) (*Server, error) {
 		}
 		s.kinds[name] = k
 		if !k.Projects {
-			s.projects[name] = &project{Project: Project{Name: name, Kind: name, MaxSessions: k.MaxSessions}, kind: k}
+			s.projects[name] = &project{Project: Project{ID: "kind-" + name, Name: name, Kind: name, MaxSessions: k.MaxSessions}, kind: k}
 		}
 	}
-	stored, err := loadProjects(cfg.StateDir)
+	stored, err := loadProjects(s.base, opt.State, cfg.StateDir)
 	if err != nil {
 		return nil, err
 	}
@@ -192,6 +170,7 @@ func New(cfg Config, opt Options) (*Server, error) {
 			return nil, err
 		}
 	}
+	s.writeProjectsFile()
 	return s, nil
 }
 
@@ -213,7 +192,7 @@ func (s *Server) newKind(name string, k Kind) (*kindState, error) {
 		if f == nil {
 			return nil, fmt.Errorf("kind %s: capability %s is not built into this gateway", name, c)
 		}
-		capability, err := f(CapabilityEnv{KindName: name, Kind: k, Config: &s.cfg, Log: s.opt.Log.With("kind", name, "capability", c)})
+		capability, err := f(CapabilityEnv{KindName: name, Kind: k, Config: &s.cfg, State: s.opt.State, Log: s.opt.Log.With("kind", name, "capability", c)})
 		if err != nil {
 			return nil, fmt.Errorf("kind %s: capability %s: %w", name, c, err)
 		}
@@ -250,7 +229,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// The scope comes first, so that a caller whose scope does not admit it cannot tell which projects exist.
 	p, ep := s.route(r.URL.Path)
-	if !s.admits(c, p) {
+	if !s.admits(r.Context(), c, p) {
 		refuseScope(w)
 		return
 	}
@@ -460,3 +439,41 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request, p *projec
 	sess.end("client delete")
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// complete fills the options that the caller left out.
+func (opt Options) complete(stateDir string) (Options, error) {
+	opt.Log = cmp.Or(opt.Log, slog.New(slog.DiscardHandler))
+	if opt.Now == nil {
+		opt.Now = time.Now
+	}
+	if opt.NewID == nil {
+		opt.NewID = newHandle
+	}
+	if opt.Usage == nil {
+		opt.Usage = (*child.Process).Usage
+	}
+	if opt.Heartbeat <= 0 {
+		opt.Heartbeat = 25 * time.Second
+	}
+	if opt.ReadyTimeout <= 0 {
+		opt.ReadyTimeout = DefaultReadyTimeout
+	}
+	if opt.State == nil {
+		var err error
+		if opt.State, err = OpenState(stateDir); err != nil {
+			return opt, err
+		}
+	}
+	return opt, nil
+}
+
+// OpenState opens the store of a state folder, and makes the folder when it is not there.
+func OpenState(stateDir string) (*state.Store, error) {
+	if err := os.MkdirAll(stateDir, 0o750); err != nil {
+		return nil, fmt.Errorf("state: %w", err)
+	}
+	return state.Open(filepath.Join(stateDir, "state.db"))
+}
+
+// State gives the gateway's store.
+func (s *Server) State() *state.Store { return s.opt.State }
