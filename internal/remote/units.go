@@ -150,7 +150,7 @@ func (a *Agent) start(w http.ResponseWriter, r *http.Request) {
 		a.refuse(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	argv, env := command(s.server.Command, s.server.Env, s.expand(), s.vars(req.Client, req.Probe))
+	argv, env := runner.Expand(s.server.Command, s.server.Env, s.values(), s.vars(req.Client, req.Probe))
 	stdout, out := io.Pipe()
 	name := serverUnit(s, req.Probe)
 	u, stdin, err := a.startUnit(a.unitSpec(s, name, limits, req.Grace, argv, env), true, out,

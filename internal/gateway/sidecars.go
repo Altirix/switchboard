@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/runner"
@@ -30,7 +29,7 @@ func (k *kindState) sockets(dir string) map[string]string {
 func sidecarVars(sockets map[string]string) map[string]string {
 	vars := make(map[string]string, len(sockets))
 	for name, path := range sockets {
-		vars["SWITCHBOARD_SIDECAR_"+strings.ToUpper(strings.ReplaceAll(name, "-", "_"))] = path
+		vars[runner.SidecarVar(name)] = path
 	}
 	return vars
 }
@@ -62,7 +61,7 @@ func (s *Server) sidecarStarter(req runner.Request, grace time.Duration) sidecar
 	}
 	return func(ctx context.Context, sc sidecar.Spec) (sidecar.Process, error) {
 		r := req
-		r.Sidecar, r.Command, r.Env, r.Dir, r.Grace = sc.Name, append([]string{sc.Path}, sc.Args...), sc.Env, sc.Dir, grace
+		r.Sidecar, r.Grace = sc.Name, grace
 		return runner.StartSidecar(ctx, s.cfg.Runner.Socket, r, sc.Stderr)
 	}
 }
@@ -106,7 +105,7 @@ func (s *Session) startSidecars(ctx context.Context, expand func(string) string)
 	if err := s.srv.makeSocketDir(dir, k); err != nil {
 		return err
 	}
-	req := runner.Request{Kind: s.project.Kind, Project: s.project.Name, Session: s.id, Locked: s.locked(ctx), Limits: s.srv.spawnLimits(s.project.Project)}
+	req := s.runnerRequest(ctx)
 	specs := k.sidecarSpecs(expand, dir, s.Workdir(), s.envVars(), &logWriter{log: s.srv.opt.Log, session: s.id})
 	g, err := sidecar.Start(ctx, specs, s.grace(), s.srv.sidecarStarter(req, s.grace()))
 	if err != nil {

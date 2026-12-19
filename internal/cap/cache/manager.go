@@ -11,6 +11,7 @@ import (
 	"github.com/Altirix/switchboard/internal/cap/kit"
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/store"
 )
 
@@ -116,10 +117,9 @@ func (m *Manager) Build(p gateway.Project, name string) (Entry, error) {
 	}
 	dir := m.key(p, c, s.SHA256)
 	st := m.Start(dir, build.Job{
-		Project: p, Timeout: time.Duration(c.Timeout), MaxBytes: c.MaxBytes, Command: c.Command, Env: c.Env,
-		Vars: func(_, _ string) []string {
-			return []string{"{sample}", s.Path, "{name}", s.Name, "{sha256}", s.SHA256}
-		},
+		Project: p, Timeout: time.Duration(c.Timeout), MaxBytes: c.MaxBytes,
+		Builder: runner.BuilderCache, Command: c.Command, Env: c.Env,
+		Vars: map[string]string{runner.VarSample: s.Path, runner.VarName: s.Name, runner.VarSHA256: s.SHA256},
 		Manifest: func(files map[string]string, bytes int64, built time.Time) any {
 			return Manifest{Sample: s.Name, SHA256: s.SHA256, Profile: c.Profile, Version: c.Version, Built: built, Files: files, Bytes: bytes}
 		},

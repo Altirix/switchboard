@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Ops of a Request.
@@ -42,18 +43,19 @@ type Request struct {
 	// Endpoint names the kind's endpoint that a probe runs, for the unit's name. The probe of the project's own
 	// endpoint has none.
 	Endpoint string `json:"endpoint,omitempty"`
-	// Build runs a cache build: Session is the build's id, and its folder is the project's cache/.build/<id>. The
-	// unit has no network.
-	Build bool `json:"build,omitempty"`
-	// Command is the absolute path of the server, then its arguments.
-	Command []string `json:"command,omitempty"`
-	// Env is the whole environment of the server, as KEY=value.
-	Env []string `json:"env,omitempty"`
-	// Dir is the working folder. It must be the session folder or inside it.
-	Dir string `json:"dir,omitempty"`
+	// Builder names the builder of a build: BuilderCache or BuilderView. Session is the build's id, and its folder is
+	// the project's cache/.build/<id>. The unit has no network.
+	Builder string `json:"builder,omitempty"`
+	// Vars are the values of a build's templates, by VarSample, VarName, VarSHA256 and VarCommit. The runner checks
+	// each one.
+	Vars map[string]string `json:"vars,omitempty"`
+	// Workdir is a session's working folder, in its session folder. "" is the session folder's work.
+	Workdir string `json:"workdir,omitempty"`
+	// Client is the name of the session's client, for SWITCHBOARD_CLIENT.
+	Client string `json:"client,omitempty"`
 	// Grace is how long systemd waits after SIGTERM before SIGKILL, when the runner stops the unit.
 	Grace time.Duration `json:"grace,omitempty"`
-	// Locked are paths in Dir that the server sees read only from its start, such as the units it does not hold.
+	// Locked are paths in the working folder that the server sees read only from its start, such as the units it does not hold.
 	Locked []string `json:"locked,omitempty"`
 	// Unit and Signal are for OpSignal. Signal is TERM or KILL.
 	Unit   string `json:"unit,omitempty"`
@@ -87,14 +89,13 @@ var (
 	nameRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 	sessionRE = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
 	sidecarRE = regexp.MustCompile("^" + shortName + "$")
-	envKeyRE  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	unitRE    = regexp.MustCompile(`^switchboard-[a-z0-9_-]+\.service$`)
 )
 
 // Build asks the runner at socket to run a build, and waits until it ends. It gives the build's exit code. When ctx
 // ends first, Build kills the unit.
 func Build(ctx context.Context, socket string, req Request) (int, error) {
-	req.Op, req.Build = OpSpawn, true
+	req.Op = OpSpawn
 	c, resp, err := roundTrip(ctx, socket, req)
 	if err != nil {
 		return 0, err
@@ -240,33 +241,22 @@ func (r *Request) checkSpawn() error {
 	if !r.Probe && (!nameRE.MatchString(r.Project) || !sessionRE.MatchString(r.Session)) {
 		return errors.New("a project and a session id are required")
 	}
-	if r.Probe && r.Build {
+	build := r.Builder != ""
+	switch {
+	case build && r.Builder != BuilderCache && r.Builder != BuilderView:
+		return fmt.Errorf("builder %q is not known", r.Builder)
+	case r.Probe && build:
 		return errors.New("a request is a probe or a build, not both")
-	}
-	if r.Endpoint != "" && (!r.Probe || !sidecarRE.MatchString(r.Endpoint)) {
-		return fmt.Errorf("endpoint %q is not a name, or the request is not a probe", r.Endpoint)
-	}
-	if r.Sidecar != "" && (r.Build || !sidecarRE.MatchString(r.Sidecar)) {
+	case r.Endpoint != "" && (build || !sidecarRE.MatchString(r.Endpoint)):
+		return fmt.Errorf("endpoint %q is not a name, or the request is a build", r.Endpoint)
+	case r.Sidecar != "" && (build || !sidecarRE.MatchString(r.Sidecar)):
 		return fmt.Errorf("sidecar %q is not a name, or the request is a build", r.Sidecar)
-	}
-	return r.checkCommand()
-}
-
-// checkCommand refuses a command or an environment that is not well formed.
-func (r *Request) checkCommand() error {
-	if len(r.Command) == 0 || !strings.HasPrefix(r.Command[0], "/") {
-		return errors.New("command must start with an absolute path")
-	}
-	for _, kv := range r.Env {
-		k, v, ok := strings.Cut(kv, "=")
-		if !ok || !envKeyRE.MatchString(k) || strings.ContainsAny(v, "\n\x00") {
-			return fmt.Errorf("env %q is not KEY=value on one line", k)
-		}
-	}
-	for _, a := range r.Command {
-		if strings.ContainsRune(a, 0) {
-			return errors.New("command holds a zero byte")
-		}
+	case r.Workdir != "" && (r.Probe || build || !clean(r.Workdir)):
+		return errors.New("only a session may name a working folder, and it must be clean and absolute")
+	case len(r.Client) > maxClient || strings.ContainsFunc(r.Client, unicode.IsControl):
+		return errors.New("the client's name is too long, or holds a control character")
+	case len(r.Vars) > 0 && !build:
+		return errors.New("only a build has vars")
 	}
 	return nil
 }
@@ -319,7 +309,7 @@ func (r *Request) unitName() string {
 	if r.Probe {
 		return "switchboard-probe-" + probe + ".service"
 	}
-	if r.Build {
+	if r.Builder != "" {
 		return "switchboard-build-" + strings.ToLower(r.Session) + ".service"
 	}
 	return SessionUnit(r.Session)

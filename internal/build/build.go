@@ -22,12 +22,15 @@ import (
 // Dir is the folder of a build. The runner checks that a build's folder is this one.
 func Dir(projectDir, id string) string { return runner.BuildDir(projectDir, id) }
 
-// Exec runs a builder in work: through the runner when cfg has one, else as a child of the gateway.
-func Exec(ctx context.Context, cfg *gateway.Config, p gateway.Project, id, work string, cmd, env []string) error {
+// Exec runs the job's builder for the build id, in its folder work. With the runner, the job names the builder and
+// its vars, and the runner takes the command from its own config. Without it, the builder is a child of the gateway.
+func Exec(ctx context.Context, cfg *gateway.Config, j *Job, id, work string) error {
 	if cfg.Runner == nil {
+		cmd, env := runner.Expand(j.Command, j.Env, runner.BuildValues(work, j.Vars), nil)
 		return local(ctx, work, cmd, env)
 	}
-	code, err := runner.Build(ctx, cfg.Runner.Socket, runner.Request{Kind: p.Kind, Project: p.Name, Session: id, Dir: work, Command: cmd, Env: env})
+	req := runner.Request{Kind: j.Project.Kind, Project: j.Project.Name, Session: id, Builder: j.Builder, Vars: j.Vars}
+	code, err := runner.Build(ctx, cfg.Runner.Socket, req)
 	switch {
 	case ctx.Err() != nil:
 		return fmt.Errorf("the build took longer than its timeout: %w", errors.Join(ctx.Err(), err))
