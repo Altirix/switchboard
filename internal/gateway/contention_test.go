@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/conf"
 )
 
 // These tests put many requests on the gateway at the same time. They look for a hang, a broken cap and a lost
@@ -92,7 +94,7 @@ func TestManyStartsWithEviction(t *testing.T) {
 	t.Parallel()
 	const limit, clients, rounds = 3, 12, 4
 	e := newEnv(t, func(c *Config, _ *Options) {
-		editKind(c, func(k *Kind) { k.MaxSessions = limit; k.EvictAfterIdle = Duration(time.Second) })
+		editKind(c, func(k *Kind) { k.MaxSessions = limit; k.EvictAfterIdle = conf.Duration(time.Second) })
 	})
 	stop := make(chan struct{})
 	most := watchCap(e.srv, stop)

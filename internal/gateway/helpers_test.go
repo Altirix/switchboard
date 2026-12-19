@@ -78,6 +78,9 @@ func editKind(c *Config, f func(k *Kind)) {
 
 func mustNew(tb testing.TB, cfg Config, opt Options) *Server {
 	tb.Helper()
+	if cfg.StateDir == "" {
+		cfg.StateDir = tb.TempDir()
+	}
 	s, err := New(cfg, opt)
 	must(tb, err)
 	return s

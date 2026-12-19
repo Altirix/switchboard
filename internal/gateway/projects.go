@@ -13,6 +13,7 @@ import (
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gitx"
 	"github.com/Altirix/switchboard/internal/logtext"
+	"github.com/Altirix/switchboard/internal/names"
 	"github.com/Altirix/switchboard/internal/runner"
 )
 
@@ -45,7 +46,7 @@ var ErrProjectExists = errors.New("a project or a kind already has this name")
 // complete checks a project against its kind and fills in the defaults. A project may never widen what the kind
 // allows (docs/design.md, section 14a, rule 4).
 func (p *Project) complete(cfg *Config) error {
-	if !ValidName(p.Name) {
+	if !names.Valid(p.Name) {
 		return fmt.Errorf("project name %q: use 1 to 63 of a-z, 0-9 and -, starting with a letter or digit", p.Name)
 	}
 	k, ok := cfg.Kinds[p.Kind]

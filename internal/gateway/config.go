@@ -9,10 +9,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/runner"
 )
 
@@ -72,7 +72,7 @@ type Config struct {
 	Samples SampleLimits `json:"samples,omitzero"`
 	// ParkedRetention is how long a parked session keeps its work before the gateway deletes it. Unset means
 	// DefaultParkedRetention. Zero keeps each parked session until the owner discards it.
-	ParkedRetention *Duration `json:"parkedRetention,omitempty"`
+	ParkedRetention *conf.Duration `json:"parkedRetention,omitempty"`
 }
 
 // DefaultParkedRetention is the default Config.ParkedRetention: a week (docs/design.md, section 17, question 20).
@@ -110,36 +110,6 @@ type RunnerClient struct {
 	Caps map[string]RunnerCap `json:"caps,omitempty"`
 	caps map[string]runner.Limits
 }
-
-// Duration is a time.Duration that reads and writes as a Go duration string, such as "30m".
-type Duration time.Duration
-
-// UnmarshalJSON reads a duration string.
-func (d *Duration) UnmarshalJSON(b []byte) error {
-	var s string
-	if err := json.Unmarshal(b, &s); err != nil {
-		return fmt.Errorf("duration: %w", err)
-	}
-	v, err := time.ParseDuration(s)
-	if err != nil {
-		return fmt.Errorf("duration: %w", err)
-	}
-	*d = Duration(v)
-	return nil
-}
-
-// MarshalJSON writes a duration string.
-func (d Duration) MarshalJSON() ([]byte, error) {
-	return json.Marshal(time.Duration(d).String())
-}
-
-// String writes the duration as Go does, such as "30m0s".
-func (d Duration) String() string { return time.Duration(d).String() }
-
-var nameRule = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-
-// ValidName reports whether s may name a kind or a project: 1 to 63 of a-z, 0-9 and -, not starting with -.
-func ValidName(s string) bool { return nameRule.MatchString(s) }
 
 // httpURL reports whether s is an http or https address with a host.
 func httpURL(s string) bool {

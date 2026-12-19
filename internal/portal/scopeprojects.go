@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/logtext"
+	"github.com/Altirix/switchboard/internal/names"
 )
 
 // This file gives each new project a scope of its own, and takes a removed project out of its scopes
@@ -113,7 +113,7 @@ func (p *Portal) passProjectChange(w http.ResponseWriter, r *http.Request, pe *p
 	case c.add && c.api && rec.status == http.StatusCreated:
 		var created map[string]any
 		if json.Unmarshal(rec.body.Bytes(), &created) == nil {
-			if name, ok := created["name"].(string); ok && gateway.ValidName(name) {
+			if name, ok := created["name"].(string); ok && names.Valid(name) {
 				ns, problem := p.projectScope(r, pe.name, name)
 				created["scope"], created["scopeError"] = ns, problem
 				writeJSON(w, http.StatusCreated, created)
@@ -140,5 +140,5 @@ func createdProject(location, peerName string) (string, bool) {
 		return "", false
 	}
 	name, ok := strings.CutPrefix(u.Path, "/"+peerName+"/projects/")
-	return name, ok && gateway.ValidName(name)
+	return name, ok && names.Valid(name)
 }

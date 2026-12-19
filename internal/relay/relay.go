@@ -25,11 +25,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
 	"github.com/Altirix/switchboard/internal/guard"
 	"github.com/Altirix/switchboard/internal/logtext"
+	"github.com/Altirix/switchboard/internal/names"
 )
 
 // Config is the relay's config file.
@@ -50,7 +52,7 @@ type Config struct {
 	// gateway. A project's key then goes with sshCommand, unless sshCommands names the project.
 	DeployKeys bool `json:"deployKeys,omitempty"`
 	// SyncEvery is the time between two syncs of every project. Zero means 5 minutes.
-	SyncEvery gateway.Duration `json:"syncEvery,omitempty"`
+	SyncEvery conf.Duration `json:"syncEvery,omitempty"`
 	// MaxCommits is the most new commits of one push. The gate checks each of them. Zero means
 	// gate.DefaultMaxCommits.
 	MaxCommits int `json:"maxCommits,omitempty"`
@@ -79,7 +81,7 @@ func ParseConfig(b []byte) (Config, error) {
 	}
 	c.Gateway = strings.TrimSuffix(c.Gateway, "/")
 	if c.SyncEvery <= 0 {
-		c.SyncEvery = gateway.Duration(5 * time.Minute)
+		c.SyncEvery = conf.Duration(5 * time.Minute)
 	}
 	return c, nil
 }
@@ -276,7 +278,7 @@ func (r *Relay) refresh(ctx context.Context) error {
 	for _, p := range ps {
 		// The name goes into paths and into the ssh command, and the branches into git's arguments: take only what
 		// the gateway itself accepts.
-		if !gateway.ValidName(p.Name) || slices.ContainsFunc(append([]string{p.BaseBranch}, p.Protected...), func(b string) bool { return !gate.ValidBranch(b) }) {
+		if !names.Valid(p.Name) || slices.ContainsFunc(append([]string{p.BaseBranch}, p.Protected...), func(b string) bool { return !gate.ValidBranch(b) }) {
 			r.log.Warn("ignored a project with a name or a branch that is not valid", "project", logtext.Clean(p.Name))
 			continue
 		}

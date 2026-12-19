@@ -15,6 +15,7 @@ import (
 
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/logtext"
+	"github.com/Altirix/switchboard/internal/names"
 )
 
 // This file changes the scopes of the hub, and sends each gateway the scopes that hold its projects
@@ -69,7 +70,7 @@ func (p *Portal) createScope(ctx context.Context, actor string, name string, mem
 // storeScope checks a new scope and stores it with a new key.
 // It gives the key, which the hub does not keep.
 func (p *Portal) storeScope(name string, members []ScopeMember, profiles []string, own *ScopeMember) (string, error) {
-	if !gateway.ValidName(name) {
+	if !names.Valid(name) {
 		return "", errScopeName
 	}
 	members, profiles, err := p.checkScope(members, profiles)
@@ -199,7 +200,7 @@ func (p *Portal) ownScope(ctx context.Context, actor, host, project string) (New
 // createOwn makes the scope of a new project. The hub may not have read a new project of a peer yet, so it does not
 // check the member: the peer just made it, and a scope with one project and no profile keeps the rule.
 func (p *Portal) createOwn(ctx context.Context, actor, name string, m ScopeMember) (NewScope, error) {
-	if !gateway.ValidName(name) {
+	if !names.Valid(name) {
 		return NewScope{}, errScopeName
 	}
 	key, hash, err := newKey()

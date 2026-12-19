@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/conf"
 )
 
 func TestViewConfig(t *testing.T) {
@@ -24,7 +26,7 @@ func TestViewConfig(t *testing.T) {
 	}
 	c, err = ParseConfig([]byte(git(`{"type":"render","command":["/bin/r","{src}","{out}"]}`)))
 	must(t, err)
-	if v := c.Kinds["p"].View; v.Timeout != Duration(5*time.Minute) || v.MaxBytes != 256<<20 {
+	if v := c.Kinds["p"].View; v.Timeout != conf.Duration(5*time.Minute) || v.MaxBytes != 256<<20 {
 		t.Fatalf("render defaults = %+v", v)
 	}
 	for cfg, want := range map[string]string{

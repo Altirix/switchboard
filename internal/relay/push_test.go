@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
@@ -221,7 +222,7 @@ func relayRun(t *testing.T, events string) int {
 		}
 	}))
 	defer ts.Close()
-	r := &Relay{cfg: Config{Gateway: ts.URL, SyncEvery: gateway.Duration(time.Hour)}, http: ts.Client(), log: slog.New(slog.DiscardHandler), projects: map[string]gateway.RelayProject{}}
+	r := &Relay{cfg: Config{Gateway: ts.URL, SyncEvery: conf.Duration(time.Hour)}, http: ts.Client(), log: slog.New(slog.DiscardHandler), projects: map[string]gateway.RelayProject{}}
 	if err := r.Run(ctx); err != nil {
 		t.Fatal(err)
 	}

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"github.com/Altirix/switchboard/internal/jsonrpc"
 
 	"github.com/Altirix/switchboard/internal/logtext"
+	"github.com/Altirix/switchboard/internal/state"
 )
 
 // SupportedVersions are the MCP protocol versions that the gateway offers, newest first (docs/design.md, section
@@ -73,6 +75,8 @@ type Options struct {
 	// Usage reads what a session's server uses, for the meter. Nil means the server's own reading. The demo portal
 	// gives fixed values, so that its pictures do not change from one run to the next.
 	Usage func(*child.Process) (child.Usage, error)
+	// State is the gateway's store. Nil means the file state.db in the config's state folder.
+	State *state.Store
 }
 
 // Server is the gateway. It implements http.Handler.
@@ -129,21 +133,9 @@ type kindState struct {
 // New makes a server: it checks the files of the host that the config names, builds each kind's capabilities and
 // reads projects.json. Call Probe before it serves.
 func New(cfg Config, opt Options) (*Server, error) {
-	opt.Log = cmp.Or(opt.Log, slog.New(slog.DiscardHandler))
-	if opt.Now == nil {
-		opt.Now = time.Now
-	}
-	if opt.NewID == nil {
-		opt.NewID = newHandle
-	}
-	if opt.Usage == nil {
-		opt.Usage = (*child.Process).Usage
-	}
-	if opt.Heartbeat <= 0 {
-		opt.Heartbeat = 25 * time.Second
-	}
-	if opt.ReadyTimeout <= 0 {
-		opt.ReadyTimeout = DefaultReadyTimeout
+	opt, err := opt.complete(cfg.StateDir)
+	if err != nil {
+		return nil, err
 	}
 	s := &Server{
 		cfg: cfg, opt: opt, kinds: map[string]*kindState{}, events: newEventLog(10000), epoch: rand.Text(), base: context.Background(), projects: map[string]*project{}, sessions: map[string]*Session{},
@@ -213,7 +205,7 @@ func (s *Server) newKind(name string, k Kind) (*kindState, error) {
 		if f == nil {
 			return nil, fmt.Errorf("kind %s: capability %s is not built into this gateway", name, c)
 		}
-		capability, err := f(CapabilityEnv{KindName: name, Kind: k, Config: &s.cfg, Log: s.opt.Log.With("kind", name, "capability", c)})
+		capability, err := f(CapabilityEnv{KindName: name, Kind: k, Config: &s.cfg, State: s.opt.State, Log: s.opt.Log.With("kind", name, "capability", c)})
 		if err != nil {
 			return nil, fmt.Errorf("kind %s: capability %s: %w", name, c, err)
 		}
@@ -460,3 +452,41 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request, p *projec
 	sess.end("client delete")
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// complete fills the options that the caller left out.
+func (opt Options) complete(stateDir string) (Options, error) {
+	opt.Log = cmp.Or(opt.Log, slog.New(slog.DiscardHandler))
+	if opt.Now == nil {
+		opt.Now = time.Now
+	}
+	if opt.NewID == nil {
+		opt.NewID = newHandle
+	}
+	if opt.Usage == nil {
+		opt.Usage = (*child.Process).Usage
+	}
+	if opt.Heartbeat <= 0 {
+		opt.Heartbeat = 25 * time.Second
+	}
+	if opt.ReadyTimeout <= 0 {
+		opt.ReadyTimeout = DefaultReadyTimeout
+	}
+	if opt.State == nil {
+		var err error
+		if opt.State, err = OpenState(stateDir); err != nil {
+			return opt, err
+		}
+	}
+	return opt, nil
+}
+
+// OpenState opens the store of a state folder, and makes the folder when it is not there.
+func OpenState(stateDir string) (*state.Store, error) {
+	if err := os.MkdirAll(stateDir, 0o750); err != nil {
+		return nil, fmt.Errorf("state: %w", err)
+	}
+	return state.Open(filepath.Join(stateDir, "state.db"))
+}
+
+// State gives the gateway's store.
+func (s *Server) State() *state.Store { return s.opt.State }

@@ -8,10 +8,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/conf"
 )
 
 // parkedEnv gives a gateway with the given parkedRetention, nil for the default, and one session that ended parked.
-func parkedEnv(t *testing.T, retention *Duration) (*env, string) {
+func parkedEnv(t *testing.T, retention *conf.Duration) (*env, string) {
 	t.Helper()
 	f := &fakeCap{endErr: errors.New("push refused")}
 	e := newEnv(t, func(c *Config, o *Options) {
@@ -80,7 +82,7 @@ func TestTheGatewayAuditsTheDeletionOfAParkedSession(t *testing.T) {
 
 func TestAZeroRetentionKeepsAParkedSession(t *testing.T) {
 	t.Parallel()
-	zero := Duration(0)
+	zero := conf.Duration(0)
 	e, sid := parkedEnv(t, &zero)
 	e.clock.Add(100 * DefaultParkedRetention)
 

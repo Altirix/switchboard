@@ -11,6 +11,7 @@ import (
 
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
+	"github.com/Altirix/switchboard/internal/names"
 	"github.com/Altirix/switchboard/internal/sshkey"
 )
 
@@ -98,7 +99,7 @@ func (r *Relay) reportKey(ctx context.Context, name, pub string, answers int64) 
 // removeKey deletes the key of a removed project. A key made while deployKeys was on goes too, when it is off now.
 func (r *Relay) removeKey(project string) {
 	// A name from an event could leave the keys folder.
-	if !gateway.ValidName(project) {
+	if !names.Valid(project) {
 		return
 	}
 	r.mu.Lock()

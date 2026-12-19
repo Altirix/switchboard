@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+
+	"github.com/Altirix/switchboard/internal/names"
 )
 
 // This file is the gateway's own check of scopes (docs/design.md, section 12.3). The hub keeps the scopes and their
@@ -74,11 +76,11 @@ func (s *Server) HeldScopes() map[string][]string {
 func (s *Server) SetHeldScopes(held map[string][]string) error {
 	clean := map[string][]string{}
 	for project, scopes := range held {
-		if !ValidName(project) {
+		if !names.Valid(project) {
 			return fmt.Errorf("scopes: project name %q is not valid", project)
 		}
 		for _, sc := range scopes {
-			if !ValidName(sc) {
+			if !names.Valid(sc) {
 				return fmt.Errorf("scopes: scope name %q is not valid", sc)
 			}
 		}

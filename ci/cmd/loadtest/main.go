@@ -23,32 +23,32 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/ci/cliutil"
-	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
 type config struct {
-	Duration        gateway.Duration `json:"duration"`
-	Workers         int              `json:"workers"`
-	CallsPerSession int              `json:"callsPerSession"`
-	SlowShare       float64          `json:"slowShare"`
-	SlowCancel      gateway.Duration `json:"slowCancel"`
+	Duration        conf.Duration `json:"duration"`
+	Workers         int           `json:"workers"`
+	CallsPerSession int           `json:"callsPerSession"`
+	SlowShare       float64       `json:"slowShare"`
+	SlowCancel      conf.Duration `json:"slowCancel"`
 	Endings         struct {
 		Delete float64 `json:"delete"`
 		Drop   float64 `json:"drop"`
 	} `json:"endings"`
-	ReapEvery gateway.Duration `json:"reapEvery"`
-	Drain     bool             `json:"drain"`
-	Kind      json.RawMessage  `json:"kind"`
-	Limits    limits           `json:"limits"`
+	ReapEvery conf.Duration   `json:"reapEvery"`
+	Drain     bool            `json:"drain"`
+	Kind      json.RawMessage `json:"kind"`
+	Limits    limits          `json:"limits"`
 }
 
 type limits struct {
-	P99        gateway.Duration `json:"p99"`
-	Goroutines int              `json:"goroutines"`
-	FDs        int              `json:"fds"`
-	HeapMiB    float64          `json:"heapMiB"`
-	Settle     gateway.Duration `json:"settle"`
+	P99        conf.Duration `json:"p99"`
+	Goroutines int           `json:"goroutines"`
+	FDs        int           `json:"fds"`
+	HeapMiB    float64       `json:"heapMiB"`
+	Settle     conf.Duration `json:"settle"`
 }
 
 // errFailed is the error of a run that broke a limit.
@@ -79,7 +79,7 @@ func cli(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if *duration > 0 {
-		cfg.Duration = gateway.Duration(*duration)
+		cfg.Duration = conf.Duration(*duration)
 	}
 	r, err := run(ctx, cfg)
 	if err != nil {
