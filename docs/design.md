@@ -1162,7 +1162,7 @@ portal for all hosts. It is the hub. The others are its peers.
    has no egress, and `tools` runs untrusted web pages. The edge routes the portal site to the hub only.
 9. MCP traffic does not go through the hub. Each project keeps its own MCP address on its own host.
 10. Hosts added on the Hosts page are user data, as projects are (section 14a). The hub keeps them in
-   `<stateDir>/hosts.json`: the name, the address and the name of a token file. The tokens are not user data. Each one
+   state store, `<stateDir>/state.db`: the name, the address and the name of a token file. The tokens are not user data. Each one
    is a file in `portal.hostTokenDir`, outside the portal's data. The owner or a secrets tool writes it. The hub reads
    the file each time it calls the host. The file may be a link, as a secrets tool makes. The hub refuses a file that
    the group or other users may use. It also refuses a folder that they may write to. No token goes in the Nix store, a

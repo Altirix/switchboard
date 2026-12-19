@@ -323,7 +323,7 @@ func prepare(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Log
 		side[l.relay] = api
 	}
 	if l.portal != nil {
-		pt, err := portal.New(srv, cfg, storecap.Open(&cfg), portalOptions(&cfg, srv.State(), log))
+		pt, err := portal.New(ctx, srv, cfg, storecap.Open(&cfg), portalOptions(&cfg, srv.State(), log))
 		if err != nil {
 			return nil, nil, err
 		}

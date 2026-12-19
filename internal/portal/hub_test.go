@@ -157,7 +157,7 @@ func TestHubConfigErrors(t *testing.T) {
 		pl := *cfg.Portal
 		edit(&pl)
 		cfg.Portal = &pl
-		if _, err := New(e.srv, cfg, nil, Options{}); err == nil {
+		if _, err := New(t.Context(), e.srv, cfg, nil, Options{}); err == nil {
 			t.Errorf("%s: no error", name)
 		}
 	}

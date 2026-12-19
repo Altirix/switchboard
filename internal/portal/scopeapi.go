@@ -33,8 +33,8 @@ func (p *Portal) scopeRoutes(m *http.ServeMux) {
 }
 
 // initScopes reads the hub and the peers, then the scopes on the hub, and makes the regexps of the profiles' paths.
-func (p *Portal) initScopes(cfg gateway.Config) error {
-	if err := p.hubOf(cfg.Portal); err != nil {
+func (p *Portal) initScopes(ctx context.Context, cfg gateway.Config) error {
+	if err := p.hubOf(ctx, cfg.Portal); err != nil {
 		return err
 	}
 	p.profilePaths = compileProfiles(cfg.Portal.Profiles)
@@ -43,7 +43,7 @@ func (p *Portal) initScopes(cfg gateway.Config) error {
 		return nil
 	}
 	var err error
-	p.scopes, err = loadScopes(cfg.StateDir)
+	p.scopes, err = loadScopes(ctx, p.srv.State(), cfg.StateDir)
 	return err
 }
 
@@ -58,7 +58,7 @@ func (p *Portal) info(sc storedScope) ScopeInfo {
 
 // createScope makes a scope with a new key. own names the project that the scope is made for, or is nil.
 func (p *Portal) createScope(ctx context.Context, actor string, name string, members []ScopeMember, profiles []string, own *ScopeMember) (NewScope, error) {
-	key, err := p.storeScope(name, members, profiles, own)
+	key, err := p.storeScope(ctx, name, members, profiles, own)
 	if err = p.recordAs(actor, gateway.AuditEntry{Action: "scope.create", Target: name, Detail: membersText(members, profiles)}, "refused", err); err != nil {
 		return NewScope{}, err
 	}
@@ -69,7 +69,7 @@ func (p *Portal) createScope(ctx context.Context, actor string, name string, mem
 
 // storeScope checks a new scope and stores it with a new key.
 // It gives the key, which the hub does not keep.
-func (p *Portal) storeScope(name string, members []ScopeMember, profiles []string, own *ScopeMember) (string, error) {
+func (p *Portal) storeScope(ctx context.Context, name string, members []ScopeMember, profiles []string, own *ScopeMember) (string, error) {
 	if !names.Valid(name) {
 		return "", errScopeName
 	}
@@ -86,7 +86,7 @@ func (p *Portal) storeScope(name string, members []ScopeMember, profiles []strin
 	for _, m := range members {
 		sc.Added[m.String()] = now
 	}
-	return key, p.scopes.change(func(scopes map[string]*storedScope) error {
+	return key, p.scopes.change(ctx, func(scopes map[string]*storedScope) error {
 		if _, ok := scopes[name]; ok {
 			return errScopeExists
 		}
@@ -120,7 +120,7 @@ func (p *Portal) updateScope(ctx context.Context, actor, name string, edit scope
 	}
 	members, profiles, err = p.checkScope(members, profiles)
 	if err == nil {
-		err = p.scopes.change(func(scopes map[string]*storedScope) error {
+		err = p.scopes.change(ctx, func(scopes map[string]*storedScope) error {
 			sc := scopes[name]
 			if sc == nil {
 				return errNoScope
@@ -147,12 +147,12 @@ func (p *Portal) updateScope(ctx context.Context, actor, name string, edit scope
 }
 
 // rotateScope gives a scope a new key. The old key stops at once.
-func (p *Portal) rotateScope(actor, name string) (NewScope, error) {
+func (p *Portal) rotateScope(ctx context.Context, actor, name string) (NewScope, error) {
 	key, hash, err := newKey()
 	if err != nil {
 		return NewScope{}, err
 	}
-	err = p.scopes.change(func(scopes map[string]*storedScope) error {
+	err = p.scopes.change(ctx, func(scopes map[string]*storedScope) error {
 		sc := scopes[name]
 		if sc == nil {
 			return errNoScope
@@ -169,7 +169,7 @@ func (p *Portal) rotateScope(actor, name string) (NewScope, error) {
 
 // removeScope deletes a scope and its key.
 func (p *Portal) removeScope(ctx context.Context, actor, name string) error {
-	err := p.scopes.change(func(scopes map[string]*storedScope) error {
+	err := p.scopes.change(ctx, func(scopes map[string]*storedScope) error {
 		if scopes[name] == nil {
 			return errNoScope
 		}
@@ -209,7 +209,7 @@ func (p *Portal) createOwn(ctx context.Context, actor, name string, m ScopeMembe
 	}
 	now := p.opt.Now().UTC().Truncate(time.Second)
 	sc := &storedScope{Name: name, Members: []ScopeMember{m}, Own: &m, Hash: hash, Created: now, Added: map[string]time.Time{m.String(): now}}
-	err = p.scopes.change(func(scopes map[string]*storedScope) error {
+	err = p.scopes.change(ctx, func(scopes map[string]*storedScope) error {
 		if _, ok := scopes[name]; ok {
 			return errScopeExists
 		}
@@ -229,10 +229,10 @@ func (p *Portal) createOwn(ctx context.Context, actor, name string, m ScopeMembe
 // dropProject takes a removed project out of each scope. A scope made for it that holds nothing else goes too. It
 // takes out only a member added before since, so that a read of a peer that started before a new project does not
 // remove it. The gateway of the project forgot it already, so the hub sends no scopes.
-func (p *Portal) dropProject(actor, host, project string, since time.Time) {
+func (p *Portal) dropProject(ctx context.Context, actor, host, project string, since time.Time) {
 	m := ScopeMember{Host: host, Project: project}
 	var changed, removed []string
-	err := p.scopes.change(func(scopes map[string]*storedScope) error {
+	err := p.scopes.change(ctx, func(scopes map[string]*storedScope) error {
 		for name, sc := range scopes {
 			if !slices.Contains(sc.Members, m) || sc.Added[m.String()].After(since) {
 				continue
@@ -261,7 +261,7 @@ func (p *Portal) dropProject(actor, host, project string, since time.Time) {
 }
 
 // pruneHost takes out of the scopes each project of a peer that the peer no longer has.
-func (p *Portal) pruneHost(host string, projects []HostProject, asked time.Time) {
+func (p *Portal) pruneHost(ctx context.Context, host string, projects []HostProject, asked time.Time) {
 	has := map[string]bool{}
 	for _, hp := range projects {
 		has[hp.Name] = true
@@ -269,7 +269,7 @@ func (p *Portal) pruneHost(host string, projects []HostProject, asked time.Time)
 	for _, sc := range p.scopes.all() {
 		for _, m := range sc.Members {
 			if m.Host == host && !has[m.Project] {
-				p.dropProject("hub", host, m.Project, asked)
+				p.dropProject(ctx, "hub", host, m.Project, asked)
 			}
 		}
 	}
@@ -362,8 +362,8 @@ func (p *Portal) apiSetHeld(w http.ResponseWriter, r *http.Request) {
 }
 
 // flushScopes writes the last use of the keys, when one changed.
-func (p *Portal) flushScopes() {
-	if err := p.scopes.flush(); err != nil {
+func (p *Portal) flushScopes(ctx context.Context) {
+	if err := p.scopes.flush(ctx); err != nil {
 		p.opt.Log.Error("scopes", "error", logtext.Clean(err.Error()))
 	}
 }
@@ -406,7 +406,7 @@ func (p *Portal) apiUpdateScope(r *http.Request, edit scopeEdit) (any, error) {
 }
 
 func (p *Portal) apiRotateScope(w http.ResponseWriter, r *http.Request) {
-	ns, err := p.rotateScope(user(r.Context()), r.PathValue("scope"))
+	ns, err := p.rotateScope(r.Context(), user(r.Context()), r.PathValue("scope"))
 	answer(w, http.StatusCreated, ns, err)
 }
 

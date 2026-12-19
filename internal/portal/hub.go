@@ -125,7 +125,7 @@ type peer struct {
 }
 
 // hubOf reads the hub and peer settings of the portal's config, and the hosts added in the portal.
-func (p *Portal) hubOf(cfg *gateway.PortalListener) error {
+func (p *Portal) hubOf(ctx context.Context, cfg *gateway.PortalListener) error {
 	if h := cfg.Hub; h != nil {
 		token, err := gateway.ReadSecret(h.TokenFile, "portal hub token")
 		if err != nil {
@@ -145,11 +145,11 @@ func (p *Portal) hubOf(cfg *gateway.PortalListener) error {
 		}
 		peers[name] = p.newPeer(name, c.URL, "", token)
 	}
-	p.hosts = hostBook{path: hostsPath(p.stateDir), tokens: tokenFolder{dir: cfg.HostTokenDir, uid: p.opt.UID()}, wake: make(chan struct{}, 1)}
+	p.hosts = hostBook{tokens: tokenFolder{dir: cfg.HostTokenDir, uid: p.opt.UID()}, wake: make(chan struct{}, 1)}
 	// A peer shows only itself, unless Nix gives it peers too.
 	p.hosts.open = cfg.Hub == nil || len(cfg.Peers) > 0
 	if p.hosts.open {
-		if err := p.loadHosts(peers); err != nil {
+		if err := p.loadHosts(ctx, peers); err != nil {
 			return err
 		}
 	}
@@ -304,7 +304,7 @@ func (p *Portal) RunPeers(ctx context.Context) {
 	defer t.Stop()
 	for {
 		p.PollPeers(ctx)
-		p.flushScopes()
+		p.flushScopes(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -344,7 +344,7 @@ func (p *Portal) poll(ctx context.Context, pe *peer) {
 	pe.info, pe.contact, pe.err, pe.badToken, pe.wait, pe.next = info, p.opt.Now(), "", false, 0, time.Time{}
 	pe.mu.Unlock()
 	if p.scopes != nil && info.Projects != nil {
-		p.pruneHost(pe.name, info.Projects, asked)
+		p.pruneHost(ctx, pe.name, info.Projects, asked)
 		p.sendHeld(ctx, pe, token)
 	}
 }

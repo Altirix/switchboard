@@ -126,7 +126,7 @@ func (opt *Options) fill() {
 }
 
 // New makes the portal of a gateway. cfg.Portal must be set.
-func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) (*Portal, error) {
+func New(ctx context.Context, srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) (*Portal, error) {
 	if cfg.Portal == nil {
 		return nil, errors.New("portal: no portal in the config")
 	}
@@ -172,7 +172,7 @@ func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) 
 	}
 	p.frames = strings.Fields(frameSources(cfg))
 	p.csp = pageCSP(p.frames)
-	if err := p.initScopes(cfg); err != nil {
+	if err := p.initScopes(ctx, cfg); err != nil {
 		return nil, err
 	}
 	p.routes()

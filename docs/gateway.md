@@ -617,7 +617,7 @@ openssl rand -hex 32 > /var/lib/switchboard-host-tokens/tools
 
 | Rule | Detail |
 |---|---|
-| Where | `<stateDir>/hosts.json`, one file for all hosts the portal added. It has mode 0600, and the gateway's user owns it. It holds the name, the address and the token file of each host, but no token. |
+| Where | The state store, `<stateDir>/state.db` (section 13). It has mode 0600, and the gateway's user owns it. It holds the name, the address and the token file of each host, but no token. |
 | The token file | A file name in `portal.hostTokenDir`: 1 to 64 of a-z, 0-9, `-`, `_` and `.`, with no dot first. |
 | The token | One token in the file, at least 16 characters, with no spaces. White space at the ends is ignored. No page, API answer, log, event or audit entry holds it. |
 | The folder | The gateway's user or root must own it. The group and other users must not write to it: use mode 0700. Then only its owner can put a file or a link in it. |
@@ -633,7 +633,7 @@ The API is `GET` and `POST /api/v1/hosts`, then `PUT` and `DELETE /api/v1/hosts/
 
 #### Hosts from an older gateway
 
-An earlier build kept each token in `hosts.json`, with version 1. At its first start, a newer gateway moves each token to a file. The file is in `portal.hostTokenDir`, has the host's name and mode 0600. Then the gateway writes `hosts.json` again, with version 2 and no token. The log names each file that it made.
+An earlier build kept the hosts in `hosts.json`. Version 1 of the file also held each token. At its first start, a newer gateway moves the hosts into the store, and renames the file to `hosts.json.imported`. It moves each token of version 1 to a file. The file is in `portal.hostTokenDir`, has the host's name and mode 0600. The log names each file that it made.
 
 | Case | Result |
 |---|---|
@@ -760,7 +760,7 @@ The portal sends each image with a `sandbox` Content-Security-Policy, so a scrip
 
 ### 10.4 Scopes and the edge's check
 
-A scope gives an agent one key for a set of projects and profiles. The key opens nothing else. The hub keeps the scopes in `<stateDir>/scopes.json`, with mode 0600. A single gateway is its own hub.
+A scope gives an agent one key for a set of projects and profiles. The key opens nothing else. The hub keeps the scopes in its state store, `<stateDir>/state.db`, with mode 0600. A `scopes.json` of an older gateway moves into the store at the first start. A single gateway is its own hub.
 
 | Part | Detail |
 |---|---|
@@ -1176,7 +1176,7 @@ The hub's Hosts page shows "Not ready" and the failed checks for each host that 
 
 ## 13. Crash recovery
 
-The gateway keeps its state in one SQLite database, `<stateDir>/state.db`, in WAL mode. It holds the projects, the session records, the parked sessions, the kind limits and the held scopes. It also holds the deploy keys, the relay's reports and the outbox of commands for the relay. The capabilities keep their state of each project there too: the claims, the shared units and the records. When a project is removed, all its state goes in one transaction. A change that touches more than one of them is one transaction. A failed change leaves the store as it was. At start, the gateway moves each JSON file of an older version into the store once. Then it renames the file to `<name>.imported`. The file `projects.json` is the exception. The gateway reads it only into an empty store. It keeps the file as a readable copy of the projects. It writes the file again after each change.
+The gateway keeps its state in one SQLite database, `<stateDir>/state.db`, in WAL mode. It holds the projects, the session records, the parked sessions, the kind limits and the held scopes. It also holds the deploy keys, the relay's reports and the outbox of commands for the relay. The capabilities keep their state of each project there too: the claims, the shared units and the records. On the hub, it also holds the scopes and the hosts that the portal added. The file has mode 0600: it holds the hashes of the scope keys. When a project is removed, all its state goes in one transaction. A change that touches more than one of them is one transaction. A failed change leaves the store as it was. At start, the gateway moves each JSON file of an older version into the store once. Then it renames the file to `<name>.imported`. The file `projects.json` is the exception. The gateway reads it only into an empty store. It keeps the file as a readable copy of the projects. It writes the file again after each change.
 
 Each session has a private directory, `<stateDir>/projects/<project>/private/<session>`. The server does not use it. The gateway writes the session's record to the store when the session is prepared. The workspace capability writes `workspace.json` in the private directory, with the branch. At start, the gateway reads each session directory, and the records of the store.
 

@@ -94,7 +94,7 @@ func restartedAs(t *testing.T, e *env, uid int, edit func(*gateway.PortalListene
 		edit(&listener)
 	}
 	cfg.Portal = &listener
-	p, err := New(e.srv, cfg, nil, Options{UID: func() int { return uid }})
+	p, err := New(t.Context(), e.srv, cfg, nil, Options{UID: func() int { return uid }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func bareHub(t *testing.T) *env {
 // restarted is a new portal of the same gateway and config, as after a restart of the gateway.
 func restarted(t *testing.T, e *env) *env {
 	t.Helper()
-	p, err := New(e.srv, e.cfg, nil, Options{})
+	p, err := New(t.Context(), e.srv, e.cfg, nil, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,14 +189,11 @@ func TestNoPageOrFileOfThePortalShowsAToken(t *testing.T) {
 	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
 	hub.apiTo(http.StatusBadRequest, http.MethodPut, "/api/v1/hosts/rea", hostJSON(t, HostChange{URL: "ftp://x", TokenFile: "other"}))
 	hub.formTo("/hosts?msg=host-replaced", "/hosts/rea", url.Values{"url": {"http://192.0.2.14:8102"}, "tokenFile": {"other"}})
-	saved, err := os.ReadFile(filepath.Join(hub.state, "hosts.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	saved := savedHosts(t, hub)
 
 	shown := []string{
 		hub.get("/api/v1/hosts", http.StatusOK), hub.get("/hosts", http.StatusOK),
-		hub.get("/api/v1/audit", http.StatusOK), hub.get("/local/audit", http.StatusOK), hub.get("/", http.StatusOK), string(saved),
+		hub.get("/api/v1/audit", http.StatusOK), hub.get("/local/audit", http.StatusOK), hub.get("/", http.StatusOK), saved,
 	}
 
 	for _, body := range shown {
@@ -206,20 +203,15 @@ func TestNoPageOrFileOfThePortalShowsAToken(t *testing.T) {
 	}
 }
 
-func TestTheHostsFileIsOnlyTheGatewaysToRead(t *testing.T) {
-	t.Parallel()
-	hub := newEnv(t)
-	putToken(t, hub, "rea", reaToken)
-
-	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
-
-	info, err := os.Stat(filepath.Join(hub.state, "hosts.json"))
+// savedHosts gives the hosts as the store keeps them, in JSON.
+func savedHosts(t *testing.T, e *env) string {
+	t.Helper()
+	all, err := hostDocs.ReadAll(t.Context(), e.srv.State(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
-		t.Errorf("hosts.json has mode %o, want 0600", info.Mode().Perm())
-	}
+	b, _ := json.Marshal(all)
+	return string(b)
 }
 
 func TestReplacingAHostWithoutATokenFileKeepsIt(t *testing.T) {
@@ -560,8 +552,8 @@ func TestAFailedWriteOfTheHostsChangesNothing(t *testing.T) {
 	t.Parallel()
 	hub := newEnv(t)
 	putToken(t, hub, "rea", reaToken)
-	// A folder in the place of hosts.json makes its write fail.
-	if err := os.MkdirAll(filepath.Join(hub.state, "hosts.json", "x"), 0o700); err != nil {
+	// A closed store makes the save fail.
+	if err := hub.srv.State().Close(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -718,9 +710,11 @@ func TestAVersion1HostsFileMovesItsTokensToFiles(t *testing.T) {
 	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("token file mode = %v, %v", info.Mode().Perm(), err)
 	}
-	saved, err := os.ReadFile(filepath.Join(hub.state, "hosts.json"))
-	if err != nil || strings.Contains(string(saved), reaToken) || !strings.Contains(string(saved), `"tokenFile": "rea"`) {
-		t.Errorf("hosts.json after the move = %s, %v", saved, err)
+	if saved := savedHosts(t, again); strings.Contains(saved, reaToken) || !strings.Contains(saved, `"tokenFile":"rea"`) {
+		t.Errorf("the saved hosts after the move = %s", saved)
+	}
+	if _, err := os.Stat(filepath.Join(hub.state, "hosts.json.imported")); err != nil {
+		t.Errorf("hosts.json is not set aside: %v", err)
 	}
 	again.portal.PollPeers(t.Context())
 	if len(reads) != 1 {
@@ -757,7 +751,7 @@ func TestAMoveOfATokenThatCannotBeDoneStopsThePortal(t *testing.T) {
 			}
 			saveHostsFile(t, hub, `{"version":1,"hosts":[{"name":"rea","url":"http://192.0.2.14:8102","token":"`+c.token+`"}]}`)
 
-			_, err := New(hub.srv, hub.cfg, nil, Options{})
+			_, err := New(t.Context(), hub.srv, hub.cfg, nil, Options{})
 
 			if err == nil || !strings.Contains(err.Error(), "move the token of host rea") || !strings.Contains(err.Error(), c.reason) {
 				t.Errorf("New = %v", err)
@@ -786,7 +780,7 @@ func TestABrokenHostsFileStopsThePortal(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			_, err = New(hub.srv, hub.cfg, nil, Options{})
+			_, err = New(t.Context(), hub.srv, hub.cfg, nil, Options{})
 
 			if err == nil || !strings.Contains(err.Error(), "portal hosts") {
 				t.Errorf("New = %v", err)
@@ -870,4 +864,18 @@ func linkTo(t *testing.T, target, path string) {
 	t.Helper()
 	mustDo(t, os.RemoveAll(path))
 	mustDo(t, os.Symlink(target, path))
+}
+
+func TestANixPeerIsNotSavedWithTheHostsOfThePortal(t *testing.T) {
+	t.Parallel()
+	hub := hubWithNixPeer(t)
+	putToken(t, hub, "rea", reaToken)
+
+	putToken(t, hub, "fw", reaToken)
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "fw", URL: "http://192.0.2.16:8102", TokenFile: "fw"}))
+
+	if saved := savedHosts(t, hub); strings.Contains(saved, "kicad") || !strings.Contains(saved, `"rea"`) || !strings.Contains(saved, `"fw"`) {
+		t.Errorf("the saved hosts = %s", saved)
+	}
 }
