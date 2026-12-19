@@ -11,11 +11,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -214,12 +216,7 @@ func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx = context.WithValue(ctx, viaHubKey{}, viaHub)
 	r = r.WithContext(ctx)
 	if pe := p.peerOf(r.URL.Path); pe != nil {
-		// The peer checks the change itself, with its own form token.
-		if c, ok := projectChangeOf(r, pe.name); ok {
-			p.passProjectChange(w, r, pe, c)
-			return
-		}
-		p.passToPeer(w, r, pe)
+		p.servePeer(w, r, u, pe)
 		return
 	}
 	// Each page names the API under its host, so that the hub can pass it on to the right peer.
@@ -296,10 +293,45 @@ func (p *Portal) checkChange(w http.ResponseWriter, r *http.Request, u string) (
 		}
 		tok = cmp.Or(tok, r.PostFormValue("csrf"))
 	}
-	if !hmac.Equal([]byte(tok), []byte(p.token(u))) {
+	// A change through the hub was checked by the hub, with its own form token.
+	if !viaHub(r.Context()) && !hmac.Equal([]byte(tok), []byte(p.token(u))) {
 		return http.StatusForbidden, errors.New("the form is old or from another site. Reload the page and try again")
 	}
 	return 0, nil
+}
+
+// servePeer passes a request under a peer on to it. The hub's page made a change, so the hub checks the change
+// with its own form token. The peer trusts the hub.
+func (p *Portal) servePeer(w http.ResponseWriter, r *http.Request, u string, pe *peer) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		if status, err := p.checkPeerChange(w, r, u, pe); err != nil {
+			http.Error(w, "Refused: "+err.Error(), status)
+			return
+		}
+	}
+	if c, ok := projectChangeOf(r, pe.name); ok {
+		p.passProjectChange(w, r, pe, c)
+		return
+	}
+	p.passToPeer(w, r, pe)
+}
+
+// checkPeerChange is checkChange for a change of a peer's page or API through the hub. It checks the request as if
+// it were for this portal's own path, then gives the peer the form that it read.
+func (p *Portal) checkPeerChange(w http.ResponseWriter, r *http.Request, u string, pe *peer) (int, error) {
+	rest := strings.TrimPrefix(r.URL.Path, "/"+pe.name)
+	own := r.Clone(r.Context())
+	own.URL.Path, own.URL.RawPath = "/"+p.cfg.Host+rest, ""
+	if after, ok := strings.CutPrefix(rest, "/api/"); ok {
+		own.URL.Path = "/api/" + after
+	}
+	status, err := p.checkChange(w, own, u)
+	if err == nil && own.PostForm != nil {
+		body := own.PostForm.Encode()
+		r.Body, r.ContentLength = io.NopCloser(strings.NewReader(body)), int64(len(body))
+		r.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	}
+	return status, err
 }
 
 // uploadPattern is the route of the page's upload of a sample, whose body is a file.

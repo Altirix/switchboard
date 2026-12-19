@@ -264,10 +264,24 @@ func (p *Portal) evidenceDownload(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(b)) //nolint:gosec // G705: an attachment of type octet-stream, with nosniff, is not rendered.
 }
 
+// evidencePage is the data of the Evidence page: the projects with evidence, the one it shows, the sample it
+// filters by, its records before and after the text and kind filter, and the project's samples.
+type evidencePage struct {
+	Projects  []gateway.Project
+	Project   string
+	SHA, Name string
+	Total     int
+	Kinds     []string
+	View      *evidenceView
+	Q, Kind   string
+	JSON      string
+	Samples   []store.Sample
+}
+
 func (p *Portal) evidencePage(w http.ResponseWriter, r *http.Request) {
 	projects, project := p.pickProject(r, func(kind string) bool { _, ok := p.evidence[kind]; return ok })
 	sha, name := evidenceQuery(r)
-	data := map[string]any{"Projects": projects, "Project": project, "SHA": sha, "Name": name}
+	data := evidencePage{Projects: projects, Project: project, SHA: sha, Name: name}
 	if project != "" {
 		view, err := p.evidenceOf(r.Context(), project, sha, name)
 		if err != nil {
@@ -275,12 +289,12 @@ func (p *Portal) evidencePage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		q, kind := r.URL.Query().Get("q"), r.URL.Query().Get("kind")
-		data["Total"], data["Kinds"] = len(view.Merged), recordKinds(view.Merged)
+		data.Total, data.Kinds = len(view.Merged), recordKinds(view.Merged)
 		filterEvidence(&view, q, kind)
-		data["View"], data["Q"], data["Kind"] = view, q, kind
-		data["JSON"] = "/api/v1/projects/" + url.PathEscape(project) + "/evidence?" + url.Values{"sample": {sha}, "name": {name}}.Encode()
+		data.View, data.Q, data.Kind = &view, q, kind
+		data.JSON = "/api/v1/projects/" + url.PathEscape(project) + "/evidence?" + url.Values{"sample": {sha}, "name": {name}}.Encode()
 		if p.stores[p.kindOf(project)] {
-			data["Samples"], _ = p.samplesOf(project)
+			data.Samples, _ = p.samplesOf(project)
 		}
 	}
 	p.render(w, r, http.StatusOK, "evidence", "Evidence", "evidence", data)

@@ -99,7 +99,7 @@ func (p *Portal) rotateKeyForm(w http.ResponseWriter, r *http.Request) {
 }
 
 // keyData adds the deploy key panel's data to a project page, when the project's kind uses the relay.
-func (p *Portal) keyData(pr gateway.Project, data map[string]any) {
+func (p *Portal) keyData(pr gateway.Project, data *projectPage) {
 	if !p.relayKinds[pr.Kind] {
 		return
 	}
@@ -107,8 +107,8 @@ func (p *Portal) keyData(pr gateway.Project, data map[string]any) {
 	if err != nil {
 		return
 	}
-	data["Key"] = k
+	data.Key = &k
 	if path := githubPath(pr.Repo); path != "" {
-		data["KeysPage"] = "https://github.com/" + path + "/settings/keys/new"
+		data.KeysPage = "https://github.com/" + path + "/settings/keys/new"
 	}
 }

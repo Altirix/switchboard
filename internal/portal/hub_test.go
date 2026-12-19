@@ -57,8 +57,8 @@ func TestHub(t *testing.T) {
 	contains(t, hub.get("/local/api/v1/version", http.StatusOK), `"host":"local"`)
 	contains(t, hub.get("/rea/api/v1/host", http.StatusOK), `"host":"rea"`, `"kinds":[`)
 
-	// A form through the hub reaches the peer with the peer's own token, and the peer audits the owner.
-	values := url.Values{"confirm": {"rea"}, "csrf": {rea.portal.token(hub.user)}}
+	// A form through the hub carries the hub's own token, and the peer audits the owner.
+	values := url.Values{"confirm": {"rea"}, "csrf": {hub.portal.token(hub.user)}}
 	resp := hub.do(http.MethodPost, "/rea/drain", strings.NewReader(values.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Origin": hub.web.URL})
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/rea/drain?msg=draining" {
 		t.Fatalf("drain through the hub = %d %s", resp.StatusCode, resp.Header.Get("Location"))

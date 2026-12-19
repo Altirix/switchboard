@@ -235,6 +235,7 @@ func (p *Portal) toPeer(pe *peer, r *httputil.ProxyRequest) {
 	r.Out.Header.Set("Authorization", "Bearer "+string(token))
 	r.Out.Header.Set(HeaderHub, p.cfg.Host)
 	r.Out.Header.Set(HeaderHosts, strings.Join(p.hostsOf(), ","))
+	r.Out.Header.Set(HeaderPage, "data")
 }
 
 // peerDown answers when a peer does not answer a request that the hub passed on, or gives an answer that the hub
@@ -615,8 +616,9 @@ func (p *Portal) fromPeer(pe *peer, resp *http.Response) error {
 		return nil
 	case err != nil:
 		return refusedAnswerError{"an answer of no valid type"}
-	case media == "text/html":
+	case media == pageType:
 		h.Set("Content-Security-Policy", pageCSP(p.peerFrames(pe)))
+		return p.renderPeerPage(resp)
 	case !inertTypes[media]:
 		return refusedAnswerError{"an answer of the type " + media}
 	}

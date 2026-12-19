@@ -39,6 +39,16 @@ func kindRows(hosts []hostRow) []kindRow {
 	return rows
 }
 
+// kindsPage is the data of the Kinds page: the rows of the hosts that it lists, whether they are all the lab's
+// hosts, the row that it details, this gateway's kinds, and the hub.
+type kindsPage struct {
+	Rows   []kindRow
+	All    bool
+	Picked *kindRow
+	Kinds  []gateway.KindInfo
+	Hub    string
+}
+
 // kindsPage lists the kinds, and the details of the one that the query names by host and kind, or else the first.
 func (p *Portal) kindsPage(w http.ResponseWriter, r *http.Request) {
 	hosts, all := p.labHosts()
@@ -54,8 +64,8 @@ func (p *Portal) kindsPage(w http.ResponseWriter, r *http.Request) {
 		// The list is never empty: the config refuses a gateway without kinds, and the page lists its own.
 		picked = &rows[0]
 	}
-	p.render(w, r, http.StatusOK, "kinds", "Kinds", "kinds", map[string]any{
-		"Rows": rows, "All": all, "Picked": picked, "Kinds": p.srv.Kinds(), "Hub": hubOfContext(r.Context()).Hub,
+	p.render(w, r, http.StatusOK, "kinds", "Kinds", "kinds", kindsPage{
+		Rows: rows, All: all, Picked: picked, Kinds: p.srv.Kinds(), Hub: hubOfContext(r.Context()).Hub,
 	})
 }
 

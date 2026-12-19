@@ -1139,8 +1139,9 @@ portal for all hosts. It is the hub. The others are its peers.
 1. The hub is a role. Its peers come from Nix, `portal.peers = { rea = { url = "http://192.0.2.14:8102"; tokenFile = ...; }; ... }`,
    or from the Hosts page. A gateway that is not a peer is a hub of its own host, until the owner adds a peer.
 2. The hub reads each peer's host API (`GET /api/v1/host`) for the Hosts page. It passes each request under
-   `/<peer>/` on to that peer: the pages, their API under `/<peer>/api/v1/` and the event stream. So the peer makes its
-   own pages, and the hub copies none of them. It writes nothing of its own about a peer: a peer's data stays on the peer.
+   `/<peer>/` on to that peer: the pages, their API under `/<peer>/api/v1/` and the event stream. For a page, the hub
+   asks for the page as data (`X-Switchboard-Page: data`). It renders the page with its own templates (0.7). It
+   writes nothing of its own about a peer: a peer's data stays on the peer.
 3. A peer runs no script on the portal's site. A peer may run hostile samples or web pages. Its own script on the
    hub's site would have the owner's sign-in. It could call the hub's API, read other hosts' pages, and add scopes or
    keys. All hosts run the same binary, so the pages need only the hub's own files. The hub thus does these things:
@@ -1149,7 +1150,11 @@ portal for all hosts. It is the hub. The others are its peers.
    - It sets its own security headers on each answer, with `nosniff`. A page gets the hub's Content-Security-Policy:
      script, style and fonts from the portal's site only, no inline script, no eval, no worker and no plugin. A peer's
      page frames only the hub's views, the peer's sidecar displays and the plain origins of its view addresses.
-   - It passes on only a page, JSON, the event stream, plain text, an image and a download. Each one that is not a
+   - A peer's HTML never reaches the portal's origin. The hub refuses a page as HTML and a page that it does not
+     know. It also refuses page data that does not fit the page's type. Its templates escape each value.
+   - The hub checks each change through a peer's page or API with its own form token and Origin test. The peer
+     trusts a change that comes with the hub's token, and audits it as the owner's.
+   - It passes on only page data, JSON, the event stream, plain text, an image and a download. Each one that is not a
      page gets a `sandbox` policy that runs no script. A download has `Content-Disposition: attachment`. The hub
      refuses any other type, such as a script or a style sheet, with "Bad Gateway". It refuses a redirect to another
      site too.
@@ -1164,8 +1169,9 @@ portal for all hosts. It is the hub. The others are its peers.
    called it.
 6. A peer that does not answer: the hub keeps its last answer with a time, shows it as last known, and turns that peer's
    actions off. It retries with backoff. Sessions on the peer go on running; only the view is lost.
-7. Versions: each peer reports its version and capabilities (`GET /api/v1/version`). A peer makes its own pages, so it
-   shows only the pages it has. Hosts with an older gateway are flagged on the Hosts page.
+7. Versions: each peer reports its version and capabilities (`GET /api/v1/version`). The hub renders a peer's pages,
+   so the hub must be at least as new as its peers. All hosts run the same binary, so a NixOS switch of each host
+   keeps them equal. Hosts with an older gateway are flagged on the Hosts page.
 8. Placement: the hub must be able to reach its peers, and it holds a token for each. In the lab it runs on `kicad`: `rea`
    has no egress, and `tools` runs untrusted web pages. The edge routes the portal site to the hub only.
 9. MCP traffic does not go through the hub. Each project keeps its own MCP address on its own host.
@@ -1177,6 +1183,11 @@ portal for all hosts. It is the hub. The others are its peers.
    page, an API answer, a log line, an event or the audit. A change is live at once: the hub reads the new host, and a
    removed host leaves every page. The peers of `portal.peers` stay read-only in the portal. A host on the page may not
    take the name of a Nix peer. When Nix later gives a peer the same name, Nix wins.
+11. The hub renders peer pages (decided for 0.7). Until 0.6, a peer made its own pages and the hub filtered their
+   HTML. That filter could not stop all of it: markup without script still acted on the hub's origin. Now the hub
+   renders each page from typed data and escapes each value. Cost: the hub must be as new as its peers. Next steps
+   of 0.7: the hub adds and removes a peer's project through the peer's typed API. A typed API contract with golden
+   tests pins the format between the hub and a peer.
 
 ### 12.8 Size limits
 

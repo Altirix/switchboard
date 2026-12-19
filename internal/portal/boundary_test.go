@@ -56,9 +56,9 @@ func TestAPeerSetsNoCookieThroughTheHub(t *testing.T) {
 func TestTheKeyPageOfAPeerProjectHasThePortalsSecurityHeaders(t *testing.T) {
 	t.Parallel()
 	token := hubToken(t, "a-hub-token-of-enough-characters")
-	hub, rea := hubAndPeer(t, token, token)
+	hub, _ := hubAndPeer(t, token, token)
 
-	page := hub.peerForm(rea, "/rea/projects", url.Values{"name": {"fw"}, "kind": {"code"}})
+	page := hub.peerForm("/rea/projects", url.Values{"name": {"fw"}, "kind": {"code"}})
 
 	if !strings.Contains(page.Body, "Copy the key now.") {
 		t.Fatalf("add through the hub's form = %d, want the key page", page.StatusCode)
