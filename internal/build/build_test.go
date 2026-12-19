@@ -45,7 +45,7 @@ func withRunner(t *testing.T) (*gateway.Config, string) {
 			View:  &runner.Command{Command: testcmd.Command(t, "exit", "3")},
 		}},
 	}
-	l, err := runner.Listen(context.Background(), rc, nil)
+	l, err := runner.Listen(context.Background(), rc, os.Getuid(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

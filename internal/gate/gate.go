@@ -39,6 +39,8 @@ const (
 	TooManyCommits Reason = "too-many-commits"
 	BadPath        Reason = "bad-path"
 	PathNotAllowed Reason = "path-not-allowed"
+	InfraPath      Reason = "infra-path"
+	Gitlink        Reason = "gitlink"
 	BadSymlink     Reason = "bad-symlink"
 	BlobTooLarge   Reason = "blob-too-large"
 	BlobIsSample   Reason = "blob-is-sample"
@@ -96,6 +98,8 @@ type Change struct {
 	IDs map[string]string
 	// Symlinks lists every symbolic link that is new or changed, with its target.
 	Symlinks []Symlink
+	// Gitlinks lists every path that becomes a submodule's commit.
+	Gitlinks []string
 }
 
 // Commit is one commit of a push. Its change is against its parent. The change of a merge holds only the paths
@@ -174,8 +178,19 @@ func checkChange(p Policy, c Change) *Refusal {
 	if r := checkPaths(p, c); r != nil {
 		return r
 	}
+	if len(c.Gitlinks) > 0 {
+		return &Refusal{Gitlink, fmt.Sprintf("%q is a submodule: no session may add or change one", c.Gitlinks[0])}
+	}
 	return checkSymlinks(c.Symlinks)
 }
+
+// infraPaths are the repository's own machinery: its CI, its code owners and its submodules. A change there runs
+// with the rights of the remote, outside every claim. So no policy allows one: the gate checks them before the
+// policy, in lower case, as a remote on a case-insensitive file system reads them.
+var infraPaths = []string{".github/", ".gitlab-ci.yml", ".gitmodules"}
+
+// isInfra reports whether a path is in infraPaths.
+func isInfra(path string) bool { return Covered(infraPaths, strings.ToLower(path)) }
 
 func checkRef(p Policy, u Update) *Refusal {
 	branch, ok := strings.CutPrefix(u.Ref, branchRefPrefix)
@@ -201,6 +216,9 @@ func checkPaths(p Policy, u Change) *Refusal {
 	for _, changed := range u.Paths {
 		if !validPath(changed) {
 			return &Refusal{BadPath, fmt.Sprintf("%q is not a clean relative path", changed)}
+		}
+		if isInfra(changed) {
+			return &Refusal{InfraPath, fmt.Sprintf("%q is the repository's own machinery: no session may change it", changed)}
 		}
 		if id, ok := p.Shared[changed]; ok && id != "" && strings.EqualFold(id, u.IDs[changed]) {
 			continue

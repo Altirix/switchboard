@@ -112,6 +112,45 @@ func TestCheck(t *testing.T) {
 			update: func(u *Update) { u.Paths = []string{"x"} },
 			want:   PathNotAllowed,
 		},
+		{
+			name:   "a workflow is refused with all paths allowed",
+			policy: func(p *Policy) { p.AllPaths = true },
+			update: func(u *Update) { u.Paths = []string{"x", ".github/workflows/ci.yml"} },
+			want:   InfraPath,
+		},
+		{
+			name:   "an allowed path cannot open the machinery",
+			policy: func(p *Policy) { p.AllowedPaths = []string{".github/", ".gitmodules"} },
+			update: func(u *Update) { u.Paths = []string{".github/CODEOWNERS"} },
+			want:   InfraPath,
+		},
+		{
+			name:   "the machinery is refused in any letter case",
+			policy: func(p *Policy) { p.AllPaths = true },
+			update: func(u *Update) { u.Paths = []string{".GitHub/workflows/ci.yml"} },
+			want:   InfraPath,
+		},
+		{name: "a .gitmodules is refused", policy: func(p *Policy) { p.AllPaths = true }, update: func(u *Update) { u.Paths = []string{".gitmodules"} }, want: InfraPath},
+		{name: "a GitLab CI file is refused", policy: func(p *Policy) { p.AllPaths = true }, update: func(u *Update) { u.Paths = []string{".gitlab-ci.yml"} }, want: InfraPath},
+		{
+			name:   "a folder that only starts like .github passes",
+			policy: func(p *Policy) { p.AllPaths = true },
+			update: func(u *Update) { u.Paths = []string{".github-notes/x", "docs/.github/x"} },
+		},
+		{
+			name:   "a gitlink is refused",
+			policy: func(p *Policy) { p.AllPaths = true },
+			update: func(u *Update) { u.Paths = []string{"vendor/lib"}; u.Gitlinks = []string{"vendor/lib"} },
+			want:   Gitlink,
+		},
+		{
+			name:   "a gitlink in one commit is refused",
+			policy: func(p *Policy) { p.AllPaths = true },
+			update: func(u *Update) {
+				u.Commits = append(u.Commits, Commit{ID: tipA, Change: Change{Paths: []string{"lib"}, Gitlinks: []string{"lib"}}})
+			},
+			want: Gitlink,
+		},
 		{name: "a path that climbs out is refused", update: func(u *Update) { u.Paths = []string{"boards/main/../../secrets"} }, want: BadPath},
 		{name: "an absolute path is refused", update: func(u *Update) { u.Paths = []string{"/etc/passwd"} }, want: BadPath},
 		{name: "a path of dot-dot is refused", update: func(u *Update) { u.Paths = []string{"../x"} }, want: BadPath},

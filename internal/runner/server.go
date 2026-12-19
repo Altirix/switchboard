@@ -29,8 +29,11 @@ import (
 type Config struct {
 	// Socket is the path of the runner's unix socket.
 	Socket string `json:"socket"`
-	// SocketGroup may connect to the socket: the gateway's group.
+	// SocketGroup may open the socket: the gateway's group.
 	SocketGroup string `json:"socketGroup"`
+	// SocketUser is the only user whose connections the runner answers: the gateway's user. The servers share the
+	// socket's group, so the group alone does not keep them out.
+	SocketUser string `json:"socketUser"`
 	// StateDir is the gateway's state folder.
 	StateDir string `json:"stateDir"`
 	// Group is the group of each unit, so the gateway and the server share the session's files.
@@ -82,6 +85,9 @@ func (c *Config) complete() error {
 	if !filepath.IsAbs(c.Socket) || !filepath.IsAbs(c.StateDir) || c.Group == "" {
 		problems = append(problems, errors.New("config: an absolute socket and stateDir, and a group, are required"))
 	}
+	if c.SocketUser == "" {
+		problems = append(problems, errors.New("config: a socketUser is required: the gateway's user"))
+	}
 	if c.SystemdRun == "" {
 		c.SystemdRun = "systemd-run"
 	}
@@ -93,8 +99,8 @@ func (c *Config) complete() error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Kinds)) {
 		k := c.Kinds[name]
-		if !nameRE.MatchString(name) || k.User == "" || k.User == "root" {
-			problems = append(problems, fmt.Errorf("config: kind %q needs a name and a user that is not root", name))
+		if !nameRE.MatchString(name) || k.User == "" || k.User == "root" || k.User == c.SocketUser {
+			problems = append(problems, fmt.Errorf("config: kind %q needs a name and a user that is neither root nor the socketUser", name))
 			continue
 		}
 		if _, err := k.cap(); err != nil {
@@ -573,16 +579,18 @@ func (w *logWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Listen makes the runner's socket, readable and writable by the owner and SocketGroup only.
-func Listen(ctx context.Context, cfg Config, chownGroup func(path string) error) (net.Listener, error) {
+// Listen makes the runner's socket, readable and writable by the owner and SocketGroup only. The listener gives only
+// the connections of the user with the ID peer: SocketUser's.
+func Listen(ctx context.Context, cfg Config, peer int, chownGroup func(path string) error) (net.Listener, error) {
 	if err := os.Remove(cfg.Socket); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("old socket: %w", err)
 	}
 	var lc net.ListenConfig
-	l, err := lc.Listen(ctx, "unix", cfg.Socket)
+	inner, err := lc.Listen(ctx, "unix", cfg.Socket)
 	if err != nil {
 		return nil, fmt.Errorf("listen: %w", err)
 	}
+	l := &peerListener{Listener: inner, uid: peer}
 	err = os.Chmod(cfg.Socket, 0o660) //nolint:gosec // G302: the socket group must connect.
 	if err == nil && chownGroup != nil {
 		err = chownGroup(cfg.Socket)

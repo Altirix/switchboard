@@ -128,5 +128,7 @@ pkgs.testers.runNixOSTest {
       ];
     };
 
-  testScript = "RUNNER = ${if runner then "True" else "False"}\n" + builtins.readFile ./vm.py;
+  testScript =
+    "RUNNER = ${if runner then "True" else "False"}\nPYTHON = \"${pkgs.lib.getExe pkgs.python3}\"\n"
+    + builtins.readFile ./vm.py;
 }

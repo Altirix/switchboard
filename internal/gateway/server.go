@@ -338,7 +338,7 @@ func (s *Server) lookup(sid string, p *project, ep *endpoint, c caller) (*Sessio
 	sess := s.sessions[handleOf(sid)]
 	s.mu.Unlock()
 	switch {
-	case sess == nil || !sess.opens(sid) || sess.project != p || sess.endpoint != ep || sess.edge.client != c.client:
+	case sess == nil || !sess.opens(sid) || sess.project.Name != p.Name || sess.endpoint != ep || sess.edge.client != c.client:
 		return nil, http.StatusNotFound
 	case sess.edge.scope != c.scope:
 		return nil, http.StatusForbidden

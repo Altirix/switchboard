@@ -45,7 +45,7 @@ func TestCheckPassesAConfigWhoseHostIsNotReady(t *testing.T) {
 			"stateDir": filepath.Join(absent, "relay-state"), "deployKeys": true,
 		},
 		"runner": {
-			"socket": filepath.Join(absent, "runner.sock"), "socketGroup": "no-such-group-x", "stateDir": filepath.Join(absent, "state"),
+			"socket": filepath.Join(absent, "runner.sock"), "socketGroup": "no-such-group-x", "socketUser": "no-such-user-y", "stateDir": filepath.Join(absent, "state"),
 			"group": "no-such-group-x", "kinds": map[string]any{"browser": map[string]any{
 				"user": "no-such-user-x", "memoryMax": "2G", "server": map[string]any{"command": []string{filepath.Join(absent, "server")}},
 			}},
@@ -98,7 +98,7 @@ func TestCheckReportsEveryProblem(t *testing.T) {
 					"user": "u", "memoryMax": "lots", "server": map[string]any{"command": []string{"/bin/server"}},
 				}},
 			},
-			want: []string{"group", "kind \"alpha\"", "kind beta"},
+			want: []string{"group", "socketUser is required", "kind \"alpha\"", "kind beta"},
 		},
 		"remote-runner": {
 			cfg: map[string]any{

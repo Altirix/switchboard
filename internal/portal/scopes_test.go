@@ -564,6 +564,51 @@ func TestAProjectAddedThroughTheHubGetsAScope(t *testing.T) {
 	checkIs(t, hub.check(created.Scope.Key, "/lab/fw/mcp"), http.StatusOK)
 }
 
+func TestAPeerCannotOpenThePathOfTheHubsOwnProject(t *testing.T) {
+	t.Parallel()
+	// Arrange: the peer reports the hub's own prefix, /lab, and a project of the same name as one of the hub's.
+	token := hubToken(t, "a-hub-token-of-enough-characters")
+	hub, _ := hubAndPeer(t, token, token)
+	hub.addProject("fw", "code")
+	status, body := hub.api(http.MethodPost, "/rea/api/v1/projects", `{"name":"fw","kind":"code"}`)
+	var created ProjectCreated
+	if status != http.StatusCreated || json.Unmarshal([]byte(body), &created) != nil || created.Scope == nil {
+		t.Fatalf("add through the hub = %d %s", status, body)
+	}
+
+	// Act
+	got := hub.check(created.Scope.Key, "/lab/fw/mcp")
+
+	// Assert
+	checkIs(t, got, http.StatusForbidden)
+}
+
+func TestAPeerCannotOpenAProfilesPath(t *testing.T) {
+	t.Parallel()
+	// Arrange: the peer reports the prefix /lab, so its project "x" is at /lab/x/, the path of a profile.
+	token := hubToken(t, "a-hub-token-of-enough-characters")
+	rea := newEnvWith(t, func(c *gateway.PortalListener) {
+		c.Host = "rea"
+		c.Hub = &gateway.PortalHub{Address: "127.0.0.1", TokenFile: token}
+	})
+	hub := newEnvWith(t, func(c *gateway.PortalListener) {
+		c.Peers = map[string]gateway.PortalPeer{"rea": {URL: rea.web.URL, TokenFile: token}}
+		c.Profiles = map[string]gateway.Profile{"grafana": {Paths: []string{"/lab/x/*"}}}
+	})
+	hub.portal.PollPeers(t.Context())
+	status, body := hub.api(http.MethodPost, "/rea/api/v1/projects", `{"name":"x","kind":"code"}`)
+	var created ProjectCreated
+	if status != http.StatusCreated || json.Unmarshal([]byte(body), &created) != nil || created.Scope == nil {
+		t.Fatalf("add through the hub = %d %s", status, body)
+	}
+
+	// Act
+	got := hub.check(created.Scope.Key, "/lab/x/mcp")
+
+	// Assert
+	checkIs(t, got, http.StatusForbidden)
+}
+
 func TestAProjectAddedThroughTheHubsFormShowsItsKey(t *testing.T) {
 	t.Parallel()
 	token := hubToken(t, "a-hub-token-of-enough-characters")

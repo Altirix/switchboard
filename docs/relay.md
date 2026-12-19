@@ -71,7 +71,9 @@ The relay checks each push in this order. The first rule that fails refuses the 
 | Only the branch of the policy: a valid branch under `agent/` | `wrong-branch` |
 | No more new commits than `maxCommits` | `too-many-commits` |
 | Only clean relative paths | `bad-path` |
+| No change to the repository's own machinery: `.github/`, `.gitlab-ci.yml` and `.gitmodules`, in any letter case. No policy allows one. | `infra-path` |
 | No path of a unit that the branch does not hold. See gateway.md, section 11. | `path-not-allowed` |
+| No new or changed submodule commit (a gitlink) | `gitlink` |
 | No new symbolic link that leaves the tree: an absolute target, a `..` part, or over 4096 bytes | `bad-symlink` |
 | No blob over 1 MiB | `blob-too-large` |
 | No blob that is a registered sample | `blob-is-sample` |

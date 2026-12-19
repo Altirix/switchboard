@@ -145,7 +145,7 @@ func startRunner(t *testing.T, state string) (string, string) {
 			Command: []string{os.Args[0]}, Env: map[string]string{testmcp.EnvVar: "serve"},
 		}}},
 	}
-	l, err := runner.Listen(context.Background(), rc, nil)
+	l, err := runner.Listen(context.Background(), rc, os.Getuid(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -235,8 +235,11 @@ func (r *Relay) emptyTree(ctx context.Context, dir string) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
-// symlinkMode is git's file mode of a symbolic link.
-const symlinkMode = "120000"
+// symlinkMode and gitlinkMode are git's file modes of a symbolic link and of a submodule's commit.
+const (
+	symlinkMode = "120000"
+	gitlinkMode = "160000"
+)
 
 // changes gives the branch's change, between the commits from and to, and the change of each commit that to brings
 // and the remote does not have, oldest first. It reads at most limit+1 commits, in one git process. A merge's change
@@ -297,8 +300,11 @@ func parseRaw(out string) (gate.Change, []gate.Commit, error) {
 			c.IDs = map[string]string{}
 		}
 		c.IDs[path] = meta[2*parents+1]
-		if meta[parents] == symlinkMode {
+		switch meta[parents] {
+		case symlinkMode:
 			c.Symlinks = append(c.Symlinks, gate.Symlink{Path: path})
+		case gitlinkMode:
+			c.Gitlinks = append(c.Gitlinks, path)
 		}
 	}
 	return head, commits, nil
