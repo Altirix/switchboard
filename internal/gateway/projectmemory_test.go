@@ -74,7 +74,7 @@ func TestTheOwnersLowerKindLimitWinsOverAProjectsMemory(t *testing.T) {
 	// Arrange
 	e, fake := memoryEnv(t)
 	e.addProject(Project{Name: "app", Kind: "code", MemoryMax: 768 << 20})
-	_, err := e.srv.SetKindLimits("code", runner.Limits{MemoryMax: 512 << 20})
+	_, err := e.srv.SetKindLimits(t.Context(), "code", runner.Limits{MemoryMax: 512 << 20})
 	must(t, err)
 
 	// Act
@@ -102,7 +102,7 @@ func TestMemoryPerSessionIsRefused(t *testing.T) {
 		"with no runner": {bare, 1 << 30, "needs the runner"},
 	} {
 		// Act
-		_, err := c.e.srv.AddProject(Project{Name: "app", Kind: "code", MemoryMax: c.mem})
+		_, err := c.e.srv.AddProject(t.Context(), Project{Name: "app", Kind: "code", MemoryMax: c.mem})
 
 		// Assert
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -118,7 +118,7 @@ func TestAChangedMemoryPerSessionIsNamedAndKept(t *testing.T) {
 	e.addProject(Project{Name: "app", Kind: "code"})
 
 	// Act
-	got, changed, err := e.srv.UpdateProject("app", ProjectChange{MemoryMax: ptr(int64(512 << 20))})
+	got, changed, err := e.srv.UpdateProject(t.Context(), "app", ProjectChange{MemoryMax: ptr(int64(512 << 20))})
 
 	// Assert
 	must(t, err)

@@ -14,7 +14,7 @@ import (
 // session and the commit of main.
 func (e *env) gitSession() (sid, mainCommit string) {
 	e.t.Helper()
-	if _, err := e.srv.AddProject(gateway.Project{Name: "fw", Kind: "flaky", Repo: "https://github.com/acme/fw.git"}); err != nil {
+	if _, err := e.srv.AddProject(e.t.Context(), gateway.Project{Name: "fw", Kind: "flaky", Repo: "https://github.com/acme/fw.git"}); err != nil {
 		e.t.Fatal(err)
 	}
 	_, cache := e.seedRepo("fw", map[string]string{"README": "hello\n"}, nil)

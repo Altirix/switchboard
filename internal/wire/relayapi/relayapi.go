@@ -64,6 +64,9 @@ const (
 	ReportAccessChecked = "access_checked"
 	// ReportRotationFailed: the relay made no new key. Detail is the reason.
 	ReportRotationFailed = "key_rotation_failed"
+	// ReportDone: the relay did the command and has nothing else to report, such as a push of a branch with no new
+	// commit.
+	ReportDone = "done"
 )
 
 // The results of an access check.

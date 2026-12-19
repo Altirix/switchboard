@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/Altirix/switchboard/internal/gate"
-	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 )
 
 // commit is one commit of a history that importHistory writes. Its mark is its index in the history plus one.
@@ -74,7 +74,7 @@ func importHistory(tb testing.TB, g gitx.Git, history []commit) (string, map[int
 }
 
 // benchProject is the project of the push tests: its base branch is main.
-var benchProject = gateway.RelayProject{Name: "app", BaseBranch: "main"}
+var benchProject = relayapi.Project{Name: "app", BaseBranch: "main"}
 
 // checkHistory imports the history, reads the push of its last commit to agent/x as the relay does, and gives the
 // gate's answer. The branch holds every path but boards/power/.

@@ -91,3 +91,22 @@ func TestAnIDsAreNotReusedAfterAnAck(t *testing.T) {
 		t.Errorf("id after an ack = %d, before %d", b, a)
 	}
 }
+
+func TestDropCommandsRemovesOneProjectsCommands(t *testing.T) {
+	t.Parallel()
+	s, _ := open(t)
+	err := s.Update(t.Context(), func(tx *state.Tx) error {
+		for _, p := range []string{"a", "b", "a"} {
+			if _, err := tx.Enqueue(state.Command{Type: "sync", Project: p}); err != nil {
+				return err
+			}
+		}
+		return tx.DropCommands("a")
+	})
+
+	cmds, werr := s.WaitOutbox(t.Context(), 0)
+
+	if err != nil || werr != nil || len(cmds) != 1 || cmds[0].Project != "b" {
+		t.Errorf("outbox = %+v, %v, %v", cmds, err, werr)
+	}
+}

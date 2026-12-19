@@ -5,7 +5,6 @@ package gateway
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,15 +87,12 @@ type Server struct {
 	edge []netip.Prefix
 
 	events *eventLog
-	epoch  string
 	// base is the context of work that no request owns, such as the end steps of a session.
 	base context.Context //nolint:containedctx // Work that outlives a request, such as the end steps of a session, needs a context of its own.
 	// ending counts the end paths that run in the background, so that Shutdown waits for them too.
 	ending sync.WaitGroup
 	// meter keeps what the servers use (docs/gateway.md, section 12).
 	meter meter
-	// keyMu guards the deploy-key.json files of the projects.
-	keyMu sync.Mutex
 
 	mu       sync.Mutex
 	projects map[string]*project
@@ -106,17 +102,12 @@ type Server struct {
 	// drainingProjects are the projects that drain on their own, without the host.
 	drainingProjects map[string]bool
 	audit            *auditLog
-	limits           *limitBook
 	// ready keeps the results of the slow readiness checks. relaySeen is the time of the relay's last call, in Unix
 	// nanoseconds, or 0.
 	ready     *readyBook
 	relaySeen atomic.Int64
-	// relays is the relay's state of each project, from its reports.
-	relays relayBook
 	// runners are the remote runners, or nil when the config has none.
 	runners *remoteRunners
-	// scopes are the scopes that hold each project, from the hub. They have their own lock.
-	scopes *scopeBook
 }
 
 // kindState is a kind with what the gateway made for it: the probe result, its capabilities and its tools.
@@ -138,7 +129,7 @@ func New(cfg Config, opt Options) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{
-		cfg: cfg, opt: opt, kinds: map[string]*kindState{}, events: newEventLog(10000), epoch: rand.Text(), base: context.Background(), projects: map[string]*project{}, sessions: map[string]*Session{},
+		cfg: cfg, opt: opt, kinds: map[string]*kindState{}, events: newEventLog(10000), base: context.Background(), projects: map[string]*project{}, sessions: map[string]*Session{},
 		parked: map[string]SessionInfo{}, drainingProjects: map[string]bool{}, meter: meter{history: map[string][]UsePoint{}}, audit: &auditLog{path: filepath.Join(cfg.StateDir, "audit", "audit.jsonl")},
 	}
 	if err := cfg.checkViewFolders(); err != nil {
@@ -147,15 +138,10 @@ func New(cfg Config, opt Options) (*Server, error) {
 	if err := s.audit.load(); err != nil {
 		return nil, err
 	}
-	limits, err := loadLimits(cfg.StateDir)
-	if err != nil {
+	if err := errors.Join(loadLimits(s.base, opt.State, cfg.StateDir), loadScopes(s.base, opt.State, cfg.StateDir)); err != nil {
 		return nil, err
 	}
-	s.limits = limits
 	s.ready = s.newReadyBook()
-	if s.scopes, err = loadScopes(cfg.StateDir); err != nil {
-		return nil, err
-	}
 	if s.runners, err = newRemoteRunners(s); err != nil {
 		return nil, err
 	}
@@ -172,10 +158,10 @@ func New(cfg Config, opt Options) (*Server, error) {
 		}
 		s.kinds[name] = k
 		if !k.Projects {
-			s.projects[name] = &project{Project: Project{Name: name, Kind: name, MaxSessions: k.MaxSessions}, kind: k}
+			s.projects[name] = &project{Project: Project{ID: "kind-" + name, Name: name, Kind: name, MaxSessions: k.MaxSessions}, kind: k}
 		}
 	}
-	stored, err := loadProjects(cfg.StateDir)
+	stored, err := loadProjects(s.base, opt.State, cfg.StateDir)
 	if err != nil {
 		return nil, err
 	}
@@ -184,6 +170,7 @@ func New(cfg Config, opt Options) (*Server, error) {
 			return nil, err
 		}
 	}
+	s.writeProjectsFile()
 	return s, nil
 }
 
@@ -242,7 +229,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// The scope comes first, so that a caller whose scope does not admit it cannot tell which projects exist.
 	p, ep := s.route(r.URL.Path)
-	if !s.admits(c, p) {
+	if !s.admits(r.Context(), c, p) {
 		refuseScope(w)
 		return
 	}

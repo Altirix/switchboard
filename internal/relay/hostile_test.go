@@ -11,31 +11,28 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gittest"
 	"github.com/Altirix/switchboard/internal/relay"
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 )
 
 // fakeRun runs a relay once against a fake gateway that lists projects, a JSON array. The relay syncs every project
-// at its start, then asks for events: the fake ends the run there. fakeRun gives the reports that the relay sent.
-func fakeRun(t *testing.T, cfg relay.Config, projects string) []gateway.Report {
+// at its start, then asks for commands: the fake ends the run there. fakeRun gives the reports that the relay sent.
+func fakeRun(t *testing.T, cfg relay.Config, projects string) []relayapi.Report {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var mu sync.Mutex
-	var reports []gateway.Report
+	var reports []relayapi.Report
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		switch req.URL.Path {
 		case "/v1/projects":
 			_, _ = io.WriteString(w, projects)
-		case "/v1/events":
-			// The first request, from the start, asks for events from the future: it gives the epoch.
-			if req.URL.Query().Get("since") == "0" {
-				cancel()
-			}
-			_, _ = io.WriteString(w, `{"epoch":"e","events":[],"last":0}`)
+		case "/v1/commands":
+			cancel()
+			_, _ = io.WriteString(w, `{"commands":[]}`)
 		case "/v1/reports":
-			var rep gateway.Report
+			var rep relayapi.Report
 			if err := json.NewDecoder(req.Body).Decode(&rep); err != nil {
 				t.Error(err)
 			}
@@ -107,11 +104,11 @@ func TestARepoInTheRelaysStateFolderIsRefused(t *testing.T) {
 			t.Parallel()
 			state := filepath.Join(t.TempDir(), "state")
 			gittest.Run(t, "", "clone", "--quiet", "--bare", gittest.Remote(t, gittest.Files("secret")), filepath.Join(state, "victim.git"))
-			projects, _ := json.Marshal([]gateway.RelayProject{{Name: "thief", Repo: repo(state), BaseBranch: "main"}})
+			projects, _ := json.Marshal([]relayapi.Project{{ID: "t1", Name: "thief", Repo: repo(state), BaseBranch: "main"}})
 
 			reports := fakeRun(t, relay.Config{StateDir: state}, string(projects))
 
-			if len(reports) != 1 || reports[0].Type != gateway.EventSynced || reports[0].Commit != "" || reports[0].Detail == "" {
+			if len(reports) != 1 || reports[0].Type != relayapi.ReportSynced || reports[0].Commit != "" || reports[0].Detail == "" {
 				t.Errorf("reports = %+v", reports)
 			}
 		})
@@ -122,7 +119,7 @@ func TestARepoInTheRelaysStateFolderIsRefused(t *testing.T) {
 func TestARepoOnTheRelaysHostOutsideItsStateFolderSyncs(t *testing.T) {
 	t.Parallel()
 	remote := gittest.Remote(t, gittest.Files("README"))
-	projects, _ := json.Marshal([]gateway.RelayProject{{Name: "app", Repo: remote, BaseBranch: "main"}})
+	projects, _ := json.Marshal([]relayapi.Project{{ID: "a1", Name: "app", Repo: remote, BaseBranch: "main"}})
 
 	reports := fakeRun(t, relay.Config{StateDir: filepath.Join(t.TempDir(), "state")}, string(projects))
 

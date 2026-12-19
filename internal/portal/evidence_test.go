@@ -169,7 +169,7 @@ func TestTheEvidenceKindSelectListsTheKindsOfTheRecords(t *testing.T) {
 func TestACacheWithoutItsBaseBranchHasNoEvidenceYet(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	if _, err := e.srv.AddProject(gateway.Project{Name: "rea", Kind: "rec", BaseBranch: "dev"}); err != nil {
+	if _, err := e.srv.AddProject(t.Context(), gateway.Project{Name: "rea", Kind: "rec", BaseBranch: "dev"}); err != nil {
 		t.Fatal(err)
 	}
 	e.seedRepo("rea", map[string]string{"notes/a.jsonl": "{}\n"}, nil)

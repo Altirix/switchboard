@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -16,9 +18,9 @@ import (
 
 	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/gate"
-	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
 	"github.com/Altirix/switchboard/internal/testcmd"
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 )
 
 // A branch name that the gate does not accept gets a refusal, so the session that waits for a report gets one.
@@ -27,7 +29,7 @@ func TestPushRefusesOtherBranches(t *testing.T) {
 	state := t.TempDir()
 	r := &Relay{cfg: Config{StateDir: state}}
 	for _, b := range []string{"main", "agent/../x", "release/1", "agent/" + strings.Repeat("a", 195) + "+abcdef"} {
-		commit, refusal, err := r.push(context.Background(), gateway.RelayProject{Name: "app"}, b)
+		commit, refusal, err := r.push(context.Background(), relayapi.Project{Name: "app"}, b)
 		if commit != "" || !strings.Contains(refusal, "(wrong-branch)") || err != nil {
 			t.Errorf("push(%q) = %q, %q, %v", b, commit, refusal, err)
 		}
@@ -43,7 +45,7 @@ func TestRemoteUsesTheSSHCommand(t *testing.T) {
 	all, app := filepath.Join(dir, "all"), filepath.Join(dir, "app")
 	r := &Relay{cfg: Config{SSHCommand: "touch " + all + "; false", SSHCommands: map[string]string{"app": "touch " + app + "; false"}}, git: gitx.Git{}}
 	for _, name := range []string{"app", "other"} {
-		if err := r.remote(context.Background(), dir, gateway.RelayProject{Name: name, Repo: "ssh://example.invalid/x.git"}, []string{"ls-remote"}); err == nil {
+		if err := r.remote(context.Background(), dir, relayapi.Project{Name: name, Repo: "ssh://example.invalid/x.git"}, []string{"ls-remote"}); err == nil {
 			t.Errorf("%s: ls-remote through a failing ssh command must fail", name)
 		}
 	}
@@ -54,7 +56,7 @@ func TestRemoteUsesTheSSHCommand(t *testing.T) {
 	}
 	// Without an ssh command, the relay adds none: gitx's "false" stays, so ssh remotes do not work.
 	plain := &Relay{git: gitx.Git{}}
-	if err := plain.remote(context.Background(), dir, gateway.RelayProject{Name: "app", Repo: "ssh://example.invalid/x.git"}, []string{"ls-remote"}); err == nil {
+	if err := plain.remote(context.Background(), dir, relayapi.Project{Name: "app", Repo: "ssh://example.invalid/x.git"}, []string{"ls-remote"}); err == nil {
 		t.Error("an ssh remote without an ssh command must fail")
 	}
 }
@@ -65,7 +67,7 @@ func TestARemoteThatDoesNotAnswerTimesOut(t *testing.T) {
 	dir := t.TempDir()
 	r := &Relay{cfg: Config{SSHCommand: strings.Join(testcmd.Command(t, "silent"), " ")}, git: gitx.Git{}, remoteWait: 100 * time.Millisecond}
 
-	err := r.remote(context.Background(), dir, gateway.RelayProject{Name: "app", Repo: "ssh://example.invalid/x.git"}, []string{"ls-remote"})
+	err := r.remote(context.Background(), dir, relayapi.Project{Name: "app", Repo: "ssh://example.invalid/x.git"}, []string{"ls-remote"})
 
 	if err == nil {
 		t.Error("ls-remote of a remote that does not answer must fail")
@@ -175,60 +177,52 @@ func TestAMissingLinkBlobFails(t *testing.T) {
 	}
 }
 
-// A relay that falls behind the gateway's event log sees a gap in the numbers, and looks at every branch again. The
-// next number, or no event, is no gap.
-func TestARelayThatFallsBehindSyncsEverything(t *testing.T) {
+// A command stays in the gateway's outbox until the relay reports on it. After a failed request the relay reads the
+// outbox again from its start, so a report that the gateway lost only repeats the work.
+func TestARelayReadsTheOutboxAgainAfterAFailure(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct {
-		events string
-		syncs  int
-	}{
-		{`[{"seq":7,"type":"other"}]`, 2},
-		{`[{"seq":20,"type":"other"}]`, 2},
-		{`[{"seq":6,"type":"other"}]`, 1},
-		{`[]`, 1},
-	} {
-		if got := relayRun(t, tt.events); got != tt.syncs {
-			t.Errorf("after events %s from 5, the relay read the projects %d times, want %d", tt.events, got, tt.syncs)
-		}
-	}
-}
-
-// relayRun runs a relay against a fake gateway. The relay reads to event 5, then gets events. It stops at its next
-// read. relayRun gives the number of syncs of every project.
-func relayRun(t *testing.T, events string) int {
-	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var mu sync.Mutex
-	projects := 0
+	var asked, acked []string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
 		switch req.URL.Path {
 		case "/v1/projects":
-			mu.Lock()
-			projects++
-			mu.Unlock()
 			_, _ = io.WriteString(w, "[]")
-		case "/v1/events":
-			switch req.URL.Query().Get("since") {
-			case "5":
-				_, _ = io.WriteString(w, `{"epoch":"e","events":`+events+`,"last":30}`)
-			case "30":
-				cancel()
-				_, _ = io.WriteString(w, `{"epoch":"e","events":[],"last":30}`)
+		case "/v1/reports":
+			var rep relayapi.Report
+			_ = json.NewDecoder(req.Body).Decode(&rep)
+			acked = append(acked, rep.Type+" "+strconv.FormatInt(rep.Command, 10))
+		case "/v1/commands":
+			asked = append(asked, req.URL.Query().Get("after"))
+			switch len(asked) {
+			case 1:
+				_, _ = io.WriteString(w, `{"commands":[{"id":3,"type":"sync","project":"gone"}]}`)
+			case 2:
+				http.Error(w, "down", http.StatusServiceUnavailable)
 			default:
-				_, _ = io.WriteString(w, `{"epoch":"e","events":[],"last":5}`)
+				cancel()
+				_, _ = io.WriteString(w, `{"commands":[]}`)
 			}
 		}
 	}))
 	defer ts.Close()
-	r := &Relay{cfg: Config{Gateway: ts.URL, SyncEvery: conf.Duration(time.Hour)}, http: ts.Client(), log: slog.New(slog.DiscardHandler), projects: map[string]gateway.RelayProject{}}
+	r := &Relay{
+		cfg: Config{Gateway: ts.URL, SyncEvery: conf.Duration(time.Hour)}, http: ts.Client(), log: slog.New(slog.DiscardHandler),
+		projects: map[string]relayapi.Project{}, reported: map[string]string{}, Retry: time.Millisecond,
+	}
+
 	if err := r.Run(ctx); err != nil {
 		t.Fatal(err)
 	}
+
 	mu.Lock()
 	defer mu.Unlock()
-	return projects
+	if !slices.Equal(asked, []string{"0", "3", "0"}) || !slices.Equal(acked, []string{"done 3"}) {
+		t.Errorf("asked after %v, reports %v", asked, acked)
+	}
 }
 
 // checkID checks the object id of a.txt, and that each path has an id.

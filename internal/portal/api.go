@@ -227,7 +227,7 @@ func badRequestUnless(err error, keep ...error) error {
 }
 
 func (p *Portal) addProject(r *http.Request, pr gateway.Project) (gateway.Project, error) {
-	added, err := p.srv.AddProject(pr)
+	added, err := p.srv.AddProject(r.Context(), pr)
 	err = p.record(r, gateway.AuditEntry{Project: pr.Name, Action: "project.create", Target: pr.Kind}, "refused", err)
 	return added, badRequestUnless(err, gateway.ErrProjectExists)
 }
@@ -261,7 +261,7 @@ func (p *Portal) updateProject(r *http.Request, name string, edit projectEdit) (
 	if (edit.Name != nil && *edit.Name != pr.Name) || (edit.Kind != nil && *edit.Kind != pr.Kind) {
 		err = errors.New("the name and the kind of a project cannot change: remove the project and add it again")
 	} else {
-		updated, changed, err = p.srv.UpdateProject(pr.Name, edit.ProjectChange)
+		updated, changed, err = p.srv.UpdateProject(r.Context(), pr.Name, edit.ProjectChange)
 	}
 	entry := gateway.AuditEntry{Project: pr.Name, Action: "project.update", Detail: cmp.Or(strings.Join(changed, ", "), "no change")}
 	err = p.record(r, entry, "refused", err)
@@ -275,7 +275,7 @@ func (p *Portal) apiUpdateProject(r *http.Request, edit projectEdit) (any, error
 
 // removeProjectNamed removes a project, then its samples, so that a new project with the same name starts empty.
 func (p *Portal) removeProjectNamed(r *http.Request, name string) error {
-	err := p.srv.RemoveProject(name)
+	err := p.srv.RemoveProject(r.Context(), name)
 	if err == nil {
 		p.projectGone(r, p.cfg.Host, name)
 		err = p.store.RemoveProject(name)

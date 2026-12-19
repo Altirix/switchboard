@@ -58,7 +58,7 @@ func (e *env) seedCache(project string) {
 func TestBranches(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	if _, err := e.srv.AddProject(gateway.Project{Name: "fw", Kind: "flaky", Repo: "https://github.com/acme/fw.git"}); err != nil {
+	if _, err := e.srv.AddProject(t.Context(), gateway.Project{Name: "fw", Kind: "flaky", Repo: "https://github.com/acme/fw.git"}); err != nil {
 		t.Fatal(err)
 	}
 	e.addProject("plain", "code")

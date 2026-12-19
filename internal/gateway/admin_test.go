@@ -103,11 +103,9 @@ func TestParkedSessionsForThePortal(t *testing.T) {
 		t.Errorf("parked by id = %+v, %v", info, err)
 	}
 	dir := filepath.Join(e.cfg.StateDir, "projects", "p", "sessions", parked)
-	b, err := stateRoot(t, e).ReadFile(filepath.Join("projects", "p", "private", parked, "parked.json"))
-	must(t, err)
-	var saved SessionInfo
-	if err := json.Unmarshal(b, &saved); err != nil || saved.Session != parked || saved.Reason != "test" {
-		t.Errorf("parked.json = %s, %v", b, err)
+	saved, _, err := parkedSessions.Read(t.Context(), e.srv.State(), parked)
+	if err != nil || saved.Session != parked || saved.Reason != "test" {
+		t.Errorf("parked = %+v, %v", saved, err)
 	}
 	must(t, e.srv.DiscardParked(parked))
 	for _, d := range []string{dir, filepath.Join(e.cfg.StateDir, "projects", "p", "private", parked)} {

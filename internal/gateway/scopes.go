@@ -1,16 +1,14 @@
 package gateway
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
-	"sync"
 
 	"github.com/Altirix/switchboard/internal/names"
+	"github.com/Altirix/switchboard/internal/state"
 )
 
 // This file is the gateway's own check of scopes (docs/design.md, section 12.3). The hub keeps the scopes and their
@@ -38,51 +36,77 @@ const ScopePrefix = "scope:"
 var errScope = errors.New("this project needs a scope from the edge that holds it")
 
 // scopeBook holds which scopes hold each project of this gateway, as the hub last sent it.
-type scopeBook struct {
-	path string
-	mu   sync.Mutex
-	held map[string][]string
+// heldScopes holds the scopes that hold each project, by project name, as the hub last sent them.
+var heldScopes state.Coll[[]string] = "held-scopes"
+
+// loadScopes moves an old scopes-held.json into the store.
+func loadScopes(ctx context.Context, st *state.Store, stateDir string) error {
+	return st.Import(ctx, stateDir, "scopes-held.json", func(tx *state.Tx, b []byte) error {
+		var f struct {
+			Held map[string][]string `json:"held"`
+		}
+		if err := decodeV1(b, "scopes", &f); err != nil {
+			return err
+		}
+		for project, scopes := range f.Held {
+			if err := heldScopes.Put(tx, project, scopes); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
-type scopesFile struct {
-	Version int                 `json:"version"`
-	Held    map[string][]string `json:"held"`
-}
-
-func scopesPath(stateDir string) string { return filepath.Join(stateDir, "scopes-held.json") }
-
-// loadScopes reads the scopes that the hub last sent. A missing file means no scope holds a project yet.
-func loadScopes(stateDir string) (*scopeBook, error) {
-	var f scopesFile
-	if err := readStateFile(scopesPath(stateDir), "scopes", &f); err != nil {
-		return nil, err
-	}
-	if f.Held == nil {
-		f.Held = map[string][]string{}
-	}
-	return &scopeBook{path: scopesPath(stateDir), held: f.Held}, nil
-}
-
-// HeldScopes gives the scopes that hold each project, as the hub last sent them.
+// HeldScopes gives the scopes that hold each project. A store that cannot be read gives none.
 func (s *Server) HeldScopes() map[string][]string {
-	b := s.scopes
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return maps.Clone(b.held)
+	held, err := heldScopes.ReadAll(s.base, s.opt.State, "")
+	if err != nil {
+		s.opt.Log.Error("cannot read the held scopes", "error", err.Error())
+	}
+	return held
 }
 
-// SetHeldScopes keeps the scopes that hold each project, from the hub. It writes them to the state folder, so that
-// a restart keeps them until the hub sends them again. A session whose scope no longer holds its project ends.
-func (s *Server) SetHeldScopes(held map[string][]string) error {
+// SetHeldScopes replaces the scopes that hold each project, as the hub sends them. A live session whose scope no
+// longer holds its project ends.
+func (s *Server) SetHeldScopes(ctx context.Context, held map[string][]string) error {
+	clean, err := cleanHeld(held)
+	if err != nil {
+		return err
+	}
+	err = s.opt.State.Update(ctx, func(tx *state.Tx) error {
+		if err := heldScopes.DeletePrefix(tx, ""); err != nil {
+			return err
+		}
+		for project, scopes := range clean {
+			if err := heldScopes.Put(tx, project, scopes); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, sess := range s.all() {
+		if sess.edge.scope == "" || slices.Contains(clean[sess.project.Name], sess.edge.scope) {
+			continue
+		}
+		sess.endLater("scope changed")
+	}
+	return nil
+}
+
+// holds reports whether a scope holds a project.
+// cleanHeld checks the names of held scopes, and sorts each list without repeats. A project with no scope is left
+// out.
+func cleanHeld(held map[string][]string) (map[string][]string, error) {
 	clean := map[string][]string{}
 	for project, scopes := range held {
 		if !names.Valid(project) {
-			return fmt.Errorf("scopes: project name %q is not valid", project)
+			return nil, fmt.Errorf("scopes: project name %q is not valid", project)
 		}
-		for _, sc := range scopes {
-			if !names.Valid(sc) {
-				return fmt.Errorf("scopes: scope name %q is not valid", sc)
-			}
+		if i := slices.IndexFunc(scopes, func(sc string) bool { return !names.Valid(sc) }); i >= 0 {
+			return nil, fmt.Errorf("scopes: scope name %q is not valid", scopes[i])
 		}
 		if len(scopes) > 0 {
 			sorted := slices.Clone(scopes)
@@ -90,53 +114,12 @@ func (s *Server) SetHeldScopes(held map[string][]string) error {
 			clean[project] = slices.Compact(sorted)
 		}
 	}
-	b := s.scopes
-	b.mu.Lock()
-	err := b.save(clean)
-	b.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	for _, sess := range s.all() {
-		if sess.edge.scope == "" || s.holds(sess.project.Name, sess.edge.scope) {
-			continue
-		}
-		// The session is ending when SetHeldScopes returns, and its process stops in the background.
-		sess.endLater("scope changed")
-	}
-	return nil
+	return clean, nil
 }
 
-// save writes held when it changed. It needs b.mu.
-func (b *scopeBook) save(held map[string][]string) error {
-	if maps.EqualFunc(b.held, held, slices.Equal) {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(b.path), 0o700); err != nil {
-		return fmt.Errorf("scopes: %w", err)
-	}
-	if err := writeJSONFile(b.path, scopesFile{Version: 1, Held: held}); err != nil {
-		return err
-	}
-	b.held = held
-	return nil
-}
-
-// forget drops the scopes of a removed project, so that a new project with its name is in no scope.
-func (b *scopeBook) forget(project string) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	held := maps.Clone(b.held)
-	delete(held, project)
-	return b.save(held)
-}
-
-// holds reports whether a scope holds a project.
-func (s *Server) holds(project, scope string) bool {
-	b := s.scopes
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return slices.Contains(b.held[project], scope)
+func (s *Server) holds(ctx context.Context, project, scope string) bool {
+	held, _, err := heldScopes.Read(ctx, s.opt.State, project)
+	return err == nil && slices.Contains(held, scope)
 }
 
 // caller is who the edge says sends a request: the scope of X-Switchboard-Scope and the client of X-MCP-Client.
@@ -173,11 +156,11 @@ func (s *Server) callerOf(r *http.Request) (caller, error) {
 
 // admits reports whether the caller's scope lets it reach the project, or nil for no project: a scope must hold the
 // project, and a request without one passes only when scopes are optional.
-func (s *Server) admits(c caller, p *project) bool {
+func (s *Server) admits(ctx context.Context, c caller, p *project) bool {
 	if c.scope == "" {
 		return s.cfg.Scopes != ScopesRequired
 	}
-	return p != nil && s.holds(p.Name, c.scope)
+	return p != nil && s.holds(ctx, p.Name, c.scope)
 }
 
 // refuseScope answers a request whose scope does not hold the project. It says the same for each cause.

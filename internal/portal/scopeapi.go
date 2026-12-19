@@ -291,7 +291,7 @@ func (p *Portal) heldFor(host string) map[string][]string {
 // pushHeld sends each gateway the scopes that hold its projects: this gateway at once, and each peer whose last
 // answer shows other scopes. A peer that does not answer gets them at its next read.
 func (p *Portal) pushHeld(ctx context.Context) {
-	if err := p.srv.SetHeldScopes(p.heldFor(p.cfg.Host)); err != nil {
+	if err := p.srv.SetHeldScopes(ctx, p.heldFor(p.cfg.Host)); err != nil {
 		p.opt.Log.Error("scopes of this host", "error", logtext.Clean(err.Error()))
 	}
 	for _, pe := range p.peers() {
@@ -358,7 +358,7 @@ func (p *Portal) apiSetHeld(w http.ResponseWriter, r *http.Request) {
 		apiError(w, err)
 		return
 	}
-	answer(w, http.StatusNoContent, nil, badRequestUnless(p.srv.SetHeldScopes(held)))
+	answer(w, http.StatusNoContent, nil, badRequestUnless(p.srv.SetHeldScopes(r.Context(), held)))
 }
 
 // flushScopes writes the last use of the keys, when one changed.

@@ -8,16 +8,18 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/state"
 )
 
 // This file is crash recovery (docs/design.md, section 5.6).
 
-// recordFile is the name of the session record in a session's private directory. The gateway writes it once the
-// session is prepared. A session without it holds no work of a prepared session.
-const recordFile = "session.json"
-
-// parkedFile is the record of a parked session.
-const parkedFile = "parked.json"
+var (
+	// sessionRecords holds the record of each prepared session, by ID. A session without one holds no work.
+	sessionRecords state.Coll[sessionRecord] = "sessions"
+	// parkedSessions holds each parked session, by ID.
+	parkedSessions state.Coll[SessionInfo] = "parked"
+)
 
 // sessionRecord is what the gateway needs to run the end path of a session after a restart.
 type sessionRecord struct {
@@ -38,10 +40,35 @@ func (s *Session) PrivateDir() string { return privateDir(s.ProjectDir(), s.id) 
 
 func privateDir(projectDir, id string) string { return filepath.Join(projectDir, "private", id) }
 
-// removeSessionDirs deletes the session's directory, then its private directory. A crash between the two leaves a
-// private directory with no session directory, and Recover deletes it.
-func removeSessionDirs(projectDir, id string) error {
-	return errors.Join(os.RemoveAll(filepath.Join(projectDir, "sessions", id)), os.RemoveAll(privateDir(projectDir, id)))
+// removeSession deletes the session's directory, then its records and its private directory. A crash between the
+// steps leaves a private directory with no session directory, and Recover deletes it.
+func (s *Server) removeSession(projectDir, id string) error {
+	err := os.RemoveAll(filepath.Join(projectDir, "sessions", id))
+	if err == nil {
+		err = s.opt.State.Update(s.base, func(tx *state.Tx) error {
+			return errors.Join(sessionRecords.Delete(tx, id), parkedSessions.Delete(tx, id))
+		})
+	}
+	return errors.Join(err, os.RemoveAll(privateDir(projectDir, id)))
+}
+
+// importRecords moves the session.json and parked.json files of the sessions of an older version into the store.
+func (s *Server) importRecords() error {
+	var errs []error
+	for name, coll := range map[string]state.Coll[json.RawMessage]{"session.json": "sessions", "parked.json": "parked"} {
+		files, _ := filepath.Glob(filepath.Join(s.cfg.StateDir, "projects", "*", "private", "*", name))
+		for _, f := range files {
+			id := filepath.Base(filepath.Dir(f))
+			rel, _ := filepath.Rel(s.cfg.StateDir, f) // Glob gives paths under StateDir.
+			errs = append(errs, s.opt.State.Import(s.base, s.cfg.StateDir, rel, func(tx *state.Tx, b []byte) error {
+				if !json.Valid(b) {
+					return nil // A broken record reads as none, and Recover parks the session.
+				}
+				return coll.Put(tx, id, b)
+			}))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Recover scans the session directories after a start. A parked session is shown again. An orphaned session, one
@@ -53,7 +80,7 @@ func (s *Server) Recover() (int, error) {
 		return 0, err
 	}
 	orphans := 0
-	var errs []error
+	errs := []error{s.importRecords()}
 	s.removeLeftovers()
 	for _, dir := range dirs {
 		ok, err := s.recoverOne(dir)
@@ -84,21 +111,20 @@ func (s *Server) removeLeftovers() {
 // session's private directory: the session could write anything in its own directory.
 func (s *Server) recoverOne(dir string) (bool, error) {
 	id, projectDir := filepath.Base(dir), filepath.Dir(filepath.Dir(dir))
-	projectName, private := filepath.Base(projectDir), privateDir(projectDir, id)
-	var info SessionInfo
-	b, err := os.ReadFile(filepath.Join(private, parkedFile)) //nolint:gosec // The path is in the config's state folder.
+	projectName := filepath.Base(projectDir)
+	info, parked, err := parkedSessions.Read(s.base, s.opt.State, id)
 	switch {
-	case err == nil:
-		if err := json.Unmarshal(b, &info); err != nil {
-			return false, err
-		}
+	case err != nil:
+		return false, err
+	case parked:
 		info.Session, info.Project = id, projectName
 		s.keepParked(id, info)
 		return false, nil
-	case !errors.Is(err, fs.ErrNotExist):
+	}
+	rec, readable, err := sessionRecords.Read(s.base, s.opt.State, id)
+	if err != nil {
 		return false, err
 	}
-	rec, readable := readRecord(private)
 	p := s.project(projectName)
 	if !readable || p == nil || rec.ID != id {
 		// Keep the directory for the owner: it may hold work that no record describes.
@@ -127,13 +153,6 @@ func (s *Server) recoverOne(dir string) (bool, error) {
 	s.opt.Log.Info("orphaned session: running its end path", "session", sess.id, "project", p.Name)
 	sess.endLater("orphaned")
 	return true, nil
-}
-
-// readRecord reads a session record. It reports false when there is none or it is not valid.
-func readRecord(dir string) (sessionRecord, bool) {
-	var rec sessionRecord
-	b, err := os.ReadFile(filepath.Join(dir, recordFile)) //nolint:gosec // The path is in the config's state folder.
-	return rec, err == nil && json.Unmarshal(b, &rec) == nil
 }
 
 func (s *Server) keepParked(id string, info SessionInfo) {

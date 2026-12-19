@@ -28,7 +28,7 @@ func (p *Portal) setLimits(r *http.Request, kind string, c LimitsChange) (gatewa
 	l, err := runner.ParseLimits(c.MemoryMax, c.TasksMax)
 	var set gateway.KindLimits
 	if err == nil {
-		set, err = p.srv.SetKindLimits(kind, l)
+		set, err = p.srv.SetKindLimits(r.Context(), kind, l)
 	}
 	if err != nil && !errors.Is(err, gateway.ErrNoKind) && !errors.Is(err, gateway.ErrNoRunner) {
 		err = badRequest("%s", err.Error())

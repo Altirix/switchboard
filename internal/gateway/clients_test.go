@@ -171,7 +171,7 @@ func TestAnEdgeHeaderThatComesTwiceIsRefused(t *testing.T) {
 		t.Run(header, func(t *testing.T) {
 			t.Parallel()
 			e := clientLimit(t, asEdge, 0)
-			must(t, e.srv.SetHeldScopes(map[string][]string{"p": {"board", "lab"}}))
+			must(t, e.srv.SetHeldScopes(t.Context(), map[string][]string{"p": {"board", "lab"}}))
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, e.url, strings.NewReader(initBody))
 			must(t, err)
 			req.Header.Set("Content-Type", "application/json")

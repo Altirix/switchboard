@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/gittest"
+	"github.com/Altirix/switchboard/internal/state"
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 
 	"github.com/Altirix/switchboard/internal/cap/relay"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
@@ -76,7 +78,7 @@ func newEnv(t *testing.T, repo string) *env {
 // serve adds the project "app" of kind code to srv, with repo as its remote, and serves srv over HTTP.
 func serve(t *testing.T, srv *gateway.Server, state, repo string) *env {
 	t.Helper()
-	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "code", Repo: repo}); err != nil {
+	if _, err := srv.AddProject(t.Context(), gateway.Project{Name: "app", Kind: "code", Repo: repo}); err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(srv)
@@ -576,10 +578,13 @@ func TestRecoverWithoutStateParks(t *testing.T) {
 	if got := after.Sessions("app"); len(got) != 1 || got[0].State != gateway.StateParked || !strings.Contains(got[0].Error, "names no branch") {
 		t.Errorf("sessions = %+v", got)
 	}
-	for _, f := range []string{"workspace.json", "parked.json"} {
-		if err := os.Remove(filepath.Join(e.privateDir(sid), f)); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Remove(filepath.Join(e.privateDir(sid), "workspace.json")); err != nil {
+		t.Fatal(err)
+	}
+	// The gateway's own record of the parked session goes too, so that the next start recovers it again.
+	parked := state.Coll[json.RawMessage]("parked")
+	if err := after.State().Update(t.Context(), func(tx *state.Tx) error { return parked.Delete(tx, sid) }); err != nil {
+		t.Fatal(err)
 	}
 	again, _ := newServer(t, e.state)
 	if _, err := again.Recover(); err != nil {
@@ -609,6 +614,45 @@ func relayEnv(t *testing.T) *env {
 	return e
 }
 
+// lastCommand gives the ID of the newest command in the outbox, or 0.
+func lastCommand(t *testing.T, srv *gateway.Server) int64 {
+	t.Helper()
+	var last int64
+	err := srv.State().View(t.Context(), func(tx *state.Tx) error {
+		cmds, err := tx.Outbox(0)
+		if n := len(cmds); n > 0 {
+			last = cmds[n-1].ID
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return last
+}
+
+// nextSync waits for the first sync command after the ID after.
+func nextSync(ctx context.Context, srv *gateway.Server, after int64) (state.Command, error) {
+	for ctx.Err() == nil {
+		cmds, err := srv.State().WaitOutbox(ctx, after)
+		if err != nil {
+			return state.Command{}, err
+		}
+		for _, c := range cmds {
+			if c.Type == relayapi.CommandSync {
+				return c, nil
+			}
+			after = c.ID
+		}
+	}
+	return state.Command{}, ctx.Err()
+}
+
+// synced gives the gateway the relay's report of a sync that answers the command with the ID command, or 0.
+func (e *env) synced(commit string, command int64) {
+	_ = e.srv.Report(context.Background(), relayapi.Report{Type: relayapi.ReportSynced, Project: "app", Commit: commit, Command: command})
+}
+
 // A new session waits for the report that answers its own sync request. A late report for an earlier request may
 // come from a fetch that started before the remote moved, so the session must not start from it.
 //
@@ -619,21 +663,21 @@ func TestASessionWaitsForTheAnswerToItsRequest(t *testing.T) { //nolint:parallel
 	defer func() { workspace.SyncWait = old }()
 	e := relayEnv(t)
 	const delay = 300 * time.Millisecond
-	seq := e.srv.LastEvent()
+	seq := lastCommand(t, e.srv)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		req, err := e.srv.WaitEvent(ctx, seq, func(ev gateway.Event) bool { return ev.Type == gateway.EventSyncRequested })
+		req, err := nextSync(ctx, e.srv, seq)
 		if err != nil {
 			return
 		}
 		// Two reports that do not answer this request: a timed sync, and the answer to an earlier request.
-		e.srv.Emit(gateway.Event{Type: gateway.EventSynced, Project: "app", Commit: "old"})
-		e.srv.Emit(gateway.Event{Type: gateway.EventSynced, Project: "app", Commit: "old", Answers: req.Seq - 1})
+		e.synced("old", 0)
+		e.synced("old", req.ID-1)
 		t := time.NewTimer(delay)
 		defer t.Stop()
 		<-t.C
-		e.srv.Emit(gateway.Event{Type: gateway.EventSynced, Project: "app", Commit: "new", Answers: req.Seq})
+		e.synced("new", req.ID)
 	}()
 	begin := time.Now()
 	sid := e.mcp.Open("app", "")
@@ -659,19 +703,19 @@ func TestAWaitForTheRelayDoesNotStopASave(t *testing.T) { //nolint:paralleltest 
 		ctx, cancel := context.WithTimeout(context.Background(), wait)
 		defer cancel()
 		for range 2 {
-			req, err := e.srv.WaitEvent(ctx, seq, func(ev gateway.Event) bool { return ev.Type == gateway.EventSyncRequested })
+			req, err := nextSync(ctx, e.srv, seq)
 			if err != nil {
 				return
 			}
-			e.srv.Emit(gateway.Event{Type: gateway.EventSynced, Project: "app", Answers: req.Seq})
-			seq = req.Seq
+			e.synced("", req.ID)
+			seq = req.ID
 		}
 	}
-	seq := e.srv.LastEvent()
+	seq := lastCommand(t, e.srv)
 	go answer(seq)
 	saver := e.mcp.Open("app", "?branch=agent/saver")
 	e.mcp.OK("app", saver, "write", `{"path":"a.txt","content":"a"}`)
-	seq = e.srv.LastEvent()
+	seq = lastCommand(t, e.srv)
 	waiter := e.mcp.Open("app", "")
 	done := make(chan struct{})
 	go func() {
@@ -680,7 +724,7 @@ func TestAWaitForTheRelayDoesNotStopASave(t *testing.T) { //nolint:paralleltest 
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
-	req, err := e.srv.WaitEvent(ctx, seq, func(ev gateway.Event) bool { return ev.Type == gateway.EventSyncRequested })
+	req, err := nextSync(ctx, e.srv, seq)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -689,9 +733,11 @@ func TestAWaitForTheRelayDoesNotStopASave(t *testing.T) { //nolint:paralleltest 
 	if got := time.Since(begin); got >= workspace.SyncWait/2 {
 		t.Errorf("the save waited %s for the other session's sync", got)
 	}
-	e.srv.Emit(gateway.Event{Type: gateway.EventSynced, Project: "app", Answers: req.Seq})
+	e.synced("", req.ID)
 	<-done
 	// The end path of the saver waits for the relay's report on its commit.
 	commit, _ := e.mcp.Status("app", saver, "workspace")["published"].(string)
-	e.srv.Emit(gateway.Event{Type: gateway.EventBranchPushed, Project: "app", Branch: "agent/saver", Commit: commit})
+	if err := e.srv.Report(ctx, relayapi.Report{Type: relayapi.ReportPushed, Project: "app", Branch: "agent/saver", Commit: commit}); err != nil {
+		t.Error(err)
+	}
 }

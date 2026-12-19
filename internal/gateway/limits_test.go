@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,7 +16,7 @@ func TestOwnerLimitsReachTheSessionsUnitButNotTheProbes(t *testing.T) {
 		c.StateDir = shortDir(t)
 		fake = withRunnerKind(t, c, runner.Kind{User: "switchboard-server", MemoryMax: "1G", TasksMax: "64"})
 	})
-	if _, err := e.srv.SetKindLimits("p", runner.Limits{TasksMax: 8}); err != nil {
+	if _, err := e.srv.SetKindLimits(t.Context(), "p", runner.Limits{TasksMax: 8}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -41,7 +40,7 @@ func TestKindLimitsSurviveARestart(t *testing.T) {
 	cfg.Runner = &RunnerClient{Socket: "/run/r.sock", Caps: map[string]RunnerCap{"p": {MemoryMax: "2G"}}}
 	must(t, cfg.Runner.complete())
 	first := mustNew(t, cfg, Options{})
-	if _, err := first.SetKindLimits("p", runner.Limits{MemoryMax: 512 << 20}); err != nil {
+	if _, err := first.SetKindLimits(t.Context(), "p", runner.Limits{MemoryMax: 512 << 20}); err != nil {
 		t.Fatal(err)
 	}
 	first.Shutdown()
@@ -65,17 +64,17 @@ func TestClearedLimitsTakeTheCap(t *testing.T) {
 	must(t, cfg.Runner.complete())
 	s := mustNew(t, cfg, Options{})
 	t.Cleanup(s.Shutdown)
-	if _, err := s.SetKindLimits("p", runner.Limits{TasksMax: 8}); err != nil {
+	if _, err := s.SetKindLimits(t.Context(), "p", runner.Limits{TasksMax: 8}); err != nil {
 		t.Fatal(err)
 	}
 
-	cleared, err := s.SetKindLimits("p", runner.Limits{})
+	cleared, err := s.SetKindLimits(t.Context(), "p", runner.Limits{})
 
 	if err != nil || cleared.Applied() != (runner.Limits{TasksMax: 64}) {
 		t.Fatalf("cleared = %+v, %v", cleared, err)
 	}
-	if b := readFile(t, filepath.Join(cfg.StateDir, "limits.json")); strings.Contains(b, `"p"`) {
-		t.Errorf("limits.json keeps the cleared kind: %s", b)
+	if _, found, err := kindLimits.Read(t.Context(), s.State(), "p"); found || err != nil {
+		t.Errorf("the store keeps the cleared kind: %v, %v", found, err)
 	}
 }
 
@@ -100,15 +99,15 @@ func TestKindLimitsAreRefused(t *testing.T) {
 		"above the memory": {s, "p", runner.Limits{MemoryMax: 2 << 30}, func(err error) bool { return err != nil && strings.Contains(err.Error(), "memoryMax") }},
 		"above the tasks":  {s, "p", runner.Limits{TasksMax: 65}, func(err error) bool { return err != nil && strings.Contains(err.Error(), "tasksMax") }},
 	} {
-		if _, err := c.srv.SetKindLimits(c.kind, c.l); !c.want(err) {
+		if _, err := c.srv.SetKindLimits(t.Context(), c.kind, c.l); !c.want(err) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
 	if _, ok := bare.KindLimits("p"); ok {
 		t.Error("a gateway without the runner gives limits")
 	}
-	if _, err := os.Stat(filepath.Join(capped.StateDir, "limits.json")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("a refused change wrote limits.json: %v", err)
+	if all, err := kindLimits.ReadAll(t.Context(), s.State(), ""); len(all) != 0 || err != nil {
+		t.Errorf("a refused change wrote %v, %v", all, err)
 	}
 }
 

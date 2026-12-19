@@ -1,16 +1,16 @@
 package gateway
 
 import (
-	"encoding/json"
+	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/Altirix/switchboard/internal/sshkey"
+	"github.com/Altirix/switchboard/internal/state"
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 )
 
 // This file keeps each project's deploy key as the relay reports it, and the state of its access check
@@ -20,9 +20,9 @@ import (
 // The results of an access check.
 const (
 	AccessWaiting  = "waiting"
-	AccessOK       = "ok"
-	AccessReadOnly = "read_only"
-	AccessRefused  = "refused"
+	AccessOK       = relayapi.AccessOK
+	AccessReadOnly = relayapi.AccessReadOnly
+	AccessRefused  = relayapi.AccessRefused
 )
 
 // DeployKey is a project's deploy key and its last access check.
@@ -52,9 +52,8 @@ type AccessCheck struct {
 	// Result is AccessWaiting (RotationWaiting) until the relay answers.
 	Result string `json:"result"`
 	Detail string `json:"detail,omitempty"`
-	// Epoch and Seq name the request event, so that only its answer counts.
-	Epoch string `json:"epoch"`
-	Seq   int64  `json:"seq"`
+	// Command is the ID of the request in the outbox, so that only its answer counts.
+	Command int64 `json:"command"`
 }
 
 // KeyRotation is one request for a new deploy key. It has the fields of an access check.
@@ -63,67 +62,37 @@ type KeyRotation = AccessCheck
 // ErrNoRelay says that the project's kind does not use the relay, so it has no deploy key.
 var ErrNoRelay = errors.New("the project's kind does not use the relay")
 
-func (s *Server) deployKeyPath(project string) string {
-	return filepath.Join(ProjectDir(s.cfg.StateDir, project), "deploy-key.json")
-}
+// deployKeys holds the deploy key of each project whose kind uses the relay, by project name.
+var deployKeys state.Coll[DeployKey] = "deploy-keys"
 
-// relayProject gives the stored name of a project whose kind uses the relay.
-func (s *Server) relayProject(name string) (string, error) {
+// relayProject gives the project of a kind that uses the relay.
+func (s *Server) relayProject(name string) (Project, error) {
 	p := s.project(name)
 	if p == nil {
-		return "", fmt.Errorf("project %s: not found", name)
+		return Project{}, fmt.Errorf("project %s: not found", name)
 	}
 	if !p.kind.Has("relay") {
-		return "", fmt.Errorf("project %s: %w", name, ErrNoRelay)
+		return Project{}, fmt.Errorf("project %s: %w", name, ErrNoRelay)
 	}
-	return p.Name, nil
+	return p.Project, nil
 }
 
 // DeployKey gives a project's deploy key. A project whose key the relay has not reported has an empty one.
 func (s *Server) DeployKey(name string) (DeployKey, error) {
-	project, err := s.relayProject(name)
+	p, err := s.relayProject(name)
 	if err != nil {
 		return DeployKey{}, err
 	}
-	s.keyMu.Lock()
-	defer s.keyMu.Unlock()
-	return s.readDeployKey(project), nil
-}
-
-func (s *Server) readDeployKey(project string) DeployKey {
-	var k DeployKey
-	b, err := os.ReadFile(s.deployKeyPath(project))
-	if err == nil {
-		_ = json.Unmarshal(b, &k) // A broken file reads as no key, and the relay's next report writes it again.
-	}
-	return k
-}
-
-// updateDeployKey changes a project's deploy key under the lock and writes it.
-func (s *Server) updateDeployKey(project string, change func(*DeployKey) bool) (DeployKey, error) {
-	s.keyMu.Lock()
-	defer s.keyMu.Unlock()
-	k := s.readDeployKey(project)
-	if !change(&k) {
-		return k, nil
-	}
-	if err := os.MkdirAll(ProjectDir(s.cfg.StateDir, project), 0o750); err != nil {
-		return k, err
-	}
-	return k, writeJSONFile(s.deployKeyPath(project), k)
-}
-
-func (s *Server) forgetDeployKey(project string) {
-	s.keyMu.Lock()
-	defer s.keyMu.Unlock()
-	_ = os.Remove(s.deployKeyPath(project))
+	k, _, err := deployKeys.Read(s.base, s.opt.State, p.Name)
+	return k, err
 }
 
 // errKeyLines refuses a deploy key report with more than the one line of a public key.
 var errKeyLines = errors.New("a public key is one line of printable text")
 
-// setDeployKey stores the public key that the relay reports. A new key clears the last check.
-func (s *Server) setDeployKey(project, line string) error {
+// setDeployKey stores the public key that the relay reports. A new key clears the last check. A new key is the
+// answer to a waiting rotation.
+func (s *Server) setDeployKey(tx *state.Tx, project, line string) error {
 	line = strings.TrimSpace(line)
 	if strings.ContainsFunc(line, func(r rune) bool { return !unicode.IsPrint(r) }) {
 		// A public key is one line. More lines could carry a private key into the portal, the events and the log.
@@ -133,83 +102,73 @@ func (s *Server) setDeployKey(project, line string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.updateDeployKey(project, func(k *DeployKey) bool {
-		if k.PublicKey == line {
-			return false
-		}
-		now := s.opt.Now().UTC()
-		// The first new key after a request is its answer, also when a relay restart lost the request's number.
-		rot := k.Rotation
-		if rot != nil && rot.Result == RotationWaiting {
-			rot.Result, rot.Done = RotationDone, now
-		} else {
-			rot = nil
-		}
-		*k = DeployKey{PublicKey: line, Fingerprint: fp, Made: now, Rotation: rot}
-		return true
-	})
-	return err
+	k, _, err := deployKeys.Get(tx, project)
+	if err != nil || k.PublicKey == line {
+		return err
+	}
+	now := s.opt.Now().UTC()
+	rot := k.Rotation
+	if rot != nil && rot.Result == RotationWaiting {
+		rot.Result, rot.Done = RotationDone, now
+	} else {
+		rot = nil
+	}
+	return deployKeys.Put(tx, project, DeployKey{PublicKey: line, Fingerprint: fp, Made: now, Rotation: rot})
 }
 
 // RequestKeyRotation asks the relay to delete the project's deploy key and make a new one. The new key comes later.
 // Until the owner puts it on the git host, the relay cannot reach the remote.
-func (s *Server) RequestKeyRotation(name string) (DeployKey, error) {
-	return s.askRelay(name, EventKeyRotationRequested, func(k *DeployKey) **AccessCheck { return &k.Rotation })
+func (s *Server) RequestKeyRotation(ctx context.Context, name string) (DeployKey, error) {
+	return s.askRelay(ctx, name, relayapi.CommandRotateKey, func(k *DeployKey) **AccessCheck { return &k.Rotation })
 }
 
 // RequestAccessCheck asks the relay to check the project's deploy key. The answer comes later.
-func (s *Server) RequestAccessCheck(name string) (DeployKey, error) {
-	return s.askRelay(name, EventAccessCheckRequested, func(k *DeployKey) **AccessCheck { return &k.Check })
+func (s *Server) RequestAccessCheck(ctx context.Context, name string) (DeployKey, error) {
+	return s.askRelay(ctx, name, relayapi.CommandAccessCheck, func(k *DeployKey) **AccessCheck { return &k.Check })
 }
 
-// askRelay emits a request to the relay of a project whose kind uses it, and keeps it in the field of the deploy key
-// that field gives, to wait for the answer.
-func (s *Server) askRelay(name, event string, field func(*DeployKey) **AccessCheck) (DeployKey, error) {
-	project, err := s.relayProject(name)
+// askRelay puts a command for the relay in the outbox, and keeps it in the field of the deploy key that field gives,
+// to wait for the answer. Both are one transaction.
+func (s *Server) askRelay(ctx context.Context, name, command string, field func(*DeployKey) **AccessCheck) (DeployKey, error) {
+	p, err := s.relayProject(name)
 	if err != nil {
 		return DeployKey{}, err
 	}
-	e := s.Emit(Event{Type: event, Project: project})
-	return s.updateDeployKey(project, func(k *DeployKey) bool {
-		*field(k) = &AccessCheck{Requested: e.Time, Result: AccessWaiting, Epoch: s.epoch, Seq: e.Seq}
-		return true
-	})
-}
-
-// answers reports whether the relay's answer with the seq answers is for the request r of this gateway run.
-func (s *Server) answers(r *AccessCheck, answers int64) bool {
-	return r != nil && r.Seq == answers && r.Epoch == s.epoch
-}
-
-// setRotationFailed stores the relay's refusal of the rotation with the seq answers. A refusal of an older request,
-// or of a request of an earlier gateway run, changes nothing.
-func (s *Server) setRotationFailed(project string, answers int64, detail string) error {
-	_, err := s.updateDeployKey(project, func(k *DeployKey) bool {
-		r := k.Rotation
-		if !s.answers(r, answers) || r.Result != RotationWaiting {
-			return false
+	var k DeployKey
+	err = s.opt.State.Update(ctx, func(tx *state.Tx) error {
+		id, err := tx.Enqueue(state.Command{Type: command, Project: p.Name})
+		if err != nil {
+			return err
 		}
-		r.Result, r.Detail, r.Done = RotationFailed, strings.TrimSpace(detail), s.opt.Now().UTC()
-		return true
+		if k, _, err = deployKeys.Get(tx, p.Name); err != nil {
+			return err
+		}
+		*field(&k) = &AccessCheck{Requested: s.opt.Now().UTC(), Result: AccessWaiting, Command: id}
+		return deployKeys.Put(tx, p.Name, k)
 	})
-	return err
+	return k, err
 }
 
-// setAccessCheck stores the relay's answer to the check with the seq answers. An answer to an older check, or to a
-// check of an earlier gateway run, changes nothing.
-func (s *Server) setAccessCheck(project string, answers int64, detail string) error {
-	result, reason, _ := strings.Cut(detail, ":")
+// answerRelay stores the relay's answer to the request of the deploy key's field that field gives. An answer to an
+// older request changes nothing.
+func (s *Server) answerRelay(tx *state.Tx, rep relayapi.Report, result string, field func(*DeployKey) *AccessCheck) error {
+	k, _, err := deployKeys.Get(tx, rep.Project)
+	r := field(&k)
+	if err != nil || r == nil || r.Command != rep.Command || r.Result != AccessWaiting {
+		return err
+	}
+	r.Result, r.Detail, r.Done = result, strings.TrimSpace(rep.Detail), s.opt.Now().UTC()
+	return deployKeys.Put(tx, rep.Project, k)
+}
+
+// setAccessCheck stores the relay's answer to an access check: the result, then a colon and the reason.
+func (s *Server) setAccessCheck(tx *state.Tx, rep relayapi.Report) error {
+	result, reason, _ := strings.Cut(rep.Detail, ":")
 	switch result {
 	case AccessOK, AccessReadOnly, AccessRefused:
 	default:
 		return fmt.Errorf("access result %q: use ok, read_only or refused", result)
 	}
-	_, err := s.updateDeployKey(project, func(k *DeployKey) bool {
-		if !s.answers(k.Check, answers) {
-			return false
-		}
-		k.Check.Result, k.Check.Detail, k.Check.Done = result, strings.TrimSpace(reason), s.opt.Now().UTC()
-		return true
-	})
-	return err
+	rep.Detail = reason
+	return s.answerRelay(tx, rep, result, func(k *DeployKey) *AccessCheck { return k.Check })
 }

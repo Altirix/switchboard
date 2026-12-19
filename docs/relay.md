@@ -94,50 +94,56 @@ The gateway serves this API on `relay.listen`. Every request needs the header `A
 
 | Method and path | Use |
 |---|---|
-| `GET /v1/events?since=N` | The events after `N`. It waits up to 25 seconds for one. |
-| `GET /v1/projects` | The projects whose kind uses the relay |
+| `GET /v1/commands?after=N` | The commands of the outbox after the ID `N`. It waits up to 25 seconds for one. |
+| `GET /v1/projects` | The projects whose kind uses the relay, each with its ID |
 | `GET /v1/policy?project=P&branch=B` | The gate policy of a branch. HTTP 403 when no session may push it. |
-| `POST /v1/reports` | A report: `synced`, `branch_pushed`, `push_refused`, `deploy_key`, `access_checked` or `key_rotation_failed` |
+| `POST /v1/reports` | A report: `synced`, `branch_pushed`, `push_refused`, `deploy_key`, `access_checked`, `key_rotation_failed` or `done` |
 | `/v1/git/<project>/cache.git` | Git smart HTTP for the project's cache |
 
-A new session of a project asks for a fetch with a `sync_requested` event. The `synced` report that answers it gives the event's number in `answers`. The session waits only for that report. An older report can come from a fetch that started before the remote moved. A sync that no session asked for has no `answers`. A `synced` report with `commit` reached the remote. One without `commit` failed, and its `detail` says why. The Projects page shows the time of the last good sync as Fetched. Its Relay column shows a failed sync, or the pushes that were refused since the last push of a branch. The gateway keeps this state in memory. The gateway coalesces the requests of a project: the sessions that ask while one request waits share the next one.
+The package `internal/wire/relayapi` holds the types of this API. The relay imports no other part of the gateway.
 
-The reply to `/v1/events` has an `epoch`. It changes when the gateway restarts, and the event numbers start again.
+The gateway keeps the relay's commands in an outbox, in its store. It writes each command in the same transaction as the change that causes it. Thus a restart of the gateway or of the relay loses no command.
 
-The reply also has `last`, the number to send as `since` in the next request. It is the number of the newest event in the reply. Thus the relay misses no event that arrives while the gateway writes the reply.
+| Command | Cause |
+|---|---|
+| `sync` | A new or changed project, or a new session that asks for a fetch |
+| `push` | A new commit of a session branch |
+| `access_check` | "Check access" on the project's page |
+| `rotate_key` | "New key" on the project's page |
 
-When the relay starts, or sees a new epoch, it reads the gateway's events from the first one. It then acts on what still waits:
+Each report names the command that it answers in `command`. The gateway removes the command from the outbox in the same transaction as the report's change. Some commands need no other report, for example a push of a branch with no new commit. These get a `done` report. A report without `command` is a sync or a push that no command asked for. When a project is removed, its commands go too.
 
-- A sync, access check or key rotation request that has no answer. A session or the portal may wait for it.
-- A project removal that no later addition of the project undid. The relay deletes the project's deploy key.
+The relay reads the commands in order. After a failed request, it reads the outbox again from its start. A lost report thus only repeats the work, and each command is safe to repeat.
 
-It does not act on the other events again. It then goes on from the newest event, and looks at every branch again. The gateway keeps the last 10000 events. When the relay falls behind, it sees a gap in the numbers. It then also looks at every branch again.
+A new session waits only for the `synced` report that answers its own `sync` command. An older report can come from a fetch that started before the remote moved. A `synced` report with `commit` reached the remote. One without `commit` failed, and its `detail` says why. The Projects page shows the time of the last good sync as Fetched. Its Relay column shows a failed sync, or the pushes that were refused since the last push of a branch. The gateway keeps this state and the last report on each branch in its store, so a restart keeps them. The gateway coalesces the requests of a project: the sessions that ask while one request waits share the next one.
+
+At its start, and every `syncEvery`, the relay also syncs every project. It also looks at every session branch of the cache.
 
 The cache refuses deletes and updates that are not fast-forwards, also from the relay.
 
 Each git request of the relay to the cache has the header `X-Switchboard-Remote`. It holds the sha256 of the project's `repo` as the relay read it. The gateway compares it with the project's `repo` now. On a mismatch, it refuses a push to the cache with HTTP 409. Thus a sync that started before a change of the repo cannot fill the new cache.
 
-When the owner changes a project, the gateway makes a `project_updated` event. The relay then reads the projects again and syncs the project. A new repo gets a new cache in the gateway (see [the gateway guide](gateway.md), section 5.1). The relay's fetch has `--prune`, so the quarantine repository drops the old remote's branches.
+When the owner changes a project, the gateway writes a `sync` command. The relay then reads the projects again and syncs the project. A new repo gets a new cache in the gateway (see [the gateway guide](gateway.md), section 5.1). The relay's fetch has `--prune`, so the quarantine repository drops the old remote's branches.
 
 ## 5. Deploy keys
 
 With `deployKeys`, the relay makes one ed25519 key for each project. You then need no key in Nix or in sops.
 
-1. The relay writes the key to `<stateDir>/keys/<project>`, mode 0600. The private key never leaves this folder.
+1. The relay writes the key to `<stateDir>/keys/<id>`, mode 0600. The ID is the project's ID, which the gateway makes when it adds the project. The private key never leaves this folder.
 2. The relay sends the public key to the gateway in a `deploy_key` report. The project's page shows it.
 3. You add the public key to the repository's deploy keys, with write access.
-4. "Check access" on the project's page makes an `access_check_requested` event. The relay reads the remote's branches. Then it makes a dry-run push of an empty commit to `switchboard-access-check`. The remote checks the write access, but takes nothing.
+4. "Check access" on the project's page writes an `access_check` command. The relay reads the remote's branches. Then it makes a dry-run push of an empty commit to `switchboard-access-check`. The remote checks the write access, but takes nothing.
 5. The relay answers with `access_checked`: `ok`, `read_only` or `refused`, with the reason.
 
-To replace a key, for example after a leak, use "New key" on the project's page. It makes a `key_rotation_requested` event.
+To replace a key, for example after a leak, use "New key" on the project's page. It writes a `rotate_key` command.
 
 1. The relay deletes the project's key, then makes a new one.
-2. It sends the new public key in a `deploy_key` report. The report's `answers` is the number of the request.
+2. It sends the new public key in a `deploy_key` report. The report's `command` is the ID of the request.
 3. You replace the deploy key on the git host with the new key. The old key no longer works, so the relay cannot reach the remote until then.
 
 When the relay makes no new key, it answers with `key_rotation_failed` and the reason. For example, `deployKeys` is off.
 
-A project's key goes with `sshCommand`, which must then name no key. An entry in `sshCommands` still wins for its project. When you remove a project, the relay deletes its key. Remove the key from the repository too.
+A project's key goes with `sshCommand`, which must then name no key. An entry in `sshCommands` still wins for its project. Each time the relay reads the projects, it deletes each key of a project that is gone. Remove the key from the repository too. A new project with the name of a removed one gets a new ID, and so a new key. A key that an older version named by the project's name gets the project's ID at the first read.
 
 Back up the relay's state folder, because it holds the only copy of each key.
 

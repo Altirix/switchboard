@@ -41,7 +41,7 @@ func TestTheMeterForgetsARemovedProject(t *testing.T) {
 	e := projectEnv(t)
 	e.addProject(Project{Name: "app", Kind: "code"})
 	e.srv.Sample()
-	must(t, e.srv.RemoveProject("app"))
+	must(t, e.srv.RemoveProject(t.Context(), "app"))
 
 	e.srv.Sample()
 

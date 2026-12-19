@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 )
 
 const testSecret = "a-secret-of-thirty-two-characters"
@@ -75,9 +77,10 @@ func TestRelayAPIAuth(t *testing.T) {
 
 func TestRelayAPIProjectsAndPolicy(t *testing.T) {
 	t.Parallel()
-	_, ts := relayEnv(t)
+	e, ts := relayEnv(t)
 	status, body := relayDo(t, ts, http.MethodGet, "/v1/projects", "", testSecret)
-	if status != http.StatusOK || strings.TrimSpace(body) != `[{"name":"app","repo":"git@example.com:o/app.git","baseBranch":"main","protected":["main","release"]}]` {
+	id := e.srv.project("app").ID
+	if status != http.StatusOK || strings.TrimSpace(body) != `[{"id":"`+id+`","name":"app","repo":"git@example.com:o/app.git","baseBranch":"main","protected":["main","release"]}]` {
 		t.Errorf("projects: %d %s", status, body)
 	}
 	status, body = relayDo(t, ts, http.MethodGet, "/v1/policy?project=app&branch=agent/x", "", testSecret)
@@ -97,29 +100,62 @@ func TestRelayAPIProjectsAndPolicy(t *testing.T) {
 	}
 }
 
-func TestRelayAPIEvents(t *testing.T) {
+func TestRelayAPICommands(t *testing.T) {
 	t.Parallel()
 	e, ts := relayEnv(t)
-	for _, since := range []string{"", "x", "-1"} {
-		if status, _ := relayDo(t, ts, http.MethodGet, "/v1/events?since="+since, "", testSecret); status != http.StatusBadRequest {
-			t.Errorf("since %q: %d", since, status)
+	for _, after := range []string{"", "x", "-1"} {
+		if status, _ := relayDo(t, ts, http.MethodGet, "/v1/commands?after="+after, "", testSecret); status != http.StatusBadRequest {
+			t.Errorf("after %q: %d", after, status)
 		}
 	}
-	var ev Events
-	_, body := relayDo(t, ts, http.MethodGet, "/v1/events?since=0", "", testSecret)
-	must(t, json.Unmarshal([]byte(body), &ev))
-	if ev.Epoch != e.srv.Epoch() || len(ev.Events) != 1 || ev.Events[0].Type != EventProjectAdded || ev.Last != 1 {
-		t.Errorf("events = %+v", ev)
+	// Adding the project asked for a sync.
+	var c relayapi.Commands
+	_, body := relayDo(t, ts, http.MethodGet, "/v1/commands?after=0", "", testSecret)
+	must(t, json.Unmarshal([]byte(body), &c))
+	if len(c.Commands) != 1 || c.Commands[0] != (relayapi.Command{ID: 1, Type: relayapi.CommandSync, Project: "app"}) {
+		t.Fatalf("commands = %s", body)
 	}
-	// Nothing new: the poll ends empty, with the same last number.
-	_, body = relayDo(t, ts, http.MethodGet, "/v1/events?since=1", "", testSecret)
-	if err := json.Unmarshal([]byte(body), &ev); err != nil || len(ev.Events) != 0 || ev.Events == nil || ev.Last != 1 {
+	// Nothing new: the poll ends empty.
+	_, body = relayDo(t, ts, http.MethodGet, "/v1/commands?after=1", "", testSecret)
+	if err := json.Unmarshal([]byte(body), &c); err != nil || c.Commands == nil || len(c.Commands) != 0 {
 		t.Errorf("empty poll = %s, %v", body, err)
 	}
-	// A number from the future, such as one from before a restart, gives nothing at once, with the true newest number.
-	_, body = relayDo(t, ts, http.MethodGet, "/v1/events?since=99", "", testSecret)
-	if err := json.Unmarshal([]byte(body), &ev); err != nil || len(ev.Events) != 0 || ev.Last != 1 {
-		t.Errorf("poll from the future = %s, %v", body, err)
+	// The report that answers the command removes it from the outbox.
+	must(t, e.srv.Report(t.Context(), relayapi.Report{Type: relayapi.ReportSynced, Project: "app", Commit: "abc", Command: 1}))
+	if got := commandsOf(t, e, relayapi.CommandSync); len(got) != 0 {
+		t.Errorf("after the answer the outbox holds %+v", got)
+	}
+}
+
+// A store that cannot be read fails the poll, so that the relay asks again from the start.
+func TestRelayAPICommandsWithABrokenStore(t *testing.T) {
+	t.Parallel()
+	e, ts := relayEnv(t)
+	brokenStore(t, e)
+
+	if status, body := relayDo(t, ts, http.MethodGet, "/v1/commands?after=0", "", testSecret); status != http.StatusInternalServerError {
+		t.Errorf("poll = %d %s", status, body)
+	}
+}
+
+// A new commit of a session branch asks the relay to push it, and the report keeps the push state.
+func TestABranchUpdateAsksForAPushAndTheReportIsKept(t *testing.T) {
+	t.Parallel()
+	e, _ := relayEnv(t)
+	app := *e
+	app.url = e.http.URL + "/app/mcp"
+	sess := e.srv.session(app.open())
+
+	sess.Emit(Event{Type: EventBranchUpdated, Branch: "agent/x", Commit: "c1"})
+	must(t, e.srv.Report(t.Context(), relayapi.Report{Type: relayapi.ReportRefused, Project: "app", Branch: "agent/x", Commit: "c1", Detail: "no"}))
+
+	push, found, err := sess.LastPush(t.Context(), "agent/x")
+	cmds := commandsOf(t, e, relayapi.CommandPush)
+	if len(cmds) != 1 || cmds[0].Branch != "agent/x" || err != nil || !found || push.Pushed || push.Detail != "no" {
+		t.Errorf("commands %+v; push %+v, %v, %v", cmds, push, found, err)
+	}
+	if st, ok := e.srv.RelayState("app"); !ok || st.Refused != 1 || st.OK() {
+		t.Errorf("relay state = %+v, %v", st, ok)
 	}
 }
 
@@ -132,7 +168,8 @@ func TestRelayAPIReports(t *testing.T) {
 		`{"type":"nonsense","project":"app"}`:                          http.StatusBadRequest,
 		`{"type":"branch_updated","project":"app"}`:                    http.StatusBadRequest,
 		`{"type":"synced","project":"p"}`:                              http.StatusNotFound,
-		`{"type":"synced","project":"app","commit":"abc","answers":7}`: http.StatusNoContent,
+		`{"type":"synced","project":"app","commit":"abc","command":7}`: http.StatusNoContent,
+		`{"type":"done","project":"app","command":1}`:                  http.StatusNoContent,
 		`{"type":"push_refused","project":"app","branch":"agent/x","commit":"c","detail":"` + strings.Repeat("d", 5000) + `"}`: http.StatusNoContent,
 		`{"type":"branch_pushed","project":"app","branch":"agent/x","commit":"c"}`:                                             http.StatusNoContent,
 	} {
@@ -221,7 +258,7 @@ func TestWaitEvent(t *testing.T) {
 	if got := e.srv.EventsSince(long, 3); got != nil || time.Since(start) > 2*time.Second {
 		t.Errorf("EventsSince(3) = %+v after %s", got, time.Since(start))
 	}
-	if e.srv.LastEvent() != 2 || e.srv.Epoch() == "" {
-		t.Errorf("last %d, epoch %q", e.srv.LastEvent(), e.srv.Epoch())
+	if e.srv.LastEvent() != 2 {
+		t.Errorf("last %d", e.srv.LastEvent())
 	}
 }

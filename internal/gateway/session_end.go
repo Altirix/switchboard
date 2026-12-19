@@ -72,7 +72,7 @@ func (s *Session) finishEnd(reason string, proc *child.Process, stream chan []by
 		final = StateParked
 		s.Log().Error("session parked: an end step failed; the directory stays", "reason", reason, "error", err.Error())
 		s.srv.park(s, reason, err)
-	} else if err := removeSessionDirs(s.ProjectDir(), s.id); err != nil {
+	} else if err := s.srv.removeSession(s.ProjectDir(), s.id); err != nil {
 		s.Log().Error("cannot remove the session directory", "error", err.Error())
 	}
 	s.release()

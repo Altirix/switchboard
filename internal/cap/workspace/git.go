@@ -13,6 +13,7 @@ import (
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
+	"github.com/Altirix/switchboard/internal/guard"
 )
 
 // Prepare makes the session's clone (docs/design.md, section 5.2). A scratch workspace needs nothing: the gateway
@@ -43,7 +44,7 @@ func (c *Capability) Prepare(ctx context.Context, s *gateway.Session) error {
 	saved := st.saved()
 	st.mu.Unlock()
 	s.Log().Info("workspace ready", "branch", b.branch, "start", b.start, "readOnly", b.readOnly, "derived", b.derived)
-	return gateway.WriteFileAtomic(filepath.Join(s.PrivateDir(), stateFile), saved)
+	return guard.WriteFile(filepath.Join(s.PrivateDir(), stateFile), saved)
 }
 
 // stateFile keeps the workspace's state of a session for crash recovery. It is in the session's private directory,

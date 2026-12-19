@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/guard"
 )
 
 // This file is the hosts that the owner adds in the portal (docs/design.md, section 12.7). They are user data, as
@@ -156,7 +157,7 @@ func (p *Portal) saveHosts(peers map[string]*peer) error {
 		return err
 	}
 	// WriteFileAtomic makes its file with os.CreateTemp, so the mode is 0600 and the gateway's user owns it.
-	return gateway.WriteFileAtomic(p.hosts.path, append(b, '\n'))
+	return guard.WriteFile(p.hosts.path, append(b, '\n'))
 }
 
 // checkHost checks a host that the owner adds: its name against the hub's and the Nix peers', its address, and the

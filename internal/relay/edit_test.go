@@ -55,7 +55,7 @@ func TestAProjectWithANewRepoSyncsFromTheNewRemote(t *testing.T) {
 
 	// Act
 	repo := remote
-	if _, _, err := w.srv.UpdateProject("app", gateway.ProjectChange{Repo: &repo}); err != nil {
+	if _, _, err := w.srv.UpdateProject(t.Context(), "app", gateway.ProjectChange{Repo: &repo}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -73,14 +73,14 @@ func TestARotatedKeyReplacesTheOldKey(t *testing.T) {
 	old := w.keyOf().PublicKey
 
 	// Act
-	if _, err := w.srv.RequestKeyRotation("app"); err != nil {
+	if _, err := w.srv.RequestKeyRotation(t.Context(), "app"); err != nil {
 		t.Fatal(err)
 	}
 
 	// Assert: the gateway shows the new key, and the relay keeps only the new key.
 	w.waitFor("the new key", func() bool { return w.keyOf().PublicKey != old })
 	k := w.keyOf()
-	pub, err := os.ReadFile(filepath.Join(w.cfg.StateDir, "keys", "app.pub"))
+	pub, err := os.ReadFile(filepath.Join(w.cfg.StateDir, "keys", w.idOf("app")+".pub"))
 	if err != nil || strings.TrimSpace(string(pub)) != k.PublicKey || k.Rotation == nil || k.Rotation.Result != gateway.RotationDone {
 		t.Errorf("key file %q, %v; key = %+v, rotation %+v", pub, err, k, k.Rotation)
 	}
@@ -93,7 +93,7 @@ func TestARelayThatMakesNoKeysRefusesARotation(t *testing.T) {
 	w.startRelay()
 
 	// Act
-	if _, err := w.srv.RequestKeyRotation("app"); err != nil {
+	if _, err := w.srv.RequestKeyRotation(t.Context(), "app"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -115,7 +115,7 @@ func TestARotationOfAProjectThatTheRelayDoesNotServeIsRefused(t *testing.T) {
 	w.hideProjects()
 
 	// Act
-	if _, err := w.srv.RequestKeyRotation("app"); err != nil {
+	if _, err := w.srv.RequestKeyRotation(t.Context(), "app"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -135,7 +135,7 @@ func TestARotationRequestedWhileTheRelayIsDownIsDoneWhenItStarts(t *testing.T) {
 	w.waitFor("the first key", func() bool { return w.keyOf().PublicKey != "" })
 	old := w.keyOf().PublicKey
 	stop()
-	if _, err := w.srv.RequestKeyRotation("app"); err != nil {
+	if _, err := w.srv.RequestKeyRotation(t.Context(), "app"); err != nil {
 		t.Fatal(err)
 	}
 

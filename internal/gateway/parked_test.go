@@ -110,7 +110,7 @@ func TestARecoveredParkedSessionKeepsItsTime(t *testing.T) {
 	ended := e.clock.Now().Add(-6 * 24 * time.Hour)
 	parked, err := json.Marshal(SessionInfo{Status: Status{Session: "S0001", Project: "p", State: StateParked}, Reason: "idle", Ended: ended})
 	must(t, err)
-	e.sessionDir("p", "S0001", map[string]string{parkedFile: string(parked)})
+	e.sessionDir("p", "S0001", map[string]string{"parked.json": string(parked)})
 
 	_, err = e.srv.Recover()
 

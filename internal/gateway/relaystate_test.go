@@ -103,7 +103,7 @@ func TestARemovedProjectForgetsItsRelayState(t *testing.T) {
 	reportAll(t, ts, `{"type":"synced","project":"app","commit":"abc"}`)
 
 	// Act
-	must(t, e.srv.RemoveProject("app"))
+	must(t, e.srv.RemoveProject(t.Context(), "app"))
 	e.addProject(Project{Name: "app", Kind: "code"})
 
 	// Assert
