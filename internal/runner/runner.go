@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/guard"
+	"github.com/Altirix/switchboard/internal/logtext"
 )
 
 // Signals that a runner may send to a unit.
@@ -60,18 +61,30 @@ func Clean(p string) bool {
 	return filepath.IsAbs(p) && filepath.Clean(p) == p && !strings.ContainsAny(p, "\n\x00")
 }
 
-// RealDir refuses a path that is not a folder, or that a symlink leads to.
-func RealDir(path string) error {
-	resolved, err := filepath.EvalSymlinks(path)
+// RealDir refuses a path that is not a folder in base, or that goes through a symlink. It reads each part of the path
+// through an os.Root of base, so no part can lead out of base.
+func RealDir(base, path string) error {
+	rel, err := filepath.Rel(base, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") || !Clean(path) {
+		return fmt.Errorf("folder %s is not inside %s", path, base)
+	}
+	root, err := os.OpenRoot(base)
 	if err != nil {
 		return fmt.Errorf("folder: %w", err)
 	}
-	if resolved != path {
-		return fmt.Errorf("folder %s goes through a symlink", path)
-	}
-	fi, err := os.Stat(path)
-	if err != nil || !fi.IsDir() {
-		return fmt.Errorf("%s is not a folder", path)
+	defer func() { _ = root.Close() }()
+	part := ""
+	for name := range strings.SplitSeq(rel, "/") {
+		part = filepath.Join(part, name)
+		fi, err := root.Lstat(part)
+		switch {
+		case err != nil:
+			return fmt.Errorf("folder: %w", err)
+		case fi.Mode()&fs.ModeSymlink != 0:
+			return fmt.Errorf("folder %s goes through a symlink", path)
+		case !fi.IsDir():
+			return fmt.Errorf("%s is not a folder", path)
+		}
 	}
 	return nil
 }
@@ -86,9 +99,9 @@ func Lockable(log *slog.Logger, work string, paths []string) []string {
 	for _, p := range paths {
 		switch {
 		case !strings.HasPrefix(p, work+"/"):
-			log.Warn("a locked path is outside the working folder", "path", p)
+			log.Warn("a locked path is outside the working folder", "path", logtext.Clean(p))
 		case strings.ContainsAny(p, " \t:\"'\\"):
-			log.Warn("a locked path has a character that systemd reads in a list of paths", "path", p)
+			log.Warn("a locked path has a character that systemd reads in a list of paths", "path", logtext.Clean(p))
 		default:
 			out = append(out, p)
 		}

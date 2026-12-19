@@ -151,18 +151,20 @@ func TestLockableLeavesOutWhatSystemdWouldReadAsAList(t *testing.T) {
 	}
 }
 
-func TestRealDirRefusesALinkAndAFile(t *testing.T) {
+func TestRealDirRefusesALinkAFileAndAPathOutOfItsBase(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	link, file := filepath.Join(dir, "link"), filepath.Join(dir, "file")
-	if err := errors.Join(os.Symlink(dir, link), os.WriteFile(file, nil, 0o600)); err != nil {
+	sub, link, file := filepath.Join(dir, "a", "b"), filepath.Join(dir, "link"), filepath.Join(dir, "file")
+	if err := errors.Join(os.MkdirAll(sub, 0o700), os.Symlink(filepath.Join(dir, "a"), link), os.WriteFile(file, nil, 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	if err := RealDir(dir); err != nil {
-		t.Errorf("a folder: %v", err)
+	for _, p := range []string{dir, sub} {
+		if err := RealDir(dir, p); err != nil {
+			t.Errorf("folder %s: %v", p, err)
+		}
 	}
-	for _, p := range []string{link, file, filepath.Join(dir, "none")} {
-		if RealDir(p) == nil {
+	for _, p := range []string{link, filepath.Join(link, "b"), file, filepath.Join(dir, "none"), filepath.Dir(dir), dir + "/a/../a"} {
+		if RealDir(dir, p) == nil {
 			t.Errorf("%s was taken", p)
 		}
 	}

@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"syscall"
 
+	"github.com/Altirix/switchboard/internal/logtext"
 	"github.com/Altirix/switchboard/internal/runner"
 )
 
@@ -118,7 +119,7 @@ func (a *Agent) build(w http.ResponseWriter, r *http.Request) {
 	samples, work := filepath.Join(project, "samples"), runner.BuildDir(project, req.ID)
 	c, values, err := runner.BuilderCommand(req.Builder, k.Cache, k.View, samples, work, req.Vars)
 	if err == nil {
-		err = runner.RealDir(work)
+		err = runner.RealDir(a.cfg.StateDir, work)
 	}
 	if err != nil {
 		a.refuse(w, http.StatusBadRequest, fmt.Errorf("kind %s: %w", kind, err))
@@ -127,7 +128,7 @@ func (a *Agent) build(w http.ResponseWriter, r *http.Request) {
 	argv, env := runner.Expand(c.Command, c.Env, values, nil)
 	unit := runner.BuildUnit(req.ID)
 	// The build's output goes to the journal, through systemd-run's.
-	out := &lineWriter{emit: func(line string) { a.log.Info("unit stderr", "unit", unit, "line", line) }}
+	out := &lineWriter{emit: func(line string) { a.log.Info("unit stderr", "unit", unit, "line", logtext.Clean(line)) }}
 	u, _, err := a.startUnit(runner.UnitSpec{
 		Unit: unit, User: k.User, Group: a.cfg.Group, Limits: mustCap(k), StateDir: a.cfg.StateDir, SessionDir: work,
 		Workdir: work, ReadOnly: []string{samples}, Env: env, Command: argv, Build: true,

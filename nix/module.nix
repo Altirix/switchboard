@@ -717,7 +717,8 @@ in
         }
         {
           assertion = lib.all (u: u != "root" && u != "switchboard") (
-            [ cfg.runner.user ] ++ lib.concatMap (k: lib.optional (k ? user) k.user) (lib.attrValues cfg.runner.kinds)
+            [ cfg.runner.user ]
+            ++ lib.concatMap (k: lib.optional (k ? user) k.user) (lib.attrValues cfg.runner.kinds)
           );
           message = "services.switchboard.runner: no kind may run as root or as the gateway's user switchboard.";
         }

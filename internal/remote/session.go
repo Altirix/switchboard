@@ -130,7 +130,7 @@ func (a *Agent) makeFolders(s *session) error {
 	if s.shared {
 		// The gateway makes the session's folders, where the units write. systemd resolves them by their paths later,
 		// so none may go through a link.
-		if err := errors.Join(runner.RealDir(s.dir), runner.RealDir(s.work())); err != nil {
+		if err := errors.Join(runner.RealDir(a.cfg.StateDir, s.dir), runner.RealDir(a.cfg.StateDir, s.work())); err != nil {
 			return err
 		}
 		dirs = nil
@@ -327,10 +327,17 @@ func (a *Agent) endSession(id string, remove bool, grace time.Duration) {
 	if !s.shared {
 		dirs = append(dirs, s.dir)
 	}
-	var errs []error
-	for _, d := range dirs {
-		errs = append(errs, os.RemoveAll(d))
+	errs := []error{}
+	root, err := os.OpenRoot(a.cfg.StateDir)
+	if err == nil {
+		defer func() { _ = root.Close() }()
+		for _, d := range dirs {
+			// Each folder is in the state folder: the root keeps a link from taking the removal out of it.
+			rel, _ := filepath.Rel(a.cfg.StateDir, d)
+			errs = append(errs, root.RemoveAll(rel))
+		}
 	}
+	errs = append(errs, err)
 	if err := errors.Join(errs...); err != nil {
 		a.log.Warn("cannot remove the session's folders", "session", s.id, "error", err.Error())
 	}
