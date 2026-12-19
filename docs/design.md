@@ -431,8 +431,9 @@ The runner:
 
 1. Listens on a unix socket owned by the gateway user. No network.
 2. Accepts only `spawn(project, session-id, claim-paths)`. Project settings (user, slice, memory, binaries, allowed
-   mount roots) come from its own NixOS-generated config, never from the request. The request's command and env
-   must be one of the kind's commands in that config. Each template must have a value that the runner checks itself.
+   mount roots) come from its own NixOS-generated config, never from the request. The request names a command of
+   the kind: its server, an endpoint, a sidecar or a builder. The runner takes the command and its env from that
+   config. It fills in each template with a value that it makes or checks itself.
 3. Validates each path: absolute, inside the session directory, no symlink, no `..`. systemd resolves a path again
    later. A unit of the session must not be able to swap in a link before. Locked paths are `ReadOnlyPaths`, which
    systemd resolves in the unit's view. A live bind happens while the slice is frozen.

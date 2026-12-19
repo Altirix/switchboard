@@ -127,14 +127,13 @@ func (a *Agent) groupDir(d string, mode os.FileMode) error {
 	return nil
 }
 
-// expand fills in the templates with the runner's own paths.
-func (s *session) expand() func(string) string {
-	pairs := make([]string, 0, 8+2*len(s.k.Sidecars))
-	pairs = append(pairs, "{session}", s.id, "{project}", s.project, "{workspace}", s.work(), "{home}", s.home())
+// values are the values of the templates, with the runner's own paths.
+func (s *session) values() runner.Values {
+	v := runner.Values{"{session}": s.id, "{project}": s.project, "{workspace}": s.work(), "{home}": s.home()}
 	for name := range s.k.Sidecars {
-		pairs = append(pairs, "{sidecar."+name+".socket}", socketPath(s.sockets, name))
+		v["{sidecar."+name+".socket}"] = socketPath(s.sockets, name)
 	}
-	return strings.NewReplacer(pairs...).Replace
+	return v
 }
 
 // vars are the SWITCHBOARD_ variables of the session's units.
@@ -152,29 +151,9 @@ func (s *session) vars(client string, probe bool) map[string]string {
 		vars["SWITCHBOARD_CLIENT"] = client
 	}
 	for name := range s.k.Sidecars {
-		vars["SWITCHBOARD_SIDECAR_"+strings.ToUpper(strings.ReplaceAll(name, "-", "_"))] = socketPath(s.sockets, name)
+		vars[runner.SidecarVar(name)] = socketPath(s.sockets, name)
 	}
 	return vars
-}
-
-// command gives a command's path, arguments and environment, with the templates filled in. base comes first, then
-// the command's own env.
-func command(c []string, env map[string]string, expand func(string) string, base map[string]string) ([]string, []string) {
-	vars := maps.Clone(base)
-	for k, v := range env {
-		vars[k] = expand(v)
-	}
-	out := make([]string, 0, len(c))
-	out = append(out, c[0])
-	for _, arg := range c[1:] {
-		out = append(out, expand(arg))
-	}
-	envs := make([]string, 0, len(vars))
-	for k, v := range vars {
-		envs = append(envs, k+"="+v)
-	}
-	slices.Sort(envs)
-	return out, envs
 }
 
 // unitSpec is a unit of the session, with its limits and folders.
@@ -206,11 +185,11 @@ func (a *Agent) startSidecars(ctx context.Context, s *session, r StartRequest, l
 	if g != nil {
 		g.Stop(r.Grace)
 	}
-	expand, base := s.expand(), s.vars(r.Client, r.Probe)
+	values, base := s.values(), s.vars(r.Client, r.Probe)
 	specs := make([]sidecar.Spec, 0, len(s.k.Sidecars))
 	for _, name := range slices.Sorted(maps.Keys(s.k.Sidecars)) {
 		sc := s.k.Sidecars[name]
-		argv, env := command(sc.Command, sc.Env, expand, base)
+		argv, env := runner.Expand(sc.Command, sc.Env, values, base)
 		specs = append(specs, sidecar.Spec{
 			Name: name, Path: argv[0], Args: argv[1:], Env: env, Dir: s.work(), Socket: socketPath(s.sockets, name),
 			WaitSocket: sc.Ready == "socket", Timeout: time.Duration(sc.StartTimeout),

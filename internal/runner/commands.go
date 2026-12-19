@@ -8,16 +8,14 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/Altirix/switchboard/internal/store"
 )
 
-// This file holds the commands that the runner may start, and the check of a spawn's command and env against them
-// (docs/design.md, section 6.5). The gateway still sends the command with its templates filled in. The runner
-// starts it only when it is one of the kind's commands in its own config, with each template filled in with a value
-// that the runner checks itself. So a gateway that is taken over cannot run another program, or another argument
-// or env, as the units' users.
+// This file holds the commands that the runner may start (docs/design.md, section 6.5). A spawn names the command:
+// the kind's server, an endpoint, a sidecar or a builder. The runner takes the command from its own config and fills
+// in each template with a value that it makes or checks itself. So a gateway that is taken over cannot run another
+// program, or another argument or env, as the units' users.
 
 // Command is a program and its environment, as in the gateway's config. The arguments and the env values may hold
 // templates, such as {workspace}.
@@ -66,203 +64,153 @@ func nameOK(what, name string) error {
 	return nil
 }
 
-// value is what a template may be filled in with: one exact value, a clean path in a folder, or a value that a
-// pattern matches.
-type value struct {
-	exact   string
-	inside  string
-	pattern string
-	check   func(string) bool
+// Values are the values of the templates of a command, by the template, such as "{session}".
+type Values map[string]string
+
+// Expand gives a command's path, arguments and environment, with the templates of values filled in. The path is
+// taken as it is. base comes first, then the command's own env. The environment is sorted, so its order does not
+// change.
+func Expand(command []string, env map[string]string, values Values, base map[string]string) (argv, environ []string) {
+	pairs := make([]string, 0, 2*len(values))
+	for _, k := range slices.Sorted(maps.Keys(values)) {
+		pairs = append(pairs, k, values[k])
+	}
+	r := strings.NewReplacer(pairs...)
+	vars := maps.Clone(base)
+	if vars == nil {
+		vars = map[string]string{}
+	}
+	for k, v := range env {
+		vars[k] = r.Replace(v)
+	}
+	argv = make([]string, 0, len(command))
+	argv = append(argv, command[0])
+	for _, a := range command[1:] {
+		argv = append(argv, r.Replace(a))
+	}
+	environ = make([]string, 0, len(vars))
+	for k, v := range vars {
+		environ = append(environ, k+"="+v)
+	}
+	slices.Sort(environ)
+	return argv, environ
 }
 
-func exact(v string) value  { return value{exact: v} }
-func inside(d string) value { return value{inside: d} }
-
-// templates are the values of each template of a set of commands, by the template, such as "{session}".
-type templates map[string]value
-
-// template is a command of the config, with the values that its templates take.
-type template struct {
-	Command
-	values templates
-	// literalPath is true when the gateway sends the program's path as it is in the config: it fills in the
-	// templates of a server's and a sidecar's arguments only. A builder's path takes them too.
-	literalPath bool
+// SidecarVar is the variable that holds the socket of a sidecar, such as SWITCHBOARD_SIDECAR_MY_ENGINE for the
+// sidecar my-engine.
+func SidecarVar(name string) string {
+	return "SWITCHBOARD_SIDECAR_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
 }
 
-// hexRE and commitRE are the values of {sha256} and {commit}.
+// Builders that a build may name.
 const (
-	hexRE    = `[0-9a-f]{64}`
-	commitRE = `[0-9a-f]{40}(?:[0-9a-f]{24})?`
+	BuilderCache = "cache"
+	BuilderView  = "view"
 )
 
-// commands gives the commands of the kind that a spawn may run, with the values of their templates. dir is the
-// unit's folder, and sockets the folder of the session's sidecar sockets.
-func (s *Server) commands(r *Request, k *Kind, dir, sockets string) []template {
+// Build vars: the values that a build sends for the templates of its builder.
+const (
+	VarSample = "sample"
+	VarName   = "name"
+	VarSHA256 = "sha256"
+	VarCommit = "commit"
+)
+
+var (
+	hexRE    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	commitRE = regexp.MustCompile(`^[0-9a-f]{40}(?:[0-9a-f]{24})?$`)
+)
+
+// maxClient is the longest client name in SWITCHBOARD_CLIENT. The gateway sends at most 64 bytes.
+const maxClient = 256
+
+// folders are the folders of a spawn: the unit's own folder, its working folder, and the folder of the session's
+// sidecar sockets, or "" for a build.
+type folders struct{ dir, work, sockets string }
+
+// command gives the kind's command that a spawn names, and the values and the SWITCHBOARD_ variables that the
+// runner fills it in with.
+func (s *Server) command(r *Request, k *Kind, f folders) (Command, Values, map[string]string, error) {
 	project := filepath.Join(s.cfg.StateDir, "projects", r.Project)
-	if r.Build {
-		var out []template
-		if k.Cache != nil {
-			out = append(out, template{Command: *k.Cache, values: templates{
-				"{sample}": inside(filepath.Join(project, "samples")), "{out}": inside(dir),
-				"{name}": {check: store.ValidName}, "{sha256}": {pattern: hexRE},
-			}})
-		}
-		if k.View != nil {
-			out = append(out, template{Command: *k.View, values: templates{
-				"{src}": inside(dir), "{out}": inside(dir), "{commit}": {pattern: commitRE},
-			}})
-		}
-		return out
+	if r.Builder != "" {
+		return s.builder(r, k, project, f.work)
 	}
 	session, name := r.Session, r.Project
 	if r.Probe {
 		session, name = "probe", r.Kind
 	}
-	values := templates{"{session}": exact(session), "{project}": exact(name), "{workspace}": inside(dir), "{home}": inside(dir)}
+	home := filepath.Join(f.dir, "home")
+	values := Values{"{session}": session, "{project}": name, "{workspace}": f.work, "{home}": home}
+	base := map[string]string{"SWITCHBOARD_PROJECT": name, "SWITCHBOARD_WORKDIR": f.work, "SWITCHBOARD_HOME": home}
 	for sc := range k.Sidecars {
-		values["{sidecar."+sc+".socket}"] = exact(filepath.Join(sockets, sc+".sock"))
+		path := filepath.Join(f.sockets, sc+".sock")
+		values["{sidecar."+sc+".socket}"], base[SidecarVar(sc)] = path, path
 	}
-	if r.Sidecar != "" {
-		c, ok := k.Sidecars[r.Sidecar]
-		if !ok {
-			return nil
-		}
-		return []template{{Command: c, values: values, literalPath: true}}
+	if r.Endpoint != "" {
+		base["SWITCHBOARD_ENDPOINT"] = r.Endpoint
 	}
-	// The project's own endpoint and each other endpoint run one of these, as the same user in the same folders.
-	out := []template{{Command: k.Server, values: values, literalPath: true}}
-	for _, e := range slices.Sorted(maps.Keys(k.Endpoints)) {
-		out = append(out, template{Command: k.Endpoints[e].Server, values: values, literalPath: true})
+	if r.Probe {
+		base["SWITCHBOARD_PROBE"] = "1"
+	} else {
+		base["SWITCHBOARD_SESSION"], base["SWITCHBOARD_CLIENT"] = r.Session, r.Client
+		base["SWITCHBOARD_SAMPLES"] = filepath.Join(project, "samples")
 	}
-	return out
+	switch c, ok := k.Sidecars[r.Sidecar]; {
+	case r.Sidecar != "" && !ok:
+		return Command{}, nil, nil, fmt.Errorf("kind %s has no sidecar %q in the runner's config", r.Kind, r.Sidecar)
+	case r.Sidecar != "":
+		return c, values, base, nil
+	}
+	// An endpoint without a server of its own runs the kind's server. Only those with one have a probe of their own.
+	e, ok := k.Endpoints[r.Endpoint]
+	switch {
+	case ok:
+		return e.Server, values, base, nil
+	case r.Endpoint != "" && r.Probe:
+		return Command{}, nil, nil, fmt.Errorf("kind %s has no endpoint %q with a server in the runner's config", r.Kind, r.Endpoint)
+	}
+	return k.Server, values, base, nil
 }
 
-// switchboardEnv are the variables that the gateway gives each server and sidecar, as templates. builtinEnv adds
-// the values of the templates that only they take.
-var switchboardEnv = map[string]string{
-	"SWITCHBOARD_SESSION": "{session}", "SWITCHBOARD_PROJECT": "{project}", "SWITCHBOARD_CLIENT": "{client}",
-	"SWITCHBOARD_WORKDIR": "{workspace}", "SWITCHBOARD_HOME": "{home}", "SWITCHBOARD_SAMPLES": "{samples}",
-	"SWITCHBOARD_ENDPOINT": "{endpoint}", "SWITCHBOARD_PROBE": "1",
+// BuildValues are the values of a builder's templates: each var as {<var>}, and the build's out and src folders in
+// its folder work.
+func BuildValues(work string, vars map[string]string) Values {
+	values := Values{"{out}": filepath.Join(work, "out"), "{src}": filepath.Join(work, "src")}
+	for k, v := range vars {
+		values["{"+k+"}"] = v
+	}
+	return values
 }
 
-// maxClient is the longest client name in SWITCHBOARD_CLIENT. The gateway sends at most 64 bytes.
-const maxClient = 256
-
-// builtinEnv gives the SWITCHBOARD_ variables that a spawn may set, with the values of their templates.
-func (s *Server) builtinEnv(r *Request, t *template, k *Kind) (map[string]string, templates) {
-	env := maps.Clone(switchboardEnv)
-	values := maps.Clone(t.values)
-	values["{samples}"] = exact(filepath.Join(s.cfg.StateDir, "projects", r.Project, "samples"))
-	values["{endpoint}"] = value{pattern: shortName}
-	values["{client}"] = value{check: func(v string) bool {
-		return len(v) <= maxClient && !strings.ContainsFunc(v, unicode.IsControl)
-	}}
-	for sc := range k.Sidecars {
-		env["SWITCHBOARD_SIDECAR_"+strings.ToUpper(strings.ReplaceAll(sc, "-", "_"))] = "{sidecar." + sc + ".socket}"
-	}
-	return env, values
-}
-
-// allowCommand refuses a spawn whose command is not one of the kind's commands in the runner's config, or whose env
-// sets a variable that the command's config does not name. Each template must be filled in with a value that the
-// runner checks: a path in the unit's folder, the session's own id and project, or the socket of a sidecar. The
-// error names the program and the variable, but no value: an env value of the config may be a secret.
-func (s *Server) allowCommand(r *Request, k *Kind, dir, sockets string) error {
-	err := fmt.Errorf("command %s is not one of kind %s's commands in the runner's config, with values that it allows", r.Command[0], r.Kind)
-	for _, t := range s.commands(r, k, dir, sockets) {
-		if !t.matches(r.Command) {
-			continue
-		}
-		key, ok := s.envAllowed(r, &t, k)
-		if ok {
-			return nil
-		}
-		if strings.HasPrefix(err.Error(), "command ") {
-			err = fmt.Errorf("env %s is not in the runner's config of kind %s, or its value is not one that it allows", key, r.Kind)
-		}
-	}
-	return err
-}
-
-// envAllowed reports whether each variable of the spawn's env is one that the template or the gateway sets, with a
-// value that the runner allows. When one is not, it gives its name.
-func (s *Server) envAllowed(r *Request, t *template, k *Kind) (string, bool) {
-	var builtin map[string]string
-	var builtinValues templates
-	if !r.Build {
-		builtin, builtinValues = s.builtinEnv(r, t, k)
-	}
-	for _, kv := range r.Env {
-		key, v, _ := strings.Cut(kv, "=")
-		own, isOwn := t.Env[key]
-		b, isBuiltin := builtin[key]
-		ownOK := isOwn && t.values.match(own, v)
-		if builtinOK := isBuiltin && builtinValues.match(b, v); !ownOK && !builtinOK {
-			return key, false
-		}
-	}
-	return "", true
-}
-
-// matches reports whether argv is the template's command with its templates filled in.
-func (t *template) matches(argv []string) bool {
-	if len(argv) != len(t.Command.Command) {
-		return false
-	}
-	for i, a := range t.Command.Command {
-		if i == 0 && t.literalPath {
-			if argv[0] != a {
-				return false
-			}
-			continue
-		}
-		if !t.values.match(a, argv[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-// templateRE finds a template in an argument.
-var templateRE = regexp.MustCompile(`\{[a-z0-9._-]+\}`)
-
-// match reports whether v is the argument a with each of its templates filled in with a value that the template
-// takes. A text in braces that is not a template of the set is plain text, as the gateway leaves it.
-func (ts templates) match(a, v string) bool {
-	var re strings.Builder
-	var checks []value
-	re.WriteString("^")
-	last := 0
-	for _, loc := range templateRE.FindAllStringIndex(a, -1) {
-		re.WriteString(regexp.QuoteMeta(a[last:loc[0]]))
-		last = loc[1]
-		tv, ok := ts[a[loc[0]:loc[1]]]
+// builder gives the kind's builder that a build names, with the values of its templates. The runner checks each
+// var that the build sends.
+func (s *Server) builder(r *Request, k *Kind, project, work string) (Command, Values, map[string]string, error) {
+	var c *Command
+	var err error
+	want := []string{VarCommit}
+	switch r.Builder {
+	case BuilderCache:
+		c, want = k.Cache, []string{VarSample, VarName, VarSHA256}
+		sample, samples := r.Vars[VarSample], filepath.Join(project, "samples")
 		switch {
-		case !ok:
-			re.WriteString(regexp.QuoteMeta(a[loc[0]:loc[1]]))
-		case tv.inside != "" || tv.check != nil:
-			re.WriteString(`(?s:(.*))`)
-			checks = append(checks, tv)
-		case tv.pattern != "":
-			re.WriteString("(?:" + tv.pattern + ")")
-		default:
-			re.WriteString(regexp.QuoteMeta(tv.exact))
+		case !clean(sample) || !strings.HasPrefix(sample, samples+"/"):
+			err = errors.New("the sample is not in the project's samples")
+		case !store.ValidName(r.Vars[VarName]) || !hexRE.MatchString(r.Vars[VarSHA256]):
+			err = errors.New("the sample's name or sha256 is not valid")
+		}
+	case BuilderView:
+		c = k.View
+		if !commitRE.MatchString(r.Vars[VarCommit]) {
+			err = errors.New("the commit is not a full commit id")
 		}
 	}
-	re.WriteString(regexp.QuoteMeta(a[last:]) + "$")
-	m := regexp.MustCompile(re.String()).FindStringSubmatch(v)
-	if m == nil {
-		return false
+	switch {
+	case len(r.Vars) != len(want):
+		return Command{}, nil, nil, fmt.Errorf("build: the vars of builder %s are %s", r.Builder, strings.Join(want, ", "))
+	case err != nil:
+		return Command{}, nil, nil, fmt.Errorf("build: %w", err)
+	case c == nil:
+		return Command{}, nil, nil, fmt.Errorf("kind %s has no %s builder in the runner's config", r.Kind, r.Builder)
 	}
-	for i, tv := range checks {
-		got := m[i+1]
-		if tv.check != nil && !tv.check(got) || tv.inside != "" && !clean(got) {
-			return false
-		}
-		if tv.inside != "" && got != tv.inside && !strings.HasPrefix(got, tv.inside+"/") {
-			return false
-		}
-	}
-	return true
+	return *c, BuildValues(work, r.Vars), nil, nil
 }

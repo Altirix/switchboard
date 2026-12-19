@@ -135,19 +135,26 @@ func (s *Session) spawn(ctx context.Context, spec child.Spec) (*child.Process, e
 	if err := s.startSidecars(ctx, expand); err != nil {
 		return nil, err
 	}
-	req := runner.Request{Kind: s.project.Kind, Project: s.project.Name, Session: s.id, Locked: s.locked(ctx), Limits: s.srv.spawnLimits(s.project.Project)}
+	req := s.runnerRequest(ctx)
 	spec.Path, spec.Args, spec.Dir, spec.Env = s.endpoint.server.Command[0], expandAll(expand, s.endpoint.server.Command[1:]), s.Workdir(), s.env(expand)
 	return s.srv.startServer(ctx, req, spec, s.grace())
 }
 
-// startServer starts a server as a child process, or through the runner when the config has one. req names the
-// kind and the session, or the probe; startServer adds the command, env, folder and grace of spec.
+// runnerRequest is the runner's request for a unit of the session. The runner takes the command from its own config.
+func (s *Session) runnerRequest(ctx context.Context) runner.Request {
+	return runner.Request{
+		Kind: s.project.Kind, Project: s.project.Name, Session: s.id, Endpoint: s.endpoint.name, Client: s.client,
+		Workdir: s.Workdir(), Locked: s.locked(ctx), Limits: s.srv.spawnLimits(s.project.Project),
+	}
+}
+
+// startServer starts a server as a child process with spec, or through the runner when the config has one. req
+// names the server for the runner, which takes its command from its own config.
 func (s *Server) startServer(ctx context.Context, req runner.Request, spec child.Spec, grace time.Duration) (*child.Process, error) {
 	if s.cfg.Runner == nil {
 		return child.Start(spec)
 	}
-	req.Command = append([]string{spec.Path}, spec.Args...)
-	req.Env, req.Dir, req.Grace = spec.Env, spec.Dir, grace
+	req.Grace = grace
 	return runner.Start(ctx, s.cfg.Runner.Socket, req, spec)
 }
 

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/testcmd"
 )
 
@@ -32,7 +33,7 @@ func writeJob(t *testing.T) Job {
 	return Job{
 		Project: gateway.Project{Name: "app"}, Timeout: time.Minute, MaxBytes: 100,
 		Command: testcmd.Command(t, "write", "{out}/{name}", "x"),
-		Vars:    func(_, _ string) []string { return []string{"{name}", "a.bin"} },
+		Vars:    map[string]string{runner.VarName: "a.bin"},
 		Manifest: func(files map[string]string, bytes int64, built time.Time) any {
 			return map[string]any{"files": files, "bytes": bytes, "built": built}
 		},

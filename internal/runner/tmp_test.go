@@ -6,8 +6,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-
-	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
 func TestTheSessionsTmpFolderIsBoundAtTmp(t *testing.T) {
@@ -17,7 +15,7 @@ func TestTheSessionsTmpFolderIsBoundAtTmp(t *testing.T) {
 	if err := os.MkdirAll(tmp, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	req := e.request(testmcp.ModeServe)
+	req := e.request("")
 
 	args, err := e.srv.spawnArgs(&req)
 	if err != nil {
@@ -44,7 +42,7 @@ func TestATmpThatIsALinkIsRefused(t *testing.T) {
 	if err := os.Symlink("/etc", TmpDir(e.cfg.StateDir, "S1")); err != nil {
 		t.Fatal(err)
 	}
-	req := e.request(testmcp.ModeServe)
+	req := e.request("")
 
 	_, err := e.srv.spawnArgs(&req)
 
@@ -63,7 +61,7 @@ func TestATmpInASocketFolderWithoutTheStickyBitIsRefused(t *testing.T) {
 	if err := os.MkdirAll(tmp, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	req := e.request(testmcp.ModeServe)
+	req := e.request("")
 
 	for mode, ok := range map[uint32]bool{0o770: false, 0o1770: true, 0o750: true} {
 		if err := syscall.Chmod(sockets, mode); err != nil {

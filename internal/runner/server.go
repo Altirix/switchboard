@@ -184,9 +184,10 @@ func (s *Server) handle(c net.Conn) {
 		_ = uc.Close()
 		return
 	}
-	dir := filepath.Clean(req.Dir)
-	if req.Probe || req.Build {
-		dir = "" // only a session's server and sidecars take a bind
+	// Only a session's server and sidecars take a bind, in their session folder.
+	dir := ""
+	if !req.Probe && req.Builder == "" {
+		dir = filepath.Join(s.cfg.StateDir, "projects", req.Project, "sessions", req.Session)
 	}
 	s.run(uc, req.unitName(), dir, args, req.Sidecar != "")
 }
@@ -370,32 +371,43 @@ func (s *Server) spawnArgs(r *Request) ([]string, error) {
 		return nil, fmt.Errorf("kind %s is not in the runner's config", r.Kind)
 	}
 	project := filepath.Join(s.cfg.StateDir, "projects", r.Project)
-	dir := filepath.Join(project, "sessions", r.Session)
+	f := folders{dir: filepath.Join(project, "sessions", r.Session), sockets: SocketDir(s.cfg.StateDir, r.Session)}
 	var ro, rw []string
-	sockets := SocketDir(s.cfg.StateDir, r.Session)
 	switch {
 	case r.Probe:
-		dir, sockets = filepath.Join(s.cfg.StateDir, "probe", r.Kind), SocketDir(s.cfg.StateDir, "probe")
-	case r.Build:
-		sockets = ""
-		dir = BuildDir(project, r.Session)
+		f.dir, f.sockets = filepath.Join(s.cfg.StateDir, "probe", r.Kind), SocketDir(s.cfg.StateDir, "probe")
+		if r.Endpoint != "" {
+			f.dir = filepath.Join(f.dir, "endpoints", r.Endpoint)
+		}
+	case r.Builder != "":
+		f.sockets = ""
+		f.dir = BuildDir(project, r.Session)
 		ro = append(ro, filepath.Join(project, "samples"))
 	default:
 		ro = append(ro, filepath.Join(project, "samples"), filepath.Join(project, "cache"))
 	}
-	work := filepath.Clean(r.Dir)
-	if work != dir && !strings.HasPrefix(work, dir+"/") {
-		return nil, fmt.Errorf("dir %s is not inside the session folder", r.Dir)
+	f.work = filepath.Join(f.dir, "work")
+	switch {
+	case r.Builder != "":
+		f.work = f.dir
+	case r.Workdir != "":
+		f.work = r.Workdir
 	}
-	if err := s.allowCommand(r, &k, dir, sockets); err != nil {
+	if f.work != f.dir && !strings.HasPrefix(f.work, f.dir+"/") {
+		return nil, fmt.Errorf("the working folder %s is not inside the session folder", f.work)
+	}
+	c, values, base, err := s.command(r, &k, f)
+	if err != nil {
 		return nil, err
 	}
+	argv, env := Expand(c.Command, c.Env, values, base)
 	limits, err := s.limits(r)
 	if err != nil {
 		return nil, err
 	}
 	// systemd resolves the session folder, the socket folder and the samples by their paths in the state folder,
 	// where no unit can write. The unit resolves the working folder and the locked paths in its own view.
+	dir, work, sockets := f.dir, f.work, f.sockets
 	if err := errors.Join(realDir(dir), realDir(work)); err != nil {
 		return nil, err
 	}
@@ -410,7 +422,7 @@ func (s *Server) spawnArgs(r *Request) ([]string, error) {
 	return UnitArgs(UnitSpec{
 		Unit: r.unitName(), User: k.User, Group: s.cfg.Group, Limits: limits,
 		StateDir: s.cfg.StateDir, SessionDir: dir, ReadOnly: ro, Locked: s.lockable(work, r.Locked), Writable: rw, Tmp: tmp,
-		Workdir: work, Grace: r.Grace, Env: r.Env, Command: r.Command, Build: r.Build,
+		Workdir: work, Grace: r.Grace, Env: env, Command: argv, Build: r.Builder != "",
 	}), nil
 }
 
@@ -440,7 +452,7 @@ func sharedTmp(sockets string) (string, error) {
 // build always get the cap.
 func (s *Server) limits(r *Request) (Limits, error) {
 	c, err := s.cfg.Kinds[r.Kind].cap()
-	if err != nil || r.Probe || r.Build {
+	if err != nil || r.Probe || r.Builder != "" {
 		return c, err
 	}
 	if err := c.Allows(r.Limits); err != nil {

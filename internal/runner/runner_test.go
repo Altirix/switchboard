@@ -51,7 +51,7 @@ func newEnv(t *testing.T) *env {
 	dir := shortDir(t)
 	fake := filepath.Join(dir, "fake")
 	state := filepath.Join(dir, "state")
-	for _, d := range []string{fake, filepath.Join(state, "projects", "app", "sessions", "S1", "work"), filepath.Join(state, "probe", "code")} {
+	for _, d := range []string{fake, filepath.Join(state, "projects", "app", "sessions", "S1", "work"), filepath.Join(state, "probe", "code", "work")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -94,12 +94,14 @@ func testKind(t *testing.T) Kind {
 	}
 }
 
-func (e *env) request(mode string) Request {
-	work := filepath.Join(e.cfg.StateDir, "projects", "app", "sessions", "S1", "work")
-	return Request{
-		Kind: "code", Project: "app", Session: "S1", Dir: work, Grace: 2 * time.Second,
-		Command: []string{os.Args[0]}, Env: []string{testmcp.EnvVar + "=" + mode, "SWITCHBOARD_SESSION=S1"},
-	}
+// work is the working folder of the session S1.
+func (e *env) work() string {
+	return filepath.Join(e.cfg.StateDir, "projects", "app", "sessions", "S1", "work")
+}
+
+// request is a request for the server of the session S1, or of one of its endpoints.
+func (e *env) request(endpoint string) Request {
+	return Request{Kind: "code", Project: "app", Session: "S1", Endpoint: endpoint, Grace: 2 * time.Second}
 }
 
 func ctx(t *testing.T) context.Context {
@@ -133,13 +135,13 @@ func whoami(t *testing.T, p *child.Process) testmcp.Whoami {
 func TestSpawnRunsTheServerThroughSystemdRun(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	req := e.request(testmcp.ModeServe)
+	req := e.request("")
 	p, err := Start(ctx(t), e.cfg.Socket, req, child.Spec{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	w := whoami(t, p)
-	if w.Dir != req.Dir || w.Env["SWITCHBOARD_SESSION"] != "S1" {
+	if w.Dir != e.work() || w.Env["SWITCHBOARD_SESSION"] != "S1" {
 		t.Fatalf("whoami = %+v", w)
 	}
 	b, err := os.ReadFile(filepath.Join(e.fakeDir, "switchboard-s1.service.args"))
@@ -171,7 +173,7 @@ func TestSpawnRunsTheServerThroughSystemdRun(t *testing.T) {
 func TestTerminateAndKillGoThroughSystemctl(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	p, err := Start(ctx(t), e.cfg.Socket, e.request(testmcp.ModeStubborn), child.Spec{})
+	p, err := Start(ctx(t), e.cfg.Socket, e.request("stubborn"), child.Spec{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,14 +204,14 @@ func TestProbe(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	dir := filepath.Join(e.cfg.StateDir, "probe", "code")
-	p, err := Start(ctx(t), e.cfg.Socket, Request{
-		Kind: "code", Probe: true, Dir: dir, Command: []string{os.Args[0]},
-		Env: []string{testmcp.EnvVar + "=" + testmcp.ModeServe},
-	}, child.Spec{})
+	if err := os.MkdirAll(filepath.Join(dir, "work"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Start(ctx(t), e.cfg.Socket, Request{Kind: "code", Probe: true}, child.Spec{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := whoami(t, p); w.Dir != dir {
+	if w := whoami(t, p); w.Dir != filepath.Join(dir, "work") {
 		t.Fatalf("dir = %s", w.Dir)
 	}
 	p.Stop(time.Second)
@@ -221,15 +223,12 @@ func TestProbe(t *testing.T) {
 func TestProbeOfAnEndpointHasAUnitOfItsOwn(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	dir := filepath.Join(e.cfg.StateDir, "probe", "code", "endpoints", "cli")
+	dir := filepath.Join(e.cfg.StateDir, "probe", "code", "endpoints", "stubborn", "work")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 
-	p, err := Start(ctx(t), e.cfg.Socket, Request{
-		Kind: "code", Probe: true, Endpoint: "cli", Dir: dir, Command: []string{os.Args[0]},
-		Env: []string{testmcp.EnvVar + "=" + testmcp.ModeServe},
-	}, child.Spec{})
+	p, err := Start(ctx(t), e.cfg.Socket, Request{Kind: "code", Probe: true, Endpoint: "stubborn"}, child.Spec{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +238,7 @@ func TestProbeOfAnEndpointHasAUnitOfItsOwn(t *testing.T) {
 	if w.Dir != dir {
 		t.Errorf("dir = %s", w.Dir)
 	}
-	if _, err := os.Stat(filepath.Join(e.fakeDir, "switchboard-probe-code_cli.service.args")); err != nil {
+	if _, err := os.Stat(filepath.Join(e.fakeDir, "switchboard-probe-code_stubborn.service.args")); err != nil {
 		t.Errorf("unit: %v", err)
 	}
 }
@@ -253,24 +252,26 @@ func TestRefusals(t *testing.T) {
 	}
 	for name, change := range map[string]func(r *Request){
 		"not in the runner":              func(r *Request) { r.Kind = "other" },
-		"not inside the session":         func(r *Request) { r.Dir = e.cfg.StateDir },
-		"goes through a symlink":         func(r *Request) { r.Session = "S2"; r.Dir = filepath.Join(session, "S2"); r.Env = r.Env[:1] },
-		"no such file":                   func(r *Request) { r.Session = "S3"; r.Dir = filepath.Join(session, "S3"); r.Env = r.Env[:1] },
-		"absolute path":                  func(r *Request) { r.Command = []string{"sh"} },
-		"is not KEY=value":               func(r *Request) { r.Env = []string{"A-B=1"} },
+		"not inside the session":         func(r *Request) { r.Workdir = e.cfg.StateDir },
+		"goes through a symlink":         func(r *Request) { r.Session = "S2" },
+		"no such file":                   func(r *Request) { r.Session = "S3" },
 		"a project and a session":        func(r *Request) { r.Project = "../x" },
 		"is not a name":                  func(r *Request) { r.Kind = "Code" },
-		"zero byte":                      func(r *Request) { r.Command = append(r.Command, "a\x00b") },
-		"is not a folder":                func(r *Request) { r.Dir = filepath.Join(session, "S1", "work", "file") },
+		"is not a folder":                func(r *Request) { r.Workdir = filepath.Join(session, "S1", "work", "file") },
+		"must be clean":                  func(r *Request) { r.Workdir = filepath.Join(session, "S1", "work") + "/../../S2" },
+		"control character":              func(r *Request) { r.Client = "a\rb" },
+		"only a build has vars":          func(r *Request) { r.Vars = map[string]string{VarCommit: "x"} },
+		"builder \"other\" is not known": func(r *Request) { r.Builder = "other" },
 		"sidecar \"Bad\" is not a name":  func(r *Request) { r.Sidecar = "Bad" },
-		"or the request is a build":      func(r *Request) { r.Sidecar = "engine"; r.Build = true },
-		"or the request is not a probe":  func(r *Request) { r.Endpoint = "cli" },
+		"or the request is a build":      func(r *Request) { r.Sidecar = "engine"; r.Builder = BuilderView },
+		"has no endpoint \"cli\"":        func(r *Request) { r.Endpoint = "cli"; r.Probe = true },
+		"has no sidecar \"other\"":       func(r *Request) { r.Sidecar = "other" },
 		"endpoint \"a_b\" is not a name": func(r *Request) { r.Endpoint = "a_b"; r.Probe = true },
 	} {
-		req := e.request(testmcp.ModeServe)
+		req := e.request("")
 		change(&req)
 		if name == "is not a folder" {
-			if err := os.WriteFile(req.Dir, nil, 0o600); err != nil {
+			if err := os.WriteFile(req.Workdir, nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -307,9 +308,8 @@ func TestSidecarRunsInAUnitOfItsOwn(t *testing.T) {
 	if err := os.MkdirAll(sockets, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	req := e.request(testmcp.ModeSidecar)
+	req := e.request("")
 	req.Sidecar = "engine"
-	req.Env = append(req.Env, testmcp.SocketVar+"="+filepath.Join(sockets, "engine.sock"))
 	var out strings.Builder
 	sc, err := StartSidecar(ctx(t), e.cfg.Socket, req, &out)
 	if err != nil {
@@ -328,7 +328,7 @@ func TestSidecarRunsInAUnitOfItsOwn(t *testing.T) {
 		}
 	}
 	// The sidecar's unit takes the binds of the session's locked paths.
-	board := filepath.Join(req.Dir, "board")
+	board := filepath.Join(e.work(), "board")
 	if err := os.WriteFile(board, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -357,9 +357,8 @@ func TestSidecarStopsWhenTheGatewayGoes(t *testing.T) {
 	if err := os.MkdirAll(sockets, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	req := e.request(testmcp.ModeSidecar)
+	req := e.request("")
 	req.Sidecar = "engine"
-	req.Env = append(req.Env, testmcp.SocketVar+"="+filepath.Join(sockets, "engine.sock"))
 	sc, err := StartSidecar(ctx(t), e.cfg.Socket, req, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -416,7 +415,7 @@ func TestUnitsOfABuildGetNoSocketFolder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	args, err := e.srv.spawnArgs(&Request{Kind: "code", Project: "app", Session: "B1", Build: true, Dir: BuildDir(project, "B1"), Command: testcmd.Command(t, "exit", "0")})
+	args, err := e.srv.spawnArgs(&Request{Kind: "code", Project: "app", Session: "B1", Builder: BuilderView, Vars: map[string]string{VarCommit: commit}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -492,20 +491,30 @@ func TestListenFailsWhenTheGroupCannotBeSet(t *testing.T) {
 	}
 }
 
-func (e *env) build(t *testing.T, id string, command []string) (Request, string) {
+// commit is a commit id that a view's build may name.
+var commit = strings.Repeat("c", 40)
+
+// build gives a request for the view's build id of project app, and makes its folder.
+func (e *env) build(t *testing.T, id string) (Request, string) {
 	t.Helper()
 	dir := BuildDir(filepath.Join(e.cfg.StateDir, "projects", "app"), id)
 	if err := os.MkdirAll(filepath.Join(dir, "out"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	return Request{Kind: "code", Project: "app", Session: id, Dir: dir, Command: command}, dir
+	return Request{Kind: "code", Project: "app", Session: id, Builder: BuilderView, Vars: map[string]string{VarCommit: commit}}, dir
+}
+
+// cacheVars are the vars of a cache build of the sample a.bin of project app.
+func (e *env) cacheVars() map[string]string {
+	sample := filepath.Join(e.cfg.StateDir, "projects", "app", "samples", "a.bin")
+	return map[string]string{VarSample: sample, VarName: "a.bin", VarSHA256: strings.Repeat("a", 64)}
 }
 
 func TestBuildReportsTheExitCode(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	req, dir := e.build(t, "B1", nil)
-	req.Command = testcmd.Command(t, "write", filepath.Join(dir, "out", "a.txt"), "made\n", "3")
+	req, dir := e.build(t, "B1")
+	req.Builder, req.Vars = BuilderCache, e.cacheVars()
 	code, err := Build(ctx(t), e.cfg.Socket, req)
 	if err != nil || code != 3 {
 		t.Fatalf("code %d, err %v", code, err)
@@ -527,7 +536,7 @@ func TestBuildReportsTheExitCode(t *testing.T) {
 	if slices.Contains(args, "--pipe") {
 		t.Errorf("a build has no pipe: %v", args)
 	}
-	req, _ = e.build(t, "B2", testcmd.Command(t, "exit", "0"))
+	req, _ = e.build(t, "B2")
 	if code, err := Build(ctx(t), e.cfg.Socket, req); err != nil || code != 0 {
 		t.Fatalf("code %d, err %v", code, err)
 	}
@@ -536,8 +545,8 @@ func TestBuildReportsTheExitCode(t *testing.T) {
 func TestBuildIsKilledWhenTheContextEnds(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	req, _ := e.build(t, "B3", testcmd.Command(t, "wait"))
-	req.Kind = "slow"
+	req, _ := e.build(t, "B3")
+	req.Kind, req.Builder, req.Vars = "slow", BuilderCache, e.cacheVars()
 	c, cancel := context.WithTimeout(ctx(t), 500*time.Millisecond)
 	defer cancel()
 	start := time.Now()
@@ -553,31 +562,31 @@ func TestBuildIsKilledWhenTheContextEnds(t *testing.T) {
 func TestBuildRefusals(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	req, _ := e.build(t, "B4", testcmd.Command(t, "exit", "0"))
+	req, _ := e.build(t, "B4")
 	req.Probe = true
 	if _, err := Build(ctx(t), e.cfg.Socket, req); err == nil || !strings.Contains(err.Error(), "not both") {
 		t.Errorf("probe and build: %v", err)
 	}
-	req, _ = e.build(t, "B5", testcmd.Command(t, "exit", "0"))
-	req.Dir = filepath.Join(e.cfg.StateDir, "projects", "app", "sessions", "S1", "work")
+	req, _ = e.build(t, "B5")
+	req.Workdir = filepath.Join(e.cfg.StateDir, "projects", "app", "sessions", "S1", "work")
 	if _, err := Build(ctx(t), e.cfg.Socket, req); err == nil {
-		t.Error("a build outside its folder ran")
+		t.Error("a build with a working folder ran")
 	}
 }
 
 func TestLockedPathsAndBind(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	req := e.request(testmcp.ModeServe)
-	board := filepath.Join(req.Dir, "boards", "main")
+	req := e.request("")
+	board := filepath.Join(e.work(), "boards", "main")
 	if err := os.MkdirAll(board, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(req.Dir, "link")
+	link := filepath.Join(e.work(), "link")
 	if err := os.Symlink(e.cfg.StateDir, link); err != nil {
 		t.Fatal(err)
 	}
-	missing := filepath.Join(req.Dir, "missing")
+	missing := filepath.Join(e.work(), "missing")
 	req.Locked = []string{board, missing, link, e.cfg.StateDir}
 	p, err := Start(ctx(t), e.cfg.Socket, req, child.Spec{})
 	if err != nil {
@@ -615,10 +624,10 @@ func TestLockedPathsAndBind(t *testing.T) {
 		t.Errorf("binds = %q, want %q", b, want)
 	}
 	for path, msg := range map[string]string{
-		link:              "is a link",
-		e.cfg.StateDir:    "not inside the unit's folder",
-		req.Dir + "/a/..": "clean absolute path",
-		"boards":          "clean absolute path",
+		link:               "is a link",
+		e.cfg.StateDir:     "not inside the unit's folder",
+		e.work() + "/a/..": "clean absolute path",
+		"boards":           "clean absolute path",
 	} {
 		if err := Bind(ctx(t), e.cfg.Socket, unit, path, true); err == nil || !strings.Contains(err.Error(), msg) {
 			t.Errorf("bind %s = %v, want %q", path, err, msg)
@@ -627,7 +636,7 @@ func TestLockedPathsAndBind(t *testing.T) {
 	if err := Bind(ctx(t), e.cfg.Socket, "switchboard-probe-code.service", board, true); err == nil {
 		t.Error("bind in a unit that does not run")
 	}
-	bad := e.request(testmcp.ModeServe)
+	bad := e.request("")
 	bad.Session, bad.Locked = "S2", []string{"relative"}
 	if _, _, err := Spawn(ctx(t), e.cfg.Socket, bad); err == nil || !strings.Contains(err.Error(), "not clean and absolute") {
 		t.Errorf("a relative locked path: %v", err)
@@ -678,14 +687,14 @@ func TestPingFailsWhenNoRunnerListens(t *testing.T) {
 func TestLockedPathThatSystemdWouldReadAsAListIsLeftOut(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	req := e.request(testmcp.ModeServe)
+	req := e.request("")
 	// "x:/etc" reads as "bind x at /etc", and "a b" as two paths.
 	for _, d := range []string{"x", "x:/etc", "a b"} {
-		if err := os.MkdirAll(filepath.Join(req.Dir, d), 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Join(e.work(), d), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	req.Locked = []string{filepath.Join(req.Dir, "x:/etc"), filepath.Join(req.Dir, "a b")}
+	req.Locked = []string{filepath.Join(e.work(), "x:/etc"), filepath.Join(e.work(), "a b")}
 
 	p, err := Start(ctx(t), e.cfg.Socket, req, child.Spec{})
 	if err != nil {
@@ -699,7 +708,7 @@ func TestLockedPathThatSystemdWouldReadAsAListIsLeftOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, arg := range strings.Split(string(b), "\n") {
-		if strings.HasPrefix(arg, "--property=BindReadOnlyPaths=-"+req.Dir) {
+		if strings.HasPrefix(arg, "--property=BindReadOnlyPaths=-"+e.work()) {
 			t.Errorf("a path that systemd reads as a list is locked: %s", arg)
 		}
 	}
@@ -708,9 +717,9 @@ func TestLockedPathThatSystemdWouldReadAsAListIsLeftOut(t *testing.T) {
 func TestEachBindFreezesTheSliceUntilItIsInPlace(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	req := e.request(testmcp.ModeServe)
-	board := filepath.Join(req.Dir, "board")
-	if err := errors.Join(os.Mkdir(board, 0o700), os.Symlink(e.cfg.StateDir, filepath.Join(req.Dir, "link"))); err != nil {
+	req := e.request("")
+	board := filepath.Join(e.work(), "board")
+	if err := errors.Join(os.Mkdir(board, 0o700), os.Symlink(e.cfg.StateDir, filepath.Join(e.work(), "link"))); err != nil {
 		t.Fatal(err)
 	}
 	p, err := Start(ctx(t), e.cfg.Socket, req, child.Spec{})
@@ -722,7 +731,7 @@ func TestEachBindFreezesTheSliceUntilItIsInPlace(t *testing.T) {
 	unit := SessionUnit("S1")
 	errs := []error{
 		Bind(ctx(t), e.cfg.Socket, unit, board, true),
-		Bind(ctx(t), e.cfg.Socket, unit, filepath.Join(req.Dir, "link", "projects"), true),
+		Bind(ctx(t), e.cfg.Socket, unit, filepath.Join(e.work(), "link", "projects"), true),
 	}
 
 	if errs[0] != nil || errs[1] == nil || !strings.Contains(errs[1].Error(), "is under one") {
@@ -738,8 +747,8 @@ func TestABindIsRefusedUnlessTheUnitsOfTheSliceAreFrozen(t *testing.T) {
 	t.Parallel()
 	for name, file := range map[string]string{"frozen state": Slice + ".freezer-state", "freeze": Slice + ".freezer-fails"} {
 		e := newEnv(t)
-		req := e.request(testmcp.ModeServe)
-		board := filepath.Join(req.Dir, "board")
+		req := e.request("")
+		board := filepath.Join(e.work(), "board")
 		if err := errors.Join(os.Mkdir(board, 0o700), os.WriteFile(filepath.Join(e.fakeDir, file), []byte("running"), 0o600)); err != nil {
 			t.Fatal(err)
 		}
@@ -760,84 +769,58 @@ func TestABindIsRefusedUnlessTheUnitsOfTheSliceAreFrozen(t *testing.T) {
 	}
 }
 
-func TestASpawnRunsOnlyTheCommandsOfTheRunnersConfig(t *testing.T) {
+// command gives the command and the environment of systemd-run's arguments.
+func command(args []string) (argv, env []string) {
+	i := slices.Index(args, "--")
+	for _, a := range args[:i] {
+		if v, ok := strings.CutPrefix(a, "--setenv="); ok {
+			env = append(env, v)
+		}
+	}
+	return args[i+1:], env
+}
+
+func TestASpawnRunsTheCommandOfTheRunnersConfig(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	sockets := SocketDir(e.cfg.StateDir, "S1")
-	if err := os.MkdirAll(sockets, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	session := filepath.Join(e.cfg.StateDir, "projects", "app", "sessions", "S1")
-	sidecar := func(r *Request) {
-		r.Sidecar, r.Env = "engine", []string{testmcp.EnvVar + "=" + testmcp.ModeSidecar, testmcp.SocketVar + "=" + filepath.Join(sockets, "engine.sock")}
-	}
-	for name, change := range map[string]func(r *Request){
-		"another program":                   func(r *Request) { r.Command = []string{"/bin/sh", "-c", "id"} },
-		"another argument":                  func(r *Request) { r.Command = append(r.Command, "-x") },
-		"a variable that the config lacks":  func(r *Request) { r.Env = append(r.Env, "LD_PRELOAD=/tmp/x.so") },
-		"another value of a config's env":   func(r *Request) { r.Env[0] = testmcp.EnvVar + "=" + testmcp.ModeDeaf },
-		"another session's id":              func(r *Request) { r.Env = append(r.Env, "SWITCHBOARD_SESSION=S2") },
-		"a workdir outside the session":     func(r *Request) { r.Env = append(r.Env, "SWITCHBOARD_WORKDIR="+e.cfg.StateDir) },
-		"a workdir that goes up":            func(r *Request) { r.Env = append(r.Env, "SWITCHBOARD_WORKDIR="+session+"/../S2") },
-		"a client on two lines":             func(r *Request) { r.Env = append(r.Env, "SWITCHBOARD_CLIENT=a\rb") },
-		"the samples of another project":    func(r *Request) { r.Env = append(r.Env, "SWITCHBOARD_SAMPLES=/x/samples") },
-		"a sidecar that the kind lacks":     func(r *Request) { sidecar(r); r.Sidecar = "other" },
-		"another socket for the sidecar":    func(r *Request) { sidecar(r); r.Env[1] = testmcp.SocketVar + "=/run/x.sock" },
-		"the server's command as a sidecar": func(r *Request) { r.Sidecar = "engine" },
-		"a builder that the kind lacks": func(r *Request) {
-			r.Build, r.Session, r.Dir, r.Env = true, "B1", BuildDir(filepath.Join(e.cfg.StateDir, "projects", "app"), "B1"), nil
-		},
-	} {
-		req := e.request(testmcp.ModeServe)
-		change(&req)
-		_, err := e.srv.spawnArgs(&req)
-		if err == nil || !strings.Contains(err.Error(), "the runner's config") {
-			t.Errorf("%s: err = %v", name, err)
+	probe := filepath.Join(e.cfg.StateDir, "probe", "code")
+	for _, d := range []string{sockets, filepath.Join(probe, "work")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
 		}
 	}
-	for name, change := range map[string]func(r *Request){
-		"the server":           func(*Request) {},
-		"an endpoint's server": func(r *Request) { r.Env[0] = testmcp.EnvVar + "=" + testmcp.ModeStubborn },
-		"the gateway's env": func(r *Request) {
-			r.Env = append(r.Env, "SWITCHBOARD_CLIENT=agent 1", "SWITCHBOARD_WORKDIR="+r.Dir, "SWITCHBOARD_SIDECAR_ENGINE="+filepath.Join(sockets, "engine.sock"))
-		},
-		"a sidecar": sidecar,
-		"the kind's probe": func(r *Request) {
-			r.Probe, r.Project, r.Session, r.Dir, r.Env = true, "", "", filepath.Join(e.cfg.StateDir, "probe", "code"), r.Env[:1]
-		},
-		"a build of the config": func(r *Request) {
-			r.Build, r.Session, r.Env = true, "B1", nil
-			r.Command = testcmd.Command(t, "exit", "0")
-		},
+	engine := filepath.Join(sockets, "engine.sock")
+	session := []string{
+		"SWITCHBOARD_CLIENT=agent 1", "SWITCHBOARD_HOME=" + filepath.Dir(e.work()) + "/home",
+		"SWITCHBOARD_PROJECT=app", "SWITCHBOARD_SAMPLES=" + filepath.Join(e.cfg.StateDir, "projects", "app", "samples"),
+		"SWITCHBOARD_SESSION=S1", "SWITCHBOARD_SIDECAR_ENGINE=" + engine, "SWITCHBOARD_WORKDIR=" + e.work(),
+	}
+	for name, tc := range map[string]struct {
+		change func(r *Request)
+		env    []string
+	}{
+		"the server":                       {func(*Request) {}, append([]string{testmcp.EnvVar + "=" + testmcp.ModeServe}, session...)},
+		"an endpoint's server":             {func(r *Request) { r.Endpoint = "stubborn" }, append([]string{testmcp.EnvVar + "=" + testmcp.ModeStubborn}, slices.Insert(slices.Clone(session), 1, "SWITCHBOARD_ENDPOINT=stubborn")...)},
+		"an endpoint of the kind's server": {func(r *Request) { r.Endpoint = "cli" }, append([]string{testmcp.EnvVar + "=" + testmcp.ModeServe}, slices.Insert(slices.Clone(session), 1, "SWITCHBOARD_ENDPOINT=cli")...)},
+		"a sidecar":                        {func(r *Request) { r.Sidecar = "engine" }, append([]string{testmcp.EnvVar + "=" + testmcp.ModeSidecar, testmcp.SocketVar + "=" + engine}, session...)},
+		"the kind's probe": {func(r *Request) { r.Probe, r.Project, r.Session, r.Client = true, "", "", "" }, []string{
+			testmcp.EnvVar + "=" + testmcp.ModeServe, "SWITCHBOARD_HOME=" + probe + "/home", "SWITCHBOARD_PROBE=1",
+			"SWITCHBOARD_PROJECT=code", "SWITCHBOARD_SIDECAR_ENGINE=" + SocketDir(e.cfg.StateDir, "probe") + "/engine.sock",
+			"SWITCHBOARD_WORKDIR=" + probe + "/work",
+		}},
 	} {
-		req := e.request(testmcp.ModeServe)
-		change(&req)
-		if req.Build {
-			req.Dir = BuildDir(filepath.Join(e.cfg.StateDir, "projects", "app"), "B1")
-			if err := os.MkdirAll(req.Dir, 0o700); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if _, err := e.srv.spawnArgs(&req); err != nil {
+		req := e.request("")
+		req.Client = "agent 1"
+		tc.change(&req)
+		args, err := e.srv.spawnArgs(&req)
+		if err != nil {
 			t.Errorf("%s: %v", name, err)
+			continue
 		}
-	}
-}
-
-func TestABuildTakesItsTemplatesOnlyInItsFolder(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	req, dir := e.build(t, "B1", nil)
-	req.Build = true
-	for arg, ok := range map[string]bool{
-		filepath.Join(dir, "out", "a.txt"):              true,
-		filepath.Join(dir, "out", "a.txt.sh"):           false, // The template is {out}/a.txt.
-		filepath.Join(e.cfg.StateDir, "x", "out/a.txt"): false,
-		dir + "/../B2/out/a.txt":                        false,
-	} {
-		req.Command = testcmd.Command(t, "write", arg, "made\n", "3")
-		if _, err := e.srv.spawnArgs(&req); (err == nil) != ok {
-			t.Errorf("%s: err = %v", arg, err)
+		slices.Sort(tc.env)
+		if argv, env := command(args); !slices.Equal(argv, []string{os.Args[0]}) || !slices.Equal(env, tc.env) {
+			t.Errorf("%s: argv %q, env %q, want env %q", name, argv, env, tc.env)
 		}
 	}
 }
@@ -850,31 +833,43 @@ func TestTheTemplatesOfABuilderTakeOnlyValuesThatTheRunnerChecks(t *testing.T) {
 		User: "u", Server: Command{Command: []string{"/bin/s"}},
 		Cache: &Command{Command: []string{"/bin/b", "--in={sample}", "{out}", "{name}", "{sha256}"}, Env: map[string]string{"NAME": "{name}"}},
 		View:  &Command{Command: []string{"/bin/r", "{src}", "{commit}"}},
-	}}
+	}, "bare": {User: "u", Server: Command{Command: []string{"/bin/s"}}}}
 	srv := NewServer(cfg, slog.New(slog.DiscardHandler))
 	project := filepath.Join(cfg.StateDir, "projects", "app")
 	dir := BuildDir(project, "B1")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	sample, sum, commit := filepath.Join(project, "samples", "fw.bin"), strings.Repeat("ab", 32), strings.Repeat("c", 40)
+	sample, sum := filepath.Join(project, "samples", "fw.bin"), strings.Repeat("ab", 32)
+	cache := func(sample, name, sum string) map[string]string {
+		return map[string]string{VarSample: sample, VarName: name, VarSHA256: sum}
+	}
 	for name, tc := range map[string]struct {
-		command []string
-		env     []string
-		ok      bool
+		kind, builder string
+		vars          map[string]string
+		argv, env     []string
 	}{
-		"the cache's builder":        {[]string{"/bin/b", "--in=" + sample, dir + "/out", "fw.bin", sum}, []string{"NAME=fw.bin"}, true},
-		"a render's builder":         {[]string{"/bin/r", dir + "/src", commit}, nil, true},
-		"a sample of another folder": {[]string{"/bin/b", "--in=/etc/shadow", dir + "/out", "fw.bin", sum}, nil, false},
-		"a name that is an option":   {[]string{"/bin/b", "--in=" + sample, dir + "/out", "-rf", sum}, nil, false},
-		"a sum that is not hex":      {[]string{"/bin/b", "--in=" + sample, dir + "/out", "fw.bin", "x"}, nil, false},
-		"a commit that is not hex":   {[]string{"/bin/r", dir + "/src", "HEAD"}, nil, false},
-		"an env value out of rule":   {[]string{"/bin/r", dir + "/src", commit}, []string{"NAME=fw.bin"}, false},
-		"the server as a builder":    {[]string{"/bin/s"}, nil, false},
+		"the cache's builder":        {"re", BuilderCache, cache(sample, "fw.bin", sum), []string{"/bin/b", "--in=" + sample, dir + "/out", "fw.bin", sum}, []string{"NAME=fw.bin"}},
+		"a render's builder":         {"re", BuilderView, map[string]string{VarCommit: commit}, []string{"/bin/r", dir + "/src", commit}, nil},
+		"a sample of another folder": {"re", BuilderCache, cache("/etc/shadow", "fw.bin", sum), nil, nil},
+		"a sample that goes up":      {"re", BuilderCache, cache(project+"/samples/../x", "fw.bin", sum), nil, nil},
+		"a name that is an option":   {"re", BuilderCache, cache(sample, "-rf", sum), nil, nil},
+		"a sum that is not hex":      {"re", BuilderCache, cache(sample, "fw.bin", "x"), nil, nil},
+		"a var of another builder":   {"re", BuilderView, map[string]string{VarCommit: commit, VarName: "fw.bin"}, nil, nil},
+		"a commit that is not hex":   {"re", BuilderView, map[string]string{VarCommit: "HEAD"}, nil, nil},
+		"a builder the kind lacks":   {"bare", BuilderView, map[string]string{VarCommit: commit}, nil, nil},
 	} {
-		req := Request{Kind: "re", Project: "app", Session: "B1", Build: true, Dir: dir, Command: tc.command, Env: tc.env}
-		if _, err := srv.spawnArgs(&req); (err == nil) != tc.ok {
+		req := Request{Kind: tc.kind, Project: "app", Session: "B1", Builder: tc.builder, Vars: tc.vars}
+		args, err := srv.spawnArgs(&req)
+		if (err == nil) != (tc.argv != nil) {
 			t.Errorf("%s: err = %v", name, err)
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		if argv, env := command(args); !slices.Equal(argv, tc.argv) || !slices.Equal(env, tc.env) {
+			t.Errorf("%s: argv %q, env %q", name, argv, env)
 		}
 	}
 }

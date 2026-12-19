@@ -26,6 +26,7 @@ import (
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
 	"github.com/Altirix/switchboard/internal/logtext"
+	"github.com/Altirix/switchboard/internal/runner"
 )
 
 // The states of a render.
@@ -150,10 +151,8 @@ func (m *Manager) Start(ctx context.Context, p gateway.Project, commit string) (
 	}
 	// The commit comes from a request: a log line gets it cleaned.
 	st := m.Builder.Start(m.dir(p, v, commit), build.Job{
-		Project: p, Timeout: time.Duration(v.Timeout), MaxBytes: v.MaxBytes, Command: v.Command, Env: v.Env,
-		Vars: func(work, _ string) []string {
-			return []string{"{src}", filepath.Join(work, "src"), "{commit}", commit}
-		},
+		Project: p, Timeout: time.Duration(v.Timeout), MaxBytes: v.MaxBytes,
+		Builder: runner.BuilderView, Command: v.Command, Env: v.Env, Vars: map[string]string{runner.VarCommit: commit},
 		Prepare: func(ctx context.Context, work string) error {
 			return m.checkout(ctx, p, commit, work, filepath.Join(work, "src"))
 		},

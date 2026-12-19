@@ -1,13 +1,9 @@
 package runner
 
 import (
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
 func TestParseLimitsReadsSizesAsSystemdWritesThem(t *testing.T) {
@@ -97,7 +93,7 @@ func TestLimitsReadForAPerson(t *testing.T) {
 func TestASessionGetsItsLowerLimits(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	req := e.request(testmcp.ModeServe)
+	req := e.request("")
 	req.Limits = Limits{MemoryMax: 256 << 20}
 	args, err := e.srv.spawnArgs(&req)
 	if err != nil {
@@ -113,7 +109,7 @@ func TestASessionGetsItsLowerLimits(t *testing.T) {
 func TestASpawnAboveTheCapIsRefused(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	req := e.request(testmcp.ModeServe)
+	req := e.request("")
 	req.Limits = Limits{TasksMax: 65}
 	if _, err := e.srv.spawnArgs(&req); err == nil || !strings.Contains(err.Error(), "tasksMax 65") {
 		t.Fatalf("spawn above the cap: %v", err)
@@ -123,7 +119,7 @@ func TestASpawnAboveTheCapIsRefused(t *testing.T) {
 func TestAProbeGetsTheCapWhateverItAsks(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	req := Request{Kind: "code", Probe: true, Dir: filepath.Join(e.cfg.StateDir, "probe", "code"), Command: []string{os.Args[0]}, Limits: Limits{TasksMax: 1 << 20}}
+	req := Request{Kind: "code", Probe: true, Limits: Limits{TasksMax: 1 << 20}}
 	args, err := e.srv.spawnArgs(&req)
 	if err != nil {
 		t.Fatal(err)
