@@ -360,18 +360,23 @@ func (r *Relay) sizes(ctx context.Context, dir string, ids []string) (map[string
 // contents reads the content of each object of the given sizes, in one git process. Each object of git's output is
 // "<id> <type> <size>", a new line, the content, and a new line.
 func (r *Relay) contents(ctx context.Context, dir string, ids []string, sizes map[string]int64) (map[string]string, error) {
-	contents := map[string]string{}
 	if len(ids) == 0 {
-		return contents, nil
+		return map[string]string{}, nil
 	}
 	out, err := r.git.RunInput(ctx, dir, nil, strings.NewReader(strings.Join(ids, "\n")+"\n"), "cat-file", "--batch")
 	if err != nil {
 		return nil, err
 	}
+	return splitBatch(out, ids, sizes)
+}
+
+// splitBatch splits the output of cat-file --batch into the content of each object. Only link targets come here,
+// so each one is at most gate.MaxSymlinkTarget bytes.
+func splitBatch(out string, ids []string, sizes map[string]int64) (map[string]string, error) {
+	contents := make(map[string]string, len(ids))
 	for _, id := range ids {
 		header, rest, _ := strings.Cut(out, "\n")
 		n := sizes[id]
-		// Only link targets come here, so each one is at most gate.MaxSymlinkTarget bytes.
 		if !strings.HasPrefix(header, id+" ") || n < 0 || n > gate.MaxSymlinkTarget || n >= int64(len(rest)) {
 			return nil, fmt.Errorf("cat-file --batch: unexpected %q", header)
 		}
