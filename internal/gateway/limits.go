@@ -18,13 +18,6 @@ var (
 	ErrNoRunner = errors.New("the gateway has no runner: only a runner unit has limits")
 )
 
-// RunnerCap is the cap of a kind's units, as systemd writes it, such as "2G" and "512". The runner holds the same
-// cap and refuses a spawn above it, so the gateway's copy is for checks and pages only.
-type RunnerCap struct {
-	MemoryMax string `json:"memoryMax,omitempty"`
-	TasksMax  string `json:"tasksMax,omitempty"`
-}
-
 // KindLimits are the limits of a kind's units: the cap from Nix, and the lower limits that the owner set.
 type KindLimits struct {
 	Cap runner.Limits `json:"cap"`
@@ -71,19 +64,14 @@ func loadLimits(ctx context.Context, st *state.Store, stateDir string) error {
 	})
 }
 
-// capOf gives the cap of a kind's units: from the runner's part of the config, or from what the kind's remote runner
-// said when it last connected. It reports false when no runner runs the kind.
+// capOf gives the cap of a kind's units, as the kind's runner said when it last connected. It reports false when no
+// runner runs the kind.
 func (s *Server) capOf(kind string) (runner.Limits, bool) {
 	k := s.kinds[kind]
-	switch {
-	case k == nil:
-		return runner.Limits{}, false
-	case k.runner != "":
-		return s.runners.capOf(k.runner, kind), true
-	case s.cfg.Runner == nil:
+	if k == nil || k.runs == "" {
 		return runner.Limits{}, false
 	}
-	return s.cfg.Runner.caps[kind], true
+	return s.runners.capOf(k.runs, kind), true
 }
 
 // KindLimits gives the limits of a kind's units, or false when no runner runs the kind, or there is no such kind.

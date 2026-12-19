@@ -20,7 +20,7 @@ func TestCheckPassesAConfigWhoseHostIsNotReady(t *testing.T) {
 		"gateway": {
 			"listen": "127.0.0.1:0", "stateDir": filepath.Join(absent, "state"),
 			"relay":  map[string]any{"listen": "127.0.0.1:0", "secretFile": filepath.Join(absent, "relay-secret")},
-			"runner": map[string]any{"socket": filepath.Join(absent, "runner.sock")},
+			"runner": map[string]any{"socket": filepath.Join(absent, "runner.sock"), "tokenFile": filepath.Join(absent, "runner-local")},
 			"portal": map[string]any{
 				"listen": "127.0.0.1:0", "trustedProxies": []string{"127.0.0.1"},
 				"hub": map[string]any{"address": "192.0.2.1", "tokenFile": filepath.Join(absent, "hub-token")},
@@ -45,8 +45,8 @@ func TestCheckPassesAConfigWhoseHostIsNotReady(t *testing.T) {
 			"stateDir": filepath.Join(absent, "relay-state"), "deployKeys": true,
 		},
 		"runner": {
-			"socket": filepath.Join(absent, "runner.sock"), "socketGroup": "no-such-group-x", "socketUser": "no-such-user-y", "stateDir": filepath.Join(absent, "state"),
-			"group": "no-such-group-x", "kinds": map[string]any{"browser": map[string]any{
+			"gateway": "unix:" + filepath.Join(absent, "runner.sock"), "shared": true, "tokenFile": filepath.Join(absent, "runner-local"),
+			"stateDir": filepath.Join(absent, "state"), "group": "no-such-group-x", "kinds": map[string]any{"browser": map[string]any{
 				"user": "no-such-user-x", "memoryMax": "2G", "server": map[string]any{"command": []string{filepath.Join(absent, "server")}},
 			}},
 		},
@@ -93,12 +93,12 @@ func TestCheckReportsEveryProblem(t *testing.T) {
 		},
 		"runner": {
 			cfg: map[string]any{
-				"socket": "/run/runner.sock", "stateDir": "/var/lib/switchboard", "group": "",
+				"gateway": "unix:run/runner.sock", "shared": true, "tokenFile": "/run/token", "stateDir": "/var/lib/switchboard", "group": "",
 				"kinds": map[string]any{"alpha": map[string]any{"user": "root"}, "beta": map[string]any{
 					"user": "u", "memoryMax": "lots", "server": map[string]any{"command": []string{"/bin/server"}},
 				}},
 			},
-			want: []string{"group", "socketUser is required", "kind \"alpha\"", "kind beta"},
+			want: []string{"gateway", "group", "kind alpha", "kind beta"},
 		},
 		"remote-runner": {
 			cfg: map[string]any{

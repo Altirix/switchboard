@@ -5,17 +5,31 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/Altirix/switchboard/internal/remote"
+	"github.com/Altirix/switchboard/internal/remote/remotetest"
+	"github.com/Altirix/switchboard/internal/runner"
 )
 
-// limitedRunner caps the units of the kind notes at 1G and 64 tasks.
-const (
-	limitedRunner = `"runner":{"socket":"/run/r.sock","caps":{"notes":{"memoryMax":"1G","tasksMax":"64"}}},`
-	limitedKinds  = `{"notes":{"server":{"command":["/x"]},"projects":true}}`
-)
+// limitedKinds is the kind notes, whose runner caps its units.
+const limitedKinds = `{"notes":{"server":{"command":["/x"]},"projects":true}}`
+
+// newLimitedEnv is a portal whose runner caps the units of the kind notes at 1G and 64 tasks.
+func newLimitedEnv(t *testing.T) *env {
+	t.Helper()
+	state := t.TempDir()
+	r := remotetest.New(t, state, map[string]remote.Kind{"notes": {
+		User: "notes", MemoryMax: "1G", TasksMax: "64", Server: runner.Command{Command: []string{"/x"}},
+	}})
+	e := newBareEnvIn(t, state, `"runner":{"socket":"`+r.Socket+`","tokenFile":"`+r.TokenFile+`"},`, limitedKinds)
+	r.Start(t, e.srv.ServeLocalRunner)
+	remotetest.Wait(t, "the runner to connect", func() bool { return e.srv.Ready().Ready })
+	return e
+}
 
 func TestOwnerSetsLowerLimitsOfAKind(t *testing.T) {
 	t.Parallel()
-	e := newBareEnvWith(t, limitedRunner, limitedKinds)
+	e := newLimitedEnv(t)
 
 	e.apiTo(http.StatusOK, http.MethodPut, "/api/v1/kinds/notes/limits", `{"memoryMax":"512M","tasksMax":""}`)
 
@@ -36,7 +50,7 @@ func TestOwnerSetsLowerLimitsOfAKind(t *testing.T) {
 
 func TestTheLimitsFormSavesAndRefuses(t *testing.T) {
 	t.Parallel()
-	e := newBareEnvWith(t, limitedRunner, limitedKinds)
+	e := newLimitedEnv(t)
 
 	e.formTo("/local/kinds?msg=limits-saved", "/local/kinds/notes/limits", url.Values{"memoryMax": {""}, "tasksMax": {"16"}})
 	e.formTo("/local/kinds?msg=limits-refused", "/local/kinds/notes/limits", url.Values{"memoryMax": {"2G"}})
@@ -52,7 +66,7 @@ func TestTheLimitsFormSavesAndRefuses(t *testing.T) {
 
 func TestTheLimitsAPIRefusesWhatItCannotSet(t *testing.T) {
 	t.Parallel()
-	e := newBareEnvWith(t, limitedRunner, limitedKinds)
+	e := newLimitedEnv(t)
 	bare := newBareEnv(t, limitedKinds)
 
 	e.apiTo(http.StatusBadRequest, http.MethodPut, "/api/v1/kinds/notes/limits", `{"memoryMax":"2G"}`)

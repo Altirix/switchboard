@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// defaultCgroupRoot is CgroupRoot before a test changes it.
-var defaultCgroupRoot = CgroupRoot
-
 // sliceOf gives the slice that the arguments of systemd-run name, or "" when they name none.
 func sliceOf(args []string) string {
 	for _, a := range args {
@@ -20,42 +17,16 @@ func sliceOf(args []string) string {
 	return ""
 }
 
-func TestEveryUnitOfTheRunnerRunsInOneSlice(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	sidecar := e.request("")
-	sidecar.Sidecar = "engine"
-	build, _ := e.build(t, "B9")
-	requests := map[string]Request{
-		"server":  e.request(""),
-		"sidecar": sidecar,
-		"probe":   {Kind: "code", Probe: true},
-		"build":   build,
-	}
-	slicesSeen := map[string]bool{}
-	for name, req := range requests {
-		args, err := e.srv.spawnArgs(&req)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		s := sliceOf(args)
-		if !strings.HasSuffix(s, ".slice") {
-			t.Errorf("the %s's unit names no slice: %v", name, args)
-		}
-		slicesSeen[s] = true
-	}
-	if len(slicesSeen) != 1 {
-		t.Errorf("the units are in %d slices, want one: %v", len(slicesSeen), slicesSeen)
-	}
-}
-
 func TestUsageReadsTheCgroupsOfTheRunnersSlice(t *testing.T) {
 	t.Parallel()
-	args := UnitArgs(UnitSpec{Unit: "switchboard-x.service", Command: []string{"/bin/true"}})
-	if want := filepath.Join("/sys/fs/cgroup", sliceOf(args)); defaultCgroupRoot != want || sliceOf(args) == "" {
-		t.Errorf("usage reads %s, but the units run in %s", defaultCgroupRoot, want)
-	}
-	if slices.Contains(args, "--slice=system.slice") {
-		t.Errorf("a unit runs in system.slice: %v", args)
+	for _, spec := range []UnitSpec{{Unit: "switchboard-x.service"}, {Unit: "switchboard-build-b.service", Build: true}} {
+		spec.Command = []string{"/bin/true"}
+		args := UnitArgs(spec)
+		if want := filepath.Join("/sys/fs/cgroup", sliceOf(args)); CgroupRoot != want || sliceOf(args) == "" {
+			t.Errorf("usage reads %s, but the units run in %s", CgroupRoot, want)
+		}
+		if slices.Contains(args, "--slice=system.slice") {
+			t.Errorf("a unit runs in system.slice: %v", args)
+		}
 	}
 }

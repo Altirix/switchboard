@@ -3,18 +3,17 @@ package gateway
 import (
 	"context"
 	"errors"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 
-	"github.com/Altirix/switchboard/internal/runner"
+	"github.com/Altirix/switchboard/internal/remote"
 )
 
 // locked gives the absolute paths that the Lockers of the session's kind lock at the server's start. Without the
 // runner, nothing enforces a lock, so it asks no Locker.
 func (s *Session) locked(ctx context.Context) []string {
-	if s.srv.cfg.Runner == nil {
+	if !s.LocksEnforced() {
 		return nil
 	}
 	var out []string
@@ -40,25 +39,22 @@ func (s *Session) inWorkdir(rel string) (string, bool) {
 // they run. The paths are relative to the work directory. Without the runner, or before the server starts, it does
 // nothing: the Lockers give the paths at the start.
 func (s *Session) SetWritable(ctx context.Context, paths []string, writable bool) error {
-	if s.srv.cfg.Runner == nil || s.State() != StateBound {
+	if !s.LocksEnforced() || s.State() != StateBound {
 		return nil
 	}
-	units := []string{runner.SessionUnit(s.id)}
-	for _, name := range slices.Sorted(maps.Keys(s.project.kind.Sidecars)) {
-		units = append(units, runner.SidecarUnit(s.id, name))
+	c, err := s.srv.runners.client(LocalRunner)
+	if err != nil {
+		return err
 	}
 	var errs []error
 	for _, rel := range paths {
-		p, ok := s.inWorkdir(rel)
-		if !ok {
-			continue
-		}
-		for _, unit := range units {
-			errs = append(errs, runner.Bind(ctx, s.srv.cfg.Runner.Socket, unit, p, !writable))
+		if p, ok := s.inWorkdir(rel); ok {
+			errs = append(errs, c.Bind(ctx, remote.BindRequest{Session: s.id, Path: p, ReadOnly: !writable}))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// LocksEnforced reports whether the runner enforces the Lockers' paths for this session's server.
-func (s *Session) LocksEnforced() bool { return s.srv.cfg.Runner != nil }
+// LocksEnforced reports whether the runner enforces the Lockers' paths for this session's server: the runner of the
+// gateway's host runs it.
+func (s *Session) LocksEnforced() bool { return s.project.kind.runs == LocalRunner }

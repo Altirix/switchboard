@@ -31,7 +31,7 @@ func New(env gateway.CapabilityEnv) (gateway.Capability, error) {
 	if env.Kind.Cache == nil {
 		return nil, errors.New("the cache capability needs cache.command and cache.version")
 	}
-	return &Capability{m: Open(env.Config)}, nil
+	return &Capability{m: Open(env.Config, env.Builds)}, nil
 }
 
 // Name gives the capability's name.

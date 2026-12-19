@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -24,6 +23,8 @@ import (
 	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
 	"github.com/Altirix/switchboard/internal/gitx"
 	"github.com/Altirix/switchboard/internal/mcptest"
+	"github.com/Altirix/switchboard/internal/remote"
+	"github.com/Altirix/switchboard/internal/remote/remotetest"
 	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/runnertest"
 	"github.com/Altirix/switchboard/internal/testcmd"
@@ -69,10 +70,13 @@ func newEnvWith(t *testing.T, relay, withRunner bool) *env {
 	dir := t.TempDir()
 	state := filepath.Join(dir, "state")
 	caps, listener, fake := `"workspace","store","units"`, "", ""
+	var shared *remotetest.Shared
 	if withRunner {
-		var socket string
-		socket, fake = startRunner(t, state)
-		listener = `"runner":{"socket":"` + socket + `"},`
+		shared = remotetest.New(t, state, map[string]remote.Kind{"eda": {User: "switchboard-server", Server: runner.Command{
+			Command: []string{os.Args[0]}, Env: map[string]string{testmcp.EnvVar: "serve"},
+		}}})
+		fake = shared.Fake
+		listener = `"runner":{"socket":"` + shared.Socket + `","tokenFile":"` + shared.TokenFile + `"},`
 	}
 	if relay {
 		secret := filepath.Join(dir, "secret")
@@ -122,37 +126,11 @@ func newEnvWith(t *testing.T, relay, withRunner bool) *env {
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	t.Cleanup(srv.Shutdown)
+	if shared != nil {
+		shared.Start(t, srv.ServeLocalRunner)
+		remotetest.Wait(t, "the runner's probe of the kind", func() bool { return srv.Kinds()[0].Tools > 0 })
+	}
 	return &env{cfg: cfg, srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: gatewaytest.Client(ts.Client())}, cap: capability, fake: fake}
-}
-
-// startRunner starts a runner with the fakes of systemd-run and systemctl. It gives the socket and the folder of
-// the fakes' records.
-func startRunner(t *testing.T, state string) (string, string) {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "rn") //nolint:usetesting // t.TempDir holds the test's name: too long for a socket path.
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	fake := filepath.Join(dir, "fake")
-	if err := os.MkdirAll(fake, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	run := runnertest.Link(t, fake, "systemd-run")
-	ctl := runnertest.Link(t, fake, "systemctl")
-	rc := runner.Config{
-		Socket: filepath.Join(dir, "r.sock"), StateDir: state, Group: "switchboard", SystemdRun: run, Systemctl: ctl,
-		Kinds: map[string]runner.Kind{"eda": {User: "switchboard-server", Server: runner.Command{
-			Command: []string{os.Args[0]}, Env: map[string]string{testmcp.EnvVar: "serve"},
-		}}},
-	}
-	l, err := runner.Listen(context.Background(), rc, os.Getuid(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
-	go func() { _ = runner.NewServer(rc, slog.New(slog.DiscardHandler)).Serve(l) }()
-	return rc.Socket, fake
 }
 
 // open starts a bound session.
