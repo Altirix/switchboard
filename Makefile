@@ -11,7 +11,7 @@ COVER    := coverage/cover.out
 MUTATE   := ./internal/... ./cmd/...
 # MUTATE_SKIP are the test support packages that .gremlins.yaml's exclude-files lists. gremlins matches that list
 # against paths in the module, so it misses them when it is given packages: mutation-changed leaves them out here.
-MUTATE_SKIP := \./internal/(testmcp|mcptest|testcmd|runnertest|gittest)
+MUTATE_SKIP := \./internal/(testmcp|mcptest|testcmd|runnertest|gittest|gateway/gatewaytest)
 FUZZTIME ?= 5m
 # One fuzz target, as "package target", for make fuzz. Empty means every target.
 FUZZ_TARGET ?=
