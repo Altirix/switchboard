@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
 	"github.com/Altirix/switchboard/internal/runnertest"
 	"github.com/Altirix/switchboard/internal/testcmd"
@@ -54,6 +55,8 @@ type env struct {
 	url   string
 	clock *fakeClock
 	cfg   Config
+	// client names each session by its handle, and sends the secret id of a handle that it got.
+	client *http.Client
 }
 
 func testConfig(tb testing.TB) Config {
@@ -101,7 +104,7 @@ func newEnv(tb testing.TB, change func(*Config, *Options)) *env {
 	ts := httptest.NewServer(srv)
 	tb.Cleanup(ts.Close)
 	tb.Cleanup(srv.Shutdown)
-	return &env{t: tb, srv: srv, http: ts, url: ts.URL + "/p/mcp", clock: clock, cfg: cfg}
+	return &env{t: tb, srv: srv, http: ts, url: ts.URL + "/p/mcp", clock: clock, cfg: cfg, client: gatewaytest.Client(ts.Client())}
 }
 
 type reply struct {
@@ -137,7 +140,7 @@ func (e *env) send(ctx context.Context, method, sid, body string, headers ...str
 	for i := 0; i+1 < len(headers); i += 2 {
 		req.Header.Set(headers[i], headers[i+1])
 	}
-	resp, err := e.http.Client().Do(req)
+	resp, err := e.client.Do(req)
 	if err != nil {
 		return reply{}, err
 	}
@@ -158,7 +161,7 @@ func (e *env) send(ctx context.Context, method, sid, body string, headers ...str
 
 const initBody = `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"tester","version":"1"}}}`
 
-// open initializes a session and returns its id.
+// open initializes a session and returns its handle.
 func (e *env) open() string {
 	e.t.Helper()
 	r := e.do(http.MethodPost, "", initBody)
@@ -226,7 +229,7 @@ func (e *env) stream(ctx context.Context, sid string) (int, http.Header, <-chan 
 	must(e.t, err)
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set(HeaderSession, sid)
-	resp, err := e.http.Client().Do(req) //nolint:bodyclose // The reader goroutine below closes it.
+	resp, err := e.client.Do(req) //nolint:bodyclose // The reader goroutine below closes it.
 	must(e.t, err)
 	lines := make(chan string, 100)
 	go func() {

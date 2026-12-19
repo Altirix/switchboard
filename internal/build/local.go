@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/guard"
 )
 
 // maxOutput is how much of a local build's output an error keeps.
@@ -27,9 +28,9 @@ func (t *tail) Write(p []byte) (int, error) {
 // local runs a build as a child of the gateway, in its own process group. Without the runner, the builder runs as
 // the gateway's user, like the servers (docs/nixos.md, section 2).
 func local(ctx context.Context, work string, cmd, env []string) error {
-	c := exec.CommandContext(ctx, cmd[0], cmd[1:]...) //nolint:gosec // G204: the command comes from the gateway's config.
-	// Env is never nil: a nil Env gives the builder the gateway's environment.
-	c.Dir, c.Env = work, append([]string{}, env...)
+	// The command comes from the gateway's config. The builder gets env only, not the gateway's environment.
+	c := guard.Command(ctx, env, cmd[0], cmd[1:]...)
+	c.Dir = work
 	out := &tail{}
 	c.Stdout, c.Stderr = out, out
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

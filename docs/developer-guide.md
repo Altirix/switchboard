@@ -33,7 +33,7 @@ Use the fast loop while you work. CI runs the full check on each pull request. T
 | Loop | Command | Time | What it runs |
 |---|---|---|---|
 | Fast | `make fast` | Seconds | Build, vet, tests in short mode |
-| Pull request | `make check` | A few minutes | Format, lint, all tests with the race detector, coverage, dead code, vulnerabilities, docs, design map |
+| Pull request | `make check` | A few minutes | Format, lint, the lint suppression count, all tests with the race detector, coverage, dead code, vulnerabilities, docs, design map |
 | Pull request, compared with the base | `make diff-cover BASE=origin/main` | Seconds | Coverage of the changed lines |
 | Before a large change merges | `make mutation-changed bench-compare nix BASE=origin/main` | Minutes | Mutation testing of the changed lines, the benchmark gate and the Nix checks. CI runs the first and the last on each pull request. |
 | Audits | `nix develop .#audit --command make audit` | A minute | Nix lint, workflow security, secrets, known vulnerabilities of every dependency |
@@ -56,9 +56,9 @@ A slow test can return early when `testing.Short()` is true. The fast loop then 
 | `errorlint`, `errcheck`, `nilerr` | Every error is checked and wrapped with `%w` |
 | `gosec` | No known insecure pattern. A `nolint` comment must give the reason. |
 | `depguard` | Pure packages import no I/O, clock, randomness or network |
-| `forbidigo` | No `t.Skip` and no `time.Sleep` |
+| `forbidigo` | No `t.Skip` and no `time.Sleep`. No unbounded read and no implicit child environment (section 14). |
 | `paralleltest`, `tparallel` | Tests call `t.Parallel()` |
-| `nolintlint` | Each `nolint` names its linter and gives a reason |
+| `nolintlint` | Each `nolint` names its linter and gives a reason. The count only goes down (section 14). |
 | `staticcheck` | All checks, the style checks too |
 | `forcetypeassert`, `errname`, `recvcheck` | Type assertions are checked. Error names and receivers are consistent. In tests, an unchecked assertion is allowed. |
 | `perfsprint`, `prealloc`, `mirror` | No slow formatting of numbers, no slice that grows when its size is known. Tests are not checked for slices. |
@@ -124,7 +124,7 @@ A flaky test is a bug in the test or in the code. Fix it. Do not add retries.
 
 | Job | What it runs |
 |---|---|
-| `static` | `make fmt-check tidy-check lint deadcode vuln docs design workflows shell` |
+| `static` | `make fmt-check tidy-check lint deadcode vuln docs nolint design workflows shell` |
 | `test` | `make test floor`, and on a pull request `make diff-cover` |
 | `e2e` | `make e2e-types e2e`: the type checks and the browser checks of section 11. On a pull request it uploads the `design-compare` pictures. |
 | `audit` | `make audit` in the flake's audit shell: the audits of section 13 |
@@ -281,3 +281,20 @@ zizmor asks GitHub if each pinned SHA is a real commit of its action. That needs
 To format the Nix files, run `nix develop .#audit --command nixfmt flake.nix nix/*.nix nix/*/*.nix`.
 
 To silence a zizmor finding on one line, add `# zizmor: ignore[<audit>]` and say why in the comment above.
+
+## 14. Security rules
+
+These rules keep the boundaries of Switchboard safe. Follow them in each change. Review checks the rules that no tool checks.
+
+| Rule | Why | How it is checked |
+|---|---|---|
+| The count of lint suppressions only goes down. | A suppression hides a finding. A new one needs a reason that review agrees with. | `make nolint` fails above the maximum of `ci/nolint.json`. It also fails below it, until you lower the maximum. |
+| Each kind of outside input has one validator. Each boundary that takes the input uses it. | Two checks of one input drift apart, and an attacker uses the weaker one. | Review. The validators are `gateway.ValidName`, `gate.ValidBranch`, `store.ValidName`, `units.ValidID` and `gitx.CheckRepo`. For example, the gateway and the relay both use `gitx.CheckRepo`. |
+| Every read of outside input has a bound. | A peer must not make the process hold an input of any size. | `forbidigo` refuses `io.ReadAll` and the `ReadString` and `ReadBytes` of `bufio.Reader`. Use `guard.ReadAll` or a bounded line reader. |
+| Every child process gets an explicit environment. | A nil environment gives the child the secrets of the gateway. | `forbidigo` refuses `exec.Command` and `exec.CommandContext`. Use `guard.Command` or `guard.Detached`. To pass the environment on, give `os.Environ()`. |
+| A secret is never an identifier. Nothing that leaves the host holds a secret. | Commits, file names, records, events, audit rows, addresses and logs are copied and kept. | Review, and tests such as `TestTheSecretSessionIDIsWrittenNowhere`. For example, records name a session by its handle, never by its secret session id. |
+| A root helper never lets a later step resolve a path through a folder that the unprivileged side can write. | The unprivileged side can swap the folder for a link between the check and the use. | Review, and the runner tests. Examples are the `ReadOnlyPaths` of the runner and the freeze before a bind. |
+| A check over git history says which commits it covers. The push gate checks every new commit. | A check of the last commit only lets an earlier commit of the same push through. | Review, and the tests of `internal/gate`. |
+| Prefer one streaming git process for each request to one process for each object. | A process for each object is slow on a large repository. | Review. Add a benchmark with each new git read. `make bench-compare` checks the limits of `ci/bench.json`. |
+| Fix a bug at its shared cause, with one test there. A change that replaces code deletes the old path in the same pull request. | A fix for each caller misses the next caller. An old path that stays is code that nobody tests. | Review, and `make deadcode`, which must stay empty. |
+| Parallel work owns disjoint packages. Shared contracts are read-only unless the owners agree first. | Two people or agents that change one contract at the same time break each other. | Review. Shared contracts are the exported APIs that other packages use, the config formats and the decisions of `docs/design.md`. |

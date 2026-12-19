@@ -86,7 +86,7 @@ const DefaultSidecarStartTimeout = 60 * time.Second
 // maxSocketPath is the longest path of a unix socket on Linux, without its final zero byte.
 const maxSocketPath = 107
 
-// sessionIDLen is the length of a session id: 128 bits in base32.
+// sessionIDLen is the length of the longest handle: a session id of 0.6 and older, which a recovered session keeps.
 const sessionIDLen = 26
 
 // SocketDir is the folder of a session's sidecar sockets. It is short, because a socket's path must fit in
@@ -237,6 +237,11 @@ func (c *Config) checkViewFolders() error {
 			if fi, err := os.Stat(v.Web); err != nil || !fi.IsDir() {
 				problems = append(problems, fmt.Errorf("kind %s: view.web %s is not a folder", name, v.Web))
 			}
+		}
+	}
+	if p := c.Portal; p != nil && p.ViewWeb != "" {
+		if fi, err := os.Stat(p.ViewWeb); err != nil || !fi.IsDir() {
+			problems = append(problems, fmt.Errorf("portal: viewWeb %s is not a folder", p.ViewWeb))
 		}
 	}
 	return errors.Join(problems...)

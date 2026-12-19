@@ -273,17 +273,21 @@ func TestRunnerCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	cfg := func(group string) string {
+	me, err := user.LookupId(strconv.Itoa(os.Getuid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := func(group, socketUser string) string {
 		return writeJSON(t, map[string]any{
-			"socket": filepath.Join(dir, "r.sock"), "socketGroup": group, "stateDir": dir, "group": "g",
-			"kinds": map[string]any{"a": map[string]any{"user": "u"}},
+			"socket": filepath.Join(dir, "r.sock"), "socketGroup": group, "socketUser": socketUser, "stateDir": dir, "group": "g",
+			"kinds": map[string]any{"a": map[string]any{"user": "u", "server": map[string]any{"command": []string{"/bin/server"}}}},
 		})
 	}
 	g, err := user.LookupGroupId(strconv.Itoa(os.Getgid()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, path := range map[string]string{"missing config": filepath.Join(dir, "none.json"), "unknown group": cfg("no-such-group-x")} {
+	for name, path := range map[string]string{"missing config": filepath.Join(dir, "none.json"), "unknown group": cfg("no-such-group-x", me.Username), "unknown socket user": cfg(g.Name, "no-such-user-x")} {
 		var errOut bytes.Buffer
 		if code := run(context.Background(), []string{"runner", "-config", path}, io.Discard, &errOut); code != 1 {
 			t.Errorf("%s: code %d, stderr %s", name, code, errOut.String())
@@ -295,7 +299,7 @@ func TestRunnerCommand(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	var errOut mcptest.LogBuffer
-	if code := run(ctx, []string{"runner", "-config", cfg(g.Name)}, io.Discard, &errOut); code != 0 {
+	if code := run(ctx, []string{"runner", "-config", cfg(g.Name, me.Username)}, io.Discard, &errOut); code != 0 {
 		t.Errorf("code %d, stderr %s", code, errOut.String())
 	}
 	if !strings.Contains(errOut.String(), "runner running") || !strings.Contains(errOut.String(), "runner stopped") {

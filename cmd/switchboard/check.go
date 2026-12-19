@@ -13,7 +13,7 @@ const (
 	gatewayHostChecks = "the state folder, the secret and token files, each view.web folder, the listen addresses, " +
 		"the runner socket, and the probe of each kind's server"
 	relayHostChecks  = "the secret file, the state folder, git, ssh, and the gateway's address"
-	runnerHostChecks = "the socket, the socket group, and the user of each kind"
+	runnerHostChecks = "the socket, the socket group, the socket user, and the user of each kind"
 	// remoteRunnerHostChecks are the checks of a remote runner at start, and when it connects to the gateway.
 	remoteRunnerHostChecks = "the token file, the CA file, the state folder, the gateway's address and certificate, " +
 		"and the kinds that the gateway gives the runner"

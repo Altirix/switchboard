@@ -295,8 +295,8 @@ Idle means no JSON-RPC request and no running call. An open GET stream does not 
 3. Adapter hook `before_commit`: KiCad saves nothing more (the server already saves after each call). REA writes its
    last evidence export if the child can still do it (best effort, the gateway also calls the adapter's export step when the
    child is alive).
-4. WIP commit: `git add -A` with the project's ignore rules. Message `WIP: session <id> (<reason>)`. Trailers record
-   the session id, client name and unit. Skipped when the tree is clean.
+4. WIP commit: `git add -A` with the project's ignore rules. Message `WIP: session <handle> (<reason>)`. Trailers
+   record the session's handle, client name and unit. Skipped when the tree is clean.
 5. Push the branch through the push gate (section 8). Wait for the relay's ack.
 6. On success: release claims, delete the session directory, stop the units, write the audit entry.
 7. On failure: state `parked`. Keep the directory. Retry with back-off. The portal shows a red flag and a retry
@@ -431,8 +431,11 @@ The runner:
 
 1. Listens on a unix socket owned by the gateway user. No network.
 2. Accepts only `spawn(project, session-id, claim-paths)`. Project settings (user, slice, memory, binaries, allowed
-   mount roots) come from its own NixOS-generated config, never from the request.
-3. Validates each path: absolute, inside the session directory, no symlink, no `..`.
+   mount roots) come from its own NixOS-generated config, never from the request. The request's command and env
+   must be one of the kind's commands in that config. Each template must have a value that the runner checks itself.
+3. Validates each path: absolute, inside the session directory, no symlink, no `..`. systemd resolves a path again
+   later. A unit of the session must not be able to swap in a link before. Locked paths are `ReadOnlyPaths`, which
+   systemd resolves in the unit's view. A live bind happens while the slice is frozen.
 4. Calls systemd `StartTransientUnit` over D-Bus. It sets `User`, `Slice`, `MemoryMax`, `TasksMax`, the hardening set
    of `modules/services/mcp/hardening.nix`, `TemporaryFileSystem` and `BindPaths` for the session only, and
    `BindReadOnlyPaths` for everything outside the claim.
@@ -539,7 +542,8 @@ Gate checks, in this order, for every ref update:
 2. Refuse the protected branches (default: the default branch). Refuse delete. Refuse non-fast-forward.
 3. The branch equals the session's allowed branch.
 4. Every path changed between the old and new tip is in the allowed path set (claim paths, owned shared files,
-   the session's evidence or notes directory, and a short allowlist like `.gitattributes`).
+   the session's evidence or notes directory, and a short allowlist like `.gitattributes`). The same check applies
+   to each new commit against its parents. So a later commit cannot hide a change.
 5. Blob policy: refuse any blob above a size limit (default 1 MiB) and any blob whose sha256 matches a registered sample.
    This is best effort. It stops accidents, not a determined agent that hex-encodes a sample.
 6. Pass the push on to GitHub, never forced.
@@ -570,7 +574,8 @@ Pull relay details:
 1. The REA gateway serves git smart HTTP for the cache on an internal port, and a long-poll event stream
    (`GET /v1/events?since=N`).
 2. The relay long-polls events. On `branch_updated` it fetches `refs/heads/agent/*` into a quarantine repo on its own VM.
-3. It runs `git fsck`, the blob policy of 8.3, and a path check against the claim data from the API.
+3. It runs `git fsck`, the blob policy of 8.3, and a path check against the claim data from the API. The path
+   check applies to the branch and to each new commit.
 4. It pushes through the gate to GitHub. It acks the commit id to the gateway.
 5. It also pushes the project's default branch from GitHub into the REA cache, so new sessions start from current main.
 
@@ -1011,6 +1016,14 @@ The edge's `sso` site pattern: SSO sign-in at the edge, then the upstream gets `
 Edge uploads: 1 GiB bodies need `proxy_request_buffering off` and a body limit on the portal site
 (`maxBodySize` in `modules/services/web`). Check that the sso check does not buffer the body.
 
+The session id is a credential (0.6, after an audit). Other agents of a project read its commits and records. So a
+session has a public handle for those, and a secret id for the transport only:
+
+1. The handle names the session in folders, commits, records, claims, notices, events, the audit, the log and the portal.
+2. The `Mcp-Session-Id` is the handle, a dot and 128 random bits. Only the transport reads it. No file holds it.
+3. A request with only the handle gets 404. The gateway compares the secret part in constant time.
+4. The full id of an older session is its handle. Thus old records, claims and parked sessions still match.
+
 The edge adds a client name header for MCP (`X-MCP-Client`) from the token name (`config/token-map.conf` already maps token
 to client). The gateway uses it as `client` in the session table and the audit. Without it the gateway falls back to
 `clientInfo.name`. The header is only trusted from `trustedProxies`. Built in 0.3.1: the MCP listener has its own
@@ -1120,19 +1133,35 @@ portal for all hosts. It is the hub. The others are its peers.
 2. The hub reads each peer's host API (`GET /api/v1/host`) for the Hosts page. It passes each request under
    `/<peer>/` on to that peer: the pages, their API under `/<peer>/api/v1/` and the event stream. So the peer makes its
    own pages, and the hub copies none of them. It writes nothing of its own about a peer: a peer's data stays on the peer.
-3. Peer trust: each peer names the hub's address in `portal.hub` and needs the hub's token (sops, one per peer). A request
+3. A peer runs no script on the portal's site. A peer may run hostile samples or web pages. Its own script on the
+   hub's site would have the owner's sign-in. It could call the hub's API, read other hosts' pages, and add scopes or
+   keys. All hosts run the same binary, so the pages need only the hub's own files. The hub thus does these things:
+   - It keeps only a short list of the peer's headers, such as the type, the length and the cache. So a peer sets no
+     cookie, no security header, no CORS header and no service worker scope.
+   - It sets its own security headers on each answer, with `nosniff`. A page gets the hub's Content-Security-Policy:
+     script, style and fonts from the portal's site only, no inline script, no eval, no worker and no plugin. A peer's
+     page frames only the hub's views, the peer's sidecar displays and the plain origins of its view addresses.
+   - It passes on only a page, JSON, the event stream, plain text, an image and a download. Each one that is not a
+     page gets a `sandbox` policy that runs no script. A download has `Content-Disposition: attachment`. The hub
+     refuses any other type, such as a script or a style sheet, with "Bad Gateway". It refuses a redirect to another
+     site too.
+   - It serves `/static` itself and never asks a peer for `/<peer>/static/`.
+   - A peer's sidecar display (12.6) gets its page and files from the hub's own folder: `portal.viewWeb`, else the
+     `view.web` of the hub's first kind with one. The NixOS module sets `portal.viewWeb` to noVNC. Only the display's
+     WebSocket goes on to the peer, with the `Origin` of the portal's page.
+4. Peer trust: each peer names the hub's address in `portal.hub` and needs the hub's token (sops, one per peer). A request
    from that address without the token gets HTTP 403. The hub forwards the owner's name from the edge, so the peer's
    audit log names the owner, not the hub.
-4. Owner actions on a peer (end a session, drain) go to that peer's API. The peer checks and audits them as if the owner
+5. Owner actions on a peer (end a session, drain) go to that peer's API. The peer checks and audits them as if the owner
    called it.
-5. A peer that does not answer: the hub keeps its last answer with a time, shows it as last known, and turns that peer's
+6. A peer that does not answer: the hub keeps its last answer with a time, shows it as last known, and turns that peer's
    actions off. It retries with backoff. Sessions on the peer go on running; only the view is lost.
-6. Versions: each peer reports its version and capabilities (`GET /api/v1/version`). A peer makes its own pages, so it
+7. Versions: each peer reports its version and capabilities (`GET /api/v1/version`). A peer makes its own pages, so it
    shows only the pages it has. Hosts with an older gateway are flagged on the Hosts page.
-7. Placement: the hub must be able to reach its peers, and it holds a token for each. In the lab it runs on `kicad`: `rea`
+8. Placement: the hub must be able to reach its peers, and it holds a token for each. In the lab it runs on `kicad`: `rea`
    has no egress, and `tools` runs untrusted web pages. The edge routes the portal site to the hub only.
-8. MCP traffic does not go through the hub. Each project keeps its own MCP address on its own host.
-9. Hosts added on the Hosts page are user data, as projects are (section 14a). The hub keeps them in
+9. MCP traffic does not go through the hub. Each project keeps its own MCP address on its own host.
+10. Hosts added on the Hosts page are user data, as projects are (section 14a). The hub keeps them in
    `<stateDir>/hosts.json`: the name, the address and the name of a token file. The tokens are not user data. Each one
    is a file in `portal.hostTokenDir`, outside the portal's data. The owner or a secrets tool writes it. The hub reads
    the file each time it calls the host. The file may be a link, as a secrets tool makes. The hub refuses a file that
@@ -1206,6 +1235,7 @@ systemd properties do the work.
 | Token leak | A token reaches only MCP. The portal needs sign-in. A leaked token can create sessions, not upload or delete samples, and not break claims. |
 | Session spam | `maxSessions`, eviction rules, and the per-client count from `X-MCP-Client`. |
 | Portal CSRF or XSS | Header and origin checks (12.3), escaped templates, a strict Content-Security-Policy, no inline JavaScript. |
+| A hostile peer serves script through the hub | The hub sets its own security headers and passes on no type that runs. It serves the static files and a peer's display files itself (12.7). |
 | Claim spoofing | Claims live in the gateway. A session cannot edit the database. Tool, mount and gate checks agree on one claim. |
 | Path tricks (`..`, symlinks) | The runner validates paths. Mounts bind real paths. The gate looks at git paths, not working tree paths. Clones set `core.symlinks` as default. The relay reads each new or changed link from git. The gate refuses a target that is absolute or has a `..` part. |
 

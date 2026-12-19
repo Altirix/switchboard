@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -122,7 +123,7 @@ func TestASpawnAboveTheCapIsRefused(t *testing.T) {
 func TestAProbeGetsTheCapWhateverItAsks(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	req := Request{Kind: "code", Probe: true, Dir: filepath.Join(e.cfg.StateDir, "probe", "code"), Command: []string{"/bin/true"}, Limits: Limits{TasksMax: 1 << 20}}
+	req := Request{Kind: "code", Probe: true, Dir: filepath.Join(e.cfg.StateDir, "probe", "code"), Command: []string{os.Args[0]}, Limits: Limits{TasksMax: 1 << 20}}
 	args, err := e.srv.spawnArgs(&req)
 	if err != nil {
 		t.Fatal(err)

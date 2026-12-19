@@ -36,11 +36,14 @@ func withRunnerKinds(t *testing.T, c *Config, kinds map[string]runner.Kind) stri
 	fake := filepath.Join(dir, "fake")
 	must(t, os.MkdirAll(fake, 0o700))
 	run, ctl := runnertest.Link(t, fake, "systemd-run"), runnertest.Link(t, fake, "systemctl")
+	for name, k := range kinds {
+		kinds[name] = runnerCommands(k, c.Kinds[name])
+	}
 	rc := runner.Config{
 		Socket: filepath.Join(dir, "r.sock"), StateDir: c.StateDir, Group: "switchboard", SystemdRun: run, Systemctl: ctl,
 		Kinds: kinds,
 	}
-	l, err := runner.Listen(context.Background(), rc, nil)
+	l, err := runner.Listen(context.Background(), rc, os.Getuid(), nil)
 	must(t, err)
 	t.Cleanup(func() { _ = l.Close() })
 	go func() { _ = runner.NewServer(rc, slog.New(slog.DiscardHandler)).Serve(l) }()
@@ -51,6 +54,22 @@ func withRunnerKinds(t *testing.T, c *Config, kinds map[string]runner.Kind) stri
 	c.Runner = &RunnerClient{Socket: rc.Socket, Caps: caps}
 	must(t, c.Runner.complete())
 	return fake
+}
+
+// runnerCommands gives the runner's kind k the commands of the gateway's kind, as the NixOS module does. So change
+// a kind's commands before withRunner.
+func runnerCommands(k runner.Kind, gk Kind) runner.Kind {
+	k.Server = runner.Command(gk.Server)
+	k.Endpoints, k.Sidecars = map[string]runner.Endpoint{}, map[string]runner.Command{}
+	for name, e := range gk.Endpoints {
+		if e.Server != nil {
+			k.Endpoints[name] = runner.Endpoint{Server: runner.Command(*e.Server)}
+		}
+	}
+	for name, sc := range gk.Sidecars {
+		k.Sidecars[name] = runner.Command{Command: sc.Command, Env: sc.Env}
+	}
+	return k
 }
 
 func TestRunnerStartsTheProbeAndEachSession(t *testing.T) {
@@ -141,7 +160,7 @@ func TestRunnerStartsEachSidecarInAUnitOfItsOwn(t *testing.T) {
 			t.Errorf("the %s unit does not get the socket folder and the kind's user: %s", name, a)
 		}
 	}
-	if fi, err := os.Stat(filepath.Dir(sock)); err != nil || fi.Mode().Perm() != 0o770 {
+	if fi, err := os.Stat(filepath.Dir(sock)); err != nil || fi.Mode().Perm() != 0o770 || fi.Mode()&os.ModeSticky == 0 {
 		t.Errorf("the socket folder is not shared with the units' group: %v, %v", fi.Mode(), err)
 	}
 	if dial := text(t, e.call(sid, "tools/call", `{"name":"dial","arguments":{"path":`+quote(sock)+`}}`)); !strings.HasPrefix(dial, "sidecar ") {

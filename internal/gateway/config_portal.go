@@ -42,6 +42,9 @@ type PortalListener struct {
 	// KeyHeader, on the hub, is the header of the edge's check request that carries the scope's key. The default
 	// is Authorization.
 	KeyHeader string `json:"keyHeader,omitempty"`
+	// ViewWeb, on the hub, holds noVNC's files for the displays of the peers' sessions. The hub serves them itself,
+	// so a peer runs no script on the portal's origin. Without it, the hub uses the view.web of its first kind.
+	ViewWeb string `json:"viewWeb,omitempty"`
 }
 
 // Profile is a privileged server outside Switchboard that a scope can open.
@@ -128,6 +131,9 @@ func (p *PortalListener) complete(stateDir string) error {
 	}
 	if !filepath.IsAbs(p.HostTokenDir) || strings.HasPrefix(filepath.Clean(p.HostTokenDir), "/nix/store/") {
 		return fmt.Errorf("portal: hostTokenDir %q must be an absolute path outside the Nix store", p.HostTokenDir)
+	}
+	if p.ViewWeb != "" && !filepath.IsAbs(p.ViewWeb) {
+		return fmt.Errorf("portal: viewWeb %q must be an absolute path", p.ViewWeb)
 	}
 	if e := p.Endpoints; e != nil {
 		if !httpURL(e.MetricsURL) || (e.DashboardURL != "" && !httpURL(strings.ReplaceAll(e.DashboardURL, "{target}", "t"))) {

@@ -242,6 +242,25 @@ func TestNewProtectedBranchesApplyWhileASessionIsLive(t *testing.T) {
 	}
 }
 
+func TestALiveSessionStaysReachableAfterAnEditOfItsProject(t *testing.T) {
+	t.Parallel()
+	// Arrange: an edit puts a new project value in the table while the session is live.
+	e := projectEnv(t)
+	e.addProject(Project{Name: "app", Kind: "code", MaxSessions: 2})
+	app := e.inApp()
+	sid := app.open()
+	_, _, err := e.srv.UpdateProject("app", ProjectChange{MaxSessions: ptr(3)})
+	must(t, err)
+
+	// Act
+	r := app.do(http.MethodPost, sid, `{"jsonrpc":"2.0","id":"c1","method":"tools/list","params":{}}`)
+
+	// Assert
+	if r.status != http.StatusOK {
+		t.Errorf("a call after the edit = %d %s, want 200", r.status, r.body)
+	}
+}
+
 func TestALowerSessionLimitAppliesToTheNextSession(t *testing.T) {
 	t.Parallel()
 	// Arrange

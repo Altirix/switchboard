@@ -52,6 +52,10 @@ let
     (lib.optionalAttrs (portalSettings != { }) {
       portal.hostTokenDir = cfg.gateway.hostTokenDir;
     })
+    # The hub serves noVNC's files for the displays of the peers' sessions itself (docs/design.md, section 12.7).
+    (lib.optionalAttrs (portalSettings != { } && !(portalSettings ? viewWeb)) {
+      portal.viewWeb = "${pkgs.novnc}/share/webapps/novnc";
+    })
     # The profiles that a scope may open, on the hub (docs/gateway.md, section 10.4).
     (lib.optionalAttrs (cfg.gateway.profiles != { }) {
       portal.profiles = cfg.gateway.profiles;
@@ -84,17 +88,42 @@ let
       };
     })
   ];
-  # The runner's config (docs/nixos.md, section 4): each kind of the gateway, with its user and limits.
+  # The commands of a gateway's kind that the runner may start (docs/nixos.md, section 4): the server, each endpoint's
+  # own server, each sidecar, the cache's builder and a render view's builder. The runner refuses any other command
+  # and env, so it takes them from the same settings as the gateway: the owner writes them once.
+  commandOf =
+    c:
+    builtins.intersectAttrs {
+      command = null;
+      env = null;
+    } c;
+  runnerCommands =
+    k:
+    {
+      server = commandOf (k.server or { });
+    }
+    // lib.optionalAttrs (k ? sidecars) { sidecars = lib.mapAttrs (_: commandOf) k.sidecars; }
+    // lib.optionalAttrs (k ? endpoints) {
+      endpoints = lib.mapAttrs (_: e: { server = commandOf e.server; }) (
+        lib.filterAttrs (_: e: (e.server or null) != null) k.endpoints
+      );
+    }
+    // lib.optionalAttrs (k ? cache) { cache = commandOf k.cache; }
+    // lib.optionalAttrs ((k.view.type or "") == "render") { view = commandOf k.view; };
+  # The kinds that a remote runner runs. The local runner does not start them.
+  remoteKinds = lib.concatMap (r: r.kinds or [ ]) (lib.attrValues (runnersSettings.remote or { }));
+  # The runner's config (docs/nixos.md, section 4): each kind of the gateway, with its user, limits and commands.
   runnerSettings = {
     socket = runnerSocket;
     socketGroup = "switchboard";
+    socketUser = "switchboard";
     inherit (cfg.gateway.settings) stateDir;
     group = "switchboard";
     systemdRun = "${config.systemd.package}/bin/systemd-run";
     systemctl = "${config.systemd.package}/bin/systemctl";
-    kinds = lib.mapAttrs (name: _: { user = cfg.runner.user; } // (cfg.runner.kinds.${name} or { })) (
-      cfg.gateway.settings.kinds or { }
-    );
+    kinds = lib.mapAttrs (
+      name: k: { user = cfg.runner.user; } // (cfg.runner.kinds.${name} or { }) // runnerCommands k
+    ) (removeAttrs (cfg.gateway.settings.kinds or { }) remoteKinds);
   };
   # The remote runner's config (docs/nixos.md, section 4.1): its gateway, its token and CA as credentials, and each
   # kind with its own command, user and limits. The gateway sends no command.

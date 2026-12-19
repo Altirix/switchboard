@@ -18,6 +18,7 @@ import (
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
 	"github.com/Altirix/switchboard/internal/gitx"
 	"github.com/Altirix/switchboard/internal/mcptest"
 	"github.com/Altirix/switchboard/internal/testmcp"
@@ -81,7 +82,7 @@ func newEnvWith(t *testing.T, caps, kind string) *env {
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	t.Cleanup(srv.Shutdown)
-	return &env{state: state, cap: capability, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: ts.Client()}}
+	return &env{state: state, cap: capability, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: gatewaytest.Client(ts.Client())}}
 }
 
 func (e *env) open() string {

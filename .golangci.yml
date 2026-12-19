@@ -1,5 +1,5 @@
 # Lint and format rules (docs/developer-guide.md, section 4). Run: make lint. Fix formatting: make fmt.
-# New code must pass. Do not add a nolint comment without the reason after it.
+# New code must pass. Do not add a nolint comment without the reason after it. make nolint counts them: the count only goes down.
 version: "2"
 
 linters:
@@ -80,11 +80,22 @@ linters:
       require-explanation: true
       require-specific: true
     forbidigo:
+      # With type information, a method call matches as <package>.<type>.<method>, such as testing.T.Skip.
+      analyze-types: true
       forbid:
-        - pattern: ^(t|b|f)\.Skip(Now|f)?$
+        - pattern: ^testing\.(T|B|F|TB)\.Skip(Now|f)?$
           msg: A skipped test hides a gap. Fix the test or delete it.
         - pattern: ^time\.Sleep$
           msg: Tests and code wait on a signal or a fake clock, never on a sleep.
+        # docs/developer-guide.md, section 14: every read of outside input has a bound.
+        - pattern: ^io\.ReadAll$
+          msg: Read with a bound, with guard.ReadAll.
+        - pattern: ^bufio\.Reader\.Read(String|Bytes)$
+          msg: A line may be of any length. Read with a bound, with guard.ReadAll or a bounded line reader.
+        # docs/developer-guide.md, section 14: every child process gets an explicit environment.
+        - pattern: ^exec\.Command(Context)?$
+          pkg: ^os/exec$
+          msg: Start a process with guard.Command or guard.Detached, which give it an explicit environment.
     depguard:
       rules:
         # Pure packages: no I/O, no clock, no randomness, no network. The caller does the I/O and passes data in.
@@ -121,6 +132,14 @@ linters:
       # In a test, a wrong type assertion fails the test, and a slice that grows costs nothing that matters.
       - path: _test\.go
         linters: [forcetypeassert, prealloc]
+      # internal/guard is the one place that reads to the end and starts a process.
+      - path: internal/guard/
+        linters: [forbidigo]
+        text: guard\.(ReadAll|Command)
+      # A test, and the test support of the MCP tests and the portal demo, reads its own server's answers, and may start its own processes.
+      - path: (_test\.go|internal/testmcp/|internal/mcptest/|ci/cmd/portaldemo/)
+        linters: [forbidigo]
+        text: guard\.(ReadAll|Command)
       # The MCP listener writes JSON-RPC as application/json with nosniff, which a browser does not render as HTML.
       # gosec's taint search stops at a depth limit, so it reports this write in some runs and not in others.
       - path: internal/gateway/server\.go

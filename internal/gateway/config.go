@@ -156,6 +156,22 @@ func LoadConfig(path string) (Config, error) {
 	return ParseConfig(b)
 }
 
+// Warnings are the weak parts of a valid config, as text for the log and for -check. The gateway starts with them.
+func (c *Config) Warnings() []string {
+	switch {
+	case len(c.TrustedProxies) > 0:
+		return nil
+	case c.Scopes == ScopesRequired:
+		// The gateway reads a scope only from trustedProxies, so it refuses every request.
+		return []string{"scopes is required, but trustedProxies is empty: every request is refused. " +
+			"Set trustedProxies to the edge's addresses"}
+	}
+	// Without a name from the edge, the session's secret id is the only credential (docs/gateway.md, section 12.1).
+	return []string{"no edge names the clients: the secret session id alone opens a session. " +
+		"Set trustedProxies to the edge's addresses, and let the edge set X-MCP-Client or X-Switchboard-Scope. " +
+		"Or set scopes to required"}
+}
+
 // ParseConfig reads a config. Unknown fields are errors, so a typing mistake does not pass in silence. It checks
 // the config itself, not the host: it reads no file and opens no port. The error joins every problem that it finds,
 // one for each part of the config, so a fix of one problem does not only show the next.

@@ -36,3 +36,25 @@ func BenchmarkCheck(b *testing.B) {
 		Check(p, u)
 	}
 }
+
+// BenchmarkCheckCommits checks a push of as many commits as the default limit, of 5 paths each, that the gate allows.
+func BenchmarkCheckCommits(b *testing.B) {
+	p := basePolicy()
+	p.AllPaths, p.DeniedPaths = true, []string{"boards/power/", "boards/io/", "lib/"}
+	u := baseUpdate()
+	u.Commits = nil
+	for i := range DefaultMaxCommits {
+		c := Commit{ID: tipA}
+		for j := range 5 {
+			c.Paths = append(c.Paths, fmt.Sprintf("boards/main/f%03d.kicad_sch", (i+j)%100))
+		}
+		u.Commits = append(u.Commits, c)
+	}
+	if r := Check(p, u); r != nil {
+		b.Fatalf("Check = %+v, want nil", r)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		Check(p, u)
+	}
+}

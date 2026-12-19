@@ -8,19 +8,18 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 
 	"github.com/Altirix/switchboard/ci/cliutil"
 	"github.com/Altirix/switchboard/ci/coverage"
+	"github.com/Altirix/switchboard/internal/guard"
 )
 
 type config struct {
@@ -41,8 +40,8 @@ func gitDiff(base string) (io.Reader, error) {
 	if strings.HasPrefix(base, "-") {
 		return nil, fmt.Errorf("base %q looks like an option, not a git ref", base)
 	}
-	//nolint:gosec // base is a git ref from the developer or CI, passed as one argument with no shell
-	cmd := exec.CommandContext(context.Background(), "git", "diff", "--unified=0", "--no-color", "--no-ext-diff",
+	// base is a git ref from the developer or CI, passed as one argument with no shell.
+	cmd := guard.Detached(os.Environ(), "git", "diff", "--unified=0", "--no-color", "--no-ext-diff",
 		base, "--", "*.go")
 	out, err := cmd.Output()
 	if err != nil {

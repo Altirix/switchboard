@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/child"
+	"github.com/Altirix/switchboard/internal/guard"
 	"github.com/Altirix/switchboard/internal/logtext"
 )
 
@@ -100,7 +101,7 @@ func (c *Client) call(ctx context.Context, method, path string, body any) (*http
 // refusal is the runner's answer to a request that it did not run. The runner wrote it: it is cut short, and has no
 // line break that could forge a line of the gateway's log.
 func refusal(resp *http.Response) error {
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+	b, _ := guard.ReadAll(resp.Body, 1024)
 	return fmt.Errorf("runner: %s", logtext.Clean(strings.TrimSpace(string(b))))
 }
 

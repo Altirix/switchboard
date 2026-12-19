@@ -11,3 +11,4 @@ unleash:
     - internal/testcmd/
     - internal/runnertest/
     - internal/gittest/
+    - internal/gateway/gatewaytest/

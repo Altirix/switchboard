@@ -7,9 +7,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/Altirix/switchboard/internal/guard"
 )
 
 // Playwright is the shooter of make design-review: the design check of ci/e2e with DESIGN_SHOTS_DIR set. It installs
@@ -88,9 +89,9 @@ func Chromium(root string, log io.Writer) Renderer {
 }
 
 func command(ctx context.Context, dir string, log io.Writer, env []string, name string, args ...string) error {
-	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // npm, npx and node, with the arguments of this file
+	// npm, npx and node, with the arguments of this file.
+	cmd := guard.Command(ctx, append(os.Environ(), env...), name, args...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, log, log
-	cmd.Env = append(os.Environ(), env...)
 	_, _ = io.WriteString(log, "$ "+name+" "+strings.Join(args, " ")+"   (in "+dir+")\n")
 	return cmd.Run()
 }

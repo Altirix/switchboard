@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/child"
+	"github.com/Altirix/switchboard/internal/guard"
 	"github.com/Altirix/switchboard/internal/runner"
 )
 
@@ -32,8 +34,9 @@ func (a *Agent) startUnit(spec runner.UnitSpec, withStdin bool, stdout, stderr i
 	if !a.claim(spec.Unit) {
 		return nil, nil, fmt.Errorf("unit %s runs already", spec.Unit)
 	}
-	//nolint:gosec,noctx // G204: the arguments come from the runner's own config. The unit outlives the request.
-	cmd := exec.Command(a.cfg.SystemdRun, runner.UnitArgs(spec)...)
+	// The arguments come from the runner's own config. The unit outlives the request, so no context ends it.
+	// systemd-run gets the agent's environment.
+	cmd := guard.Detached(os.Environ(), a.cfg.SystemdRun, runner.UnitArgs(spec)...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	var stdin io.WriteCloser
 	var err error
@@ -277,7 +280,7 @@ func (a *Agent) usage(w http.ResponseWriter, r *http.Request) {
 
 // logs streams the lines of a session's sidecars until the session ends or the gateway closes the stream.
 func (a *Agent) logs(w http.ResponseWriter, r *http.Request) {
-	b, err := io.ReadAll(io.LimitReader(r.Body, maxBody))
+	b, err := guard.ReadAll(r.Body, maxBody)
 	var req StartRequest
 	if err == nil {
 		req, err = ParseStart(b)

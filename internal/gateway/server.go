@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -22,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/child"
+	"github.com/Altirix/switchboard/internal/guard"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
 
 	"github.com/Altirix/switchboard/internal/logtext"
@@ -59,8 +59,10 @@ const maxBatch = 100
 
 // Options are the parts of the outside world that a test can replace.
 type Options struct {
-	Log   *slog.Logger
-	Now   func() time.Time
+	Log *slog.Logger
+	Now func() time.Time
+	// NewID makes a session's public handle (Session.ID). The secret Mcp-Session-Id is the handle, a dot and 128
+	// random bits, and the gateway makes that part itself.
 	NewID func() string
 	// Heartbeat is the time between comment lines on an idle GET stream. Zero means 25 seconds.
 	Heartbeat time.Duration
@@ -132,8 +134,7 @@ func New(cfg Config, opt Options) (*Server, error) {
 		opt.Now = time.Now
 	}
 	if opt.NewID == nil {
-		// 128 random bits in base32: visible ASCII, as the transport asks.
-		opt.NewID = rand.Text
+		opt.NewID = newHandle
 	}
 	if opt.Usage == nil {
 		opt.Usage = (*child.Process).Usage
@@ -171,6 +172,7 @@ func New(cfg Config, opt Options) (*Server, error) {
 		return nil, err
 	}
 	s.edge = edge
+	warn(opt.Log, cfg.Warnings())
 	for _, name := range cfg.KindNames() {
 		k, err := s.newKind(name, cfg.Kinds[name])
 		if err != nil {
@@ -191,6 +193,13 @@ func New(cfg Config, opt Options) (*Server, error) {
 		}
 	}
 	return s, nil
+}
+
+// warn logs the weak parts of the config at start.
+func warn(log *slog.Logger, warnings []string) {
+	for _, w := range warnings {
+		log.Warn("weak config", "warning", w)
+	}
 }
 
 func (s *Server) newKind(name string, k Kind) (*kindState, error) {
@@ -275,7 +284,8 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request, p *project, ep *en
 		http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.cfg.MaxBody))
+	// MaxBytesReader fails first, at the same limit, and makes the server close the connection after the answer.
+	body, err := guard.ReadAll(http.MaxBytesReader(w, r.Body, s.cfg.MaxBody), s.cfg.MaxBody)
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
@@ -317,18 +327,18 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request, p *project, ep *en
 }
 
 // lookup finds the session of a request, or gives the HTTP status for a missing (400) or unknown (404) id, or for
-// another scope (403). A session is known only at the address of its project and endpoint, and only to the caller
-// that the edge named when it opened: the id alone, such as from a commit's trailer, does not reach it.
+// another scope (403). A session is known only by its secret id, at the address of its project and endpoint, and only
+// to the caller that the edge named when it opened. Its handle, such as from a commit's trailer, does not reach it.
 func (s *Server) lookup(sid string, p *project, ep *endpoint, c caller) (*Session, int) {
 	if sid == "" {
 		return nil, http.StatusBadRequest
 	}
 	// gosec follows a request header through a function call into the session's paths, but not through a map read.
 	s.mu.Lock()
-	sess := s.sessions[sid]
+	sess := s.sessions[handleOf(sid)]
 	s.mu.Unlock()
 	switch {
-	case sess == nil || sess.project != p || sess.endpoint != ep || sess.edge.client != c.client:
+	case sess == nil || !sess.opens(sid) || sess.project.Name != p.Name || sess.endpoint != ep || sess.edge.client != c.client:
 		return nil, http.StatusNotFound
 	case sess.edge.scope != c.scope:
 		return nil, http.StatusForbidden
@@ -425,7 +435,7 @@ func (s *Server) initialize(w http.ResponseWriter, r *http.Request, p *project, 
 	if probe.Instructions != "" {
 		res["instructions"] = probe.Instructions
 	}
-	w.Header().Set(HeaderSession, sess.id)
+	w.Header().Set(HeaderSession, sess.secret)
 	writeMessages(w, http.StatusOK, []jsonrpc.Message{result(m.ID, res)}, false)
 }
 

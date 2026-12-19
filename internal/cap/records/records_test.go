@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
 	"github.com/Altirix/switchboard/internal/mcptest"
 	"github.com/Altirix/switchboard/internal/reduce/records"
 	"github.com/Altirix/switchboard/internal/testmcp"
@@ -36,6 +38,7 @@ type env struct {
 	cap *Capability
 	srv *gateway.Server
 	mcp *mcptest.Client
+	log *mcptest.LogBuffer
 }
 
 // remote makes the project's "GitHub" with files, by path.
@@ -62,7 +65,8 @@ func newEnvWith(t *testing.T, caps, kind string, files map[string]string) *env {
 		t.Fatal(err)
 	}
 	var capability *Capability
-	srv, err := gateway.New(cfg, gateway.Options{Capabilities: map[string]gateway.Factory{
+	log := &mcptest.LogBuffer{}
+	srv, err := gateway.New(cfg, gateway.Options{Log: slog.New(slog.NewTextHandler(log, nil)), Capabilities: map[string]gateway.Factory{
 		workspace.Name: workspace.New, unitscap.Name: unitscap.New, storecap.Name: storecap.New,
 		Name: func(env gateway.CapabilityEnv) (gateway.Capability, error) {
 			c, err := New(env)
@@ -84,7 +88,7 @@ func newEnvWith(t *testing.T, caps, kind string, files map[string]string) *env {
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	t.Cleanup(srv.Shutdown)
-	return &env{cap: capability, srv: srv, cfg: &cfg, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: ts.Client()}}
+	return &env{cap: capability, srv: srv, cfg: &cfg, log: log, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: gatewaytest.Client(ts.Client())}}
 }
 
 // open starts a session and gives its id and work dir.

@@ -20,6 +20,7 @@ import (
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
 	"github.com/Altirix/switchboard/internal/gitx"
 	"github.com/Altirix/switchboard/internal/mcptest"
 	"github.com/Altirix/switchboard/internal/runner"
@@ -120,7 +121,7 @@ func newEnvWith(t *testing.T, relay, withRunner bool) *env {
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	t.Cleanup(srv.Shutdown)
-	return &env{cfg: cfg, srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: ts.Client()}, cap: capability, fake: fake}
+	return &env{cfg: cfg, srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: gatewaytest.Client(ts.Client())}, cap: capability, fake: fake}
 }
 
 // startRunner starts a runner with the fakes of systemd-run and systemctl. It gives the socket and the folder of
@@ -140,9 +141,11 @@ func startRunner(t *testing.T, state string) (string, string) {
 	ctl := runnertest.Link(t, fake, "systemctl")
 	rc := runner.Config{
 		Socket: filepath.Join(dir, "r.sock"), StateDir: state, Group: "switchboard", SystemdRun: run, Systemctl: ctl,
-		Kinds: map[string]runner.Kind{"eda": {User: "switchboard-server"}},
+		Kinds: map[string]runner.Kind{"eda": {User: "switchboard-server", Server: runner.Command{
+			Command: []string{os.Args[0]}, Env: map[string]string{testmcp.EnvVar: "serve"},
+		}}},
 	}
-	l, err := runner.Listen(context.Background(), rc, nil)
+	l, err := runner.Listen(context.Background(), rc, os.Getuid(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

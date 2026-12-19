@@ -4,14 +4,18 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"path"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -20,6 +24,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/logtext"
 )
 
 // This file is the hub: one portal for the gateways of several hosts (docs/design.md, section 12.7). The hub reads
@@ -158,13 +163,9 @@ func (p *Portal) newPeer(name, rawURL, tokenFile string, token []byte) *peer {
 	pe := &peer{name: name, base: base, token: token, tokenFile: tokenFile, nix: tokenFile == ""}
 	pe.proxy = &httputil.ReverseProxy{
 		// The proxy sends each write of the event stream to the browser at once, as it does for any stream.
-		Rewrite:      func(r *httputil.ProxyRequest) { p.toPeer(pe, r) },
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) { p.peerDown(w, r, pe, err) },
-		// A peer sets no cookie on the portal's origin, such as one in place of the edge's sign-in.
-		ModifyResponse: func(resp *http.Response) error {
-			resp.Header.Del("Set-Cookie")
-			return nil
-		},
+		Rewrite:        func(r *httputil.ProxyRequest) { p.toPeer(pe, r) },
+		ErrorHandler:   func(w http.ResponseWriter, r *http.Request, err error) { p.peerDown(w, r, pe, err) },
+		ModifyResponse: func(resp *http.Response) error { return p.fromPeer(pe, resp) },
 	}
 	return pe
 }
@@ -180,8 +181,11 @@ func (p *Portal) tokenOf(pe *peer) ([]byte, error) {
 type peerTokenKey struct{}
 
 // passToPeer passes a request on to a peer with the peer's token. Without a good token file, it answers with the
-// problem and passes nothing on.
+// problem and passes nothing on. mayPass keeps what the hub serves or refuses itself.
 func (p *Portal) passToPeer(w http.ResponseWriter, r *http.Request, pe *peer) {
+	if !p.mayPass(w, r, pe) {
+		return
+	}
 	token, err := p.tokenOf(pe)
 	if err != nil {
 		pe.tokenFailed(err)
@@ -232,8 +236,15 @@ func (p *Portal) toPeer(pe *peer, r *httputil.ProxyRequest) {
 	r.Out.Header.Set(HeaderHosts, strings.Join(p.hostsOf(), ","))
 }
 
-// peerDown answers when a peer does not answer a request that the hub passed on.
+// peerDown answers when a peer does not answer a request that the hub passed on, or gives an answer that the hub
+// refuses.
 func (p *Portal) peerDown(w http.ResponseWriter, r *http.Request, pe *peer, err error) {
+	if refused := (refusedAnswerError{}); errors.As(err, &refused) {
+		p.opt.Log.Warn("portal hub: refused an answer of a peer", "host", logtext.Clean(pe.name), "path", logtext.Clean(r.URL.Path), "reason", logtext.Clean(refused.why))
+		p.render(w, r, http.StatusBadGateway, "notfound", "Refused", "hosts",
+			fmt.Sprintf("Host %s gave an answer that the hub does not pass on: %s.", pe.name, refused.why))
+		return
+	}
 	pe.failed(p.opt.Now(), err)
 	p.render(w, r, http.StatusBadGateway, "notfound", "Unreachable", "hosts",
 		fmt.Sprintf("Host %s does not answer. Its sessions go on running. Try again later, or check the gateway on that host.", pe.name))
@@ -531,4 +542,187 @@ func (p *Portal) hubRoutes(m *http.ServeMux) {
 	if p.hub != nil {
 		m.HandleFunc("PUT /api/v1/scopes/held", p.apiSetHeld)
 	}
+}
+
+// A peer must not run its own script on the portal's origin (docs/design.md, section 12.7): a peer that runs hostile
+// samples or web pages could then call the hub's API as the owner. Every host runs the same binary, so the pages need
+// no script of a peer. The hub serves /static itself, serves a display's page and files from its own view.web, and
+// passes on only the answers whose type cannot run: a page under the hub's policy, JSON, the event stream, text,
+// images and downloads.
+
+// refusedAnswerError is a peer's answer that the hub does not pass on.
+type refusedAnswerError struct{ why string }
+
+func (e refusedAnswerError) Error() string { return e.why }
+
+// peerHeaders are the headers of a peer's answer that the hub passes on. The hub sets the security headers itself,
+// and a peer sets no cookie, CORS, cache clearing, reporting or service worker scope on the portal's origin.
+var peerHeaders = []string{
+	"Accept-Ranges", "Cache-Control", "Content-Disposition", "Content-Encoding", "Content-Length", "Content-Range",
+	"Content-Type", "Date", "ETag", "Last-Modified", "Location", "Retry-After", "Vary", "X-Accel-Buffering",
+}
+
+// socketHeaders are the headers of a peer's switch to a display's WebSocket that the hub passes on.
+var socketHeaders = []string{"Connection", "Date", "Sec-WebSocket-Accept", "Sec-WebSocket-Extensions", "Sec-WebSocket-Protocol", "Upgrade"}
+
+// inertCSP is the policy of each answer of a peer that is not a page: a document of it, such as an SVG opened on its
+// own, runs no script, loads nothing and has an origin of its own.
+const inertCSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'; sandbox"
+
+// inertTypes are the types of a peer's answer that the hub passes on, other than a page and a download. With nosniff,
+// a browser runs none of them as a script or a style.
+var inertTypes = map[string]bool{
+	"application/json": true, "text/event-stream": true, "text/plain": true,
+	"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true, "image/svg+xml": true,
+}
+
+// fromPeer checks a peer's answer and sets the hub's own security headers on it. It refuses an answer of a type that
+// a browser could run, and a redirect out of the portal.
+func (p *Portal) fromPeer(pe *peer, resp *http.Response) error {
+	keep := peerHeaders
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		keep = socketHeaders
+	}
+	h := make(http.Header, len(keep)+4)
+	for _, k := range keep {
+		if v := resp.Header.Values(k); len(v) > 0 {
+			h[k] = v
+		}
+	}
+	resp.Header = h
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		return nil
+	}
+	if loc := h.Get("Location"); loc != "" && !localPath(loc) {
+		return refusedAnswerError{"a redirect to another site"}
+	}
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", "same-origin")
+	h.Set("Content-Security-Policy", inertCSP)
+	ctype := h.Get("Content-Type")
+	media, _, err := mime.ParseMediaType(ctype)
+	switch {
+	case ctype == "" && (resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified || resp.ContentLength == 0):
+		return nil
+	case ctype == "" || err == nil && media == "application/octet-stream":
+		// A download: the browser saves it and shows nothing.
+		h.Set("Content-Type", "application/octet-stream")
+		if d := h.Get("Content-Disposition"); !strings.HasPrefix(strings.ToLower(d), "attachment") {
+			h.Set("Content-Disposition", "attachment")
+		}
+		return nil
+	case err != nil:
+		return refusedAnswerError{"an answer of no valid type"}
+	case media == "text/html":
+		h.Set("Content-Security-Policy", pageCSP(p.peerFrames(pe)))
+	case !inertTypes[media]:
+		return refusedAnswerError{"an answer of the type " + media}
+	}
+	// One type: a browser could read a second one.
+	h.Set("Content-Type", ctype)
+	return nil
+}
+
+// localPath reports whether a redirect's address is a path of the portal's origin.
+func localPath(loc string) bool {
+	u, err := url.Parse(loc)
+	return err == nil && u.Scheme == "" && u.Host == "" && strings.HasPrefix(loc, "/") &&
+		!strings.HasPrefix(loc, "//") && !strings.HasPrefix(loc, `/\`)
+}
+
+// safeOrigin is an origin that may stand in a Content-Security-Policy: a scheme, a host name or address, and a port.
+var safeOrigin = regexp.MustCompile(`^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$`)
+
+// peerFrames gives the origins that a page of a peer may frame: the hub's own, and the views of the peer's kinds as
+// it last told them. The peer chooses these, so each must be a plain origin, and a sidecar display is the portal's.
+func (p *Portal) peerFrames(pe *peer) []string {
+	frames := slices.Clone(p.frames)
+	pe.mu.Lock()
+	kinds := pe.info.KindDetails
+	pe.mu.Unlock()
+	for _, k := range kinds {
+		v := k.View
+		if v == nil || v.Type != gateway.ViewVNC {
+			continue
+		}
+		o := "'self'"
+		if v.Sidecar == "" {
+			u, err := url.Parse(v.SessionURL("p", "s"))
+			if err != nil || !safeOrigin.MatchString(u.Scheme+"://"+u.Host) {
+				continue
+			}
+			o = u.Scheme + "://" + u.Host
+		}
+		frames = append(frames, o)
+	}
+	slices.Sort(frames)
+	return slices.Compact(frames)
+}
+
+// mayPass keeps the requests under a peer that the hub answers itself: a static file, which only the hub serves, and
+// the files of a peer's display, which the hub serves from its own view.web. It refuses a WebSocket other than a
+// display's, and one from another site. It reports whether the request may go on to the peer.
+func (p *Portal) mayPass(w http.ResponseWriter, r *http.Request, pe *peer) bool {
+	if rest := path.Clean(strings.TrimPrefix(r.URL.Path, "/"+pe.name)); rest == "/static" || strings.HasPrefix(rest, "/static/") {
+		p.notFound(w, r)
+		return false
+	}
+	kind, file, display := displayOf(strings.TrimPrefix(r.URL.EscapedPath(), "/"+pe.name))
+	socket := display && file == "websockify"
+	switch {
+	case r.Header.Get("Upgrade") != "" && !socket:
+		http.Error(w, "Refused: the hub passes on only the WebSocket of a display.", http.StatusBadRequest)
+		return false
+	case socket:
+		if origin := r.Header.Get("Origin"); origin == "" || sameSite(r, origin) != nil {
+			http.Error(w, "Refused: a WebSocket to a display needs the Origin of the portal's page.", http.StatusForbidden)
+			return false
+		}
+		return true
+	case display:
+		p.peerDisplayFile(w, r, pe, kind, file)
+		return false
+	}
+	return true
+}
+
+// displayOf splits an escaped path under a peer that names a file of a session's display:
+// /views/<kind>/<session>/display/<file>. A render's images are under /views/<kind>/images.
+func displayOf(rest string) (kind, file string, ok bool) {
+	parts := strings.SplitN(strings.TrimPrefix(rest, "/"), "/", 5)
+	if len(parts) < 5 || parts[0] != "views" || parts[2] == "images" || parts[3] != "display" {
+		return "", "", false
+	}
+	return parts[1], parts[4], true
+}
+
+// peerDisplayFile serves a file of the display of a peer's session, from the view.web of the hub's own first kind
+// with a sidecar display. The peer's display draws the same through any noVNC: only its WebSocket comes from the
+// peer. A hub without such a folder shows none of a peer's displays.
+func (p *Portal) peerDisplayFile(w http.ResponseWriter, r *http.Request, pe *peer, kind, file string) {
+	pe.mu.Lock()
+	known := slices.ContainsFunc(pe.info.KindDetails, func(k gateway.KindInfo) bool {
+		return k.Name == kind && k.View != nil && k.View.Sidecar != ""
+	})
+	pe.mu.Unlock()
+	if !known || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+		p.notFoundView(w, r)
+		return
+	}
+	web := p.cfg.ViewWeb
+	if web == "" {
+		kinds := p.srv.Kinds()
+		if i := slices.IndexFunc(kinds, func(k gateway.KindInfo) bool { return k.View != nil && k.View.Web != "" }); i >= 0 {
+			web = kinds[i].View.Web
+		}
+	}
+	if web == "" {
+		p.render(w, r, http.StatusNotFound, "notfound", "No display", "views",
+			"The hub shows the display of host "+pe.name+" only with noVNC's files of its own. Set portal.viewWeb.")
+		return
+	}
+	p.secure(w.Header())
+	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+	p.displayFile(w, r, web, "/"+file)
 }

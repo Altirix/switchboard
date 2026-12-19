@@ -19,15 +19,21 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/guard"
 )
 
 // Config is the runner's config file. The NixOS module writes it.
 type Config struct {
 	// Socket is the path of the runner's unix socket.
 	Socket string `json:"socket"`
-	// SocketGroup may connect to the socket: the gateway's group.
+	// SocketGroup may open the socket: the gateway's group.
 	SocketGroup string `json:"socketGroup"`
+	// SocketUser is the only user whose connections the runner answers: the gateway's user. The servers share the
+	// socket's group, so the group alone does not keep them out.
+	SocketUser string `json:"socketUser"`
 	// StateDir is the gateway's state folder.
 	StateDir string `json:"stateDir"`
 	// Group is the group of each unit, so the gateway and the server share the session's files.
@@ -39,7 +45,7 @@ type Config struct {
 	Kinds map[string]Kind `json:"kinds"`
 }
 
-// Kind is what the runner sets for each unit of a kind.
+// Kind is what the runner sets for each unit of a kind, and the commands that the units may run.
 type Kind struct {
 	// User runs the server. It must not be root.
 	User string `json:"user"`
@@ -47,6 +53,14 @@ type Kind struct {
 	// cap of the limits that a spawn of a session may ask for.
 	MemoryMax string `json:"memoryMax,omitempty"`
 	TasksMax  string `json:"tasksMax,omitempty"`
+	// Server, Endpoints, Sidecars, Cache and View are the kind's commands, as in the gateway's config: a spawn runs
+	// one of them, or is refused. Endpoints holds only the endpoints with a server of their own, and View only a
+	// render view's builder.
+	Server    Command             `json:"server"`
+	Endpoints map[string]Endpoint `json:"endpoints,omitempty"`
+	Sidecars  map[string]Command  `json:"sidecars,omitempty"`
+	Cache     *Command            `json:"cache,omitempty"`
+	View      *Command            `json:"view,omitempty"`
 }
 
 // LoadConfig reads and checks a config file.
@@ -71,6 +85,9 @@ func (c *Config) complete() error {
 	if !filepath.IsAbs(c.Socket) || !filepath.IsAbs(c.StateDir) || c.Group == "" {
 		problems = append(problems, errors.New("config: an absolute socket and stateDir, and a group, are required"))
 	}
+	if c.SocketUser == "" {
+		problems = append(problems, errors.New("config: a socketUser is required: the gateway's user"))
+	}
 	if c.SystemdRun == "" {
 		c.SystemdRun = "systemd-run"
 	}
@@ -82,11 +99,14 @@ func (c *Config) complete() error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Kinds)) {
 		k := c.Kinds[name]
-		if !nameRE.MatchString(name) || k.User == "" || k.User == "root" {
-			problems = append(problems, fmt.Errorf("config: kind %q needs a name and a user that is not root", name))
+		if !nameRE.MatchString(name) || k.User == "" || k.User == "root" || k.User == c.SocketUser {
+			problems = append(problems, fmt.Errorf("config: kind %q needs a name and a user that is neither root nor the socketUser", name))
 			continue
 		}
 		if _, err := k.cap(); err != nil {
+			problems = append(problems, fmt.Errorf("config: kind %s: %w", name, err))
+		}
+		if err := k.checkCommands(); err != nil {
 			problems = append(problems, fmt.Errorf("config: kind %s: %w", name, err))
 		}
 	}
@@ -102,6 +122,8 @@ type Server struct {
 	// units are the units that run now, with the folder that each may bind in, so a signal or a bind goes only to a
 	// unit that this runner started.
 	units map[string]string
+	// binding holds one bind at a time, from the freeze of the slice to its thaw.
+	binding sync.Mutex
 }
 
 // NewServer makes a runner.
@@ -193,8 +215,9 @@ func (s *Server) run(c *net.UnixConn, unit, dir string, args []string, sidecar b
 	}
 	defer func() { _ = f.Close() }()
 	s.answer(c, Response{Unit: unit}, nil)
-	//nolint:gosec,noctx // G204: the arguments come from the checked request and the runner's config. The unit outlives the request.
-	cmd := exec.Command(s.cfg.SystemdRun, args...)
+	// The arguments come from the checked request and the runner's config. The unit outlives the request, so no
+	// context ends it. systemd-run gets the runner's environment.
+	cmd := guard.Detached(os.Environ(), s.cfg.SystemdRun, args...)
 	cmd.Stderr = &logWriter{log: s.log, unit: unit}
 	build := slices.Contains(args, "--wait")
 	switch {
@@ -265,6 +288,11 @@ func (s *Server) signal(unit, signal string) error {
 // bind makes path read only in a live unit, or writable again, with systemctl bind. The path must be in the unit's
 // working folder and must not be a link: systemd follows a link, so a server could plant one to see another folder.
 // A path that is not there has nothing to protect.
+//
+// systemd reads the path again after the runner's check. A unit of the session could swap in a link between the two
+// and get another folder bound in. So the runner freezes every unit of its slice first, and checks only when systemd
+// says that they are frozen: no unit runs from the check until the bind is in place. A unit that starts in the
+// meantime starts frozen, as its cgroup is in the slice.
 func (s *Server) bind(unit, path string, readOnly bool) error {
 	dir, ok := s.unitDir(unit)
 	if !ok || dir == "" {
@@ -272,6 +300,16 @@ func (s *Server) bind(unit, path string, readOnly bool) error {
 	}
 	if !strings.HasPrefix(path, dir+"/") {
 		return fmt.Errorf("path %s is not inside the unit's folder", path)
+	}
+	s.binding.Lock()
+	defer s.binding.Unlock()
+	defer func() {
+		if err := Systemctl(s.cfg.Systemctl, "thaw", "--", Slice); err != nil {
+			s.log.Error("cannot thaw the units", "error", err.Error())
+		}
+	}()
+	if err := s.freeze(); err != nil {
+		return err
 	}
 	switch resolved, err := filepath.EvalSymlinks(path); {
 	case errors.Is(err, fs.ErrNotExist):
@@ -288,11 +326,28 @@ func (s *Server) bind(unit, path string, readOnly bool) error {
 	return Systemctl(s.cfg.Systemctl, append(args, "--", unit, path, path)...)
 }
 
+// freeze freezes the units of the slice, and checks that systemd has frozen them all. systemd does nothing, and
+// answers that it has worked, when a unit cannot be frozen.
+func (s *Server) freeze() error {
+	if err := Systemctl(s.cfg.Systemctl, "freeze", "--", Slice); err != nil {
+		return err
+	}
+	// The runner's own arguments. It returns at once.
+	out, err := guard.Detached(os.Environ(), s.cfg.Systemctl, "show", "--property=FreezerState", "--value", "--", Slice).Output()
+	if err != nil {
+		return fmt.Errorf("the freezer state of %s: %w", Slice, err)
+	}
+	if state := strings.TrimSpace(string(out)); state != "frozen" {
+		return fmt.Errorf("the units of %s are %q, not frozen: the runner binds nothing while they run", Slice, state)
+	}
+	return nil
+}
+
 // Systemctl runs the systemctl at path, and gives its output in its error. The caller checks the unit: one that the
 // runner started, after "--".
 func Systemctl(path string, args ...string) error {
-	//nolint:gosec,noctx // G204: the verb is the caller's own, and the unit one that the runner started. It returns at once.
-	out, err := exec.Command(path, args...).CombinedOutput()
+	// The verb is the caller's own, and the unit one that the runner started. It returns at once.
+	out, err := guard.Detached(os.Environ(), path, args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("systemctl %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
 	}
@@ -328,34 +383,57 @@ func (s *Server) spawnArgs(r *Request) ([]string, error) {
 	default:
 		ro = append(ro, filepath.Join(project, "samples"), filepath.Join(project, "cache"))
 	}
-	if err := realDir(dir); err != nil {
+	work := filepath.Clean(r.Dir)
+	if work != dir && !strings.HasPrefix(work, dir+"/") {
+		return nil, fmt.Errorf("dir %s is not inside the session folder", r.Dir)
+	}
+	if err := s.allowCommand(r, &k, dir, sockets); err != nil {
+		return nil, err
+	}
+	limits, err := s.limits(r)
+	if err != nil {
+		return nil, err
+	}
+	// systemd resolves the session folder, the socket folder and the samples by their paths in the state folder,
+	// where no unit can write. The unit resolves the working folder and the locked paths in its own view.
+	if err := errors.Join(realDir(dir), realDir(work)); err != nil {
 		return nil, err
 	}
 	// The gateway makes the socket folder only for a kind with sidecars.
 	var tmp string
 	if sockets != "" && realDir(sockets) == nil {
 		rw = append(rw, sockets)
-		if t := filepath.Join(sockets, "tmp"); realDir(t) == nil {
-			tmp = t
+		if tmp, err = sharedTmp(sockets); err != nil {
+			return nil, err
 		}
-	}
-	work := filepath.Clean(r.Dir)
-	if work != dir && !strings.HasPrefix(work, dir+"/") {
-		return nil, fmt.Errorf("dir %s is not inside the session folder", r.Dir)
-	}
-	if err := realDir(work); err != nil {
-		return nil, err
-	}
-	ro = append(ro, s.lockable(work, r.Locked)...)
-	limits, err := s.limits(r)
-	if err != nil {
-		return nil, err
 	}
 	return UnitArgs(UnitSpec{
 		Unit: r.unitName(), User: k.User, Group: s.cfg.Group, Limits: limits,
-		StateDir: s.cfg.StateDir, SessionDir: dir, ReadOnly: ro, Writable: rw, Tmp: tmp, Workdir: work, Grace: r.Grace, Env: r.Env, Command: r.Command,
-		Build: r.Build,
+		StateDir: s.cfg.StateDir, SessionDir: dir, ReadOnly: ro, Locked: s.lockable(work, r.Locked), Writable: rw, Tmp: tmp,
+		Workdir: work, Grace: r.Grace, Env: r.Env, Command: r.Command, Build: r.Build,
 	}), nil
+}
+
+// sharedTmp gives the session's shared /tmp in its socket folder, or "" when the session has none. systemd binds it
+// by its path, later. The units of the session write in the socket folder, so one of them could swap tmp for a link
+// in the meantime, and get another folder at /tmp. The gateway gives the folder the sticky bit: a unit can then not
+// rename or remove an entry of the gateway, the folder's owner. So the runner takes tmp only when it is a folder of
+// that owner, in a folder with the sticky bit or that only its owner may write.
+func sharedTmp(sockets string) (string, error) {
+	var st, tst syscall.Stat_t
+	if err := syscall.Lstat(sockets, &st); err != nil {
+		return "", fmt.Errorf("socket folder: %w", err)
+	}
+	tmp := filepath.Join(sockets, "tmp")
+	switch err := syscall.Lstat(tmp, &tst); {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", nil
+	case err != nil || tst.Mode&syscall.S_IFMT != syscall.S_IFDIR || tst.Uid != st.Uid:
+		return "", fmt.Errorf("the shared /tmp %s is not a folder of the socket folder's owner", tmp)
+	case st.Mode&syscall.S_ISVTX == 0 && st.Mode&0o022 != 0:
+		return "", fmt.Errorf("the socket folder %s has no sticky bit: a unit could swap its tmp for a link", sockets)
+	}
+	return tmp, nil
 }
 
 // limits gives a unit's limits: the kind's cap, or the lower limits that a session's spawn asks for. A probe and a
@@ -371,22 +449,19 @@ func (s *Server) limits(r *Request) (Limits, error) {
 	return c.Apply(r.Limits), nil
 }
 
-// lockable gives the locked paths of a spawn that are in the working folder, there, and not links. systemd follows
-// a link, so a locked link could show the server another folder. systemd reads BindReadOnlyPaths as a list: it splits
-// it at white space and at ":", which starts a destination, and reads quotes and backslashes. A path with one of these
-// is left out, so its name cannot bind a folder of the session over another path of the unit.
+// lockable gives the locked paths of a spawn that are in the working folder. The unit gets them as ReadOnlyPaths:
+// systemd resolves each one in the unit's own view, after it has bound the session folder in, and only takes write
+// access away there. So a link that a unit of the session plants in a locked path cannot bring another folder into
+// view, whenever it swaps it in. systemd reads ReadOnlyPaths as a list: it splits it at white space, and reads quotes
+// and backslashes. A path with one of these, or with ":", is left out.
 func (s *Server) lockable(work string, paths []string) []string {
 	var out []string
 	for _, p := range paths {
-		resolved, err := filepath.EvalSymlinks(p)
 		switch {
 		case !strings.HasPrefix(p, work+"/"):
 			s.log.Warn("a locked path is outside the working folder", "path", p)
 		case strings.ContainsAny(p, " \t:\"'\\"):
 			s.log.Warn("a locked path has a character that systemd reads in a list of paths", "path", p)
-		case errors.Is(err, fs.ErrNotExist):
-		case err != nil || resolved != p:
-			s.log.Warn("a locked path is a link, or cannot be read", "path", p)
 		default:
 			out = append(out, p)
 		}
@@ -418,7 +493,10 @@ type UnitSpec struct {
 	Unit, User, Group             string
 	Limits                        Limits
 	StateDir, SessionDir, Workdir string
-	ReadOnly                      []string
+	// ReadOnly are folders of the state folder bound in read only, such as the samples.
+	ReadOnly []string
+	// Locked are paths in the unit's view that it gets read only, such as the units that the session does not hold.
+	Locked []string
 	// Writable are more folders bound in writable, such as the session's socket folder.
 	Writable []string
 	// Tmp, when set, is bound at /tmp and /var/tmp in place of a private /tmp, so the units of a session share it.
@@ -456,6 +534,9 @@ func UnitArgs(u UnitSpec) []string {
 	}
 	for _, p := range u.ReadOnly {
 		args = append(args, "--property=BindReadOnlyPaths=-"+p)
+	}
+	for _, p := range u.Locked {
+		args = append(args, "--property=ReadOnlyPaths=-"+p)
 	}
 	for _, h := range hardening {
 		if h == privateTmp && u.Tmp != "" {
@@ -498,16 +579,18 @@ func (w *logWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Listen makes the runner's socket, readable and writable by the owner and SocketGroup only.
-func Listen(ctx context.Context, cfg Config, chownGroup func(path string) error) (net.Listener, error) {
+// Listen makes the runner's socket, readable and writable by the owner and SocketGroup only. The listener gives only
+// the connections of the user with the ID peer: SocketUser's.
+func Listen(ctx context.Context, cfg Config, peer int, chownGroup func(path string) error) (net.Listener, error) {
 	if err := os.Remove(cfg.Socket); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("old socket: %w", err)
 	}
 	var lc net.ListenConfig
-	l, err := lc.Listen(ctx, "unix", cfg.Socket)
+	inner, err := lc.Listen(ctx, "unix", cfg.Socket)
 	if err != nil {
 		return nil, fmt.Errorf("listen: %w", err)
 	}
+	l := &peerListener{Listener: inner, uid: peer}
 	err = os.Chmod(cfg.Socket, 0o660) //nolint:gosec // G302: the socket group must connect.
 	if err == nil && chownGroup != nil {
 		err = chownGroup(cfg.Socket)

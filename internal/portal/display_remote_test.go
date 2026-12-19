@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
 	"github.com/Altirix/switchboard/internal/mcptest"
 	"github.com/Altirix/switchboard/internal/remote"
 	"github.com/Altirix/switchboard/internal/runnertest"
@@ -83,7 +84,7 @@ func newRemoteEnvWithRunner(t *testing.T, token string) *env {
 		<-ran
 		<-served
 	})
-	return &env{t: t, cfg: cfg, srv: srv, portal: p, web: web, mcp: &mcptest.Client{T: t, Base: mcpSrv.URL, HTTP: mcpSrv.Client()}, state: cfg.StateDir, user: "owner"}
+	return &env{t: t, cfg: cfg, srv: srv, portal: p, web: web, mcp: &mcptest.Client{T: t, Base: mcpSrv.URL, HTTP: gatewaytest.Client(mcpSrv.Client())}, state: cfg.StateDir, user: "owner"}
 }
 
 // startRemoteRunner makes the runner "web" with the kind "screen", whose units run through the fake systemd-run.

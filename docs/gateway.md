@@ -133,6 +133,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `portal.hostTokenDir` | `<stateDir>/host-tokens` | On the hub: an absolute path outside the Nix store. It holds a token file for each host that the Hosts page adds. See section 10.1. |
 | `portal.profiles.<name>` | None | On the hub: a server outside Switchboard that a scope's key may also open. It has `description`, `paths`, `web` and `data`. See section 10.4. |
 | `portal.keyHeader` | `Authorization` | On the hub: the header of the edge's check that carries the scope key. With `Authorization`, the value is `Bearer <key>`. |
+| `portal.viewWeb` | None. The NixOS module sets noVNC. | On the hub: an absolute folder with the display files for the sessions of peers. See section 10.3. |
 | `portal.endpoints.metricsUrl` | None | The address of the metrics store's HTTP API. Without it, there is no Endpoints page. See section 10.2. |
 | `portal.endpoints.dashboardUrl` | None | The address of an endpoint's dashboard. `{target}` in it is the endpoint's target. |
 | `portal.endpoints.callsQuery` | None | PromQL that gives the calls of the last hour, with one value for each `target` label |
@@ -170,7 +171,7 @@ The command, its arguments and the `env` values can hold these templates:
 
 | Template | Value |
 |---|---|
-| `{session}` | The session id |
+| `{session}` | The session's handle (section 12.1) |
 | `{project}` | The project name |
 | `{workspace}` | The work directory |
 | `{home}` | The session's home directory |
@@ -358,7 +359,7 @@ The gateway adds these variables to the kind's `env`:
 
 | Variable | Value |
 |---|---|
-| `SWITCHBOARD_SESSION` | The session id |
+| `SWITCHBOARD_SESSION` | The session's handle. It does not open the session. |
 | `SWITCHBOARD_PROJECT` | The project name |
 | `SWITCHBOARD_CLIENT` | The client's name from `clientInfo` |
 | `SWITCHBOARD_WORKDIR` | The work directory |
@@ -396,7 +397,7 @@ A session works on one branch. It chooses the branch before its server starts:
 
 `workspace_save` commits every change and moves the branch in the cache. The move must be a fast-forward. Each commit has the trailers `Switchboard-Session` and `Switchboard-Client`. A save makes a `branch_updated` event.
 
-The end path makes a commit `WIP: session <id> (<reason>)` when files changed, then saves it. With the `relay` capability, it then waits up to 5 minutes for the relay to push the last commit. When a step fails, the session is parked. A parked session keeps its directory, so no work is lost until `parkedRetention` ends. See section 13.
+The end path makes a commit `WIP: session <handle> (<reason>)` when files changed, then saves it. With the `relay` capability, it then waits up to 5 minutes for the relay to push the last commit. When a step fails, the session is parked. A parked session keeps its directory, so no work is lost until `parkedRetention` ends. See section 13.
 
 `workspace_status` shows the relay's last report on the branch: `pushed`, `refused` with the reason, or `waiting for the relay`.
 
@@ -737,6 +738,12 @@ The portal trusts only the bytes of the WebSocket from the sidecar. The server o
 - When the sidecar does not switch to the WebSocket, the portal gives "Bad Gateway" with its own text.
 - The portal sets its own Content-Security-Policy on the files. Only the portal's pages can frame them. A page of `view.web` can run its own inline scripts, by their hashes, and no other inline script.
 
+On the hub, the display of a peer's session has the same paths under `/<peer>/`. The hub serves its page and files
+from its own `view.web`, never from the peer: a peer must not run its own script on the portal's site (docs/design.md,
+section 12.7). The hub uses `portal.viewWeb`, else the `view.web` of its first kind that has one. The NixOS module
+sets `portal.viewWeb` to the files of noVNC. Only the WebSocket goes on to the peer. Without a folder, a peer's
+display page says what to set.
+
 With the runner, the sidecar runs as the servers' user, in the group of the gateway. Without the runner, the sidecar runs as the gateway's user. When the sidecar does not answer, the WebSocket gets "Bad Gateway".
 
 #### Render views
@@ -801,7 +808,7 @@ For each agent request, the edge asks the hub with a subrequest. It sends the ke
 | 403 | A good key on a path that its scope does not open. A path with a `.` or `..` part, `//`, a backslash, a NUL or a bad escape is refused too. |
 | 429 | More than 200 failed checks at once, then more than 20 each second. A good key is never limited. |
 
-The prefix of a host is the path of its `portal.mcpBase`. A peer reports its own in `GET /api/v1/host`. Without `mcpBase`, the prefix is `/<host>`, as the portal shows. The check finds the scope by a map read of the key's SHA-256. It starts no session and writes no file.
+The prefix of a host is the path of its `portal.mcpBase`. A peer reports its own in `GET /api/v1/host`. Without `mcpBase`, the prefix is `/<host>`, as the portal shows. The hub does not trust a peer's report alone. Some paths are held by another host's project, or by the fixed start of a profile's path. A peer's project does not open such a path, and a path that holds one. The hub's own projects and profiles win. The check finds the scope by a map read of the key's SHA-256. It starts no session and writes no file.
 
 The check is on the portal listener. The edge can already reach it, and the scopes are on the hub. MCP traffic still goes to each host's own gateway.
 
@@ -1045,6 +1052,8 @@ A dot in an argument's name reaches into an object. When the server answers a ma
 {"id": "<session>/1", "addr": "0x8004010", "kind": "name", "value": "init_clock", "why": "...", "session": "<session>", "unit": "region:a", "ts": "..."}
 ```
 
+Here and in the file names, `<session>` is the session's handle (section 12.1).
+
 With a template in `dir`, the record's sample gives its folder. The unit that owns the address gives the sample: a plan unit with `ranges` can name its `sample`. When no unit owns the address, a held unit with a sample gives it. A record without a sample goes to the rejected file in the folder before the template. The agent then gets a notice.
 
 The record goes to `<dir><session>.jsonl` when the session may write there. That is so when the session holds the unit whose `ranges` own the address. When no unit owns the address, the session must hold a unit. The lead may write anywhere. Any other record goes to `<dir>rejected-<session>.jsonl`, and the agent gets a notice. This is the commit filter of design.md section 9.2. A save commits the files with the rest of the work.
@@ -1089,7 +1098,21 @@ Each session has a client name. The gateway shows it in the portal, the audit an
 
 Set `trustedProxies` to the addresses of the edge. Then the edge can name the client with the `X-MCP-Client` header, for example from the name of the token. The gateway reads the header only from those addresses. From other addresses, it ignores the header. The edge must set the header, not add it: a request with the header two times gets HTTP 400.
 
-A session answers only the client that the edge named when it opened. A request with the session's id from another client gets HTTP 404. Without names from the edge, the session id alone opens the session, so keep it secret.
+A session has two names:
+
+| Name | Detail |
+|---|---|
+| Handle | 16 characters. It names the session in its folders, commits, records, claims, notices, events, the audit, the log and the portal. It does not open the session. |
+| Secret id | The `Mcp-Session-Id` that `initialize` gives: the handle, a dot and 128 random bits. Only the client gets it. The gateway writes it to no file, commit, log line, event or audit row. |
+
+A request with only the handle gets HTTP 404. A session of an older gateway has its full old id as its handle. Thus its folders, records and claims still match after an upgrade.
+
+A session answers only the client that the edge named when it opened. A request with the session's secret id from another client gets HTTP 404.
+
+Without names from the edge, the secret id alone opens the session. So the gateway warns when the MCP listener has no `trustedProxies` and `scopes` is not `required`. The warning is in the log at start and in the output of `switchboard gateway -check`. The gateway still starts. To remove the warning, do one of these:
+
+- Set `trustedProxies` to the edge's addresses. Let the edge set `X-MCP-Client` or `X-Switchboard-Scope` on each request.
+- Set `scopes` to `required` (section 10.4).
 
 A scope from the edge also names the client: `scope:<name>`. See section 10.4.
 
@@ -1208,10 +1231,14 @@ With `-check`, the runner checks the config and exits, as the gateway does (sect
 {
   "socket": "/run/switchboard-runner/runner.sock",
   "socketGroup": "switchboard",
+  "socketUser": "switchboard",
   "stateDir": "/var/lib/switchboard",
   "group": "switchboard",
   "kinds": {
-    "firmware": {"user": "switchboard-server", "memoryMax": "2G", "tasksMax": "512"}
+    "firmware": {
+      "user": "switchboard-server", "memoryMax": "2G", "tasksMax": "512",
+      "server": {"command": ["/run/current-system/sw/bin/firmware-mcp", "{workspace}"], "env": {"HOME": "{home}"}}
+    }
   }
 }
 ```
@@ -1220,18 +1247,41 @@ With `-check`, the runner checks the config and exits, as the gateway does (sect
 |---|---|---|
 | `socket` | Required | An absolute path. The runner makes the socket. |
 | `socketGroup` | Required | Only this group may open the socket. Use the gateway's group. |
+| `socketUser` | Required | The runner answers only the processes of this user. Use the gateway's user. The servers are in the socket's group too, so the group alone does not keep them out. |
 | `stateDir` | Required | The gateway's `stateDir` |
 | `group` | Required | The group of each server. Use the gateway's group. |
 | `systemdRun`, `systemctl` | From `PATH` | The systemd tools |
-| `kinds.<name>.user` | Required | The user of this kind's servers. Do not use root or the gateway's user. |
+| `kinds.<name>.user` | Required | The user of this kind's servers. It cannot be root or the `socketUser`. |
 | `kinds.<name>.memoryMax`, `kinds.<name>.tasksMax` | None | The cap of each unit of the kind, as systemd writes it, such as `2G` and `512` |
+| `kinds.<name>.server` | Required | The kind's `server` of the gateway's config: `command` and `env` |
+| `kinds.<name>.endpoints.<e>.server` | None | The `server` of each endpoint that has a server of its own |
+| `kinds.<name>.sidecars.<s>` | None | The `command` and `env` of each sidecar |
+| `kinds.<name>.cache`, `kinds.<name>.view` | None | The `command` and `env` of the cache's builder, and of a render view's builder |
+
+The commands are a copy of the gateway's commands for the kind. The NixOS module writes them from the gateway's `kinds`, so you write them once. The runner starts no other program.
 
 The gateway sends one request for each server. The request names the kind, the project, the session, the command and the env. The runner refuses a request when:
 
 - The kind is not in its config
 - A name has characters outside its rules
+- The command is not one of the kind's commands in the runner's config
+- The env has a variable that is not in the command's `env`, and is not a `SWITCHBOARD_` variable
+- A template has a value that the runner does not allow
 - The session folder or the working directory is not a real folder in the state directory
 - A unit with the same name is live
+
+The runner fills in each template only with a value that it checks itself:
+
+| Template | Value that the runner allows |
+|---|---|
+| `{session}`, `{project}` | The session and the project of the request |
+| `{workspace}`, `{home}` | A clean path in the session's folder |
+| `{sidecar.<name>.socket}` | The socket of that sidecar in the session's socket folder |
+| `{out}`, `{src}` | A clean path in the build's folder |
+| `{sample}` | A clean path in the project's samples |
+| `{name}`, `{sha256}`, `{commit}` | A valid sample name, a SHA-256 and a commit id |
+
+Thus a gateway that is taken over cannot run another program, argument or environment as a kind's user.
 
 The runner then runs `systemd-run --pipe`. The server's standard input and output are the gateway's connection. The unit has these properties:
 
@@ -1241,13 +1291,20 @@ The runner then runs `systemd-run --pipe`. The server's standard input and outpu
 | `TemporaryFileSystem` | The state directory. The server sees an empty folder. |
 | `BindPaths` | The session folder, and the session's socket folder when the kind has sidecars. With `sharedTmp`, the session's `tmp` folder at `/tmp` and `/var/tmp`, in place of `PrivateTmp`. |
 | `BindReadOnlyPaths` | The project's samples and cache, when the folders are there |
+| `ReadOnlyPaths` | The locked paths of the session, such as the units that it does not hold |
 | Hardening | `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `ProtectProc=invisible`, no capabilities, and more |
 | `UMask` | `0007`. The gateway reads and changes the files through the group. |
 | `TimeoutStopSec` | The kind's stop grace |
 
 To stop a server, the gateway first closes the server's input. After the grace, it asks the runner for SIGTERM, then SIGKILL. The runner sends a signal only to a unit that it started.
 
-The gateway asks the runner to make a path of a live session read only, or writable again. The runner checks that it started the unit. The path must be in the unit's work folder, and must not be a link. The runner then runs `systemctl bind` with `--read-only` or without it. See section 11.4.
+The gateway asks the runner to make a path of a live session read only, or writable again. The runner checks that it started the unit. The path must be in the unit's work folder. The runner then runs `systemctl bind` with `--read-only` or without it. See section 11.4.
+
+systemd resolves each path again after the runner's check. So a unit of the session could put a link in the path in the meantime, and get another folder. The runner prevents this:
+
+- It gives the locked paths at the start as `ReadOnlyPaths`. systemd resolves them in the unit's own view. A link can then only make a folder of that view read only.
+- Before a `systemctl bind`, it freezes `switchboard.slice` with `systemctl freeze`. It checks the path only when systemd says that the slice is frozen. It thaws the slice after the bind. If the slice does not freeze, the runner refuses the bind. Each bind stops all the units for a short time.
+- The gateway gives the session's socket folder the sticky bit. A unit can then not rename the gateway's `tmp` folder in it. The runner refuses a `tmp` folder that is a link, or that the gateway does not own. It also refuses one in a socket folder that the units can write without the sticky bit.
 
 A cache build runs with `systemd-run --wait`, in the unit `switchboard-build-<id>`. It is not connected to the gateway. Its output goes to the journal. The unit binds only the build's folder, sees the samples read only, and has `PrivateNetwork=yes`. The runner sends the exit code to the gateway when the unit ends.
 
@@ -1271,7 +1328,7 @@ The gateway reads the caps from its own config, to check a change and to show it
 
 The NixOS module writes `runner.caps` from `runner.kinds`. Without the runner, a kind has no unit limits, and the request gives 409.
 
-The gateway makes the socket folder `sock/<session>` with mode `0770`. The runner binds it into each unit of the session. Thus the server, the sidecars and the gateway reach the sockets through the group.
+The gateway makes the socket folder `sock/<session>` with mode `1770`: the sticky bit keeps a unit from renaming the gateway's entries. The runner binds it into each unit of the session. Thus the server, the sidecars and the gateway reach the sockets through the group.
 
 The gateway makes a locked path read only in the server's unit and in each sidecar's unit. Thus a sidecar cannot change a unit that the session does not hold.
 

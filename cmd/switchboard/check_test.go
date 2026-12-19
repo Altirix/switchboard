@@ -45,8 +45,10 @@ func TestCheckPassesAConfigWhoseHostIsNotReady(t *testing.T) {
 			"stateDir": filepath.Join(absent, "relay-state"), "deployKeys": true,
 		},
 		"runner": {
-			"socket": filepath.Join(absent, "runner.sock"), "socketGroup": "no-such-group-x", "stateDir": filepath.Join(absent, "state"),
-			"group": "no-such-group-x", "kinds": map[string]any{"browser": map[string]any{"user": "no-such-user-x", "memoryMax": "2G"}},
+			"socket": filepath.Join(absent, "runner.sock"), "socketGroup": "no-such-group-x", "socketUser": "no-such-user-y", "stateDir": filepath.Join(absent, "state"),
+			"group": "no-such-group-x", "kinds": map[string]any{"browser": map[string]any{
+				"user": "no-such-user-x", "memoryMax": "2G", "server": map[string]any{"command": []string{filepath.Join(absent, "server")}},
+			}},
 		},
 	} {
 		t.Run(role, func(t *testing.T) {
@@ -92,9 +94,11 @@ func TestCheckReportsEveryProblem(t *testing.T) {
 		"runner": {
 			cfg: map[string]any{
 				"socket": "/run/runner.sock", "stateDir": "/var/lib/switchboard", "group": "",
-				"kinds": map[string]any{"alpha": map[string]any{"user": "root"}, "beta": map[string]any{"user": "u", "memoryMax": "lots"}},
+				"kinds": map[string]any{"alpha": map[string]any{"user": "root"}, "beta": map[string]any{
+					"user": "u", "memoryMax": "lots", "server": map[string]any{"command": []string{"/bin/server"}},
+				}},
 			},
-			want: []string{"group", "kind \"alpha\"", "kind beta"},
+			want: []string{"group", "socketUser is required", "kind \"alpha\"", "kind beta"},
 		},
 		"remote-runner": {
 			cfg: map[string]any{
@@ -162,5 +166,21 @@ func TestCheckRefusesAConfigThatCannotBeRead(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A gateway config that no edge names clients for passes the check, and the check says what to set.
+func TestCheckWarnsWhenNoEdgeNamesTheClients(t *testing.T) {
+	t.Parallel()
+	path := writeJSON(t, map[string]any{
+		"listen": "127.0.0.1:0", "stateDir": filepath.Join(t.TempDir(), "state"),
+		"kinds": map[string]any{"code": map[string]any{"server": map[string]any{"command": []string{"/bin/true"}}}},
+	})
+	var out, errOut bytes.Buffer
+
+	code := run(context.Background(), []string{"gateway", "-check", "-config", path}, &out, &errOut)
+
+	if code != 0 || !strings.Contains(out.String(), "Warning: ") || !strings.Contains(out.String(), "trustedProxies") {
+		t.Errorf("code %d, stdout %q, stderr %q: want a pass with a warning", code, out.String(), errOut.String())
 	}
 }

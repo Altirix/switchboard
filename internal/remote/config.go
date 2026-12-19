@@ -72,9 +72,7 @@ type Kind struct {
 }
 
 // Endpoint is an endpoint of a kind with a server of its own. It takes the same templates as the kind's server.
-type Endpoint struct {
-	Server Command `json:"server"`
-}
+type Endpoint = runner.Endpoint
 
 // endpointOf gives the runner's own name of the kind's endpoint name, and its server. The name "" is the project's
 // own endpoint, which runs the kind's server.
@@ -90,11 +88,8 @@ func (k *Kind) endpointOf(name string) (string, Command, bool) {
 	return "", Command{}, false
 }
 
-// Command is a program and its environment.
-type Command struct {
-	Command []string          `json:"command"`
-	Env     map[string]string `json:"env,omitempty"`
-}
+// Command is a program and its environment, as in the local runner's config.
+type Command = runner.Command
 
 // Sidecar is one sidecar of a kind.
 type Sidecar struct {

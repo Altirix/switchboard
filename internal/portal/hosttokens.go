@@ -4,7 +4,6 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/guard"
 )
 
 // This file is the token files of the hosts that the owner adds in the portal (docs/gateway.md, section 10.1). Each
@@ -89,8 +89,9 @@ func (tf tokenFolder) read(name string) ([]byte, error) {
 	if err := tf.check(name); err != nil {
 		return nil, err
 	}
-	b, err := io.ReadAll(io.LimitReader(f, maxToken+2))
-	if err != nil {
+	// A longer file fails checkToken.
+	b, err := guard.ReadAll(f, maxToken+2)
+	if err != nil && !errors.Is(err, guard.ErrTooLarge) {
 		return nil, tokenProblem(name, "cannot read it")
 	}
 	token, err := checkToken(b)

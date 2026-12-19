@@ -296,11 +296,12 @@ func TestLogWriterAndTruncate(t *testing.T) {
 	}
 }
 
-func TestNewSessionID(t *testing.T) {
+func TestNewSessionIDIsTheHandleAndASecret(t *testing.T) {
 	t.Parallel()
-	newID := mustNew(t, Config{}, Options{}).opt.NewID
-	a, b := newID(), newID()
-	if a == b || len(a) < 26 {
+	e := newEnv(t, func(_ *Config, o *Options) { o.NewID = nil })
+	e.client = e.http.Client()
+	a, b := e.do(http.MethodPost, "", initBody).header.Get(HeaderSession), e.do(http.MethodPost, "", initBody).header.Get(HeaderSession)
+	if a == b || len(a) != handleLen+1+26 || e.srv.session(handleOf(a)) == nil {
 		t.Errorf("ids %q and %q", a, b)
 	}
 	for _, r := range a {

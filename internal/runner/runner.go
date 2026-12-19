@@ -77,13 +77,16 @@ type Response struct {
 	Exit *int `json:"exit,omitempty"`
 }
 
+// shortName is a name of a sidecar or an endpoint, as a pattern.
+const shortName = `[a-z0-9][a-z0-9-]{0,31}`
+
 // maxLine is the longest request or response line.
 const maxLine = 1 << 20
 
 var (
 	nameRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 	sessionRE = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
-	sidecarRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+	sidecarRE = regexp.MustCompile("^" + shortName + "$")
 	envKeyRE  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	unitRE    = regexp.MustCompile(`^switchboard-[a-z0-9_-]+\.service$`)
 )

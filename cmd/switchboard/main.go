@@ -158,7 +158,10 @@ func runnerCommand(ctx context.Context, args []string, stdout, stderr io.Writer)
 	log := slog.New(slog.NewJSONHandler(stderr, nil))
 	var l net.Listener
 	if err == nil {
-		l, err = runner.Listen(ctx, cfg, func(p string) error { return chownGroup(p, cfg.SocketGroup) })
+		var peer int
+		if peer, err = lookupUID(cfg.SocketUser); err == nil {
+			l, err = runner.Listen(ctx, cfg, peer, func(p string) error { return chownGroup(p, cfg.SocketGroup) })
+		}
 	}
 	if err != nil {
 		log.Error("cannot start", "error", err.Error())
@@ -204,6 +207,15 @@ func remoteRunnerCommand(ctx context.Context, args []string, stdout, stderr io.W
 }
 
 // chownGroup gives path to group, or leaves it when group is empty.
+// lookupUID gives the user ID of a user name.
+func lookupUID(name string) (int, error) {
+	u, err := user.Lookup(name)
+	if err != nil {
+		return 0, fmt.Errorf("socket user: %w", err)
+	}
+	return strconv.Atoi(u.Uid)
+}
+
 func chownGroup(path, group string) error {
 	if group == "" {
 		return nil
@@ -226,7 +238,13 @@ func gatewayCommand(ctx context.Context, args []string, stdout, stderr io.Writer
 	}
 	cfg, err := gateway.LoadConfig(f.config)
 	if f.check {
-		return reportCheck("gateway", f.config, gatewayHostChecks, err, stdout, stderr)
+		code := reportCheck("gateway", f.config, gatewayHostChecks, err, stdout, stderr)
+		if err == nil {
+			for _, w := range cfg.Warnings() {
+				_, _ = fmt.Fprintf(stdout, "Warning: %s.\n", w)
+			}
+		}
+		return code
 	}
 	log := slog.New(slog.NewJSONHandler(stderr, nil))
 	if err != nil {

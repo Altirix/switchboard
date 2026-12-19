@@ -28,6 +28,16 @@ func (e *env) refused(code int) string {
 	return r.msgs[0].Error.Message
 }
 
+// A handle names a session's folders. A new session with the handle of a live or parked one would share them.
+func TestANewSessionWithAHandleInUseIsRefused(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(_ *Config, o *Options) { o.NewID = func() string { return "SAME" } })
+	e.open()
+	if msg := e.refused(CodeSessionLimit); !strings.Contains(msg, "handle is in use") {
+		t.Errorf("refusal = %q", msg)
+	}
+}
+
 func TestEvictTheIdlest(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *Config, _ *Options) {

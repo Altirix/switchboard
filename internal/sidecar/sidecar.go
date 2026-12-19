@@ -13,6 +13,8 @@ import (
 	"os/exec"
 	"syscall"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/guard"
 )
 
 // Spec is one sidecar to start.
@@ -121,10 +123,10 @@ func startOne(ctx context.Context, s Spec, start Starter) (*proc, error) {
 
 // Local starts a sidecar as a child process of the gateway.
 func Local(_ context.Context, s Spec) (Process, error) {
-	//nolint:gosec,noctx // G204: the command comes from the gateway's config, never from a client. The sidecar outlives any request: Stop ends it.
-	cmd := exec.Command(s.Path, s.Args...)
-	// Env is never nil: a nil Env gives the sidecar the gateway's environment, with its secrets.
-	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = s.Dir, append([]string{}, s.Env...), s.Stderr, s.Stderr
+	// The command comes from the gateway's config, never from a client. The sidecar outlives any request, so no
+	// context ends it: Stop does. The sidecar gets s.Env only, not the gateway's environment with its secrets.
+	cmd := guard.Detached(s.Env, s.Path, s.Args...)
+	cmd.Dir, cmd.Stdout, cmd.Stderr = s.Dir, s.Stderr, s.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// A process that the sidecar leaves behind, in a session of its own, may hold the output open: the sidecar is
 	// done all the same, this long after it exits.

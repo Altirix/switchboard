@@ -71,8 +71,23 @@ func TestARemoteThatDoesNotAnswerTimesOut(t *testing.T) {
 	}
 }
 
-// paths gives every changed path, and each new link with its target. A long target is not read.
-func TestPathsReadsTheLinks(t *testing.T) {
+// A path whose new mode is a submodule's commit is a gitlink. A deleted one is not.
+func TestParseRawFindsTheGitlinks(t *testing.T) {
+	t.Parallel()
+	id := "1111111111111111111111111111111111111111"
+	zeroID := strings.Repeat("0", 40)
+	out := ":000000 160000 " + zeroID + " " + id + " A\x00lib\x00:160000 000000 " + id + " " + zeroID + " D\x00old\x00" +
+		"commit " + id + "\x00\n::100644 100644 160000 " + id + " " + id + " " + id + " MM\x00sub\x00"
+
+	branch, commits, err := parseRaw(out)
+
+	if err != nil || !slices.Equal(branch.Gitlinks, []string{"lib"}) || len(commits) != 1 || !slices.Equal(commits[0].Gitlinks, []string{"sub"}) {
+		t.Errorf("branch %+v, commits %+v, %v", branch, commits, err)
+	}
+}
+
+// changes gives every changed path, and each new link with its target. A long target is not read.
+func TestChangesReadsTheLinks(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	g := gitx.Git{}
@@ -106,22 +121,27 @@ func TestPathsReadsTheLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &Relay{git: g}
-	paths, ids, links, err := r.paths(ctx, dir, strings.TrimSpace(empty), "HEAD")
+	branch, commits, err := r.changes(ctx, dir, strings.TrimSpace(empty), "HEAD", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(paths, ",") != "a.txt,edge,in,long,out" {
-		t.Errorf("paths = %v", paths)
+	if strings.Join(branch.Paths, ",") != "a.txt,edge,in,long,out" {
+		t.Errorf("paths = %v", branch.Paths)
 	}
-	checkID(t, g, dir, ids, len(paths))
+	checkID(t, g, dir, branch.IDs, len(branch.Paths))
 	want := []gate.Symlink{
 		{Path: "edge", Target: strings.Repeat("x/", gate.MaxSymlinkTarget/2), Size: gate.MaxSymlinkTarget},
 		{Path: "in", Target: "a.txt", Size: 5},
 		{Path: "long", Size: gate.MaxSymlinkTarget + 1},
 		{Path: "out", Target: "/etc/passwd", Size: 11},
 	}
-	if !slices.Equal(links, want) {
-		t.Errorf("links = %+v", links)
+	if !slices.Equal(branch.Symlinks, want) {
+		t.Errorf("links = %+v", branch.Symlinks)
+	}
+	// The first commit is a root: its change is against the empty tree.
+	head, err := g.RevParse(ctx, dir, "HEAD")
+	if err != nil || len(commits) != 1 || !slices.Equal(commits[0].Symlinks, want) || commits[0].ID != head {
+		t.Errorf("commits = %+v, HEAD is %s (%v)", commits, head, err)
 	}
 	// One changed path is one entry of two fields.
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("b"), 0o600); err != nil {
@@ -130,13 +150,26 @@ func TestPathsReadsTheLinks(t *testing.T) {
 	if err := g.RunSteps(ctx, dir, []string{"add", "a.txt"}, []string{"commit", "--quiet", "-m", "d"}); err != nil {
 		t.Fatal(err)
 	}
-	if paths, _, links, err := r.paths(ctx, dir, "HEAD~1", "HEAD"); err != nil || !slices.Equal(paths, []string{"a.txt"}) || links != nil {
-		t.Errorf("one change: %v, %v, %v", paths, links, err)
+	if branch, _, err := r.changes(ctx, dir, "HEAD~1", "HEAD", 10); err != nil || !slices.Equal(branch.Paths, []string{"a.txt"}) || branch.Symlinks != nil {
+		t.Errorf("one change: %+v, %v", branch, err)
 	}
-	if _, _, _, err := r.paths(ctx, dir, "HEAD", "nothing"); err == nil {
+	if _, _, err := r.changes(ctx, dir, "HEAD", "nothing", 10); err == nil {
 		t.Error("a diff with a missing commit must fail")
 	}
-	if _, err := r.symlink(ctx, dir, "x", strings.Repeat("0", 40)); err == nil {
+}
+
+func TestAMissingLinkBlobFails(t *testing.T) {
+	t.Parallel()
+	g := gitx.Git{}
+	dir := t.TempDir()
+	if _, err := g.Run(t.Context(), dir, "init", "--quiet"); err != nil {
+		t.Fatal(err)
+	}
+	missing := gate.Change{IDs: map[string]string{"x": strings.Repeat("0", 40)}, Symlinks: []gate.Symlink{{Path: "x"}}}
+
+	err := (&Relay{git: g}).links(t.Context(), dir, []*gate.Change{&missing})
+
+	if err == nil {
 		t.Error("a missing blob must fail")
 	}
 }

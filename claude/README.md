@@ -9,3 +9,6 @@ Not linked from the human docs.
 - UI work follows `design/README.md`: board first, owner approval, then code.
 - The design canvas is a claude.ai artifact named "Switchboard portal mockup". Do not put its link, or any
   claude.ai session link, in the repo.
+- Parallel agents each own a disjoint set of packages. Shared contracts are read-only unless the owner agrees first:
+  exported APIs that other packages use, config formats and `docs/design.md` decisions (`docs/developer-guide.md`,
+  section 14).

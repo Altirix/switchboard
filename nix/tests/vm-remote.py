@@ -18,6 +18,11 @@ def portal(path):
     return gateway.succeed(f"curl -sf -H 'X-Forwarded-User: owner' {PORTAL}{path}")
 
 
+def handle(sid):
+    # The Mcp-Session-Id is the session's handle, a dot and its secret. Paths, units and the portal use the handle.
+    return sid.split(".")[0]
+
+
 def open_session():
     # The gateway probes the kind when the runner connects. Until then, initialize gets 503.
     out = gateway.wait_until_succeeds(
@@ -58,14 +63,14 @@ with subtest("a session of the remote kind runs on the runner's host"):
     sid = open_session()
     seen = json.loads(call(sid, "look", {"path": "/var/lib/switchboard-runner"}))
     assert seen["user"] == "switchboard-server", seen
-    assert seen["cwd"] == f"/var/lib/switchboard-runner/sessions/{sid}/work", seen
+    assert seen["cwd"] == f"/var/lib/switchboard-runner/sessions/{handle(sid)}/work", seen
     assert call(sid, "dial", {}) == "switchboard-server"
-    remote.succeed(f"systemctl is-active switchboard-{sid.lower()}.service")
-    remote.succeed(f"systemctl is-active switchboard-sidecar-{sid.lower()}-engine.service")
-    gateway.fail(f"systemctl is-active switchboard-{sid.lower()}.service")
+    remote.succeed(f"systemctl is-active switchboard-{handle(sid).lower()}.service")
+    remote.succeed(f"systemctl is-active switchboard-sidecar-{handle(sid).lower()}-engine.service")
+    gateway.fail(f"systemctl is-active switchboard-{handle(sid).lower()}.service")
 
 with subtest("the session's units have the runner's cap and sit in its slice"):
-    unit = f"switchboard-{sid.lower()}.service"
+    unit = f"switchboard-{handle(sid).lower()}.service"
     assert remote.succeed(f"systemctl show -p TasksMax --value {unit}").strip() == "512"
     assert remote.succeed(f"systemctl show -p Slice --value {unit}").strip() == "switchboard.slice"
 
@@ -80,8 +85,8 @@ with subtest("the units' user cannot reach the gateway's port; the runner can"):
 
 with subtest("the end of the session stops its units and deletes its folders on the runner"):
     gateway.succeed(f"curl -sf -X DELETE -H 'Mcp-Session-Id: {sid}' {MCP}")
-    remote.wait_until_succeeds(f"test ! -e /var/lib/switchboard-runner/sessions/{sid}", timeout=60)
-    remote.wait_until_fails(f"systemctl is-active switchboard-{sid.lower()}.service", timeout=60)
+    remote.wait_until_succeeds(f"test ! -e /var/lib/switchboard-runner/sessions/{handle(sid)}", timeout=60)
+    remote.wait_until_fails(f"systemctl is-active switchboard-{handle(sid).lower()}.service", timeout=60)
 
 with subtest("the audit names the runner of the session"):
     audit = portal("/api/v1/audit")

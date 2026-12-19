@@ -15,6 +15,8 @@ import (
 	"path"
 	"regexp"
 	"strings"
+
+	"github.com/Altirix/switchboard/internal/guard"
 )
 
 // This file is the display of a view from a sidecar (docs/design.md, section 12.6). The server of a session can
@@ -171,8 +173,8 @@ func (p *Portal) displayFile(w http.ResponseWriter, r *http.Request, web, rest s
 	var content io.ReadSeeker = f
 	var hashes []string
 	if strings.EqualFold(path.Ext(name), ".html") {
-		page, err := io.ReadAll(io.LimitReader(f, maxDisplayPage+1))
-		if err != nil || len(page) > maxDisplayPage {
+		page, err := guard.ReadAll(f, maxDisplayPage)
+		if err != nil {
 			http.Error(w, "The display's page is too large, or the portal cannot read it.", http.StatusInternalServerError)
 			return
 		}

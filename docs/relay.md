@@ -54,6 +54,7 @@ switchboard relay -config /etc/switchboard/relay.json -check
 | `sshCommands` | None | The ssh command of one project, for one deploy key for each repository |
 | `deployKeys` | `false` | The relay makes a deploy key for each project. See section 5. |
 | `syncEvery` | 5m | The time between two syncs of every project |
+| `maxCommits` | 1000 | The most new commits of one push. The relay refuses a push with more. |
 
 The project's `repo` is the remote. The relay reads the projects from the gateway. A repo on the relay's host must be an absolute path outside `stateDir`. The relay ignores a project whose name or branch is not valid, and logs a warning. Each git command against a remote stops after one hour.
 
@@ -68,11 +69,18 @@ The relay checks each push in this order. The first rule that fails refuses the 
 | No delete | `delete` |
 | Only a fast-forward of the remote's branch | `non-fast-forward` |
 | Only the branch of the policy: a valid branch under `agent/` | `wrong-branch` |
+| No more new commits than `maxCommits` | `too-many-commits` |
 | Only clean relative paths | `bad-path` |
+| No change to the repository's own machinery: `.github/`, `.gitlab-ci.yml` and `.gitmodules`, in any letter case. No policy allows one. | `infra-path` |
 | No path of a unit that the branch does not hold. See gateway.md, section 11. | `path-not-allowed` |
+| No new or changed submodule commit (a gitlink) | `gitlink` |
 | No new symbolic link that leaves the tree: an absolute target, a `..` part, or over 4096 bytes | `bad-symlink` |
 | No blob over 1 MiB | `blob-too-large` |
 | No blob that is a registered sample | `blob-is-sample` |
+
+The relay applies the path and link rules to the change of the whole branch. It also applies them to the change of each new commit, against its parent. A commit that a later commit takes back is still in the history of the remote. A refusal of one commit starts with `commit <id>:`.
+
+A merge commit is checked on the paths that differ from every parent. A path that is the same as in one parent comes from that parent. The relay checks that parent too, or the remote already has it. So a merge of the base branch passes, but a merge that changes a path itself is checked.
 
 The policy names the branch that the relay asks about. The gateway gives a policy for any valid branch under `agent/` that is not protected. The gateway, not the gate, keeps a session on its own branch. It gives one writer to each branch, and the cache takes only fast-forwards.
 

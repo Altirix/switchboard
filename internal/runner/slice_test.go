@@ -1,11 +1,13 @@
 package runner
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/Altirix/switchboard/internal/testcmd"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
@@ -25,14 +27,14 @@ func sliceOf(args []string) string {
 func TestEveryUnitOfTheRunnerRunsInOneSlice(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	sidecar := e.request(testmcp.ModeServe)
+	sidecar := e.request(testmcp.ModeSidecar)
 	sidecar.Sidecar = "engine"
-	build, _ := e.build(t, "B9", []string{"/bin/true"})
+	build, _ := e.build(t, "B9", testcmd.Command(t, "exit", "0"))
 	build.Build = true
 	requests := map[string]Request{
 		"server":  e.request(testmcp.ModeServe),
 		"sidecar": sidecar,
-		"probe":   {Kind: "code", Probe: true, Dir: filepath.Join(e.cfg.StateDir, "probe", "code"), Command: []string{"/bin/true"}},
+		"probe":   {Kind: "code", Probe: true, Dir: filepath.Join(e.cfg.StateDir, "probe", "code"), Command: []string{os.Args[0]}},
 		"build":   build,
 	}
 	slicesSeen := map[string]bool{}
