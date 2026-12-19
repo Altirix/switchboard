@@ -35,7 +35,9 @@ Examples use `example.com` and `192.0.2.0/24`. Lab wiring belongs in the repo th
 - No CI, no merge bot and no code review. Pull requests are merged by the owner on GitHub.
 - No multi-tenant hosting. One owner, a few clients, one lab.
 - No Git LFS. Large files are samples or assets and stay outside git.
-- No replacement for the edge token check. The gateway trusts only what the edge and the router let in.
+- No new edge. The edge still enforces each path, and the hub only answers its key check (section 12.3). A scope
+  profile can open a path of a server outside Switchboard through that check. The gateway trusts only what the edge
+  and the router let in.
 
 ## 2. What exists today
 
@@ -1054,6 +1056,8 @@ scope closes that gap and keeps the setup without a deploy: scopes, keys and mem
    for each check.
 7. Upgrade: `scopes` is `optional` by default. A request with no scope works as before, so a running lab keeps
    working. Set `required` when the edge does the check for every project.
+8. Code (0.7): the package `internal/authz` holds the scopes, the keys, the rule and the check. It renders no page and
+   writes no audit. The portal shows and changes scopes through it, and writes the audit.
 
 Decisions in this design, and why:
 
@@ -1064,6 +1068,7 @@ Decisions in this design, and why:
 | The check is on the hub's portal listener | The edge reaches it already. The scopes and their keys stay on one host, and a peer never holds a key. |
 | The key header of the check is `portal.keyHeader` | An edge may use `Authorization` for its own token. This is the small part of a configurable client header. |
 | The gateway does not see the key | The edge checks the key. The gateway checks only the scope's name, from the edge's address. A peer thus holds no secret of a scope. |
+| Scopes are a package of their own | The rule and the check are the security boundary. Their tests run without the portal, and the portal cannot skip the rule. |
 | A failed check is limited, a good one is not | A key has 256 bits, so guessing fails anyway. The limit bounds the work and the log of a flood. |
 | `scopes` is a gateway setting, not one for each kind | The edge checks each host as a whole. One setting is simpler to reason about during an upgrade. |
 

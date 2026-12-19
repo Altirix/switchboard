@@ -16,10 +16,10 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/authz"
 	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
 	recordscap "github.com/Altirix/switchboard/internal/cap/records"
 	sharedcap "github.com/Altirix/switchboard/internal/cap/shared"
@@ -98,11 +98,7 @@ type Portal struct {
 	// endpointsCache keeps the last read of the metrics store.
 	endpointsCache endpointsCache
 	// scopes are, on the hub, the scopes and their keys. A peer has none.
-	scopes *scopeBook
-	// checks limits the failed checks of the edge.
-	checks failLimiter
-	// profilePaths are the regexps of each profile's paths.
-	profilePaths map[string][]*regexp.Regexp
+	scopes *authz.Authz
 }
 
 // fill sets each option that the caller left empty to its default.
@@ -205,8 +201,8 @@ func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The portal answers only the edge. Open it through the edge's address.", http.StatusForbidden)
 		return
 	}
-	if r.URL.Path == CheckPath && p.scopes != nil && !viaHub {
-		p.scopeCheck(w, r)
+	if r.URL.Path == authz.CheckPath && p.scopes != nil && !viaHub {
+		p.scopes.ServeHTTP(w, r)
 		return
 	}
 	u := strings.TrimSpace(r.Header.Get(HeaderUser))
