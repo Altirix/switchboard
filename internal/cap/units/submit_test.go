@@ -96,6 +96,37 @@ func TestASubmitWhoseClaimIsBrokenDuringTheChecksIsNotReady(t *testing.T) {
 	}
 }
 
+func TestASubmitWhoseUnitAnotherSessionTakesDuringTheChecksIsNotReady(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	a, b := e.open(), e.open()
+	e.mcp.OK("app", a, "write", `{"path":"boards/main/a.txt","content":"x"}`)
+	checking, taken := make(chan struct{}), make(chan struct{})
+	e.cap.m.AddSubmitCheck("eda", "shared", func(context.Context, *gateway.Session, units.Unit) error {
+		close(checking)
+		<-taken
+		return nil
+	})
+	var breakErr error
+	var claimFailed bool
+	go func() {
+		defer close(taken)
+		<-checking
+		if _, breakErr = e.cap.m.Break(t.Context(), "app", "board:main", a); breakErr == nil {
+			_, claimFailed = e.mcp.Call("app", b, "claim_unit", `{"unit":"board:main"}`)
+		}
+	}()
+
+	e.refused(a, "unit_submit", `{"unit":"board:main"}`, "this session no longer holds it")
+
+	if breakErr != nil || claimFailed {
+		t.Fatalf("break %v, claim failed %v", breakErr, claimFailed)
+	}
+	if list, err := e.cap.m.ReadyUnits(t.Context(), "app"); err != nil || len(list) != 0 {
+		t.Errorf("ready = %+v, %v", list, err)
+	}
+}
+
 func TestExpand(t *testing.T) {
 	t.Parallel()
 	u := units.Unit{ID: `a"b`, Paths: []string{"x/"}}
