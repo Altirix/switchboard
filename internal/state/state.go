@@ -68,10 +68,8 @@ func create(path string) error {
 	}
 	defer root.Close()
 	f, err := root.OpenFile(filepath.Base(path), os.O_RDONLY|os.O_CREATE, 0o600)
-	if err != nil {
-		return err
-	}
-	return f.Close()
+	// Close of a nil file gives os.ErrInvalid, so a failed open still fails.
+	return errors.Join(err, f.Close())
 }
 
 // ready makes the tables at the first transaction, so that Open needs no context.

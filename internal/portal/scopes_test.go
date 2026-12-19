@@ -837,3 +837,49 @@ func TestAnOldScopesFileIsMovedIntoTheStore(t *testing.T) {
 		t.Errorf("the old file is not set aside: %v", err)
 	}
 }
+
+func TestABrokenScopesFileStopsThePortal(t *testing.T) {
+	t.Parallel()
+	for name, body := range map[string]string{"not JSON": "{", "a newer version": `{"version":2,"scopes":[]}`} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			if err := os.WriteFile(filepath.Join(e.state, "scopes.json"), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			_, err := New(t.Context(), e.srv, e.cfg, nil, Options{})
+
+			if err == nil || !strings.Contains(err.Error(), "scopes") {
+				t.Errorf("New = %v", err)
+			}
+		})
+	}
+}
+
+func TestAFlushWithNoNewUseDoesNotWrite(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	st, err := state.Open(filepath.Join(dir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := loadScopes(t.Context(), st, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	b.dirty = true
+	err = b.save(t.Context())
+	b.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := b.flush(t.Context()); err != nil {
+		t.Errorf("flush wrote to the store after a save: %v", err)
+	}
+}

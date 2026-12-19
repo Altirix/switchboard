@@ -865,3 +865,15 @@ func linkTo(t *testing.T, target, path string) {
 	mustDo(t, os.RemoveAll(path))
 	mustDo(t, os.Symlink(target, path))
 }
+
+func TestANixPeerIsNotSavedWithTheHostsOfThePortal(t *testing.T) {
+	t.Parallel()
+	hub := hubWithNixPeer(t)
+	putToken(t, hub, "rea", reaToken)
+
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
+
+	if saved := savedHosts(t, hub); strings.Contains(saved, "kicad") || !strings.Contains(saved, "rea") {
+		t.Errorf("the saved hosts = %s", saved)
+	}
+}

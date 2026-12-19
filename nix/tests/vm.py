@@ -115,9 +115,9 @@ with subtest("a scope key: the edge's check opens its project only"):
     assert check(KEY, "/other/mcp")[0] == 403
     assert check("", "/app/mcp")[0] == 401
     assert check("sbk_not-a-key", "/app/mcp")[0] == 401
-    stored = machine.succeed("cat /var/lib/switchboard/scopes.json")
-    assert KEY not in stored, "scopes.json holds the key"
-    assert machine.succeed("stat -c %a /var/lib/switchboard/scopes.json").strip() == "600"
+    # The store holds only the key's hash, in the database or its write-ahead log.
+    machine.fail(f"grep -qF -- '{KEY}' /var/lib/switchboard/state.db*")
+    assert machine.succeed("stat -c %a /var/lib/switchboard/state.db").strip() == "600"
 
 with subtest("a scope cannot mix web reading with a project that pushes to git"):
     reply = machine.succeed(
