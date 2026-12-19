@@ -236,6 +236,16 @@ func TestSummaryClips(t *testing.T) {
 	}
 }
 
+func TestSummarySaysNothingOfDroppedLinesWhenThereAreNone(t *testing.T) {
+	t.Parallel()
+
+	got := summary([]folderResult{{dir: "notes/", n: 1}})
+
+	if strings.Contains(got, "left out") {
+		t.Errorf("summary = %s", got)
+	}
+}
+
 const sampleKind = `"units":{"claims":[{"tool":"echo","arg":"address","kind":"range"}]},
 	"records":{"dir":"notes/{sha8}/","tools":[
 		{"tool":"echo","record":"name","addr":"address","value":"name"},

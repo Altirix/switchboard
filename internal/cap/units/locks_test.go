@@ -72,6 +72,14 @@ func TestLockBinds(t *testing.T) {
 	}
 }
 
+func TestAOneLetterEntryDecidesItsPath(t *testing.T) {
+	t.Parallel()
+
+	if (binds{"a": false}).writable("a") {
+		t.Error("a read-only entry of one letter is writable")
+	}
+}
+
 func TestPlanBindsAFolderBeforeTheUnitsInIt(t *testing.T) {
 	t.Parallel()
 	nested := []units.Unit{{ID: "board", Paths: []string{"b/"}}, {ID: "sheet", Paths: []string{"b/s.sch"}}}
