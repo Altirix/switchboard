@@ -29,41 +29,6 @@ type Endpoint struct {
 	Server Command `json:"server"`
 }
 
-// check refuses a command that does not start with an absolute path.
-func (c *Command) check(what string) error {
-	if len(c.Command) == 0 || !filepath.IsAbs(c.Command[0]) {
-		return fmt.Errorf("%s.command must start with an absolute path", what)
-	}
-	return nil
-}
-
-// checkCommands checks each command of a kind.
-func (k Kind) checkCommands() error {
-	problems := []error{k.Server.check("server")}
-	for _, name := range slices.Sorted(maps.Keys(k.Endpoints)) {
-		e := k.Endpoints[name]
-		problems = append(problems, nameOK("endpoint", name), e.Server.check("endpoints."+name+".server"))
-	}
-	for _, name := range slices.Sorted(maps.Keys(k.Sidecars)) {
-		c := k.Sidecars[name]
-		problems = append(problems, nameOK("sidecar", name), c.check("sidecars."+name))
-	}
-	if k.Cache != nil {
-		problems = append(problems, k.Cache.check("cache"))
-	}
-	if k.View != nil {
-		problems = append(problems, k.View.check("view"))
-	}
-	return errors.Join(problems...)
-}
-
-func nameOK(what, name string) error {
-	if !sidecarRE.MatchString(name) {
-		return fmt.Errorf("%s %q: use 1 to 32 of a-z, 0-9 and -", what, name)
-	}
-	return nil
-}
-
 // Values are the values of the templates of a command, by the template, such as "{session}".
 type Values map[string]string
 
@@ -121,55 +86,39 @@ var (
 	commitRE = regexp.MustCompile(`^[0-9a-f]{40}(?:[0-9a-f]{24})?$`)
 )
 
-// maxClient is the longest client name in SWITCHBOARD_CLIENT. The gateway sends at most 64 bytes.
-const maxClient = 256
-
-// folders are the folders of a spawn: the unit's own folder, its working folder, and the folder of the session's
-// sidecar sockets, or "" for a build.
-type folders struct{ dir, work, sockets string }
-
-// command gives the kind's command that a spawn names, and the values and the SWITCHBOARD_ variables that the
-// runner fills it in with.
-func (s *Server) command(r *Request, k *Kind, f folders) (Command, Values, map[string]string, error) {
-	project := filepath.Join(s.cfg.StateDir, "projects", r.Project)
-	if r.Builder != "" {
-		return s.builder(r, k, project, f.work)
+// BuilderCommand gives the builder that a build names, cache's or view's, with the values of its templates. samples
+// is the project's samples folder, and work the build's folder. It checks each var that the build sends: the sample is
+// in samples, the name is a sample's name, and the sum and the commit are hex.
+func BuilderCommand(builder string, cache, view *Command, samples, work string, vars map[string]string) (Command, Values, error) {
+	var c *Command
+	var err error
+	want := []string{VarCommit}
+	switch builder {
+	case BuilderCache:
+		c, want = cache, []string{VarSample, VarName, VarSHA256}
+		switch sample := vars[VarSample]; {
+		case !Clean(sample) || !strings.HasPrefix(sample, samples+"/"):
+			err = errors.New("the sample is not in the project's samples")
+		case !store.ValidName(vars[VarName]) || !hexRE.MatchString(vars[VarSHA256]):
+			err = errors.New("the sample's name or sha256 is not valid")
+		}
+	case BuilderView:
+		c = view
+		if !commitRE.MatchString(vars[VarCommit]) {
+			err = errors.New("the commit is not a full commit id")
+		}
+	default:
+		return Command{}, nil, fmt.Errorf("builder %q is not known", builder)
 	}
-	session, name := r.Session, r.Project
-	if r.Probe {
-		session, name = "probe", r.Kind
-	}
-	home := filepath.Join(f.dir, "home")
-	values := Values{"{session}": session, "{project}": name, "{workspace}": f.work, "{home}": home}
-	base := map[string]string{"SWITCHBOARD_PROJECT": name, "SWITCHBOARD_WORKDIR": f.work, "SWITCHBOARD_HOME": home}
-	for sc := range k.Sidecars {
-		path := filepath.Join(f.sockets, sc+".sock")
-		values["{sidecar."+sc+".socket}"], base[SidecarVar(sc)] = path, path
-	}
-	if r.Endpoint != "" {
-		base["SWITCHBOARD_ENDPOINT"] = r.Endpoint
-	}
-	if r.Probe {
-		base["SWITCHBOARD_PROBE"] = "1"
-	} else {
-		base["SWITCHBOARD_SESSION"], base["SWITCHBOARD_CLIENT"] = r.Session, r.Client
-		base["SWITCHBOARD_SAMPLES"] = filepath.Join(project, "samples")
-	}
-	switch c, ok := k.Sidecars[r.Sidecar]; {
-	case r.Sidecar != "" && !ok:
-		return Command{}, nil, nil, fmt.Errorf("kind %s has no sidecar %q in the runner's config", r.Kind, r.Sidecar)
-	case r.Sidecar != "":
-		return c, values, base, nil
-	}
-	// An endpoint without a server of its own runs the kind's server. Only those with one have a probe of their own.
-	e, ok := k.Endpoints[r.Endpoint]
 	switch {
-	case ok:
-		return e.Server, values, base, nil
-	case r.Endpoint != "" && r.Probe:
-		return Command{}, nil, nil, fmt.Errorf("kind %s has no endpoint %q with a server in the runner's config", r.Kind, r.Endpoint)
+	case len(vars) != len(want):
+		return Command{}, nil, fmt.Errorf("build: the vars of builder %s are %s", builder, strings.Join(want, ", "))
+	case err != nil:
+		return Command{}, nil, fmt.Errorf("build: %w", err)
+	case c == nil:
+		return Command{}, nil, fmt.Errorf("the kind has no %s builder in the runner's config", builder)
 	}
-	return k.Server, values, base, nil
+	return *c, BuildValues(work, vars), nil
 }
 
 // BuildValues are the values of a builder's templates: each var as {<var>}, and the build's out and src folders in
@@ -180,37 +129,4 @@ func BuildValues(work string, vars map[string]string) Values {
 		values["{"+k+"}"] = v
 	}
 	return values
-}
-
-// builder gives the kind's builder that a build names, with the values of its templates. The runner checks each
-// var that the build sends.
-func (s *Server) builder(r *Request, k *Kind, project, work string) (Command, Values, map[string]string, error) {
-	var c *Command
-	var err error
-	want := []string{VarCommit}
-	switch r.Builder {
-	case BuilderCache:
-		c, want = k.Cache, []string{VarSample, VarName, VarSHA256}
-		sample, samples := r.Vars[VarSample], filepath.Join(project, "samples")
-		switch {
-		case !clean(sample) || !strings.HasPrefix(sample, samples+"/"):
-			err = errors.New("the sample is not in the project's samples")
-		case !store.ValidName(r.Vars[VarName]) || !hexRE.MatchString(r.Vars[VarSHA256]):
-			err = errors.New("the sample's name or sha256 is not valid")
-		}
-	case BuilderView:
-		c = k.View
-		if !commitRE.MatchString(r.Vars[VarCommit]) {
-			err = errors.New("the commit is not a full commit id")
-		}
-	}
-	switch {
-	case len(r.Vars) != len(want):
-		return Command{}, nil, nil, fmt.Errorf("build: the vars of builder %s are %s", r.Builder, strings.Join(want, ", "))
-	case err != nil:
-		return Command{}, nil, nil, fmt.Errorf("build: %w", err)
-	case c == nil:
-		return Command{}, nil, nil, fmt.Errorf("kind %s has no %s builder in the runner's config", r.Kind, r.Builder)
-	}
-	return *c, BuildValues(work, r.Vars), nil, nil
 }

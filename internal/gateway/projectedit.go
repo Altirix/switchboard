@@ -102,7 +102,7 @@ func (s *Server) UpdateProject(ctx context.Context, name string, c ProjectChange
 		return Project{}, nil, fmt.Errorf("project %s: %w", name, ErrNoProjectToEdit)
 	}
 	next := c.apply(old.Project)
-	if err := next.complete(&s.cfg); err != nil {
+	if err := errors.Join(next.complete(&s.cfg), s.checkCap(next)); err != nil {
 		return Project{}, nil, err
 	}
 	changed := changedFields(old.Project, next)

@@ -178,17 +178,17 @@ if RUNNER:
         machine.succeed(f"systemctl is-active switchboard-{handle(sid).lower()}.service")
         machine.succeed(f"systemctl is-active switchboard-sidecar-{handle(sid).lower()}-engine.service")
 
-    with subtest("the runner: a server's user cannot use the runner's socket"):
-        # The units share the socket's group with the gateway. The runner answers only the gateway's user: it closes
-        # the connection at once, so the write or the read may fail with a broken pipe or a reset.
+    with subtest("the runner: a server's user cannot reach the gateway's runner socket"):
+        # The runner of the host dials the gateway, so root listens on no socket. Only the gateway's user and root
+        # may enter the folder of the gateway's socket.
         probe = (
-            "import socket; s = socket.socket(socket.AF_UNIX); s.settimeout(15); "
-            "s.connect('/run/switchboard-runner/runner.sock')\n"
-            "try: s.sendall(b'{}\\n'); print(len(s.recv(4096)))\nexcept ConnectionError: print(0)"
+            "import socket; s = socket.socket(socket.AF_UNIX)\n"
+            "try: s.connect('/run/switchboard-gateway/runner.sock'); print('open')\nexcept PermissionError: print('denied')"
         )
         unit_user = "setpriv --reuid=switchboard-server --regid=switchboard --clear-groups"
         got = machine.succeed(f"{unit_user} {PYTHON} -c \"{probe}\"").strip()
-        assert got == "0", f"the runner answered a server's user: {got} bytes"
+        assert got == "denied", f"a server's user reached the runner socket: {got}"
+        machine.fail("test -e /run/switchboard-runner/runner.sock")
 
     with subtest("the runner: the server and its sidecar share one private /tmp"):
         seen = json.loads(call(sid, "look", {"path": "/tmp"}))

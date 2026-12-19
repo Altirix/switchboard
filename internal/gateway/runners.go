@@ -50,23 +50,32 @@ type runnerState struct {
 	lost *time.Timer
 }
 
-// newRemoteRunners reads the runners' tokens and the listener's certificate. It gives nil when the config has no
-// runners.
+// newRemoteRunners reads the runners' tokens and the listener's certificate. The runner of the gateway's host is one
+// of them, as LocalRunner. It gives nil when the config has no runner.
 func newRemoteRunners(s *Server) (*remoteRunners, error) {
 	rc := s.cfg.Runners
-	if rc == nil {
+	if rc == nil && s.cfg.Runner == nil {
 		return nil, nil //nolint:nilnil // No runners is a valid answer.
 	}
 	r := &remoteRunners{srv: s, tokens: map[string][]byte{}, state: map[string]*runnerState{}}
-	for name, rr := range rc.Remote {
-		t, err := remote.ReadToken(rr.TokenFile)
+	files := map[string]string{}
+	if rc != nil {
+		for name, rr := range rc.Remote {
+			files[name] = rr.TokenFile
+		}
+	}
+	if s.cfg.Runner != nil {
+		files[LocalRunner] = s.cfg.Runner.TokenFile
+	}
+	for name, file := range files {
+		t, err := remote.ReadToken(file)
 		if err != nil {
 			return nil, fmt.Errorf("runner %s: %w", name, err)
 		}
 		r.tokens[name] = t
 		r.state[name] = &runnerState{servers: map[string]*remote.Server{}}
 	}
-	if !rc.Insecure {
+	if rc != nil && !rc.Insecure {
 		cert, err := tls.LoadX509KeyPair(rc.CertFile, rc.KeyFile)
 		if err != nil {
 			return nil, fmt.Errorf("runners: certificate: %w", err)
@@ -84,6 +93,20 @@ func (s *Server) ServeRunners(ctx context.Context, l net.Listener) error {
 	if s.runners.tls != nil {
 		l = tls.NewListener(l, s.runners.tls)
 	}
+	return s.serveRunners(ctx, l)
+}
+
+// ServeLocalRunner takes the connections of the runner of the gateway's host on l, the unix socket of the config's
+// runner, until l is closed or ctx ends.
+func (s *Server) ServeLocalRunner(ctx context.Context, l net.Listener) error {
+	if s.cfg.Runner == nil {
+		return errors.New("the config has no runner")
+	}
+	return s.serveRunners(ctx, l)
+}
+
+// serveRunners takes the runners' connections on l.
+func (s *Server) serveRunners(ctx context.Context, l net.Listener) error {
 	stop := context.AfterFunc(ctx, func() { _ = l.Close() })
 	defer stop()
 	for {
@@ -138,13 +161,26 @@ func (r *remoteRunners) check(h remote.Hello) error {
 		return errUnknownRunner
 	case h.Protocol != remote.Protocol:
 		return fmt.Errorf("protocol %d: this gateway speaks %d", h.Protocol, remote.Protocol)
+	case h.Shared != (h.Name == LocalRunner):
+		return errors.New("only the runner of the gateway's host is shared, and it must be")
 	}
 	var errs []error
-	for _, kind := range r.srv.cfg.Runners.Remote[h.Name].Kinds {
+	for _, kind := range r.kindsOf(h.Name) {
 		k := r.srv.cfg.Kinds[kind]
 		errs = append(errs, k.checkOffer(kind, h.Kinds))
 	}
 	return errors.Join(errs...)
+}
+
+// kindsOf gives the kinds that a runner runs, in order.
+func (r *remoteRunners) kindsOf(name string) []string {
+	var out []string
+	for _, kind := range r.srv.cfg.KindNames() {
+		if r.srv.kinds[kind].runs == name {
+			out = append(out, kind)
+		}
+	}
+	return out
 }
 
 // errUnknownRunner refuses a runner whose name is not in the config, or whose token is wrong.
@@ -251,7 +287,7 @@ var errRunnerLost = errors.New("the remote runner did not come back within its g
 func (r *remoteRunners) sessionsOf(name string) []*Session {
 	var out []*Session
 	for _, sess := range r.srv.all() {
-		if sess.project.kind.runner == name {
+		if sess.project.kind.runs == name {
 			out = append(out, sess)
 		}
 	}
@@ -294,7 +330,7 @@ func (r *remoteRunners) capOf(runnerName, kind string) runner.Limits {
 // its own on the runner. The runner's config may have changed since it last connected. An endpoint whose probe fails
 // keeps its earlier probe.
 func (s *Server) probeRemote(ctx context.Context, h remote.Hello, c *remote.Client) {
-	for _, kind := range slices.Sorted(slices.Values(s.cfg.Runners.Remote[h.Name].Kinds)) {
+	for _, kind := range s.runners.kindsOf(h.Name) {
 		k := s.kinds[kind]
 		own := h.Kinds[kind].Endpoints
 		for _, epName := range append([]string{""}, k.endpointNames()...) {
@@ -344,10 +380,10 @@ func (r *remoteRunners) ownServer(runnerName, kind, endpoint string) bool {
 // kindReady refuses a session of a remote kind while its runner is away, or before the first probe of the session's
 // endpoint.
 func (s *Server) kindReady(k *kindState, ep *endpoint) error {
-	if k.runner == "" {
+	if k.runs == "" {
 		return nil
 	}
-	if _, err := s.runners.client(k.runner); err != nil {
+	if _, err := s.runners.client(k.runs); err != nil {
 		return err
 	}
 	if ep.seen.Load() == nil {
@@ -360,7 +396,7 @@ func (s *Server) kindReady(k *kindState, ep *endpoint) error {
 // log until the server stops.
 func (s *Session) startRemote(ctx context.Context, spec child.Spec) (*child.Process, error) {
 	k := s.project.kind
-	c, err := s.srv.runners.client(k.runner)
+	c, err := s.srv.runners.client(k.runs)
 	if err != nil {
 		return nil, err
 	}
@@ -368,7 +404,10 @@ func (s *Session) startRemote(ctx context.Context, spec child.Spec) (*child.Proc
 		Kind: k.name, Project: s.project.Name, Session: s.id, Client: s.client, Limits: s.srv.spawnLimits(s.project.Project),
 		Grace: s.grace(),
 	}
-	if s.srv.runners.ownServer(k.runner, k.name, s.endpoint.name) {
+	if k.runs == LocalRunner {
+		req.Workdir, req.Locked = s.Workdir(), s.locked(ctx)
+	}
+	if s.srv.runners.ownServer(k.runs, k.name, s.endpoint.name) {
 		req.Endpoint = s.endpoint.name
 	}
 	if k.Has("sidecars") {
@@ -378,7 +417,7 @@ func (s *Session) startRemote(ctx context.Context, spec child.Spec) (*child.Proc
 	if err != nil {
 		return nil, err
 	}
-	s.srv.runners.keep(k.runner, s.id, srv)
+	s.srv.runners.keep(k.runs, s.id, srv)
 	return srv.Process, nil
 }
 
@@ -416,7 +455,7 @@ func (s *Session) followSidecars(ctx context.Context, c *remote.Client, req remo
 //
 //nolint:contextcheck,nolintlint // contextcheck reads this to stop at the detached end path; nolintlint sees no issue here.
 func (s *Session) endRemote(remove bool) {
-	c, err := s.srv.runners.client(s.project.kind.runner)
+	c, err := s.srv.runners.client(s.project.kind.runs)
 	if err != nil {
 		return
 	}
@@ -450,7 +489,7 @@ func (s *Server) Runners() []RunnerInfo {
 	}
 	sessions := map[string]int{}
 	for _, sess := range s.all() {
-		sessions[sess.project.kind.runner]++
+		sessions[sess.project.kind.runs]++
 	}
 	type use struct {
 		memory int64
@@ -459,7 +498,7 @@ func (s *Server) Runners() []RunnerInfo {
 	uses := map[string]use{}
 	for _, u := range s.Use() {
 		if sess := s.session(u.Session); sess != nil {
-			runner := sess.project.kind.runner
+			runner := sess.project.kind.runs
 			uses[runner] = use{memory: uses[runner].memory + u.Memory, cpu: uses[runner].cpu + u.CPU}
 		}
 	}
@@ -470,7 +509,7 @@ func (s *Server) Runners() []RunnerInfo {
 	for _, name := range slices.Sorted(maps.Keys(r.state)) {
 		st := r.state[name]
 		info := RunnerInfo{
-			Name: name, Kinds: s.cfg.Runners.Remote[name].Kinds, Connected: st.client != nil, Refused: st.refused,
+			Name: name, Kinds: r.kindsOf(name), Connected: st.client != nil, Refused: st.refused,
 			Sessions: sessions[name], Memory: uses[name].memory, CPU: uses[name].cpu,
 		}
 		if st.client != nil {
@@ -481,18 +520,31 @@ func (s *Server) Runners() []RunnerInfo {
 	return out
 }
 
-// readiness is the readiness check of the remote runners. Each runner in the config runs at least one kind, so each one
-// must be connected. A runner within its reconnect grace is not ready: its sessions wait for it, but a new session
-// of its kinds cannot start until it is back.
-func (r *remoteRunners) readiness() Check {
+// readiness gives the readiness checks of the runners: CheckRunner for the runner of the gateway's host, and
+// CheckRunners for the remote ones. Each runner in the config runs a kind, so each one must be connected. A runner
+// within its reconnect grace is not ready: its sessions wait for it, but a new session of its kinds cannot start
+// until it is back.
+func (r *remoteRunners) readiness() []Check {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, st := range r.state {
-		if st.client == nil {
-			return Check{Name: CheckRunners, Reason: "a remote runner is not connected"}
+	local, remotes := Check{Name: CheckRunner, OK: true}, Check{Name: CheckRunners, OK: true}
+	for name, st := range r.state {
+		switch {
+		case st.client != nil:
+		case name == LocalRunner:
+			local = Check{Name: CheckRunner, Reason: "the runner is not connected"}
+		default:
+			remotes = Check{Name: CheckRunners, Reason: "a remote runner is not connected"}
 		}
 	}
-	return Check{Name: CheckRunners, OK: true}
+	var out []Check
+	if _, ok := r.state[LocalRunner]; ok {
+		out = append(out, local)
+	}
+	if len(r.state) > len(out) {
+		out = append(out, remotes)
+	}
+	return out
 }
 
 // DialSidecar connects to the socket of a sidecar of a live session: on the gateway's host, or over a stream of the
@@ -508,6 +560,7 @@ func (s *Server) DialSidecar(ctx context.Context, session, sidecar string) (net.
 	}
 	k := sess.project.kind
 	if k.runner == "" {
+		// The gateway's own sidecars, and those of the runner of its host, have their sockets in its state folder.
 		var d net.Dialer
 		return d.DialContext(ctx, "unix", SidecarSocket(s.cfg.StateDir, session, sidecar))
 	}
@@ -516,4 +569,22 @@ func (s *Server) DialSidecar(ctx context.Context, session, sidecar string) (net.
 		return nil, err
 	}
 	return c.View(ctx, session, sidecar)
+}
+
+// BuildRunner runs a build on the runner of the gateway's host, and gives the builder's exit code.
+type BuildRunner func(ctx context.Context, r remote.BuildRequest) (int, error)
+
+// BuildRunner gives the runner of builds: the runner of the gateway's host, or nil without it. The builds then run
+// as the gateway's child processes.
+func (s *Server) BuildRunner() BuildRunner {
+	if s.cfg.Runner == nil {
+		return nil
+	}
+	return func(ctx context.Context, r remote.BuildRequest) (int, error) {
+		c, err := s.runners.client(LocalRunner)
+		if err != nil {
+			return 0, err
+		}
+		return c.Build(ctx, r)
+	}
 }

@@ -16,21 +16,22 @@ import (
 	"strings"
 
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/remote"
 	"github.com/Altirix/switchboard/internal/runner"
 )
 
 // Dir is the folder of a build. The runner checks that a build's folder is this one.
 func Dir(projectDir, id string) string { return runner.BuildDir(projectDir, id) }
 
-// Exec runs the job's builder for the build id, in its folder work. With the runner, the job names the builder and
-// its vars, and the runner takes the command from its own config. Without it, the builder is a child of the gateway.
-func Exec(ctx context.Context, cfg *gateway.Config, j *Job, id, work string) error {
-	if cfg.Runner == nil {
+// Exec runs the job's builder for the build id, in its folder work. With a runner, the job names the builder and its
+// vars, and the runner takes the command from its own config. Without one, the builder is a child of the gateway.
+func Exec(ctx context.Context, run gateway.BuildRunner, j *Job, id, work string) error {
+	if run == nil {
 		cmd, env := runner.Expand(j.Command, j.Env, runner.BuildValues(work, j.Vars), nil)
 		return local(ctx, work, cmd, env)
 	}
-	req := runner.Request{Kind: j.Project.Kind, Project: j.Project.Name, Session: id, Builder: j.Builder, Vars: j.Vars}
-	code, err := runner.Build(ctx, cfg.Runner.Socket, req)
+	req := remote.BuildRequest{Kind: j.Project.Kind, Project: j.Project.Name, ID: id, Builder: j.Builder, Vars: j.Vars}
+	code, err := run(ctx, req)
 	switch {
 	case ctx.Err() != nil:
 		return fmt.Errorf("the build took longer than its timeout: %w", errors.Join(ctx.Err(), err))

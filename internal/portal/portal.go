@@ -166,7 +166,7 @@ func New(ctx context.Context, srv *gateway.Server, cfg gateway.Config, st *store
 			p.views = true
 		}
 		if k.View != nil && k.View.Type == gateway.ViewRender && p.renders == nil {
-			p.renders = render.New(&cfg, p.git)
+			p.renders = render.New(&cfg, p.git, srv.BuildRunner())
 			p.renders.Log, p.renders.Now = opt.Log, opt.Now
 		}
 	}

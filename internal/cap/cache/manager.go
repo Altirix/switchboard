@@ -65,10 +65,11 @@ const maxBuilds = 2
 
 var opened kit.PerDir[Manager]
 
-// Open gives the manager of a gateway config. Every caller with the same state folder gets the same Manager.
-func Open(cfg *gateway.Config) *Manager {
+// Open gives the manager of a gateway config. Every caller with the same state folder gets the same Manager. run runs
+// its builds on the runner, or is nil.
+func Open(cfg *gateway.Config, run gateway.BuildRunner) *Manager {
 	return opened.Get(cfg.StateDir, func(string) *Manager {
-		return &Manager{Builder: build.NewBuilder(cfg, maxBuilds), cfg: cfg, store: storecap.Open(cfg)}
+		return &Manager{Builder: build.NewBuilder(cfg, maxBuilds, run), cfg: cfg, store: storecap.Open(cfg)}
 	})
 }
 

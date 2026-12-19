@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"math"
-	"net"
 	"net/http"
 	"os"
 	"slices"
@@ -207,39 +206,16 @@ func TestReadyzPassesWhenTheRunnerAnswers(t *testing.T) {
 	}
 }
 
-func TestReadyzFailsWhenTheRunnerIsGone(t *testing.T) {
+func TestReadyzFailsWhileTheRunnerIsNotConnected(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *Config, _ *Options) {
 		c.StateDir, c.MinFreeSpace = shortDir(t), 1<<20
-		withRunner(t, c)
+		withCaps(t, c)
 	})
-	must(t, os.Remove(e.cfg.Runner.Socket))
 
 	status, rd, _ := readyz(t, e, "")
 
 	if status != http.StatusServiceUnavailable || !slices.Equal(rd.Failed(), []string{CheckRunner}) {
-		t.Fatalf("status %d, %+v", status, rd)
-	}
-}
-
-func TestReadyzDoesNotWaitForARunnerThatHangs(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t, func(c *Config, o *Options) {
-		c.StateDir, c.MinFreeSpace = shortDir(t), 1<<20
-		o.ReadyTimeout = 50 * time.Millisecond
-		withRunner(t, c)
-	})
-	// A socket that takes each connection and never answers.
-	must(t, os.Remove(e.cfg.Runner.Socket))
-	l, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", e.cfg.Runner.Socket)
-	must(t, err)
-	t.Cleanup(func() { _ = l.Close() })
-
-	status, rd, _ := readyz(t, e, "")
-
-	// The other checks get the same short time; under load they can run out of it too, so only the runner's
-	// result is asserted. Other tests cover them.
-	if status != http.StatusServiceUnavailable || !slices.Contains(rd.Failed(), CheckRunner) {
 		t.Fatalf("status %d, %+v", status, rd)
 	}
 }

@@ -82,9 +82,10 @@ type Manager struct {
 	git gitx.Git
 }
 
-// New gives the manager of a gateway config. git reads the projects' caches.
-func New(cfg *gateway.Config, git gitx.Git) *Manager {
-	return &Manager{Builder: build.NewBuilder(cfg, maxRenders), cfg: cfg, git: git}
+// New gives the manager of a gateway config. git reads the projects' caches. run runs the renders on the runner, or
+// is nil.
+func New(cfg *gateway.Config, git gitx.Git, run gateway.BuildRunner) *Manager {
+	return &Manager{Builder: build.NewBuilder(cfg, maxRenders, run), cfg: cfg, git: git}
 }
 
 // View gives the render view of a project's kind.

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/conf"
-	"github.com/Altirix/switchboard/internal/runner"
+	"github.com/Altirix/switchboard/internal/remote"
 )
 
 // Defaults of the config (docs/design.md, sections 5.4 and 12.8).
@@ -102,13 +102,26 @@ type RelayListener struct {
 	SecretFile string `json:"secretFile"`
 }
 
-// RunnerClient is where the gateway reaches the runner.
+// RunnerClient is where the runner of the gateway's host reaches the gateway. That runner is a shared remote runner
+// (docs/design.md, section 6.5): it dials the gateway's unix socket, and runs every kind that no remote runner runs.
 type RunnerClient struct {
-	// Socket is the runner's unix socket.
+	// Socket is the unix socket that the gateway listens on for the runner. It is in a folder that only the gateway
+	// and root may enter.
 	Socket string `json:"socket"`
-	// Caps are the caps of each kind's units, as the runner's config has them. The owner sets limits below them.
-	Caps map[string]RunnerCap `json:"caps,omitempty"`
-	caps map[string]runner.Limits
+	// TokenFile holds the runner's token. The runner has the same token in its config.
+	TokenFile string `json:"tokenFile"`
+}
+
+// LocalRunner is the name of the runner of the gateway's host. No remote runner may have it.
+const LocalRunner = remote.SharedName
+
+// runsOf gives the runner that starts a kind's units: its remote runner, or LocalRunner when the config has the
+// runner of the gateway's host, or "" for the gateway's child processes.
+func (c *Config) runsOf(k Kind) string {
+	if k.runner == "" && c.Runner != nil {
+		return LocalRunner
+	}
+	return k.runner
 }
 
 // httpURL reports whether s is an http or https address with a host.
@@ -182,6 +195,7 @@ func (c *Config) completeAll() []error {
 	for _, name := range c.KindNames() {
 		k := c.Kinds[name]
 		k.runner = remoteOf[name]
+		k.runs = c.runsOf(k)
 		if err := c.completeKind(name, &k); err != nil {
 			add(fmt.Errorf("kind %s: %w", name, err))
 			continue
@@ -262,16 +276,8 @@ func (c *Config) KindNames() []string {
 }
 
 func (r *RunnerClient) complete() error {
-	if !filepath.IsAbs(r.Socket) {
-		return errors.New("runner: an absolute socket is required")
-	}
-	r.caps = make(map[string]runner.Limits, len(r.Caps))
-	for kind, c := range r.Caps {
-		l, err := runner.ParseLimits(c.MemoryMax, c.TasksMax)
-		if err != nil {
-			return fmt.Errorf("runner: caps: %s: %w", kind, err)
-		}
-		r.caps[kind] = l
+	if !filepath.IsAbs(r.Socket) || !filepath.IsAbs(r.TokenFile) {
+		return errors.New("runner: an absolute socket and tokenFile are required")
 	}
 	return nil
 }

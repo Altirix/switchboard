@@ -31,8 +31,13 @@ type session struct {
 	server   Command
 	dir      string // holds work and home
 	sockets  string
+	// shared is true for a session of a shared runner: its folder is the gateway's, and only the gateway removes it.
+	// A probe is never shared.
+	shared bool
 
-	mu       sync.Mutex
+	mu sync.Mutex
+	// workdir is the working folder that the session's last start named, or "" for its folder's work.
+	workdir  string
 	sidecars *sidecar.Group
 	// subs get each line that the sidecars write.
 	subs map[chan SidecarLine]struct{}
@@ -43,7 +48,14 @@ type session struct {
 // socketPath is the path of a sidecar's socket in dir.
 func socketPath(dir, name string) string { return filepath.Join(dir, name+".sock") }
 
-func (s *session) work() string { return filepath.Join(s.dir, "work") }
+func (s *session) work() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.workdir != "" {
+		return s.workdir
+	}
+	return filepath.Join(s.dir, "work")
+}
 func (s *session) home() string { return filepath.Join(s.dir, "home") }
 
 // kindOf gives the kind of the runner's config named name, with the config's own copy of the name.
@@ -67,15 +79,26 @@ func (a *Agent) newSession(r StartRequest) (*session, error) {
 	if !ok {
 		return nil, fmt.Errorf("kind %s has no endpoint %q in the runner's config", kind, r.Endpoint)
 	}
+	if !a.cfg.Shared && (r.Workdir != "" || len(r.Locked) > 0) {
+		return nil, errors.New("only a shared runner takes a working folder and locked paths")
+	}
 	var id, project, dir string
-	if r.Probe {
+	shared := a.cfg.Shared && !r.Probe
+	switch {
+	case r.Probe:
 		id, project = probeID(kind, endpoint), kind
 		dir = filepath.Join(a.cfg.StateDir, "probe", strings.TrimPrefix(id, "probe-"))
-	} else {
+	default:
 		if id, ok = sessionID(r.Session); !ok {
 			return nil, fmt.Errorf("session id %q is not valid", r.Session)
 		}
 		project, dir = r.Project, filepath.Join(a.cfg.StateDir, "sessions", id)
+		if shared {
+			dir = filepath.Join(a.cfg.StateDir, "projects", project, "sessions", id)
+		}
+	}
+	if r.Workdir != "" && !strings.HasPrefix(r.Workdir, dir+"/") {
+		return nil, fmt.Errorf("the working folder %s is not inside the session folder", r.Workdir)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -83,10 +106,14 @@ func (a *Agent) newSession(r StartRequest) (*session, error) {
 		if s.kind != kind || s.project != project || s.endpoint != endpoint {
 			return nil, fmt.Errorf("session %s runs already, for another kind, project or endpoint", id)
 		}
+		s.mu.Lock()
+		s.workdir = r.Workdir
+		s.mu.Unlock()
 		return s, nil
 	}
 	s := &session{
 		id: id, project: project, kind: kind, k: k, endpoint: endpoint, server: server, dir: dir, sockets: runner.SocketDir(a.cfg.StateDir, id),
+		shared: shared, workdir: r.Workdir,
 		subs: map[chan SidecarLine]struct{}{}, ended: make(chan struct{}),
 	}
 	if err := a.makeFolders(s); err != nil {
@@ -100,11 +127,23 @@ func (a *Agent) newSession(r StartRequest) (*session, error) {
 // files from the others, as on the machine's /tmp.
 func (a *Agent) makeFolders(s *session) error {
 	dirs := []string{s.dir, s.work(), s.home()}
-	if len(s.k.Sidecars) > 0 {
-		dirs = append(dirs, s.sockets)
+	if s.shared {
+		// The gateway makes the session's folders, where the units write. systemd resolves them by their paths later,
+		// so none may go through a link.
+		if err := errors.Join(runner.RealDir(a.cfg.StateDir, s.dir), runner.RealDir(a.cfg.StateDir, s.work())); err != nil {
+			return err
+		}
+		dirs = nil
 	}
 	for _, d := range dirs {
 		if err := a.groupDir(d, 0o770); err != nil {
+			return err
+		}
+	}
+	// The sticky bit keeps a unit from renaming the runner's entries, such as the shared /tmp, which systemd binds
+	// by its path later.
+	if len(s.k.Sidecars) > 0 {
+		if err := a.groupDir(s.sockets, 0o770|os.ModeSticky); err != nil {
 			return err
 		}
 	}
@@ -142,6 +181,9 @@ func (s *session) vars(client string, probe bool) map[string]string {
 		"SWITCHBOARD_SESSION": s.id, "SWITCHBOARD_PROJECT": s.project, "SWITCHBOARD_WORKDIR": s.work(),
 		"SWITCHBOARD_HOME": s.home(),
 	}
+	if s.shared {
+		vars["SWITCHBOARD_SAMPLES"] = s.projectDir("samples")
+	}
 	if s.endpoint != "" {
 		vars["SWITCHBOARD_ENDPOINT"] = s.endpoint
 	}
@@ -156,11 +198,21 @@ func (s *session) vars(client string, probe bool) map[string]string {
 	return vars
 }
 
-// unitSpec is a unit of the session, with its limits and folders.
-func (a *Agent) unitSpec(s *session, unit string, limits runner.Limits, grace time.Duration, argv, env []string) runner.UnitSpec {
+// projectDir is a folder of the session's project in the gateway's state folder, such as its samples.
+func (s *session) projectDir(name string) string {
+	return filepath.Join(filepath.Dir(filepath.Dir(s.dir)), name)
+}
+
+// unitSpec is a unit of the session, with its limits and folders. A shared session's units see the project's
+// samples and cache read only, and its locked paths read only.
+func (a *Agent) unitSpec(s *session, unit string, limits runner.Limits, grace time.Duration, argv, env, locked []string) runner.UnitSpec {
 	u := runner.UnitSpec{
 		Unit: unit, User: s.k.User, Group: a.cfg.Group, Limits: limits, StateDir: a.cfg.StateDir, SessionDir: s.dir,
 		Workdir: s.work(), Grace: grace, Env: env, Command: argv,
+	}
+	if s.shared {
+		u.ReadOnly = []string{s.projectDir("samples"), s.projectDir("cache")}
+		u.Locked = runner.Lockable(a.log, u.Workdir, locked)
 	}
 	if len(s.k.Sidecars) > 0 {
 		u.Writable = []string{s.sockets}
@@ -195,7 +247,7 @@ func (a *Agent) startSidecars(ctx context.Context, s *session, r StartRequest, l
 			WaitSocket: sc.Ready == "socket", Timeout: time.Duration(sc.StartTimeout),
 		})
 	}
-	g, err := sidecar.Start(ctx, specs, r.Grace, a.sidecarStarter(s, limits, r.Grace))
+	g, err := sidecar.Start(ctx, specs, r.Grace, a.sidecarStarter(s, limits, r.Grace, r.Locked))
 	if err != nil {
 		return err
 	}
@@ -206,10 +258,10 @@ func (a *Agent) startSidecars(ctx context.Context, s *session, r StartRequest, l
 }
 
 // sidecarStarter starts each sidecar in a unit like the server's. What it writes goes to the session's log streams.
-func (a *Agent) sidecarStarter(s *session, limits runner.Limits, grace time.Duration) sidecar.Starter {
+func (a *Agent) sidecarStarter(s *session, limits runner.Limits, grace time.Duration, locked []string) sidecar.Starter {
 	return func(_ context.Context, sc sidecar.Spec) (sidecar.Process, error) {
 		unit := runner.SidecarUnit(s.id, sc.Name)
-		spec := a.unitSpec(s, unit, limits, grace, append([]string{sc.Path}, sc.Args...), sc.Env)
+		spec := a.unitSpec(s, unit, limits, grace, append([]string{sc.Path}, sc.Args...), sc.Env, locked)
 		out := &lineWriter{emit: func(line string) { s.publish(SidecarLine{Sidecar: sc.Name, Line: line}) }}
 		u, _, err := a.startUnit(spec, false, out, out)
 		if err != nil {
@@ -271,7 +323,22 @@ func (a *Agent) endSession(id string, remove bool, grace time.Duration) {
 		return
 	}
 	close(s.ended)
-	if err := errors.Join(os.RemoveAll(s.dir), os.RemoveAll(s.sockets)); err != nil {
+	dirs := []string{s.sockets}
+	if !s.shared {
+		dirs = append(dirs, s.dir)
+	}
+	errs := []error{}
+	root, err := os.OpenRoot(a.cfg.StateDir)
+	if err == nil {
+		defer func() { _ = root.Close() }()
+		for _, d := range dirs {
+			// Each folder is in the state folder: the root keeps a link from taking the removal out of it.
+			rel, _ := filepath.Rel(a.cfg.StateDir, d)
+			errs = append(errs, root.RemoveAll(rel))
+		}
+	}
+	errs = append(errs, err)
+	if err := errors.Join(errs...); err != nil {
 		a.log.Warn("cannot remove the session's folders", "session", s.id, "error", err.Error())
 	}
 }
