@@ -57,7 +57,7 @@ func New(env gateway.CapabilityEnv) (gateway.Capability, error) {
 	if env.Kind.Records == nil {
 		return nil, errors.New("the records capability needs records.tools")
 	}
-	c := &Capability{cfg: *env.Kind.Records, units: unitscap.Open(env.Config), book: OpenBook(env.Config), Now: time.Now}
+	c := &Capability{cfg: *env.Kind.Records, units: unitscap.Open(env.Config, env.State), book: OpenBook(env.Config, env.State), Now: time.Now}
 	if _, templated := gateway.RecordsBase(c.cfg.Dir); templated {
 		c.store = storecap.Open(env.Config)
 	}
@@ -135,11 +135,11 @@ func (c *Capability) where(ctx context.Context, s *gateway.Session, a uint64) (w
 	if err != nil {
 		return where{}, err
 	}
-	claims, err := c.units.Claims(p.Name)
+	claims, err := c.units.Claims(ctx, p.Name)
 	if err != nil {
 		return where{}, err
 	}
-	l, err := c.units.LeadOf(p.Name)
+	l, err := c.units.LeadOf(ctx, p.Name)
 	if err != nil {
 		return where{}, err
 	}

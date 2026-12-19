@@ -1,6 +1,7 @@
 package state_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/Altirix/switchboard/internal/state"
@@ -92,21 +93,30 @@ func TestAnIDsAreNotReusedAfterAnAck(t *testing.T) {
 	}
 }
 
-func TestDropCommandsRemovesOneProjectsCommands(t *testing.T) {
+func TestDropProjectRemovesOneProjectsStateAndCommands(t *testing.T) {
 	t.Parallel()
 	s, _ := open(t)
+	var claims state.Coll[string] = state.ProjectScope + "claims"
 	err := s.Update(t.Context(), func(tx *state.Tx) error {
 		for _, p := range []string{"a", "b", "a"} {
 			if _, err := tx.Enqueue(state.Command{Type: "sync", Project: p}); err != nil {
 				return err
 			}
 		}
-		return tx.DropCommands("a")
+		return errors.Join(claims.Put(tx, "a", "x"), claims.Put(tx, "a/main", "x"), claims.Put(tx, "ab", "x"),
+			claims.Put(tx, "b", "x"), limits.Put(tx, "a", limit{}))
 	})
+	must(t, err)
+
+	must(t, s.Update(t.Context(), func(tx *state.Tx) error { return tx.DropProject("a") }))
 
 	cmds, werr := s.WaitOutbox(t.Context(), 0)
-
-	if err != nil || werr != nil || len(cmds) != 1 || cmds[0].Project != "b" {
-		t.Errorf("outbox = %+v, %v, %v", cmds, err, werr)
+	left, _ := claims.ReadAll(t.Context(), s, "")
+	_, other, _ := limits.Read(t.Context(), s, "a")
+	if werr != nil || len(cmds) != 1 || cmds[0].Project != "b" {
+		t.Errorf("outbox = %+v, %v", cmds, werr)
+	}
+	if len(left) != 2 || left["ab"] == "" || left["b"] == "" || !other {
+		t.Errorf("left = %v; a collection outside the scope kept = %v", left, other)
 	}
 }

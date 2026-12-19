@@ -322,14 +322,14 @@ func TestPolicyDeniesOtherUnits(t *testing.T) {
 	branch := e.mcp.Status("app", a, "workspace")["branch"].(string)
 	p := gateway.Project{Name: "app", Kind: "eda", BaseBranch: "main"}
 	pol := gate.Policy{AllPaths: true}
-	if err := e.cap.Policy(p, branch, &pol); err != nil {
+	if err := e.cap.Policy(t.Context(), p, branch, &pol); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(pol.DeniedPaths, []string{"boards/io/", "notes/c3bf47ea/", units.PlanFile}) {
 		t.Errorf("denied for the holder = %v", pol.DeniedPaths)
 	}
 	pol = gate.Policy{}
-	if err := e.cap.Policy(p, "agent/other", &pol); err != nil || len(pol.DeniedPaths) != 4 {
+	if err := e.cap.Policy(t.Context(), p, "agent/other", &pol); err != nil || len(pol.DeniedPaths) != 4 {
 		t.Errorf("denied for another branch = %v, %v", pol.DeniedPaths, err)
 	}
 }
@@ -337,7 +337,7 @@ func TestPolicyDeniesOtherUnits(t *testing.T) {
 // denied gives the paths that the gate policy of branch denies.
 func (e *env) denied(branch string) []string {
 	pol := gate.Policy{AllPaths: true}
-	if err := e.cap.Policy(gateway.Project{Name: "app", Kind: "eda", BaseBranch: "main"}, branch, &pol); err != nil {
+	if err := e.cap.Policy(e.mcp.T.Context(), gateway.Project{Name: "app", Kind: "eda", BaseBranch: "main"}, branch, &pol); err != nil {
 		e.mcp.T.Error(err)
 	}
 	return pol.DeniedPaths
@@ -403,10 +403,10 @@ func TestBreak(t *testing.T) {
 	e := newEnv(t)
 	a, b := e.open(), e.open()
 	e.mcp.OK("app", a, "claim_unit", `{"unit":"board:main"}`)
-	if _, err := e.cap.m.Break("app", "board:io"); !errors.Is(err, ErrNotHeld) {
+	if _, err := e.cap.m.Break(t.Context(), "app", "board:io"); !errors.Is(err, ErrNotHeld) {
 		t.Errorf("break of a free unit = %v", err)
 	}
-	c, err := e.cap.m.Break("app", "board:main")
+	c, err := e.cap.m.Break(t.Context(), "app", "board:main")
 	if err != nil || c.Session != a {
 		t.Fatalf("break = %+v, %v", c, err)
 	}
@@ -415,7 +415,7 @@ func TestBreak(t *testing.T) {
 	}
 	e.refused(a, "write", `{"path":"boards/main/x"}`, "the owner took board:main from this session")
 	e.mcp.OK("app", b, "claim_unit", `{"unit":"board:main"}`)
-	claims, err := e.cap.m.Claims("app")
+	claims, err := e.cap.m.Claims(t.Context(), "app")
 	if err != nil || len(claims) != 1 || claims[0].Session != b {
 		t.Errorf("claims = %+v, %v", claims, err)
 	}
@@ -424,7 +424,7 @@ func TestBreak(t *testing.T) {
 func TestNoCacheYet(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	if Open(&e.cfg) != e.cap.m {
+	if Open(&e.cfg, e.srv.State()) != e.cap.m {
 		t.Error("a second Open of the same state folder must give the same manager")
 	}
 	list, err := e.cap.m.Units(t.Context(), gateway.Project{Name: "app", Kind: "eda", BaseBranch: "main"})
@@ -442,7 +442,7 @@ func TestNoCacheYet(t *testing.T) {
 
 // manager makes a Manager of its own for a state folder, as after a gateway start.
 func manager(e *env, now time.Time) *Manager {
-	m := newManager(&e.cfg)
+	m := newManager(&e.cfg, e.srv.State())
 	m.Now = func() time.Time { return now }
 	return m
 }
@@ -453,11 +453,11 @@ func TestAStartParksTheClaims(t *testing.T) {
 	a := e.open()
 	e.mcp.OK("app", a, "claim_unit", `{"unit":"board:main"}`)
 	start := time.Now().Add(time.Hour)
-	claims, err := manager(e, start).Claims("app")
+	claims, err := manager(e, start).Claims(t.Context(), "app")
 	if err != nil || len(claims) != 1 || !claims[0].Parked.Equal(start.UTC()) {
 		t.Fatalf("claims after a start = %+v, %v", claims, err)
 	}
-	claims, err = manager(e, start.Add(ParkedFor)).Claims("app")
+	claims, err = manager(e, start.Add(ParkedFor)).Claims(t.Context(), "app")
 	if err != nil || len(claims) != 0 {
 		t.Errorf("claims a day later = %+v, %v", claims, err)
 	}
@@ -466,15 +466,17 @@ func TestAStartParksTheClaims(t *testing.T) {
 func TestABrokenClaimsFile(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	m := manager(e, time.Now())
-	path := m.claimsPath("app")
+	path := filepath.Join(e.cfg.StateDir, "projects", "app", "claims.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	for body, want := range map[string]string{
 		"{": "unexpected EOF", `{"version":2,"claims":[]}`: "version 2 is not known", `{"version":1,"x":1}`: "unknown field",
 	} {
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := manager(e, time.Now()).Claims("app"); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := manager(e, time.Now()).Claims(t.Context(), "app"); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s = %v", body, err)
 		}
 	}
@@ -484,7 +486,7 @@ func TestABrokenClaimsFile(t *testing.T) {
 	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := manager(e, time.Now()).Claims("app"); err == nil {
+	if _, err := manager(e, time.Now()).Claims(t.Context(), "app"); err == nil {
 		t.Error("a folder is no claims file")
 	}
 }

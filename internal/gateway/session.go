@@ -182,6 +182,10 @@ func (s *Session) Parked() bool {
 	return locked(&s.srv.mu, func() bool { _, ok := s.srv.parked[s.id]; return ok })
 }
 
+// Context is the context of the session's work that no request owns, such as a hook that runs on an event. It ends
+// when the gateway stops.
+func (s *Session) Context() context.Context { return s.srv.base }
+
 // Log is the gateway's log.
 func (s *Session) Log() *slog.Logger {
 	return s.srv.opt.Log.With("session", s.id, "project", s.project.Name)

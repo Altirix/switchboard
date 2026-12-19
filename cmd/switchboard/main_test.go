@@ -314,11 +314,11 @@ func TestPortalOptions(t *testing.T) {
 		"b": {Capabilities: []string{"store", "cache"}},
 		"c": {},
 	}}
-	opt := portalOptions(&cfg, slog.New(slog.DiscardHandler))
+	opt := portalOptions(&cfg, nil, slog.New(slog.DiscardHandler))
 	if opt.Units == nil || opt.Cache == nil || opt.Changes == nil || opt.Records == nil {
 		t.Errorf("options = %+v", opt)
 	}
-	if opt := portalOptions(&gateway.Config{StateDir: t.TempDir()}, nil); opt.Units != nil || opt.Records != nil {
+	if opt := portalOptions(&gateway.Config{StateDir: t.TempDir()}, nil, nil); opt.Units != nil || opt.Records != nil {
 		t.Errorf("options without kinds = %+v", opt)
 	}
 }

@@ -48,7 +48,7 @@ func TestTheRunnerLocksOtherUnits(t *testing.T) {
 	}
 	// So does a claim that the owner breaks.
 	e.mcp.OK("app", a, "write", `{"path":"boards/main/b.txt","content":"y"}`)
-	if _, err := e.cap.m.Break("app", "board:main"); err != nil {
+	if _, err := e.cap.m.Break(t.Context(), "app", "board:main"); err != nil {
 		t.Fatal(err)
 	}
 	e.mcp.OK("app", a, "whoami", `{}`)

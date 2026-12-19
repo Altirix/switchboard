@@ -18,6 +18,7 @@ import (
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
+	"github.com/Altirix/switchboard/internal/state"
 	"github.com/Altirix/switchboard/internal/store"
 	"github.com/Altirix/switchboard/internal/units"
 )
@@ -31,7 +32,7 @@ type Manager struct {
 	// Now is the clock. Tests change it before the first claim.
 	Now func() time.Time
 
-	tables kit.States[claimsFile]
+	tables *kit.States[claimsFile]
 	mu     sync.Mutex
 	found  map[string]discovered
 	// checks are the submit checks of other capabilities, by kind, then by capability.
@@ -74,17 +75,22 @@ type discovered struct {
 
 var opened kit.PerDir[Manager]
 
-// Open gives the manager of a gateway config. Every caller with the same state folder gets the same Manager.
-func Open(cfg *gateway.Config) *Manager {
-	return opened.Get(cfg.StateDir, func(string) *Manager { return newManager(cfg) })
+// Open gives the manager of a gateway config and its store. Every caller with the same state folder gets the same
+// Manager.
+func Open(cfg *gateway.Config, st *state.Store) *Manager {
+	return opened.Get(cfg.StateDir, func(string) *Manager { return newManager(cfg, st) })
 }
 
+// claimTables is the collection of the claim tables, by project.
+const claimTables state.Coll[claimsFile] = state.ProjectScope + "claims"
+
 // newManager makes a manager that no other caller shares.
-func newManager(cfg *gateway.Config) *Manager {
+func newManager(cfg *gateway.Config, st *state.Store) *Manager {
 	return &Manager{
 		cfg: cfg, git: gitx.Git{Path: cfg.Git}, store: store.Open(cfg.StateDir), Now: time.Now,
 		found: map[string]discovered{}, checks: map[string]map[string]SubmitCheck{},
-		tables: kit.States[claimsFile]{
+		tables: &kit.States[claimsFile]{
+			Store: st, Dir: cfg.StateDir, Coll: claimTables, File: "claims.json",
 			New: func() *claimsFile { return &claimsFile{Version: 1} },
 			Check: func(f *claimsFile) error {
 				if f.Version != 1 {
@@ -196,14 +202,11 @@ type claimsFile struct {
 	Table
 }
 
-func (m *Manager) claimsPath(project string) string {
-	return filepath.Join(m.projectDir(project), "claims.json")
-}
-
-// with runs f on a project's claim table under the lock. When f reports a change, with saves the table. The first
-// load after a start parks every claim: no session lives through a gateway restart in this version.
-func (m *Manager) with(project string, f func(t *Table) (bool, error)) error {
-	return m.tables.With(m.claimsPath(project), func(cf *claimsFile, loaded bool) (bool, error) {
+// with runs f on a project's claim table in one transaction. When f reports a change, with saves the table. When f
+// fails, nothing is saved. The first use after a start parks every claim: no session lives through a gateway restart
+// in this version.
+func (m *Manager) with(ctx context.Context, project string, f func(t *Table) (bool, error)) error {
+	return m.tables.With(ctx, project, func(cf *claimsFile, loaded bool) (bool, error) {
 		t, now, changed := &cf.Table, m.Now().UTC(), false
 		if loaded {
 			for _, c := range t.Claims {
@@ -216,32 +219,32 @@ func (m *Manager) with(project string, f func(t *Table) (bool, error)) error {
 	})
 }
 
-// read runs f on a project's claim table under the lock, for a caller that does not change it.
-func (m *Manager) read(project string, f func(t *Table)) error {
-	return m.with(project, func(t *Table) (bool, error) {
+// read runs f on a project's claim table, for a caller that does not change it.
+func (m *Manager) read(ctx context.Context, project string, f func(t *Table)) error {
+	return m.with(ctx, project, func(t *Table) (bool, error) {
 		f(t)
 		return false, nil
 	})
 }
 
 // Claims gives the claims of a project, for the portal.
-func (m *Manager) Claims(project string) ([]Claim, error) {
+func (m *Manager) Claims(ctx context.Context, project string) ([]Claim, error) {
 	var out []Claim
-	err := m.read(project, func(t *Table) { out = append(out, t.Claims...) })
+	err := m.read(ctx, project, func(t *Table) { out = append(out, t.Claims...) })
 	return out, err
 }
 
 // ReadyUnits gives the ready marks of a project, for the portal.
-func (m *Manager) ReadyUnits(project string) ([]Ready, error) {
+func (m *Manager) ReadyUnits(ctx context.Context, project string) ([]Ready, error) {
 	var out []Ready
-	err := m.read(project, func(t *Table) { out = append(out, t.Ready...) })
+	err := m.read(ctx, project, func(t *Table) { out = append(out, t.Ready...) })
 	return out, err
 }
 
 // ClearReady drops the ready mark of a unit, as the owner does after a review. It reports whether there was one.
-func (m *Manager) ClearReady(project, unit string) (bool, error) {
+func (m *Manager) ClearReady(ctx context.Context, project, unit string) (bool, error) {
 	var had bool
-	err := m.with(project, func(t *Table) (bool, error) {
+	err := m.with(ctx, project, func(t *Table) (bool, error) {
 		had = t.Unready(unit)
 		return had, nil
 	})
@@ -249,8 +252,8 @@ func (m *Manager) ClearReady(project, unit string) (bool, error) {
 }
 
 // SetLead makes a session the project's lead, in place of any other. An empty session clears the lead.
-func (m *Manager) SetLead(project, session, branch string) error {
-	return m.with(project, func(t *Table) (bool, error) {
+func (m *Manager) SetLead(ctx context.Context, project, session, branch string) error {
+	return m.with(ctx, project, func(t *Table) (bool, error) {
 		if session == "" {
 			changed := t.Lead != nil
 			t.Lead = nil
@@ -262,9 +265,9 @@ func (m *Manager) SetLead(project, session, branch string) error {
 }
 
 // LeadOf gives the project's lead, or nil.
-func (m *Manager) LeadOf(project string) (*Lead, error) {
+func (m *Manager) LeadOf(ctx context.Context, project string) (*Lead, error) {
 	var l *Lead
-	err := m.read(project, func(t *Table) {
+	err := m.read(ctx, project, func(t *Table) {
 		if t.Lead != nil {
 			c := *t.Lead
 			l = &c
@@ -274,9 +277,9 @@ func (m *Manager) LeadOf(project string) (*Lead, error) {
 }
 
 // Reservations gives the project's reservations, for the portal.
-func (m *Manager) Reservations(project string) ([]Reservation, error) {
+func (m *Manager) Reservations(ctx context.Context, project string) ([]Reservation, error) {
 	var out []Reservation
-	err := m.read(project, func(t *Table) { out = append(out, t.Reserved...) })
+	err := m.read(ctx, project, func(t *Table) { out = append(out, t.Reserved...) })
 	return out, err
 }
 
@@ -289,7 +292,7 @@ var ErrNotHeld = errors.New("no session holds this unit")
 func (m *Manager) BreakAfterSave(ctx context.Context, live func(id string) (*gateway.Session, bool), project, unit string) (Claim, string, error) {
 	var holder Claim
 	held := false
-	if err := m.read(project, func(t *Table) { holder, held = t.Holder(unit) }); err != nil {
+	if err := m.read(ctx, project, func(t *Table) { holder, held = t.Holder(unit) }); err != nil {
 		return Claim{}, "", err
 	}
 	if !held {
@@ -305,7 +308,7 @@ func (m *Manager) BreakAfterSave(ctx context.Context, live func(id string) (*gat
 			note = err.Error()
 		}
 	}
-	c, err := m.Break(project, unit)
+	c, err := m.Break(ctx, project, unit)
 	if err == nil && ok {
 		s.Notify("the owner took " + unit + " from this session. " + note + " Work on another unit: call list_units.")
 	}
@@ -313,9 +316,9 @@ func (m *Manager) BreakAfterSave(ctx context.Context, live func(id string) (*gat
 }
 
 // Break frees a unit and keeps its holder from taking it again. It does not save the holder's work.
-func (m *Manager) Break(project, unit string) (Claim, error) {
+func (m *Manager) Break(ctx context.Context, project, unit string) (Claim, error) {
 	var c Claim
-	err := m.with(project, func(t *Table) (bool, error) {
+	err := m.with(ctx, project, func(t *Table) (bool, error) {
 		var ok bool
 		c, ok = t.Break(unit)
 		if !ok {

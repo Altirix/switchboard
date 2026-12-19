@@ -158,7 +158,7 @@ func TestRecords(t *testing.T) {
 func checkLead(t *testing.T, e *env, files []string, a, b string) {
 	t.Helper()
 	lead, ldir := e.open()
-	if err := e.cap.units.SetLead("app", lead, "agent/lead"); err != nil {
+	if err := e.cap.units.SetLead(t.Context(), "app", lead, "agent/lead"); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range files {
@@ -191,7 +191,7 @@ func checkLead(t *testing.T, e *env, files []string, a, b string) {
 	// Only the lead's branch may push the reducer's files.
 	for branch, denied := range map[string]bool{"agent/lead": false, "agent/other": true} {
 		var pol gate.Policy
-		if err := e.cap.Policy(e.srv.Projects()[0], branch, &pol); err != nil {
+		if err := e.cap.Policy(t.Context(), e.srv.Projects()[0], branch, &pol); err != nil {
 			t.Fatal(err)
 		}
 		if got := len(pol.DeniedPaths) == 2; got != denied {
@@ -287,11 +287,11 @@ func TestAFolderForEachSample(t *testing.T) {
 		t.Errorf("b's rejected records = %+v", got)
 	}
 	var pol gate.Policy
-	if err := e.cap.Policy(e.srv.Projects()[0], "agent/other", &pol); err != nil || len(pol.DeniedPaths) != 2 || pol.DeniedPaths[0] != dir+MergedFile {
+	if err := e.cap.Policy(t.Context(), e.srv.Projects()[0], "agent/other", &pol); err != nil || len(pol.DeniedPaths) != 2 || pol.DeniedPaths[0] != dir+MergedFile {
 		t.Errorf("policy = %v, %v", pol.DeniedPaths, err)
 	}
 	lead, ldir := e.open()
-	if err := e.cap.units.SetLead("app", lead, "agent/lead"); err != nil {
+	if err := e.cap.units.SetLead(t.Context(), "app", lead, "agent/lead"); err != nil {
 		t.Fatal(err)
 	}
 	copyFile(t, filepath.Join(who.Dir, dir, a+".jsonl"), filepath.Join(ldir, dir, a+".jsonl"))
@@ -303,19 +303,19 @@ func TestAFolderForEachSample(t *testing.T) {
 // checkOwnerPick has the owner pick a record of the lead's last merge, and the lead apply it.
 func checkOwnerPick(t *testing.T, e *env, lead, id string) {
 	t.Helper()
-	if st, err := e.cap.book.State("app"); err != nil || len(st.Conflicts) != 1 || st.By != lead {
+	if st, err := e.cap.book.State(t.Context(), "app"); err != nil || len(st.Conflicts) != 1 || st.By != lead {
 		t.Errorf("state = %+v, %v", st, err)
 	}
-	if err := e.cap.book.Pick("app", "nope", "owner:o", time.Now()); !errors.Is(err, ErrNoConflict) {
+	if err := e.cap.book.Pick(t.Context(), "app", "nope", "owner:o", time.Now()); !errors.Is(err, ErrNoConflict) {
 		t.Errorf("a pick of no conflict = %v", err)
 	}
-	if err := e.cap.book.Pick("app", id, "owner:o", time.Now()); err != nil {
+	if err := e.cap.book.Pick(t.Context(), "app", id, "owner:o", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if out := e.mcp.OK("app", lead, "reduce_records", `{}`); !strings.Contains(out, "0 conflicts") {
 		t.Errorf("reduce_records with the owner's pick = %s", out)
 	}
-	if st, _ := e.cap.book.State("app"); len(st.Picks) != 0 || len(st.Conflicts) != 0 {
+	if st, _ := e.cap.book.State(t.Context(), "app"); len(st.Picks) != 0 || len(st.Conflicts) != 0 {
 		t.Errorf("state after the pick = %+v", st)
 	}
 }

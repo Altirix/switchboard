@@ -63,7 +63,7 @@ type KeyRotation = AccessCheck
 var ErrNoRelay = errors.New("the project's kind does not use the relay")
 
 // deployKeys holds the deploy key of each project whose kind uses the relay, by project name.
-var deployKeys state.Coll[DeployKey] = "deploy-keys"
+var deployKeys state.Coll[DeployKey] = state.ProjectScope + "deploy-keys"
 
 // relayProject gives the project of a kind that uses the relay.
 func (s *Server) relayProject(name string) (Project, error) {

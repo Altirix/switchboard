@@ -30,7 +30,7 @@ func (c *Capability) wantLocked(ctx context.Context, s *gateway.Session) ([]stri
 		return nil, err
 	}
 	held := map[string]bool{}
-	err = c.m.read(s.Project().Name, func(t *Table) {
+	err = c.m.read(ctx, s.Project().Name, func(t *Table) {
 		for _, h := range t.Held(s.ID()) {
 			held[h.Unit] = true
 		}

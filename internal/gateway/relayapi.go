@@ -131,13 +131,21 @@ func (a *RelayAPI) policy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("no session may push %q", branch), http.StatusForbidden)
 		return
 	}
-	for _, pp := range hooks[PolicyProvider](p.kind.caps) {
-		if err := pp.Policy(p.Project, branch, &pol); err != nil {
-			http.Error(w, "policy: "+err.Error(), http.StatusInternalServerError)
-			return
-		}
+	if err := p.policy(r.Context(), branch, &pol); err != nil {
+		http.Error(w, "policy: "+err.Error(), http.StatusInternalServerError)
+		return
 	}
 	writeJSON(w, http.StatusOK, pol)
+}
+
+// policy lets each capability of the project's kind add to the gate policy of a branch.
+func (p *project) policy(ctx context.Context, branch string, pol *gate.Policy) error {
+	for _, pp := range hooks[PolicyProvider](p.kind.caps) {
+		if err := pp.Policy(ctx, p.Project, branch, pol); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *RelayAPI) report(w http.ResponseWriter, r *http.Request) {

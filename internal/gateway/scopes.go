@@ -37,7 +37,7 @@ var errScope = errors.New("this project needs a scope from the edge that holds i
 
 // scopeBook holds which scopes hold each project of this gateway, as the hub last sent it.
 // heldScopes holds the scopes that hold each project, by project name, as the hub last sent them.
-var heldScopes state.Coll[[]string] = "held-scopes"
+var heldScopes state.Coll[[]string] = state.ProjectScope + "held-scopes"
 
 // loadScopes moves an old scopes-held.json into the store.
 func loadScopes(ctx context.Context, st *state.Store, stateDir string) error {

@@ -857,7 +857,7 @@ The API is `GET` and `POST /api/v1/scopes`, then `GET`, `PATCH` and `DELETE /api
 
 ## 11. Units
 
-A unit is a part of a project, such as a board or a sample. One session holds a unit at a time. The `units` capability keeps the claims in `<stateDir>/projects/<p>/claims.json`. A kind sets the rules in its `units` field:
+A unit is a part of a project, such as a board or a sample. One session holds a unit at a time. The `units` capability keeps the claims in the state store (section 13). A kind sets the rules in its `units` field:
 
 ```json
 "units": {
@@ -935,7 +935,7 @@ The owner can also resolve a request on the portal's Changes page. The API is `P
 
 A notice rides on the next result of any tool, as a text block that starts with `Switchboard notice:`. A session with a GET stream also gets it at once as `notifications/message`.
 
-The state is in `<stateDir>/projects/<p>/shared.json`. These limits apply:
+The state is in the state store (section 13). These limits apply:
 
 | Limit | Value |
 |---|---|
@@ -1067,7 +1067,7 @@ The lead merges the workers' branches into its own branch, then calls `reduce_re
 
 `reduce_records` lists the conflicts with their record ids. The lead picks a winner with `pick`, a record id. The gateway then adds a lead record that supersedes it, and merges again. Only the lead's branch may push `merged.jsonl` and `conflicts.md`: the gate refuses them from other branches.
 
-The gateway keeps the conflicts of the lead's last merge in `<stateDir>/projects/<p>/records.json`. `list_changes` gives them in `recordConflicts`, when the kind also has `shared`. The portal's units page shows them. The owner can pick a winner there, or with `POST /api/v1/projects/<p>/picks` and `{"id": "<record id>"}`. The audit log records it, and the lead gets a notice. The lead's next merge adds a lead record for each pick that its work tree holds. `GET /api/v1/projects/<p>/conflicts` gives the conflicts.
+The gateway keeps the conflicts of the lead's last merge in the state store (section 13). `list_changes` gives them in `recordConflicts`, when the kind also has `shared`. The portal's units page shows them. The owner can pick a winner there, or with `POST /api/v1/projects/<p>/picks` and `{"id": "<record id>"}`. The audit log records it, and the lead gets a notice. The lead's next merge adds a lead record for each pick that its work tree holds. `GET /api/v1/projects/<p>/conflicts` gives the conflicts.
 
 The reducer also runs when a unit is submitted, before the save:
 
@@ -1176,7 +1176,7 @@ The hub's Hosts page shows "Not ready" and the failed checks for each host that 
 
 ## 13. Crash recovery
 
-The gateway keeps its state in one SQLite database, `<stateDir>/state.db`, in WAL mode. It holds the projects, the session records, the parked sessions, the kind limits and the held scopes. It also holds the deploy keys, the relay's reports and the outbox of commands for the relay. A change that touches more than one of them is one transaction. A failed change leaves the store as it was. At start, the gateway moves each JSON file of an older version into the store once. Then it renames the file to `<name>.imported`. The file `projects.json` is the exception. The gateway reads it only into an empty store. It keeps the file as a readable copy of the projects. It writes the file again after each change.
+The gateway keeps its state in one SQLite database, `<stateDir>/state.db`, in WAL mode. It holds the projects, the session records, the parked sessions, the kind limits and the held scopes. It also holds the deploy keys, the relay's reports and the outbox of commands for the relay. The capabilities keep their state of each project there too: the claims, the shared units and the records. When a project is removed, all its state goes in one transaction. A change that touches more than one of them is one transaction. A failed change leaves the store as it was. At start, the gateway moves each JSON file of an older version into the store once. Then it renames the file to `<name>.imported`. The file `projects.json` is the exception. The gateway reads it only into an empty store. It keeps the file as a readable copy of the projects. It writes the file again after each change.
 
 Each session has a private directory, `<stateDir>/projects/<project>/private/<session>`. The server does not use it. The gateway writes the session's record to the store when the session is prepared. The workspace capability writes `workspace.json` in the private directory, with the branch. At start, the gateway reads each session directory, and the records of the store.
 

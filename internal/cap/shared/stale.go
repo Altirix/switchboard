@@ -36,7 +36,7 @@ func (c *Capability) sync(ctx context.Context, s *gateway.Session, raw json.RawM
 		return "", err
 	}
 	var v Version
-	_ = c.store.read(s.Project().Name, func(st *State) {
+	_ = c.store.read(ctx, s.Project().Name, func(st *State) {
 		if p := st.Units[u.ID]; p != nil {
 			v = *p
 		}
@@ -60,7 +60,7 @@ func (c *Capability) sync(ctx context.Context, s *gateway.Session, raw json.RawM
 		return "", err
 	}
 	held := heldBy(claims, s.ID())
-	err = c.store.with(s.Project().Name, func(st *State) (bool, error) {
+	err = c.store.with(ctx, s.Project().Name, func(st *State) (bool, error) {
 		changed := false
 		for _, unit := range held {
 			changed = st.clear(unit, u.ID) || changed
@@ -118,7 +118,7 @@ func (c *Capability) Observe(s *gateway.Session, e gateway.Event) {
 		return files
 	}
 	var news []Stale
-	err = c.store.with(p.Name, func(st *State) (bool, error) {
+	err = c.store.with(ctx, p.Name, func(st *State) (bool, error) {
 		var changed bool
 		news, changed = c.record(st, list, held, trees, e, baseline)
 		return changed, nil
@@ -235,9 +235,9 @@ func (c *Capability) announce(s *gateway.Session, list []units.Unit, claims []un
 }
 
 // Policy lets a branch push the published version of each shared unit, so a session can take it with sync_shared.
-func (c *Capability) Policy(p gateway.Project, branch string, pol *gate.Policy) error {
+func (c *Capability) Policy(ctx context.Context, p gateway.Project, branch string, pol *gate.Policy) error {
 	var stale []string
-	err := c.store.read(p.Name, func(st *State) {
+	err := c.store.read(ctx, p.Name, func(st *State) {
 		for _, v := range st.Units {
 			if pol.Shared == nil {
 				pol.Shared = map[string]string{}
@@ -254,12 +254,12 @@ func (c *Capability) Policy(p gateway.Project, branch string, pol *gate.Policy) 
 	if err != nil || c.cfg.Staleness != gateway.StalePush || len(stale) == 0 {
 		return err
 	}
-	return c.denyStale(p, branch, stale, pol)
+	return c.denyStale(ctx, p, branch, stale, pol)
 }
 
 // denyStale denies the paths of the stale units that branch holds, with staleness "push".
-func (c *Capability) denyStale(p gateway.Project, branch string, stale []string, pol *gate.Policy) error {
-	list, claims, err := c.lookup(context.Background(), p)
+func (c *Capability) denyStale(ctx context.Context, p gateway.Project, branch string, stale []string, pol *gate.Policy) error {
+	list, claims, err := c.lookup(ctx, p)
 	if err != nil {
 		return err
 	}

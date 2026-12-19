@@ -42,7 +42,7 @@ func (c *Capability) reduce(ctx context.Context, s *gateway.Session, raw json.Ra
 	if err != nil {
 		return "", err
 	}
-	if l, err := c.units.LeadOf(s.Project().Name); err != nil || l == nil || l.Session != s.ID() {
+	if l, err := c.units.LeadOf(ctx, s.Project().Name); err != nil || l == nil || l.Session != s.ID() {
 		return "", errors.Join(err, errors.New("only the lead may merge records. The owner names the lead in the portal"))
 	}
 	if a.Pick != "" {
@@ -61,7 +61,7 @@ func (c *Capability) reduce(ctx context.Context, s *gateway.Session, raw json.Ra
 // It then writes the merged file and the conflicts, and keeps the conflicts in the state.
 func (c *Capability) reduceAll(ctx context.Context, s *gateway.Session, write bool) ([]folderResult, error) {
 	if write {
-		if err := c.applyPicks(s); err != nil {
+		if err := c.applyPicks(ctx, s); err != nil {
 			return nil, err
 		}
 	}
@@ -87,7 +87,7 @@ func (c *Capability) reduceAll(ctx context.Context, s *gateway.Session, write bo
 	if !write {
 		return out, nil
 	}
-	return out, c.keep(s, out)
+	return out, c.keep(ctx, s, out)
 }
 
 // ownerOf gives the unit that owns an address now.
@@ -121,8 +121,8 @@ func reduceFolder(root *os.Root, dir string, owner records.Owner, write bool) (f
 }
 
 // keep puts the conflicts of the lead's merge in the state.
-func (c *Capability) keep(s *gateway.Session, out []folderResult) error {
-	return c.book.with(s.Project().Name, func(st *State) bool {
+func (c *Capability) keep(ctx context.Context, s *gateway.Session, out []folderResult) error {
+	return c.book.with(ctx, s.Project().Name, func(st *State) bool {
 		st.Conflicts, st.At, st.By = nil, c.Now().UTC(), s.ID()
 		for _, f := range out {
 			if len(f.conflicts) > 0 {
@@ -134,8 +134,8 @@ func (c *Capability) keep(s *gateway.Session, out []folderResult) error {
 }
 
 // applyPicks adds a lead record for each pick of the owner whose record is in the work tree, and drops those picks.
-func (c *Capability) applyPicks(s *gateway.Session) error {
-	st, err := c.book.State(s.Project().Name)
+func (c *Capability) applyPicks(ctx context.Context, s *gateway.Session) error {
+	st, err := c.book.State(ctx, s.Project().Name)
 	if err != nil || len(st.Picks) == 0 {
 		return err
 	}
@@ -149,7 +149,7 @@ func (c *Capability) applyPicks(s *gateway.Session) error {
 			done = append(done, p.ID)
 		}
 	}
-	return c.book.with(s.Project().Name, func(st *State) bool {
+	return c.book.with(ctx, s.Project().Name, func(st *State) bool {
 		st.Picks = slices.DeleteFunc(st.Picks, func(p Pick) bool { return slices.Contains(done, p.ID) })
 		return len(done) > 0
 	})
@@ -159,7 +159,7 @@ func (c *Capability) applyPicks(s *gateway.Session) error {
 // merged files before the save. For a worker, it writes nothing, and tells the agent of conflicts with its records.
 // A conflict does not fail the submit: the lead resolves it.
 func (c *Capability) submitted(ctx context.Context, s *gateway.Session, _ units.Unit) error {
-	l, err := c.units.LeadOf(s.Project().Name)
+	l, err := c.units.LeadOf(ctx, s.Project().Name)
 	if err != nil {
 		return err
 	}

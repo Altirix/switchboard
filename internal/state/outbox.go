@@ -34,12 +34,6 @@ func (tx *Tx) Ack(id int64) (bool, error) {
 	return n > 0, err
 }
 
-// DropCommands removes every command of a project, such as one that is removed.
-func (tx *Tx) DropCommands(project string) error {
-	_, err := tx.exec("DELETE FROM outbox WHERE project = ?", project)
-	return err
-}
-
 // Outbox gives the commands with an ID over after, oldest first.
 func (tx *Tx) Outbox(after int64) ([]Command, error) {
 	rows, err := tx.query("SELECT id, type, project, branch FROM outbox WHERE id > ? ORDER BY id LIMIT 1000", after)

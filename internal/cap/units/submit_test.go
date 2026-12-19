@@ -59,14 +59,14 @@ func TestSubmit(t *testing.T) {
 		t.Error("a save kept the ready mark")
 	}
 	e.mcp.OK("app", a, "unit_submit", `{"unit":"board:main"}`)
-	list, err := e.cap.m.ReadyUnits("app")
+	list, err := e.cap.m.ReadyUnits(t.Context(), "app")
 	if err != nil || len(list) != 1 || list[0].Unit != "board:main" {
 		t.Fatalf("ready = %+v, %v", list, err)
 	}
-	if had, err := e.cap.m.ClearReady("app", "board:main"); !had || err != nil {
+	if had, err := e.cap.m.ClearReady(t.Context(), "app", "board:main"); !had || err != nil {
 		t.Errorf("clear = %v, %v", had, err)
 	}
-	if had, _ := e.cap.m.ClearReady("app", "board:main"); had {
+	if had, _ := e.cap.m.ClearReady(t.Context(), "app", "board:main"); had {
 		t.Error("cleared twice")
 	}
 }

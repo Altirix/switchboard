@@ -1,11 +1,13 @@
 package shared
 
 import (
+	"context"
 	"fmt"
-	"path/filepath"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/cap/kit"
+	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/state"
 )
 
 // Change is a change request (docs/design.md, section 9.5).
@@ -91,18 +93,21 @@ func (st *State) clear(unit, shared string) bool {
 	return false
 }
 
-// store keeps the shared state of every project of a gateway, one lock for all.
+// sharedStates is the collection of the shared state, by project.
+const sharedStates state.Coll[State] = state.ProjectScope + "shared"
+
+// store keeps the shared state of every project of a gateway.
 type store struct {
-	dir    string
 	states kit.States[State]
 }
 
 var opened kit.PerDir[store]
 
-// open gives the store of a state folder. Every kind of a gateway shares it.
-func open(stateDir string) *store {
-	return opened.Get(stateDir, func(dir string) *store {
-		return &store{dir: dir, states: kit.States[State]{
+// open gives the store of a gateway config and its store. Every kind of a gateway shares it.
+func open(cfg *gateway.Config, st *state.Store) *store {
+	return opened.Get(cfg.StateDir, func(dir string) *store {
+		return &store{states: kit.States[State]{
+			Store: st, Dir: dir, Coll: sharedStates, File: "shared.json",
 			New: func() *State { return &State{Format: 1, Next: 1} },
 			Check: func(st *State) error {
 				if st.Format != 1 {
@@ -114,14 +119,15 @@ func open(stateDir string) *store {
 	})
 }
 
-// with runs f on a project's state under the lock. When f reports a change, with saves the state.
-func (s *store) with(project string, f func(st *State) (bool, error)) error {
-	return s.states.With(filepath.Join(s.dir, "projects", project, "shared.json"), func(st *State, _ bool) (bool, error) { return f(st) })
+// with runs f on a project's state in one transaction. When f reports a change, with saves the state. When f fails,
+// nothing is saved.
+func (s *store) with(ctx context.Context, project string, f func(st *State) (bool, error)) error {
+	return s.states.With(ctx, project, func(st *State, _ bool) (bool, error) { return f(st) })
 }
 
-// read runs f on a project's state under the lock, for a caller that does not change it.
-func (s *store) read(project string, f func(st *State)) error {
-	return s.with(project, func(st *State) (bool, error) {
+// read runs f on a project's state, for a caller that does not change it.
+func (s *store) read(ctx context.Context, project string, f func(st *State)) error {
+	return s.with(ctx, project, func(st *State) (bool, error) {
 		f(st)
 		return false, nil
 	})
