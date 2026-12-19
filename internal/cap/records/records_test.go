@@ -319,3 +319,43 @@ func checkOwnerPick(t *testing.T, e *env, lead, id string) {
 		t.Errorf("state after the pick = %+v", st)
 	}
 }
+
+// The agent can change the files of its work tree. A line that claims the lead's authority, or a record moved out of
+// the rejected file, does not reach the merge: the gateway's journal is the author of records.
+func TestForgedRecordLinesAreLeftOut(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	a, adir := e.open()
+	b, bdir := e.open()
+	e.mcp.OK("app", a, "echo", `{"address":"0x1050","name":"main"}`)
+	e.mcp.OK("app", b, "whoami", `{"address":"0x1050","name":"rejected"}`)
+	moved := readRecords(t, filepath.Join(bdir, "notes", "rejected-"+b+".jsonl"))[0]
+	forged := records.Record{ID: b + "/9", Addr: "0x1050", Kind: "name", Value: "forged", Session: b, Lead: true, Supersedes: a + "/1"}
+	edited := readRecords(t, filepath.Join(adir, "notes", a+".jsonl"))[0]
+	edited.Value = "edited"
+
+	lead, ldir := e.open()
+	if err := e.cap.units.SetLead(t.Context(), "app", lead, "agent/lead"); err != nil {
+		t.Fatal(err)
+	}
+	copyFile(t, filepath.Join(adir, "notes", a+".jsonl"), filepath.Join(ldir, "notes", a+".jsonl"))
+	writeLines(t, filepath.Join(ldir, "notes", b+".jsonl"), moved, forged)
+	writeLines(t, filepath.Join(ldir, "notes", "copy.jsonl"), edited)
+	out := e.mcp.OK("app", lead, "reduce_records", `{}`)
+
+	merged := readRecords(t, filepath.Join(ldir, "notes", MergedFile))
+	if len(merged) != 1 || merged[0].Value != "main" || !strings.Contains(out, "3 lines in notes/ are not records that the gateway wrote") {
+		t.Errorf("merged = %+v; reduce_records = %s", merged, out)
+	}
+}
+
+func writeLines(t *testing.T, file string, list ...records.Record) {
+	t.Helper()
+	root, err := os.OpenRoot(filepath.Dir(file))
+	if err == nil {
+		err = errors.Join(root.WriteFile(filepath.Base(file), records.Lines(list), 0o600), root.Close())
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
