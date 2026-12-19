@@ -218,3 +218,23 @@ func TestABuilderThatTheRunnersConfigLacksIsRefused(t *testing.T) {
 		t.Errorf("err = %v, the builder ran: %v", err, statErr == nil)
 	}
 }
+
+func TestReplaceKeepsTheOldOutputWhenTheNewOneIsMissing(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "entry")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := replace(dir, filepath.Join(t.TempDir(), "gone")); err == nil {
+		t.Fatal("replace from a missing folder worked")
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Errorf("the old output is gone: %v", err)
+	}
+	if err := replace(dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(dir + "*"); len(left) != 0 {
+		t.Errorf("a purge left %v", left)
+	}
+}
