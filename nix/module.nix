@@ -18,7 +18,12 @@ let
   runnerUnit = "switchboard-runner";
   remoteUnit = "switchboard-remote-runner";
   remote = cfg.runner.remote;
-  runnerSocket = "/run/${runnerUnit}/runner.sock";
+  tokenUnit = "switchboard-runner-token";
+  # The gateway listens on this socket, and the runner of its host dials it as root (docs/nixos.md, section 4). Only
+  # the gateway's user and root may enter the folder.
+  runnerSocket = "/run/${gatewayUnit}/runner.sock";
+  # The token of the runner of the gateway's host. tokenUnit makes it at each boot, so no one has to set it.
+  runnerTokenFile = "/run/${tokenUnit}/token";
   credential = unit: name: "/run/credentials/${unit}.service/${name}";
 
   # The hub's token on a peer, and each peer's token on the hub (docs/gateway.md, section 10.1).
@@ -74,23 +79,17 @@ let
       runners.certFile = credential gatewayUnit "runners-cert";
       runners.keyFile = credential gatewayUnit "runners-key";
     })
-    # The gateway gets the runner's caps, to check the owner's limits and to show them.
+    # The runner of the gateway's host dials this socket. It tells the gateway its caps when it connects.
     (lib.optionalAttrs cfg.runner.enable {
       runner = {
         socket = runnerSocket;
-        caps = lib.mapAttrs (
-          _:
-          builtins.intersectAttrs {
-            memoryMax = null;
-            tasksMax = null;
-          }
-        ) cfg.runner.kinds;
+        tokenFile = credential gatewayUnit "runner-local-token";
       };
     })
   ];
-  # The commands of a gateway's kind that the runner may start (docs/nixos.md, section 4): the server, each endpoint's
-  # own server, each sidecar, the cache's builder and a render view's builder. The runner refuses any other command
-  # and env, so it takes them from the same settings as the gateway: the owner writes them once.
+  # The commands of a gateway's kind that the runner starts (docs/nixos.md, section 4): the server, each endpoint's
+  # own server, each sidecar, the cache's builder and a render view's builder. The gateway sends no command, so the
+  # runner takes them from the same settings as the gateway: the owner writes them once.
   commandOf =
     c:
     builtins.intersectAttrs {
@@ -102,7 +101,18 @@ let
     {
       server = commandOf (k.server or { });
     }
-    // lib.optionalAttrs (k ? sidecars) { sidecars = lib.mapAttrs (_: commandOf) k.sidecars; }
+    // lib.optionalAttrs (k ? sidecars) {
+      sidecars = lib.mapAttrs (
+        _:
+        builtins.intersectAttrs {
+          command = null;
+          env = null;
+          ready = null;
+          startTimeout = null;
+        }
+      ) k.sidecars;
+    }
+    // lib.optionalAttrs (k.sharedTmp or false) { sharedTmp = true; }
     // lib.optionalAttrs (k ? endpoints) {
       endpoints = lib.mapAttrs (_: e: { server = commandOf e.server; }) (
         lib.filterAttrs (_: e: (e.server or null) != null) k.endpoints
@@ -112,11 +122,12 @@ let
     // lib.optionalAttrs ((k.view.type or "") == "render") { view = commandOf k.view; };
   # The kinds that a remote runner runs. The local runner does not start them.
   remoteKinds = lib.concatMap (r: r.kinds or [ ]) (lib.attrValues (runnersSettings.remote or { }));
-  # The runner's config (docs/nixos.md, section 4): each kind of the gateway, with its user, limits and commands.
+  # The runner's config (docs/nixos.md, section 4): a shared runner that dials the gateway's socket, and each kind of
+  # the gateway, with its user, limits and commands.
   runnerSettings = {
-    socket = runnerSocket;
-    socketGroup = "switchboard";
-    socketUser = "switchboard";
+    gateway = "unix:${runnerSocket}";
+    shared = true;
+    tokenFile = credential runnerUnit "token";
     inherit (cfg.gateway.settings) stateDir;
     group = "switchboard";
     systemdRun = "${config.systemd.package}/bin/systemd-run";
@@ -658,9 +669,9 @@ in
       systemd.services.${gatewayUnit} = {
         description = "Switchboard gateway";
         wantedBy = [ "multi-user.target" ];
-        after = [ "network-online.target" ] ++ lib.optional cfg.runner.enable "${runnerUnit}.service";
-        requires = lib.optional cfg.runner.enable "${runnerUnit}.service";
-        wants = [ "network-online.target" ];
+        after = [ "network-online.target" ] ++ lib.optional cfg.runner.enable "${tokenUnit}.service";
+        requires = lib.optional cfg.runner.enable "${tokenUnit}.service";
+        wants = [ "network-online.target" ] ++ lib.optional cfg.runner.enable "${runnerUnit}.service";
         path = [ pkgs.git ] ++ cfg.gateway.path;
         serviceConfig =
           hardening
@@ -682,8 +693,12 @@ in
             ++ lib.optional (portalSettings != { }) "-${cfg.gateway.hostTokenDir}";
             # With the runner, the session folders are shared with the servers' group.
             UMask = if cfg.runner.enable then "0007" else "0077";
+            # The folder of the runner's socket.
+            RuntimeDirectory = lib.mkIf cfg.runner.enable gatewayUnit;
+            RuntimeDirectoryMode = "0700";
             LoadCredential =
               lib.optional (cfg.gateway.relaySecretFile != null) "relay-secret:${cfg.gateway.relaySecretFile}"
+              ++ lib.optional cfg.runner.enable "runner-local-token:${runnerTokenFile}"
               ++ lib.mapAttrsToList (name: file: "${name}:${file}") (
                 hubTokens // peerTokens // runnerTokens // runnersCert
               );
@@ -701,8 +716,10 @@ in
           message = "services.switchboard.runner needs the gateway on the same machine.";
         }
         {
-          assertion = cfg.runner.user != "root";
-          message = "services.switchboard.runner.user must not be root.";
+          assertion = lib.all (u: u != "root" && u != "switchboard") (
+            [ cfg.runner.user ] ++ lib.concatMap (k: lib.optional (k ? user) k.user) (lib.attrValues cfg.runner.kinds)
+          );
+          message = "services.switchboard.runner: no kind may run as root or as the gateway's user switchboard.";
         }
       ];
 
@@ -713,19 +730,49 @@ in
         group = "switchboard";
       };
 
-      systemd.slices.switchboard = slice;
+      systemd = {
+        slices.switchboard = slice;
 
-      # The runner runs as root, so it can start units as another user. It takes requests only from the group
-      # switchboard, and sets each unit's user, limits and mounts from this config (docs/design.md, section 6.5).
-      systemd.services.${runnerUnit} = {
-        description = "Switchboard runner";
-        wantedBy = [ "multi-user.target" ];
-        serviceConfig = runnerHardening // {
-          ExecStart = "${lib.getExe cfg.package} runner -config ${runnerConfig}";
-          RuntimeDirectory = runnerUnit;
-          RuntimeDirectoryMode = "0755";
-          RestrictAddressFamilies = [ "AF_UNIX" ];
-          IPAddressDeny = "any";
+        # The token of the runner, new at each boot. Only root may read it: each service gets it as a credential.
+        services.${tokenUnit} = {
+          description = "Switchboard runner token";
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            RuntimeDirectory = tokenUnit;
+            RuntimeDirectoryMode = "0700";
+            RuntimeDirectoryPreserve = "yes";
+            UMask = "0077";
+            ExecStart = pkgs.writeShellScript tokenUnit ''
+              set -eu
+              if [ ! -s ${runnerTokenFile} ]; then
+                ${pkgs.coreutils}/bin/head -c 48 /dev/urandom | ${pkgs.coreutils}/bin/base64 -w0 > ${runnerTokenFile}
+              fi
+            '';
+          };
+        };
+
+        # The runner runs as root, so it can start units as another user. It dials the gateway's socket, opens no port,
+        # and sets each unit's user, limits and mounts from this config (docs/design.md, section 6.5). It starts after
+        # the gateway, so it stops after it: the gateway stops its sessions through the runner first.
+        services.${runnerUnit} = {
+          description = "Switchboard runner";
+          wantedBy = [ "multi-user.target" ];
+          after = [
+            "${tokenUnit}.service"
+            "${gatewayUnit}.service"
+          ];
+          requires = [ "${tokenUnit}.service" ];
+          serviceConfig = runnerHardening // {
+            ExecStart = "${lib.getExe cfg.package} runner -config ${runnerConfig}";
+            # The runner makes the folders of the sockets and the probes in the gateway's state folder.
+            ReadWritePaths = [ "-${cfg.gateway.settings.stateDir}" ];
+            LoadCredential = [ "token:${runnerTokenFile}" ];
+            RestrictAddressFamilies = [ "AF_UNIX" ];
+            IPAddressDeny = "any";
+            # SIGTERM to the runner only: it stops its units first.
+            KillMode = "mixed";
+          };
         };
       };
     })

@@ -66,6 +66,9 @@ type Kind struct {
 	Data bool `json:"data,omitempty"`
 	// runner is the remote runner that runs the kind, from RunnersConfig, or "" for the gateway's own host.
 	runner string
+	// runs is the runner that starts the kind's units: runner, or LocalRunner on the gateway's own host. "" starts
+	// them as the gateway's child processes.
+	runs string
 }
 
 // SidecarConfig is how to start one sidecar. Its command, arguments and env values may hold the templates of

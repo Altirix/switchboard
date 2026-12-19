@@ -182,6 +182,7 @@ func warn(log *slog.Logger, warnings []string) {
 }
 
 func (s *Server) newKind(name string, k Kind) (*kindState, error) {
+	k.runs = s.cfg.runsOf(k)
 	ks := &kindState{Kind: k, name: name, tools: map[string]Tool{}}
 	tools := coreTools()
 	for _, c := range k.Capabilities {
@@ -192,7 +193,7 @@ func (s *Server) newKind(name string, k Kind) (*kindState, error) {
 		if f == nil {
 			return nil, fmt.Errorf("kind %s: capability %s is not built into this gateway", name, c)
 		}
-		capability, err := f(CapabilityEnv{KindName: name, Kind: k, Config: &s.cfg, State: s.opt.State, Log: s.opt.Log.With("kind", name, "capability", c)})
+		capability, err := f(CapabilityEnv{KindName: name, Kind: k, Config: &s.cfg, State: s.opt.State, Log: s.opt.Log.With("kind", name, "capability", c), Builds: s.BuildRunner()})
 		if err != nil {
 			return nil, fmt.Errorf("kind %s: capability %s: %w", name, c, err)
 		}

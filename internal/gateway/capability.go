@@ -28,6 +28,8 @@ type CapabilityEnv struct {
 	// State is the gateway's store. A capability keeps what must survive a restart in its own collections there.
 	State *state.Store
 	Log   *slog.Logger
+	// Builds runs a build on the runner of the gateway's host, or is nil without it.
+	Builds BuildRunner
 }
 
 // Opener is called when a session starts, with the query of its initialize request. It may refuse the session.

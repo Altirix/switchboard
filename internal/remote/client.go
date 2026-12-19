@@ -152,6 +152,30 @@ func (c *Client) End(ctx context.Context, session string, remove bool) error {
 	return err
 }
 
+// Bind makes a path read only, or writable again, in each live unit of a session of a shared runner.
+func (c *Client) Bind(ctx context.Context, r BindRequest) error {
+	resp, err := c.call(ctx, http.MethodPost, PathBind, r)
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	return err
+}
+
+// Build runs a build on a shared runner, and gives the builder's exit code once it ends. When ctx ends first, the
+// runner kills the build.
+func (c *Client) Build(ctx context.Context, r BuildRequest) (int, error) {
+	resp, err := c.call(ctx, http.MethodPost, PathBuild, r)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var res BuildResult
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(&res); err != nil {
+		return 0, fmt.Errorf("runner: the build's result: %w", err)
+	}
+	return res.Exit, nil
+}
+
 // Usage reads the memory and CPU of a unit that the runner started.
 func (c *Client) Usage(ctx context.Context, unit string) (child.Usage, error) {
 	resp, err := c.call(ctx, http.MethodGet, PathUsage+"?unit="+url.QueryEscape(unit), nil)

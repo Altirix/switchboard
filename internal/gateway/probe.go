@@ -12,7 +12,6 @@ import (
 
 	"github.com/Altirix/switchboard/internal/child"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
-	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/sidecar"
 )
 
@@ -30,13 +29,16 @@ type probeResult struct {
 // 5.1, step 1). An endpoint with a server of its own gets a probe too. The gateway answers initialize and the first
 // tools/list from this.
 func (s *Server) Probe(ctx context.Context) error {
-	// Sockets of an earlier run are left from sessions that no longer run.
-	if err := os.RemoveAll(filepath.Join(s.cfg.StateDir, "sock")); err != nil {
-		return fmt.Errorf("old sockets: %w", err)
+	// Sockets of an earlier run are left from sessions that no longer run. The runner of the gateway's host owns
+	// them when there is one.
+	if s.cfg.Runner == nil {
+		if err := os.RemoveAll(filepath.Join(s.cfg.StateDir, "sock")); err != nil {
+			return fmt.Errorf("old sockets: %w", err)
+		}
 	}
 	for _, name := range s.cfg.KindNames() {
 		k := s.kinds[name]
-		if k.runner != "" {
+		if k.runs != "" {
 			continue // probeRemote probes it when its runner connects.
 		}
 		for _, epName := range append([]string{""}, k.endpointNames()...) {
@@ -85,9 +87,8 @@ func (s *Server) probeEndpoint(ctx context.Context, k *kindState, ep *endpoint) 
 	if ep.name != "" {
 		vars["SWITCHBOARD_ENDPOINT"] = ep.name
 	}
-	req := runner.Request{Kind: k.name, Probe: true, Endpoint: ep.name}
 	if len(k.Sidecars) > 0 {
-		stop, err := s.probeSidecars(ctx, k, req, expand, sockDir, work, vars)
+		stop, err := s.probeSidecars(ctx, k, expand, sockDir, work, vars)
 		if err != nil {
 			return probeResult{}, err
 		}
@@ -97,10 +98,10 @@ func (s *Server) probeEndpoint(ctx context.Context, k *kindState, ep *endpoint) 
 	for key, v := range ep.server.Env {
 		env = append(env, key+"="+expand(v))
 	}
-	proc, err := s.startServer(ctx, req, child.Spec{
+	proc, err := child.Start(child.Spec{
 		Path: ep.server.Command[0], Args: expandAll(expand, ep.server.Command[1:]), Dir: work, Env: env,
 		Stderr: &logWriter{log: s.opt.Log, session: "probe-" + k.name},
-	}, time.Duration(k.StopGrace))
+	})
 	if err != nil {
 		return probeResult{}, err
 	}
@@ -109,13 +110,13 @@ func (s *Server) probeEndpoint(ctx context.Context, k *kindState, ep *endpoint) 
 }
 
 // probeSidecars starts the kind's sidecars for the probe. stop stops them and removes their sockets.
-func (s *Server) probeSidecars(ctx context.Context, k *kindState, req runner.Request, expand func(string) string, sockDir, work string, vars map[string]string) (stop func(), err error) {
-	if err := s.makeSocketDir(sockDir, k); err != nil {
+func (s *Server) probeSidecars(ctx context.Context, k *kindState, expand func(string) string, sockDir, work string, vars map[string]string) (stop func(), err error) {
+	if err := makeSocketDir(sockDir); err != nil {
 		return nil, err
 	}
 	grace := time.Duration(k.StopGrace)
 	specs := k.sidecarSpecs(expand, sockDir, work, vars, &logWriter{log: s.opt.Log, session: "probe-" + k.name})
-	g, err := sidecar.Start(ctx, specs, grace, s.sidecarStarter(req, grace))
+	g, err := sidecar.Start(ctx, specs, grace, nil)
 	if err != nil {
 		return nil, err
 	}

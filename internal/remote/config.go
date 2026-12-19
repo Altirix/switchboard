@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/runner"
@@ -24,12 +25,19 @@ const defaultSidecarTimeout = 60 * time.Second
 // maxSocketPath is the longest path of a unix socket on Linux, without its final zero byte.
 const maxSocketPath = 107
 
+// SharedName is the name of the shared runner: the gateway knows it by this name.
+const SharedName = "local"
+
 // Config is the remote runner's config file. The NixOS module writes it.
 type Config struct {
 	// Gateway is the address of the gateway's runner listener, such as "https://gateway.example:8403". With
-	// Insecure it is "http://...".
+	// Insecure it is "http://...". A shared runner dials the gateway's unix socket: "unix:/path".
 	Gateway string `json:"gateway"`
-	// Name is the runner's name in the gateway's config.
+	// Shared is true for the runner on the gateway's own host. Its sessions work in the gateway's session folders,
+	// with the project's samples and cache read only. It also locks paths in live sessions, and runs builds.
+	// StateDir is then the gateway's state folder.
+	Shared bool `json:"shared,omitempty"`
+	// Name is the runner's name in the gateway's config. A shared runner is always SharedName.
 	Name string `json:"name"`
 	// TokenFile holds the runner's token. The gateway has the same token in a file of its own.
 	TokenFile string `json:"tokenFile"`
@@ -69,6 +77,9 @@ type Kind struct {
 	// Endpoints are the kind's endpoints that run a server of their own, by the endpoint's name in the gateway's
 	// config. Another endpoint of the kind runs Server.
 	Endpoints map[string]Endpoint `json:"endpoints,omitempty"`
+	// Cache and View are the kind's builders: the analysis cache's and a render view's. A shared runner only.
+	Cache *Command `json:"cache,omitempty"`
+	View  *Command `json:"view,omitempty"`
 }
 
 // Endpoint is an endpoint of a kind with a server of its own. It takes the same templates as the kind's server.
@@ -159,6 +170,10 @@ func (c *Config) completeAll() []error {
 	add(c.completeTop())
 	for _, name := range slices.Sorted(maps.Keys(c.Kinds)) {
 		k := c.Kinds[name]
+		if !c.Shared && (k.Cache != nil || k.View != nil) {
+			add(fmt.Errorf("kind %s: cache and view need a shared runner: builds run on the gateway's host", name))
+			continue
+		}
 		if err := k.complete(name, c.StateDir); err != nil {
 			add(fmt.Errorf("kind %s: %w", name, err))
 			continue
@@ -170,7 +185,12 @@ func (c *Config) completeAll() []error {
 
 // completeTop checks and completes the fields at the top of the config.
 func (c *Config) completeTop() error {
+	if c.Shared && c.Name == "" {
+		c.Name = SharedName
+	}
 	switch {
+	case c.Shared != (c.Name == SharedName):
+		return fmt.Errorf("name %q: the shared runner, and only it, is %s", c.Name, SharedName)
 	case !ValidName(c.Name):
 		return fmt.Errorf("name %q: use 1 to 63 of a-z, 0-9 and -", c.Name)
 	case !filepath.IsAbs(c.TokenFile) || !filepath.IsAbs(c.StateDir):
@@ -196,6 +216,16 @@ func (c *Config) completeTop() error {
 
 // checkLink checks the gateway's address and how the runner checks its certificate.
 func (c *Config) checkLink() error {
+	if c.Shared {
+		path, ok := strings.CutPrefix(c.Gateway, "unix:")
+		switch {
+		case !ok || !cleanPath(path):
+			return fmt.Errorf("gateway %q: a shared runner dials unix:/path", c.Gateway)
+		case c.Insecure || c.CertSHA256 != "" || c.CAFile != "":
+			return errors.New("a shared runner has no TLS: remove insecure, certSha256 and caFile")
+		}
+		return nil
+	}
 	u, err := url.Parse(c.Gateway)
 	scheme := "https"
 	if c.Insecure {
@@ -235,16 +265,8 @@ func (k *Kind) complete(name, stateDir string) error {
 	if _, err := k.cap(); err != nil {
 		return err
 	}
-	if len(k.Server.Command) == 0 || !filepath.IsAbs(k.Server.Command[0]) {
-		return errors.New("server.command must start with an absolute path")
-	}
-	for ename, e := range k.Endpoints {
-		switch {
-		case !sidecarRE.MatchString(ename):
-			return fmt.Errorf("endpoint %q: use 1 to 32 of a-z, 0-9 and -", ename)
-		case len(e.Server.Command) == 0 || !filepath.IsAbs(e.Server.Command[0]):
-			return fmt.Errorf("endpoint %s: server.command must start with an absolute path", ename)
-		}
+	if err := k.checkCommands(); err != nil {
+		return err
 	}
 	if k.SharedTmp && len(k.Sidecars) == 0 {
 		return errors.New("sharedTmp needs sidecars: it shares /tmp between the server and its sidecars")
@@ -263,11 +285,35 @@ func (k *Kind) complete(name, stateDir string) error {
 	return nil
 }
 
+// checkCommands checks the commands of the kind's server, endpoints and builders.
+func (k *Kind) checkCommands() error {
+	if !absCommand(k.Server.Command) {
+		return errors.New("server.command must start with an absolute path")
+	}
+	for ename, e := range k.Endpoints {
+		switch {
+		case !sidecarRE.MatchString(ename):
+			return fmt.Errorf("endpoint %q: use 1 to 32 of a-z, 0-9 and -", ename)
+		case !absCommand(e.Server.Command):
+			return fmt.Errorf("endpoint %s: server.command must start with an absolute path", ename)
+		}
+	}
+	for what, b := range map[string]*Command{"cache": k.Cache, "view": k.View} {
+		if b != nil && !absCommand(b.Command) {
+			return fmt.Errorf("%s.command must start with an absolute path", what)
+		}
+	}
+	return nil
+}
+
+// absCommand reports whether a command starts with an absolute path.
+func absCommand(c []string) bool { return len(c) > 0 && filepath.IsAbs(c[0]) }
+
 func (sc *Sidecar) complete(name string) error {
 	if !sidecarRE.MatchString(name) {
 		return fmt.Errorf("sidecar %q: use 1 to 32 of a-z, 0-9 and -", name)
 	}
-	if len(sc.Command) == 0 || !filepath.IsAbs(sc.Command[0]) {
+	if !absCommand(sc.Command) {
 		return fmt.Errorf("sidecar %s: command must start with an absolute path", name)
 	}
 	switch sc.Ready {

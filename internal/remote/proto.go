@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -48,6 +49,11 @@ const (
 	// PathView carries a connection to a session's sidecar socket, such as a display's WebSocket. The header HeaderView
 	// holds the ViewRequest. The request's body goes to the socket, and the socket's output is the response's body.
 	PathView = "/v1/view"
+	// PathBind makes a path read only, or writable again, in each unit of a session. The body is a BindRequest.
+	PathBind = "/v1/bind"
+	// PathBuild runs a build and answers when it ends, with a BuildResult. The body is a BuildRequest. When the
+	// gateway cancels the request, the runner kills the build.
+	PathBuild = "/v1/build"
 )
 
 // HeaderStart holds the StartRequest of PathStart, as JSON. HeaderUnit holds the unit that the runner started.
@@ -92,6 +98,8 @@ type Hello struct {
 	Grace time.Duration `json:"grace"`
 	// Kinds are the kinds that the runner offers, by name.
 	Kinds map[string]Offer `json:"kinds"`
+	// Shared is true for the runner on the gateway's own host, whose sessions work in the gateway's folders.
+	Shared bool `json:"shared,omitempty"`
 }
 
 // Offer is what the runner tells the gateway about one of its kinds.
@@ -126,6 +134,34 @@ type StartRequest struct {
 	Limits runner.Limits `json:"limits,omitzero"`
 	// Grace is how long systemd waits after SIGTERM before SIGKILL.
 	Grace time.Duration `json:"grace,omitempty"`
+	// Workdir and Locked are for a shared runner only. Workdir is the session's working folder, in its session
+	// folder: "" is the folder's work. Locked are paths in it that the units see read only from their start, such as
+	// the units that the session does not hold.
+	Workdir string   `json:"workdir,omitempty"`
+	Locked  []string `json:"locked,omitempty"`
+}
+
+// BindRequest makes a path read only in each unit of a live session, or writable again. A shared runner only.
+type BindRequest struct {
+	Session  string `json:"session"`
+	Path     string `json:"path"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
+}
+
+// BuildRequest runs a builder of a kind for a project, in the build folder of ID. A shared runner only. The runner
+// takes the builder's command from its own config, and checks each var.
+type BuildRequest struct {
+	Kind    string            `json:"kind"`
+	Project string            `json:"project"`
+	ID      string            `json:"id"`
+	Builder string            `json:"builder"`
+	Vars    map[string]string `json:"vars,omitempty"`
+}
+
+// BuildResult is the answer of PathBuild, once the build has ended. Exit is -1 when the builder did not exit by
+// itself.
+type BuildResult struct {
+	Exit int `json:"exit"`
 }
 
 // SignalRequest asks the runner to send TERM or KILL to a unit that it started.
@@ -200,6 +236,13 @@ func (r *StartRequest) check() error {
 		return errors.New("the client's name holds a control character")
 	case r.Grace < 0:
 		return errors.New("grace is below zero")
+	case r.Workdir != "" && !cleanPath(r.Workdir):
+		return errors.New("the working folder is not a clean absolute path")
+	}
+	for _, p := range r.Locked {
+		if !cleanPath(p) {
+			return fmt.Errorf("locked path %q is not a clean absolute path", p)
+		}
 	}
 	return runner.Limits{}.Allows(r.Limits) // Only the sign: the runner's cap wins over a higher limit.
 }
@@ -218,4 +261,9 @@ func atMost(v, capValue int64) int64 {
 		return min(v, capValue)
 	}
 	return v
+}
+
+// cleanPath reports whether p is an absolute path in its shortest form, on one line.
+func cleanPath(p string) bool {
+	return filepath.IsAbs(p) && filepath.Clean(p) == p && !strings.ContainsAny(p, "\n\x00")
 }

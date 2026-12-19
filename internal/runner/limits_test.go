@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"slices"
 	"strings"
 	"testing"
 )
@@ -87,44 +86,5 @@ func TestLimitsReadForAPerson(t *testing.T) {
 		if got := l.String(); got != want {
 			t.Errorf("%+v reads %q, want %q", l, got, want)
 		}
-	}
-}
-
-func TestASessionGetsItsLowerLimits(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	req := e.request("")
-	req.Limits = Limits{MemoryMax: 256 << 20}
-	args, err := e.srv.spawnArgs(&req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"--property=MemoryMax=268435456", "--property=TasksMax=64"} {
-		if !slices.Contains(args, want) {
-			t.Errorf("no %s in %v", want, args)
-		}
-	}
-}
-
-func TestASpawnAboveTheCapIsRefused(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	req := e.request("")
-	req.Limits = Limits{TasksMax: 65}
-	if _, err := e.srv.spawnArgs(&req); err == nil || !strings.Contains(err.Error(), "tasksMax 65") {
-		t.Fatalf("spawn above the cap: %v", err)
-	}
-}
-
-func TestAProbeGetsTheCapWhateverItAsks(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	req := Request{Kind: "code", Probe: true, Limits: Limits{TasksMax: 1 << 20}}
-	args, err := e.srv.spawnArgs(&req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(args, "--property=MemoryMax=1073741824") || !slices.Contains(args, "--property=TasksMax=64") {
-		t.Errorf("a probe does not get the cap: %v", args)
 	}
 }

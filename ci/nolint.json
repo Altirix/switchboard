@@ -1,5 +1,5 @@
 {
   "_doc": "The lint suppression ratchet (docs/developer-guide.md, section 14). Read by ci/cmd/nolintcheck. Keys that start with an underscore are comments.",
-  "max": 124,
+  "max": 119,
   "_maxDoc": "The count of //nolint in the Go files that git tracks. It may only go down: make nolint fails above it, and below it until you lower it to the count."
 }

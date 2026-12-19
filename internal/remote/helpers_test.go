@@ -101,6 +101,28 @@ func newRig(t *testing.T, edit func(*Config)) *rig {
 	if edit != nil {
 		edit(&cfg)
 	}
+	return rigWith(t, ln, cfg)
+}
+
+// newSharedRig starts a shared runner, the runner of the gateway's host, with the config that edit makes.
+func newSharedRig(t *testing.T, edit func(*Config)) *rig {
+	t.Helper()
+	cfg := baseConfig(t, "")
+	socket := filepath.Join(filepath.Dir(cfg.StateDir), "gw.sock")
+	cfg.Gateway, cfg.Shared, cfg.Name, cfg.Insecure = "unix:"+socket, true, SharedName, false
+	if edit != nil {
+		edit(&cfg)
+	}
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx(t), "unix", socket)
+	must(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	return rigWith(t, ln, cfg)
+}
+
+// rigWith runs a runner with cfg, and lets it in on ln when it has the right token.
+func rigWith(t *testing.T, ln net.Listener, cfg Config) *rig {
+	t.Helper()
 	must(t, errors.Join(cfg.completeAll()...))
 	logs := &syncBuffer{}
 	a, err := New(cfg, "test", slog.New(slog.NewTextHandler(logs, nil)))
