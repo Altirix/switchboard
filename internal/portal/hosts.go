@@ -2,13 +2,12 @@ package portal
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,20 +15,19 @@ import (
 	"sync/atomic"
 
 	"github.com/Altirix/switchboard/internal/gateway"
-	"github.com/Altirix/switchboard/internal/guard"
+	"github.com/Altirix/switchboard/internal/state"
 )
 
 // This file is the hosts that the owner adds in the portal (docs/design.md, section 12.7). They are user data, as
-// projects are, kept in hosts.json in the state folder. hosts.json names each host's token file, but never holds a
-// token: the token files are in portal.hostTokenDir. The peers of the Nix config stay read-only.
+// projects are, kept in the state store. The store names each host's token file, but never holds a token: the token
+// files are in portal.hostTokenDir. The peers of the Nix config stay read-only.
 
-// hostBook holds the hub's peers. Readers take the map without a lock. A change makes a new map, writes hosts.json
-// and then swaps the map, so a reader sees all of a change or none of it.
+// hostBook holds the hub's peers. Readers take the map without a lock. A change makes a new map, saves it and then
+// swaps the map, so a reader sees all of a change or none of it.
 type hostBook struct {
 	// open is true when the owner may add hosts: the portal is not a peer, or Nix gives it peers too.
 	open bool
-	// path is hosts.json, and tokens the folder of the token files.
-	path   string
+	// tokens is the folder of the token files.
 	tokens tokenFolder
 	peers  atomic.Pointer[map[string]*peer]
 	// mu keeps one change at a time, from the read of the map to its swap.
@@ -65,64 +63,67 @@ type HostChange struct {
 	TokenFile string `json:"tokenFile,omitempty"`
 }
 
-// hostsFile is hosts.json. Version 1 held each token. Version 2 names a token file instead.
+// hostsFile is hosts.json of an older version. Version 1 held each token. Version 2 names a token file instead.
 type hostsFile struct {
 	Version int         `json:"version"`
 	Hosts   []savedHost `json:"hosts"`
 }
 
-// hostsVersion is the version of hosts.json that this gateway writes.
-const hostsVersion = 2
-
 type savedHost struct {
 	Name      string `json:"name"`
 	URL       string `json:"url"`
 	TokenFile string `json:"tokenFile,omitempty"`
-	// Token is the token of version 1. A load moves it to a token file.
+	// Token is the token of version 1. The import moves it to a token file.
 	Token string `json:"token,omitempty"`
 }
 
-func hostsPath(stateDir string) string { return filepath.Join(stateDir, "hosts.json") }
+// hostDocs is the collection of the hosts added in the portal, by name.
+const hostDocs state.Coll[savedHost] = "hosts"
 
 // loadHosts adds the saved hosts to peers. A saved host that the config now refuses, such as one with the name of a
-// Nix peer, is left out with a warning: Nix wins. The next change writes the file without it. A host of version 1
-// has its token in hosts.json: the load moves the token to a token file, and writes hosts.json again without it.
-// A token file that is missing or bad does not stop the load: the Hosts page shows the problem.
-func (p *Portal) loadHosts(peers map[string]*peer) error {
-	b, err := os.ReadFile(p.hosts.path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+// Nix peer, is left out with a warning: Nix wins. The next change saves the hosts without it. A token file that is
+// missing or bad does not stop the load: the Hosts page shows the problem. The first start of this version moves
+// hosts.json into the store, and the token of a host of version 1 to a token file.
+func (p *Portal) loadHosts(ctx context.Context, peers map[string]*peer) error {
+	if err := p.srv.State().Import(ctx, p.stateDir, "hosts.json", p.importHosts); err != nil {
+		return fmt.Errorf("portal hosts: %w", err)
 	}
+	saved, err := hostDocs.ReadAll(ctx, p.srv.State(), "")
 	if err != nil {
 		return fmt.Errorf("portal hosts: %w", err)
 	}
-	var f hostsFile
-	if err := json.Unmarshal(b, &f); err != nil {
-		return fmt.Errorf("portal hosts: %s: %w", p.hosts.path, err)
-	}
-	if f.Version > hostsVersion {
-		return fmt.Errorf("portal hosts: %s has version %d, and this gateway reads up to %d", p.hosts.path, f.Version, hostsVersion)
-	}
-	moved := false
-	for _, h := range f.Hosts {
-		// A host of version 1 gets a token file of its own name.
-		if h.TokenFile == "" {
-			h.TokenFile = h.Name
-		}
+	for _, name := range slices.Sorted(maps.Keys(saved)) {
+		h := saved[name]
 		if err := p.checkHost(h.Name, h.URL, h.TokenFile, peers); err != nil {
 			p.opt.Log.Warn("portal host left out", "host", h.Name, "error", err.Error())
 			continue
 		}
+		peers[h.Name] = p.newPeer(h.Name, h.URL, h.TokenFile, nil)
+	}
+	return nil
+}
+
+// importHosts moves hosts.json into the store.
+func (p *Portal) importHosts(tx *state.Tx, b []byte) error {
+	var f hostsFile
+	if err := json.Unmarshal(b, &f); err != nil {
+		return err
+	}
+	if f.Version > 2 {
+		return fmt.Errorf("version %d is not known", f.Version)
+	}
+	for _, h := range f.Hosts {
+		// A host of version 1 gets a token file of its own name.
+		h.TokenFile = cmp.Or(h.TokenFile, h.Name)
 		if h.Token != "" {
 			if err := p.moveToken(h.Name, h.TokenFile, h.Token); err != nil {
 				return err
 			}
-			moved = true
 		}
-		peers[h.Name] = p.newPeer(h.Name, h.URL, h.TokenFile, nil)
-	}
-	if moved {
-		return p.saveHosts(peers)
+		h.Token = ""
+		if err := hostDocs.Put(tx, h.Name, h); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -135,29 +136,28 @@ func (p *Portal) moveToken(host, name, token string) error {
 		err = p.hosts.tokens.write(name, b)
 	}
 	if err != nil {
-		return fmt.Errorf("portal hosts: move the token of host %s to a file: %s", host, problemText(err))
+		return fmt.Errorf("move the token of host %s to a file: %s", host, problemText(err))
 	}
 	p.opt.Log.Info("portal host token moved to a file", "host", host, "file", filepath.Join(p.hosts.tokens.dir, name))
 	return nil
 }
 
-// saveHosts writes the hosts added in the portal to hosts.json, in one step and with mode 0600.
-func (p *Portal) saveHosts(peers map[string]*peer) error {
-	f := hostsFile{Version: hostsVersion, Hosts: []savedHost{}}
-	for _, name := range slices.Sorted(maps.Keys(peers)) {
-		if pe := peers[name]; !pe.nix {
-			f.Hosts = append(f.Hosts, savedHost{Name: name, URL: pe.base.String(), TokenFile: pe.tokenFile})
+// saveHosts saves the hosts added in the portal, in one transaction.
+func (p *Portal) saveHosts(ctx context.Context, peers map[string]*peer) error {
+	return p.srv.State().Update(ctx, func(tx *state.Tx) error {
+		if err := hostDocs.DeletePrefix(tx, ""); err != nil {
+			return err
 		}
-	}
-	b, err := json.MarshalIndent(f, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(p.hosts.path), 0o700); err != nil {
-		return err
-	}
-	// WriteFileAtomic makes its file with os.CreateTemp, so the mode is 0600 and the gateway's user owns it.
-	return guard.WriteFile(p.hosts.path, append(b, '\n'))
+		for name, pe := range peers {
+			if pe.nix {
+				continue
+			}
+			if err := hostDocs.Put(tx, name, savedHost{Name: name, URL: pe.base.String(), TokenFile: pe.tokenFile}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // checkHost checks a host that the owner adds: its name against the hub's and the Nix peers', its address, and the
@@ -180,14 +180,14 @@ func (p *Portal) checkHost(name, rawURL, tokenFile string, peers map[string]*pee
 
 // changeHosts runs one change of the hosts. change gets a copy of the map to edit. The new map is saved, then made
 // live, so a failed write changes nothing.
-func (p *Portal) changeHosts(change func(map[string]*peer) error) error {
+func (p *Portal) changeHosts(ctx context.Context, change func(map[string]*peer) error) error {
 	p.hosts.mu.Lock()
 	defer p.hosts.mu.Unlock()
 	peers := maps.Clone(p.peers())
 	if err := change(peers); err != nil {
 		return err
 	}
-	if err := p.saveHosts(peers); err != nil {
+	if err := p.saveHosts(ctx, peers); err != nil {
 		return err
 	}
 	p.hosts.peers.Store(&peers)
@@ -220,7 +220,7 @@ func entryOf(pe *peer) HostEntry {
 
 func (p *Portal) addHost(r *http.Request, c HostChange) (HostEntry, error) {
 	var added *peer
-	err := p.changeHosts(func(peers map[string]*peer) error {
+	err := p.changeHosts(r.Context(), func(peers map[string]*peer) error {
 		err := p.checkHost(c.Name, c.URL, c.TokenFile, peers)
 		if err == nil {
 			_, err = p.hosts.tokens.read(c.TokenFile)
@@ -243,7 +243,7 @@ func (p *Portal) addHost(r *http.Request, c HostChange) (HostEntry, error) {
 func (p *Portal) replaceHost(r *http.Request, name string, c HostChange) (HostEntry, error) {
 	var changed *peer
 	var what []string
-	err := p.changeHosts(func(peers map[string]*peer) error {
+	err := p.changeHosts(r.Context(), func(peers map[string]*peer) error {
 		old, err := dataPeer(peers, name)
 		if err != nil {
 			return err
@@ -276,7 +276,7 @@ func (p *Portal) replaceHost(r *http.Request, name string, c HostChange) (HostEn
 }
 
 func (p *Portal) removeHost(r *http.Request, name string) error {
-	err := p.changeHosts(func(peers map[string]*peer) error {
+	err := p.changeHosts(r.Context(), func(peers map[string]*peer) error {
 		if _, err := dataPeer(peers, name); err != nil {
 			return err
 		}

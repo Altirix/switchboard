@@ -1,6 +1,8 @@
 package portal
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +16,7 @@ import (
 
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/state"
 )
 
 // testProfiles are the profiles of the scope tests: one that reads the web, one that reaches data, and one with
@@ -97,12 +100,13 @@ func TestTheHubKeepsNoKey(t *testing.T) {
 	e := newEnv(t)
 	key := e.newProject("app", "code").Scope.Key
 
-	stored, err := os.ReadFile(filepath.Join(e.state, "scopes.json"))
+	all, err := scopeDocs.ReadAll(t.Context(), e.srv.State(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	stored, _ := json.Marshal(all)
 	for where, text := range map[string]string{
-		"scopes.json": string(stored), "the API": e.get("/api/v1/scopes", http.StatusOK), "the audit": e.get("/api/v1/audit", http.StatusOK),
+		"the store": string(stored), "the API": e.get("/api/v1/scopes", http.StatusOK), "the audit": e.get("/api/v1/audit", http.StatusOK),
 		"the scope page": e.get("/scopes/app", http.StatusOK),
 	} {
 		if strings.Contains(text, key) || strings.Contains(text, key[len(KeyPrefix):]) {
@@ -111,15 +115,15 @@ func TestTheHubKeepsNoKey(t *testing.T) {
 	}
 }
 
-func TestTheScopesFileIsForTheGatewayOnly(t *testing.T) {
+func TestTheStoreOfTheScopesIsForTheGatewayOnly(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	e.newProject("app", "code")
 
-	fi, err := os.Stat(filepath.Join(e.state, "scopes.json"))
+	fi, err := os.Stat(filepath.Join(e.state, "state.db"))
 
 	if err != nil || fi.Mode().Perm() != 0o600 {
-		t.Errorf("scopes.json = %v, %v, want mode 0600", fi, err)
+		t.Errorf("state.db = %v, %v, want mode 0600", fi, err)
 	}
 }
 
@@ -340,7 +344,7 @@ func TestAScopeCannotTakeWebForAProjectOfADataKind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := New(srv, cfg, storecap.Open(&cfg), Options{})
+	p, err := New(t.Context(), srv, cfg, storecap.Open(&cfg), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +391,7 @@ func (e *env) restarted(profiles map[string]gateway.Profile) *env {
 	listener := *cfg.Portal
 	listener.Profiles = profiles
 	cfg.Portal = &listener
-	p, err := New(e.srv, cfg, storecap.Open(&cfg), Options{})
+	p, err := New(e.t.Context(), e.srv, cfg, storecap.Open(&cfg), Options{})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -776,24 +780,17 @@ func TestAScopesFileWithABadHashStopsTheStart(t *testing.T) {
 			t.Parallel()
 			e := scopeEnvWith(t, testProfiles)
 			e.newProject("app", "code")
-			path := filepath.Join(e.cfg.StateDir, "scopes.json")
-			raw, err := os.ReadFile(path) //nolint:gosec // G304: the test's own folder.
+			err := e.srv.State().Update(t.Context(), func(tx *state.Tx) error {
+				return scopeDocs.Each(tx, "", func(name string, sc storedScope) error {
+					sc.Hash = hash
+					return scopeDocs.Put(tx, name, sc)
+				})
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			var file map[string]any
-			if err := json.Unmarshal(raw, &file); err != nil {
-				t.Fatal(err)
-			}
-			for _, sc := range file["scopes"].([]any) {
-				sc.(map[string]any)["hash"] = hash
-			}
-			raw, _ = json.Marshal(file)
-			if err := os.WriteFile(path, raw, 0o600); err != nil {
-				t.Fatal(err)
-			}
 
-			_, err = New(e.srv, e.cfg, storecap.Open(&e.cfg), Options{})
+			_, err = New(t.Context(), e.srv, e.cfg, storecap.Open(&e.cfg), Options{})
 
 			if err == nil || !strings.Contains(err.Error(), "bad hash") {
 				t.Errorf("start = %v, want a bad hash error", err)
@@ -819,5 +816,24 @@ func TestAScopesPageShowsOnlyItsOwnRecentEntries(t *testing.T) {
 		if strings.Contains(page, other) {
 			t.Errorf("the page of pair shows %q", other)
 		}
+	}
+}
+
+func TestAnOldScopesFileIsMovedIntoTheStore(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	sum := sha256.Sum256([]byte(KeyPrefix + "old"))
+	body := `{"version":1,"scopes":[{"name":"old","members":[],"hash":"` + hex.EncodeToString(sum[:]) + `","created":"2026-01-01T00:00:00Z"}]}`
+	if err := os.WriteFile(filepath.Join(e.state, "scopes.json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	r := e.restarted(testProfiles)
+
+	if _, err := r.portal.scopes.get("old"); err != nil {
+		t.Errorf("the old scope = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(e.state, "scopes.json.imported")); err != nil {
+		t.Errorf("the old file is not set aside: %v", err)
 	}
 }

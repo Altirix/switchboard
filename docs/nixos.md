@@ -100,7 +100,7 @@ services.switchboard.gateway = {
 };
 ```
 
-The hub keeps the scopes in `scopes.json` in its state folder. Back it up with the state folder. It holds no key, only the hash of each key.
+The hub keeps the scopes in `state.db` in its state folder. Back it up with the state folder. It holds no key, only the hash of each key.
 
 ## 3. The relay
 

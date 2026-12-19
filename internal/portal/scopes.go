@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -9,14 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/Altirix/switchboard/internal/guard"
+	"github.com/Altirix/switchboard/internal/state"
 )
 
 // This file keeps the scopes on the hub (docs/design.md, section 12.3). A scope holds projects, maybe of several
@@ -37,7 +36,7 @@ type ScopeMember struct {
 
 func (m ScopeMember) String() string { return m.Host + "/" + m.Project }
 
-// storedScope is a scope in scopes.json.
+// storedScope is a scope in the store.
 type storedScope struct {
 	Name     string        `json:"name"`
 	Members  []ScopeMember `json:"members"`
@@ -93,9 +92,12 @@ var (
 	errScopeName   = errors.New("a scope name is 1 to 63 of a-z, 0-9 and -")
 )
 
-// scopeBook is the scopes of the hub, with an index by key hash.
+// scopeDocs is the collection of the hub's scopes, by name.
+const scopeDocs state.Coll[storedScope] = "scopes"
+
+// scopeBook is the scopes of the hub, kept in the store, with an index in memory by key hash for the edge's check.
 type scopeBook struct {
-	path   string
+	st     *state.Store
 	mu     sync.Mutex
 	scopes map[string]*storedScope
 	byHash map[[sha256.Size]byte]*storedScope
@@ -103,27 +105,33 @@ type scopeBook struct {
 	dirty bool
 }
 
-func scopesPath(stateDir string) string { return filepath.Join(stateDir, "scopes.json") }
-
-// loadScopes reads scopes.json. A missing file means no scopes.
-func loadScopes(stateDir string) (*scopeBook, error) {
-	b := &scopeBook{path: scopesPath(stateDir), scopes: map[string]*storedScope{}}
-	raw, err := os.ReadFile(b.path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil:
-		return nil, fmt.Errorf("scopes: %w", err)
-	default:
+// loadScopes reads the scopes from the store. The first start of this version moves scopes.json in.
+func loadScopes(ctx context.Context, st *state.Store, stateDir string) (*scopeBook, error) {
+	err := st.Import(ctx, stateDir, "scopes.json", func(tx *state.Tx, raw []byte) error {
 		var f scopesFile
 		if err := json.Unmarshal(raw, &f); err != nil {
-			return nil, fmt.Errorf("scopes: %w", err)
+			return err
 		}
 		if f.Version != 1 {
-			return nil, fmt.Errorf("scopes: version %d is not known", f.Version)
+			return fmt.Errorf("version %d is not known", f.Version)
 		}
 		for _, sc := range f.Scopes {
-			b.scopes[sc.Name] = sc
+			if err := scopeDocs.Put(tx, sc.Name, *sc); err != nil {
+				return err
+			}
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("scopes: %w", err)
+	}
+	all, err := scopeDocs.ReadAll(ctx, st, "")
+	if err != nil {
+		return nil, fmt.Errorf("scopes: %w", err)
+	}
+	b := &scopeBook{st: st, scopes: make(map[string]*storedScope, len(all))}
+	for name, sc := range all {
+		b.scopes[name] = &sc
 	}
 	return b, b.index()
 }
@@ -142,26 +150,28 @@ func (b *scopeBook) index() error {
 	return nil
 }
 
-// save writes the file with mode 0600. It needs b.mu.
-func (b *scopeBook) save() error {
-	f := scopesFile{Version: 1, Scopes: slices.SortedFunc(maps.Values(b.scopes), func(a, c *storedScope) int { return strings.Compare(a.Name, c.Name) })}
-	if err := os.MkdirAll(filepath.Dir(b.path), 0o700); err != nil {
-		return fmt.Errorf("scopes: %w", err)
+// save writes every scope to the store in one transaction. It needs b.mu.
+func (b *scopeBook) save(ctx context.Context) error {
+	err := b.st.Update(ctx, func(tx *state.Tx) error {
+		if err := scopeDocs.DeletePrefix(tx, ""); err != nil {
+			return err
+		}
+		for name, sc := range b.scopes {
+			if err := scopeDocs.Put(tx, name, *sc); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		b.dirty = false
 	}
-	raw, err := json.MarshalIndent(f, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := guard.WriteFile(b.path, append(raw, '\n')); err != nil {
-		return err
-	}
-	b.dirty = false
-	return nil
+	return err
 }
 
 // change runs f on a copy of the scopes under the lock, then writes them. When f or the write fails, nothing
 // changes.
-func (b *scopeBook) change(f func(scopes map[string]*storedScope) error) error {
+func (b *scopeBook) change(ctx context.Context, f func(scopes map[string]*storedScope) error) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	old := b.scopes
@@ -173,7 +183,7 @@ func (b *scopeBook) change(f func(scopes map[string]*storedScope) error) error {
 	}
 	err := f(b.scopes)
 	if err == nil {
-		err = b.save()
+		err = b.save(ctx)
 	}
 	if err != nil {
 		b.scopes = old
@@ -225,13 +235,13 @@ func (b *scopeBook) match(key string, now time.Time) (storedScope, bool) {
 }
 
 // flush writes the LastUsed times when one changed, so that a busy key does not write the file for each check.
-func (b *scopeBook) flush() error {
+func (b *scopeBook) flush(ctx context.Context) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.dirty {
 		return nil
 	}
-	return b.save()
+	return b.save(ctx)
 }
 
 // newKey makes a key, and its hash in hex.

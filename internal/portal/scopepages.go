@@ -177,7 +177,7 @@ func (p *Portal) rotateScopeForm(w http.ResponseWriter, r *http.Request) {
 		p.redirect(w, r, "/scopes/"+url.PathEscape(name), "name-mismatch")
 		return
 	}
-	ns, err := p.rotateScope(user(r.Context()), name)
+	ns, err := p.rotateScope(r.Context(), user(r.Context()), name)
 	if err != nil {
 		p.redirect(w, r, "/scopes", "not-found")
 		return
