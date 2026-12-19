@@ -57,14 +57,14 @@ func newEnv(t *testing.T) *env {
 		}
 	}
 	cfg := Config{
-		Socket: filepath.Join(dir, "r.sock"), StateDir: state, Group: "switchboard",
+		Socket: filepath.Join(dir, "r.sock"), SocketUser: "switchboard", StateDir: state, Group: "switchboard",
 		SystemdRun: runnertest.Link(t, fake, "systemd-run"), Systemctl: runnertest.Link(t, fake, "systemctl"),
 		Kinds: map[string]Kind{"code": testKind(t), "slow": {User: "switchboard-server", Server: serve(testmcp.ModeServe), Cache: &Command{Command: testcmd.Command(t, "wait")}}},
 	}
 	if err := cfg.complete(); err != nil {
 		t.Fatal(err)
 	}
-	l, err := Listen(context.Background(), cfg, nil)
+	l, err := Listen(context.Background(), cfg, os.Getuid(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -450,7 +450,7 @@ func TestConfig(t *testing.T) {
 		}
 		return p
 	}
-	const top, srv = `"socket":"/r.sock","stateDir":"/s","group":"g"`, `"server":{"command":["/bin/s"]}`
+	const top, srv = `"socket":"/r.sock","socketUser":"gw","stateDir":"/s","group":"g"`, `"server":{"command":["/bin/s"]}`
 	c, err := LoadConfig(write(`{` + top + `,"kinds":{"a":{"user":"u",` + srv + `}}}`))
 	if err != nil || c.SystemdRun != "systemd-run" || c.Systemctl != "systemctl" {
 		t.Fatalf("config = %+v, %v", c, err)
@@ -458,7 +458,9 @@ func TestConfig(t *testing.T) {
 	for body, want := range map[string]string{
 		`{"socket":"r.sock","stateDir":"/s","group":"g","kinds":{"a":{"user":"u",` + srv + `}}}`: "absolute socket",
 		`{` + top + `}`: "no kinds",
-		`{` + top + `,"kinds":{"a":{"user":"root",` + srv + `}}}`:                                             "not root",
+		`{` + top + `,"kinds":{"a":{"user":"root",` + srv + `}}}`:                                             "neither root",
+		`{` + top + `,"kinds":{"a":{"user":"gw",` + srv + `}}}`:                                               "nor the socketUser",
+		`{"socket":"/r.sock","stateDir":"/s","group":"g","kinds":{"a":{"user":"u",` + srv + `}}}`:             "socketUser is required",
 		`{` + top + `,"kinds":{"a":{"user":"u","memoryMax":"lots",` + srv + `}}}`:                             "memoryMax",
 		`{` + top + `,"kinds":{},"extra":1}`:                                                                  "unknown field",
 		`{` + top + `,"kinds":{"a":{"user":"u"}}}`:                                                            "kind a: server.command must start with an absolute path",
@@ -481,11 +483,11 @@ func TestListenFailsWhenTheGroupCannotBeSet(t *testing.T) {
 	t.Parallel()
 	dir := shortDir(t)
 	cfg := Config{Socket: filepath.Join(dir, "r.sock")}
-	_, err := Listen(context.Background(), cfg, func(string) error { return os.ErrPermission })
+	_, err := Listen(context.Background(), cfg, os.Getuid(), func(string) error { return os.ErrPermission })
 	if err == nil || !strings.Contains(err.Error(), "socket mode") {
 		t.Fatalf("err = %v", err)
 	}
-	if _, err := Listen(context.Background(), Config{Socket: filepath.Join(dir, "none", "r.sock")}, nil); err == nil {
+	if _, err := Listen(context.Background(), Config{Socket: filepath.Join(dir, "none", "r.sock")}, os.Getuid(), nil); err == nil {
 		t.Fatal("listen in a missing folder worked")
 	}
 }

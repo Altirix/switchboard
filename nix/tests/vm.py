@@ -178,6 +178,17 @@ if RUNNER:
         machine.succeed(f"systemctl is-active switchboard-{handle(sid).lower()}.service")
         machine.succeed(f"systemctl is-active switchboard-sidecar-{handle(sid).lower()}-engine.service")
 
+    with subtest("the runner: a server's user cannot use the runner's socket"):
+        # The units share the socket's group with the gateway. The runner answers only the gateway's user.
+        probe = (
+            "import socket; s = socket.socket(socket.AF_UNIX); s.settimeout(15); "
+            "s.connect('/run/switchboard-runner/runner.sock'); s.sendall(b'{}\\n')\n"
+            "try: print(len(s.recv(4096)))\nexcept ConnectionResetError: print(0)"
+        )
+        unit_user = "setpriv --reuid=switchboard-server --regid=switchboard --clear-groups"
+        got = machine.succeed(f"{unit_user} {PYTHON} -c \"{probe}\"").strip()
+        assert got == "0", f"the runner answered a server's user: {got} bytes"
+
     with subtest("the runner: the server and its sidecar share one private /tmp"):
         seen = json.loads(call(sid, "look", {"path": "/tmp"}))
         assert "from-sidecar" in seen["names"], seen

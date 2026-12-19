@@ -324,6 +324,19 @@ func TestTheGateRefusesASymlinkThatLeavesTheTree(t *testing.T) {
 	})
 }
 
+// A session that holds no unit may still not change the remote's CI: a workflow runs with the remote's rights.
+func TestTheGateRefusesAWorkflow(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.startRelay()
+	sid := w.mcp.Open("app", "?branch=agent/ci")
+	w.mcp.OK("app", sid, "write", `{"path":".github/workflows/x.yml","content":"on: push"}`)
+	w.saved(sid, ".github/workflows/x.yml")
+	w.waitPush("the refusal", sid, func(push string) bool {
+		return strings.HasPrefix(push, `refused: push refused (infra-path): ".github/workflows/x.yml"`)
+	})
+}
+
 // Not parallel: it changes workspace.SyncWait, and parallel tests start only after it ends.
 //
 //nolint:paralleltest // See above.

@@ -808,7 +808,7 @@ For each agent request, the edge asks the hub with a subrequest. It sends the ke
 | 403 | A good key on a path that its scope does not open. A path with a `.` or `..` part, `//`, a backslash, a NUL or a bad escape is refused too. |
 | 429 | More than 200 failed checks at once, then more than 20 each second. A good key is never limited. |
 
-The prefix of a host is the path of its `portal.mcpBase`. A peer reports its own in `GET /api/v1/host`. Without `mcpBase`, the prefix is `/<host>`, as the portal shows. The check finds the scope by a map read of the key's SHA-256. It starts no session and writes no file.
+The prefix of a host is the path of its `portal.mcpBase`. A peer reports its own in `GET /api/v1/host`. Without `mcpBase`, the prefix is `/<host>`, as the portal shows. The hub does not trust a peer's report alone. Some paths are held by another host's project, or by the fixed start of a profile's path. A peer's project does not open such a path, and a path that holds one. The hub's own projects and profiles win. The check finds the scope by a map read of the key's SHA-256. It starts no session and writes no file.
 
 The check is on the portal listener. The edge can already reach it, and the scopes are on the hub. MCP traffic still goes to each host's own gateway.
 
@@ -1231,6 +1231,7 @@ With `-check`, the runner checks the config and exits, as the gateway does (sect
 {
   "socket": "/run/switchboard-runner/runner.sock",
   "socketGroup": "switchboard",
+  "socketUser": "switchboard",
   "stateDir": "/var/lib/switchboard",
   "group": "switchboard",
   "kinds": {
@@ -1246,10 +1247,11 @@ With `-check`, the runner checks the config and exits, as the gateway does (sect
 |---|---|---|
 | `socket` | Required | An absolute path. The runner makes the socket. |
 | `socketGroup` | Required | Only this group may open the socket. Use the gateway's group. |
+| `socketUser` | Required | The runner answers only the processes of this user. Use the gateway's user. The servers are in the socket's group too, so the group alone does not keep them out. |
 | `stateDir` | Required | The gateway's `stateDir` |
 | `group` | Required | The group of each server. Use the gateway's group. |
 | `systemdRun`, `systemctl` | From `PATH` | The systemd tools |
-| `kinds.<name>.user` | Required | The user of this kind's servers. Do not use root or the gateway's user. |
+| `kinds.<name>.user` | Required | The user of this kind's servers. It cannot be root or the `socketUser`. |
 | `kinds.<name>.memoryMax`, `kinds.<name>.tasksMax` | None | The cap of each unit of the kind, as systemd writes it, such as `2G` and `512` |
 | `kinds.<name>.server` | Required | The kind's `server` of the gateway's config: `command` and `env` |
 | `kinds.<name>.endpoints.<e>.server` | None | The `server` of each endpoint that has a server of its own |

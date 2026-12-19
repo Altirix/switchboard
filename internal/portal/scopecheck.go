@@ -1,9 +1,11 @@
 package portal
 
 import (
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -74,7 +76,8 @@ func cleanPath(raw string) string {
 func (p *Portal) opens(sc storedScope, path string) bool {
 	for _, m := range sc.Members {
 		f := p.facts(m.Host)
-		if f.known && strings.HasPrefix(path, f.prefix+"/"+m.Project+"/") {
+		base := f.prefix + "/" + m.Project + "/"
+		if f.known && strings.HasPrefix(path, base) && (m.Host == p.cfg.Host || !p.contested(m.Host, base)) {
 			return true
 		}
 	}
@@ -82,6 +85,33 @@ func (p *Portal) opens(sc storedScope, path string) bool {
 	for _, name := range granted {
 		for _, re := range p.profilePaths[name] {
 			if re.MatchString(path) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// contested reports whether a peer's project path reaches the path of another host's project, or of a profile. A
+// peer reports its own prefix and project names, so a peer could claim the paths of another server at the edge. The
+// hub then opens neither for the peer: its own config and the other hosts win.
+func (p *Portal) contested(host, base string) bool {
+	nests := func(a, b string) bool { return strings.HasPrefix(a, b) || strings.HasPrefix(b, a) }
+	others := append([]string{p.cfg.Host}, slices.Collect(maps.Keys(p.peers()))...)
+	for _, other := range others {
+		if other == host {
+			continue
+		}
+		f := p.facts(other)
+		for name := range f.projects {
+			if nests(base, f.prefix+"/"+name+"/") {
+				return true
+			}
+		}
+	}
+	for _, pr := range p.cfg.Profiles {
+		for _, pattern := range pr.Paths {
+			if literal, _, _ := strings.Cut(pattern, "*"); literal != "" && nests(base, literal) {
 				return true
 			}
 		}

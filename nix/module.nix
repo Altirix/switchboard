@@ -116,6 +116,7 @@ let
   runnerSettings = {
     socket = runnerSocket;
     socketGroup = "switchboard";
+    socketUser = "switchboard";
     inherit (cfg.gateway.settings) stateDir;
     group = "switchboard";
     systemdRun = "${config.systemd.package}/bin/systemd-run";

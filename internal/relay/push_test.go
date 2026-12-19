@@ -71,6 +71,21 @@ func TestARemoteThatDoesNotAnswerTimesOut(t *testing.T) {
 	}
 }
 
+// A path whose new mode is a submodule's commit is a gitlink. A deleted one is not.
+func TestParseRawFindsTheGitlinks(t *testing.T) {
+	t.Parallel()
+	id := "1111111111111111111111111111111111111111"
+	zeroID := strings.Repeat("0", 40)
+	out := ":000000 160000 " + zeroID + " " + id + " A\x00lib\x00:160000 000000 " + id + " " + zeroID + " D\x00old\x00" +
+		"commit " + id + "\x00\n::100644 100644 160000 " + id + " " + id + " " + id + " MM\x00sub\x00"
+
+	branch, commits, err := parseRaw(out)
+
+	if err != nil || !slices.Equal(branch.Gitlinks, []string{"lib"}) || len(commits) != 1 || !slices.Equal(commits[0].Gitlinks, []string{"sub"}) {
+		t.Errorf("branch %+v, commits %+v, %v", branch, commits, err)
+	}
+}
+
 // changes gives every changed path, and each new link with its target. A long target is not read.
 func TestChangesReadsTheLinks(t *testing.T) {
 	t.Parallel()

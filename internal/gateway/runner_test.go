@@ -43,7 +43,7 @@ func withRunnerKinds(t *testing.T, c *Config, kinds map[string]runner.Kind) stri
 		Socket: filepath.Join(dir, "r.sock"), StateDir: c.StateDir, Group: "switchboard", SystemdRun: run, Systemctl: ctl,
 		Kinds: kinds,
 	}
-	l, err := runner.Listen(context.Background(), rc, nil)
+	l, err := runner.Listen(context.Background(), rc, os.Getuid(), nil)
 	must(t, err)
 	t.Cleanup(func() { _ = l.Close() })
 	go func() { _ = runner.NewServer(rc, slog.New(slog.DiscardHandler)).Serve(l) }()
