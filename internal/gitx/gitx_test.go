@@ -281,8 +281,12 @@ func TestACancelledCommandEndsTheRemoteItStarted(t *testing.T) {
 	pidFile := filepath.Join(dir, "pid")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	var pid string
+	started := make(chan struct{})
 	go func() {
-		waitUntil(t, "the remote to start", func() bool { _, err := os.Stat(pidFile); return err == nil })
+		defer close(started)
+		// The remote makes the file before it writes its pid in it.
+		waitUntil(t, "the remote to start", func() bool { pid = readPID(pidFile); return pid != "" })
 		cancel()
 	}()
 
@@ -292,8 +296,17 @@ func TestACancelledCommandEndsTheRemoteItStarted(t *testing.T) {
 	if err == nil {
 		t.Fatal("a cancelled command must fail")
 	}
-	b, _ := os.ReadFile(pidFile) //nolint:gosec // G304: a file of the test.
-	waitUntil(t, "the remote to end", func() bool { return ended(string(b)) })
+	<-started
+	waitUntil(t, "the remote to end", func() bool { return ended(pid) })
+}
+
+// readPID gives the pid in the remote's file, or "" while the file has none.
+func readPID(path string) string {
+	b, err := os.ReadFile(path) //nolint:gosec // G304: a file of the test.
+	if _, perr := strconv.Atoi(string(b)); err != nil || perr != nil {
+		return ""
+	}
+	return string(b)
 }
 
 // ended reports whether the process pid has ended: it is gone, or a zombie that waits for its parent.
