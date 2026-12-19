@@ -309,7 +309,7 @@ func (p *Portal) sessionPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if p.opt.Units != nil {
-		if lead, err := p.opt.Units.LeadOf(s.Project); err == nil {
+		if lead, err := p.opt.Units.LeadOf(r.Context(), s.Project); err == nil {
 			data["Lead"] = lead != nil && lead.Session == s.Session
 			data["Units"] = p.hasUnits(s.Kind)
 		}

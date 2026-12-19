@@ -76,7 +76,7 @@ func (c *Capability) list(_ context.Context, s *gateway.Session, args json.RawMe
 }
 
 // Policy adds the sha256 of each sample to the gate policy.
-func (c *Capability) Policy(p gateway.Project, _ string, pol *gate.Policy) error {
+func (c *Capability) Policy(_ context.Context, p gateway.Project, _ string, pol *gate.Policy) error {
 	h, err := c.store.Hashes(p.Name)
 	if err != nil {
 		return err

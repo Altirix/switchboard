@@ -31,6 +31,7 @@ import (
 	"github.com/Altirix/switchboard/internal/relay"
 	"github.com/Altirix/switchboard/internal/remote"
 	"github.com/Altirix/switchboard/internal/runner"
+	"github.com/Altirix/switchboard/internal/state"
 )
 
 // capabilities are the capabilities that this build knows (docs/design.md, section 3).
@@ -288,20 +289,20 @@ func (l listeners) close() {
 }
 
 // portalOptions gives the portal the state of each capability that some kind has.
-func portalOptions(cfg *gateway.Config, log *slog.Logger) portal.Options {
+func portalOptions(cfg *gateway.Config, st *state.Store, log *slog.Logger) portal.Options {
 	opt := portal.Options{Log: log, Version: version}
 	for _, k := range cfg.Kinds {
 		if k.Has(unitscap.Name) {
-			opt.Units = unitscap.Open(cfg)
+			opt.Units = unitscap.Open(cfg, st)
 		}
 		if k.Has(cachecap.Name) {
 			opt.Cache = cachecap.Open(cfg)
 		}
 		if k.Has(sharedcap.Name) {
-			opt.Changes = sharedcap.OpenBook(cfg)
+			opt.Changes = sharedcap.OpenBook(cfg, st)
 		}
 		if k.Has(recordscap.Name) {
-			opt.Records = recordscap.OpenBook(cfg)
+			opt.Records = recordscap.OpenBook(cfg, st)
 		}
 	}
 	return opt
@@ -322,7 +323,7 @@ func prepare(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Log
 		side[l.relay] = api
 	}
 	if l.portal != nil {
-		pt, err := portal.New(srv, cfg, storecap.Open(&cfg), portalOptions(&cfg, log))
+		pt, err := portal.New(srv, cfg, storecap.Open(&cfg), portalOptions(&cfg, srv.State(), log))
 		if err != nil {
 			return nil, nil, err
 		}

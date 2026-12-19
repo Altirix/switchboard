@@ -33,7 +33,7 @@ func TestLeadPlansUnits(t *testing.T) {
 	e := newEnv(t)
 	lead, worker := e.open(), e.open()
 	e.refused(lead, "plan_units", `{"action":"assign","unit":"board:io","to":"x"}`, "only the lead may change the plan")
-	if err := e.cap.m.SetLead("app", lead, e.branch(lead)); err != nil {
+	if err := e.cap.m.SetLead(t.Context(), "app", lead, e.branch(lead)); err != nil {
 		t.Fatal(err)
 	}
 	e.refused(worker, "plan_units", `{"action":"create","unit":"x","paths":["x"]}`, "only the lead")
@@ -81,7 +81,7 @@ func TestLeadPlansUnits(t *testing.T) {
 	pr := gateway.Project{Name: "app", Kind: "eda", BaseBranch: "main"}
 	for branch, denied := range map[string]bool{e.branch(lead): false, e.branch(worker): true} {
 		var pol gate.Policy
-		if err := e.cap.Policy(pr, branch, &pol); err != nil || slices.Contains(pol.DeniedPaths, units.PlanFile) != denied {
+		if err := e.cap.Policy(t.Context(), pr, branch, &pol); err != nil || slices.Contains(pol.DeniedPaths, units.PlanFile) != denied {
 			t.Errorf("%s: denied = %v, %v", branch, pol.DeniedPaths, err)
 		}
 	}
@@ -92,7 +92,7 @@ func TestLeadPlansUnits(t *testing.T) {
 		t.Errorf("list_units lead = %v, %v", view.Lead, err)
 	}
 	e.mcp.End("app", lead)
-	if l, err := e.cap.m.LeadOf("app"); err != nil || l != nil {
+	if l, err := e.cap.m.LeadOf(t.Context(), "app"); err != nil || l != nil {
 		t.Errorf("after the end, the lead = %+v, %v", l, err)
 	}
 }

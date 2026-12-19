@@ -174,7 +174,7 @@ func (p *Portal) evidenceOf(ctx context.Context, name, sha, sampleName string) (
 	}
 	if rec != "" {
 		err = p.readMerged(ctx, cache, &view)
-		view.Conflicts = p.conflictCount(pr.Name, rec)
+		view.Conflicts = p.conflictCount(ctx, pr.Name, rec)
 	}
 	return view, err
 }
@@ -218,8 +218,8 @@ func (p *Portal) readMerged(ctx context.Context, cache string, view *evidenceVie
 }
 
 // conflictCount counts the conflicts of the lead's last merge in a records folder.
-func (p *Portal) conflictCount(project, dir string) int {
-	list, _ := p.conflictsOf(project)
+func (p *Portal) conflictCount(ctx context.Context, project, dir string) int {
+	list, _ := p.conflictsOf(ctx, project)
 	n := 0
 	for _, fc := range list {
 		if fc.Dir == dir {

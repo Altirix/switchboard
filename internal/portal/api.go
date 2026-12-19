@@ -315,7 +315,7 @@ func (p *Portal) sessionDo(r *http.Request, id, action string) error {
 		}
 		err = p.srv.DiscardParked(id)
 	case "lead", "unlead":
-		err = p.setLead(s, action == "lead")
+		err = p.setLead(r.Context(), s, action == "lead")
 	default:
 		return badRequest("no action %q", action)
 	}

@@ -10,7 +10,7 @@ import (
 // seedChanges puts open and accepted change requests to iface:b in the project's state.
 func (e *env) seedChanges(open, accepted int) {
 	e.mcp.T.Helper()
-	err := e.cap.store.with("app", func(st *State) (bool, error) {
+	err := e.cap.store.with(e.mcp.T.Context(), "app", func(st *State) (bool, error) {
 		for i := range open + accepted {
 			status := StatusOpen
 			if i >= open {

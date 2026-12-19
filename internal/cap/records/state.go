@@ -1,14 +1,15 @@
 package records
 
 import (
+	"context"
 	"errors"
-	"path/filepath"
 	"slices"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/cap/kit"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/reduce/records"
+	"github.com/Altirix/switchboard/internal/state"
 )
 
 // State is what the gateway keeps of a project's records: the conflicts of the lead's last merge, and the winners
@@ -37,23 +38,27 @@ type Pick struct {
 // ErrNoConflict says that a record is in no conflict of the lead's last merge.
 var ErrNoConflict = errors.New("no conflict of the last merge holds this record")
 
-// Book keeps the State of each project, in <stateDir>/projects/<p>/records.json. One Book serves a state folder.
+// recordStates is the collection of the records state, by project.
+const recordStates state.Coll[State] = state.ProjectScope + "records"
+
+// Book keeps the State of each project in the gateway's store. One Book serves a state folder.
 type Book struct {
-	dir    string
 	states kit.States[State]
 }
 
 var books kit.PerDir[Book]
 
-// OpenBook gives the Book of a gateway config.
-func OpenBook(cfg *gateway.Config) *Book {
-	return books.Get(cfg.StateDir, func(dir string) *Book { return &Book{dir: dir} })
+// OpenBook gives the Book of a gateway config and its store.
+func OpenBook(cfg *gateway.Config, st *state.Store) *Book {
+	return books.Get(cfg.StateDir, func(dir string) *Book {
+		return &Book{states: kit.States[State]{Store: st, Dir: dir, Coll: recordStates, File: "records.json"}}
+	})
 }
 
 // State gives a project's state.
-func (b *Book) State(project string) (State, error) {
+func (b *Book) State(ctx context.Context, project string) (State, error) {
 	var out State
-	err := b.with(project, func(st *State) bool {
+	err := b.with(ctx, project, func(st *State) bool {
 		out = *st
 		out.Conflicts, out.Picks = slices.Clone(st.Conflicts), slices.Clone(st.Picks)
 		return false
@@ -62,8 +67,8 @@ func (b *Book) State(project string) (State, error) {
 }
 
 // Pick keeps a record to win its address and kind at the lead's next merge.
-func (b *Book) Pick(project, id, by string, now time.Time) error {
-	return b.with(project, func(st *State) bool {
+func (b *Book) Pick(ctx context.Context, project, id, by string, now time.Time) error {
+	return b.with(ctx, project, func(st *State) bool {
 		if !st.holds(id) {
 			return false
 		}
@@ -86,8 +91,8 @@ func (st *State) holds(id string) bool {
 
 // with runs f on a project's state under the lock, and saves it when f reports a change. With unchanged, a run that
 // changes nothing gives that error.
-func (b *Book) with(project string, f func(st *State) bool, unchanged ...error) error {
-	return b.states.With(filepath.Join(b.dir, "projects", project, "records.json"), func(st *State, _ bool) (bool, error) {
+func (b *Book) with(ctx context.Context, project string, f func(st *State) bool, unchanged ...error) error {
+	return b.states.With(ctx, project, func(st *State, _ bool) (bool, error) {
 		if f(st) {
 			return true, nil
 		}

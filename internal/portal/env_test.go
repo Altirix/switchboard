@@ -137,7 +137,7 @@ func newEnvWith(t *testing.T, edit func(*gateway.PortalListener)) *env {
 	if err := srv.Probe(ctx); err != nil {
 		t.Fatal(err)
 	}
-	p, err := New(srv, cfg, storecap.Open(&cfg), Options{Heartbeat: 50 * time.Millisecond, Units: unitscap.Open(&cfg), Cache: cachecap.Open(&cfg), Changes: sharedcap.OpenBook(&cfg), Records: recordscap.OpenBook(&cfg)})
+	p, err := New(srv, cfg, storecap.Open(&cfg), Options{Heartbeat: 50 * time.Millisecond, Units: unitscap.Open(&cfg, srv.State()), Cache: cachecap.Open(&cfg), Changes: sharedcap.OpenBook(&cfg, srv.State()), Records: recordscap.OpenBook(&cfg, srv.State())})
 	if err != nil {
 		t.Fatal(err)
 	}

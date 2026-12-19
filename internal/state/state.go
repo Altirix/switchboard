@@ -154,8 +154,23 @@ func (tx *Tx) exec(query string, args ...any) (sql.Result, error) {
 }
 
 // Coll is a collection of documents of type T, by key. The name is the collection's name in the database. Each
-// package that owns a collection declares it once, as a package variable.
+// package that owns a collection declares it once, as a package variable. The name of a collection of a project's
+// state starts with ProjectScope, and its keys are the project's name or start with the name and a slash. DropProject
+// then removes the documents of a project from all of them.
 type Coll[T any] string
+
+// ProjectScope starts the name of each collection that holds the state of projects.
+const ProjectScope = "project/"
+
+// DropProject removes the documents and the commands of a project, in every collection of ProjectScope.
+func (tx *Tx) DropProject(project string) error {
+	_, err := tx.exec("DELETE FROM docs WHERE substr(coll, 1, ?) = ? AND (key = ? OR substr(key, 1, ?) = ?)",
+		len(ProjectScope), ProjectScope, project, len(project)+1, project+"/")
+	if err == nil {
+		_, err = tx.exec("DELETE FROM outbox WHERE project = ?", project)
+	}
+	return err
+}
 
 // Get reads the document of key. It reports false when there is none.
 func (c Coll[T]) Get(tx *Tx, key string) (T, bool, error) {

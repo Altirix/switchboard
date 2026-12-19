@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/state"
 )
 
 // projectEnv has the kind "p" without projects and the kind "code" with projects.
@@ -268,5 +270,19 @@ func TestARepoInTheStateFolderIsRefused(t *testing.T) {
 	}
 	if _, err := e.srv.AddProject(t.Context(), Project{Name: "app", Kind: "code", Repo: filepath.Join(t.TempDir(), "app.git")}); err != nil {
 		t.Errorf("a local repo outside the state folder: %v", err)
+	}
+}
+
+func TestARemovedProjectTakesTheCapabilitiesStateWithIt(t *testing.T) {
+	t.Parallel()
+	e := projectEnv(t)
+	e.addProject(Project{Name: "app", Kind: "code"})
+	var claims state.Coll[string] = state.ProjectScope + "claims"
+	must(t, e.srv.State().Update(t.Context(), func(tx *state.Tx) error { return claims.Put(tx, "app", "held") }))
+
+	must(t, e.srv.RemoveProject(t.Context(), "app"))
+
+	if _, found, err := claims.Read(t.Context(), e.srv.State(), "app"); found || err != nil {
+		t.Errorf("the claims of a removed project are kept: %v", err)
 	}
 }

@@ -99,7 +99,7 @@ type Observer interface {
 
 // PolicyProvider adds to the gate policy that the relay gets for a project's branch.
 type PolicyProvider interface {
-	Policy(p Project, branch string, pol *gate.Policy) error
+	Policy(ctx context.Context, p Project, branch string, pol *gate.Policy) error
 }
 
 // Tool is an injected tool (docs/design.md, section 6.4).

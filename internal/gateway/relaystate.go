@@ -35,9 +35,9 @@ type Push struct {
 
 var (
 	// relayStates holds RelayState by project name.
-	relayStates state.Coll[RelayState] = "relay-states"
+	relayStates state.Coll[RelayState] = state.ProjectScope + "relay-states"
 	// pushes holds Push by project name and branch.
-	pushes state.Coll[Push] = "pushes"
+	pushes state.Coll[Push] = state.ProjectScope + "pushes"
 )
 
 // noteReport keeps what a report of the relay says of its project and branch.

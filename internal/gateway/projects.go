@@ -117,7 +117,7 @@ func (p *Project) ProtectedBranches() []string {
 }
 
 // projectDocs holds the projects of kinds with projects, by name.
-var projectDocs state.Coll[Project] = "projects"
+var projectDocs state.Coll[Project] = state.ProjectScope + "info"
 
 // projectsPath is the readable list of the projects that the gateway writes after each change, for backups
 // (docs/design.md, section 14b). The store is the truth. A state folder with an empty store and this file, such as
@@ -266,8 +266,7 @@ func (s *Server) RemoveProject(ctx context.Context, name string) error {
 		return fmt.Errorf("project %s: %w", name, ErrProjectBusy)
 	}
 	err := s.opt.State.Update(ctx, func(tx *state.Tx) error {
-		return errors.Join(projectDocs.Delete(tx, name), deployKeys.Delete(tx, name), relayStates.Delete(tx, name),
-			pushes.DeletePrefix(tx, name+"/"), heldScopes.Delete(tx, name), tx.DropCommands(name))
+		return tx.DropProject(name) // The capabilities' state goes with it.
 	})
 	if err != nil {
 		return err
