@@ -489,7 +489,8 @@ func (c *Capability) Policy(ctx context.Context, p gateway.Project, branch strin
 		return err
 	}
 	return c.m.read(ctx, p.Name, func(t *Table) {
-		pol.DeniedPaths = append(pol.DeniedPaths, t.Denied(list, branch)...)
+		denied, held := t.Denied(list, branch)
+		pol.DeniedPaths, pol.HeldPaths = append(pol.DeniedPaths, denied...), append(pol.HeldPaths, held...)
 		if t.Lead == nil || t.Lead.Branch != branch {
 			pol.DeniedPaths = append(pol.DeniedPaths, units.PlanFile)
 		}

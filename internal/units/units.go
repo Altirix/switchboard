@@ -132,10 +132,8 @@ func Find(list []Unit, id string) (Unit, bool) {
 func Owner(list []Unit, p string) (Unit, bool) {
 	best, length := Unit{}, -1
 	for _, u := range list {
-		for _, e := range u.Paths {
-			if gate.Covered([]string{e}, p) && len(e) > length {
-				best, length = u, len(e)
-			}
+		if n := gate.Longest(u.Paths, p); n > length {
+			best, length = u, n
 		}
 	}
 	return best, length >= 0

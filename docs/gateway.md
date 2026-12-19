@@ -974,7 +974,7 @@ The lead may:
 ]}
 ```
 
-A plan unit replaces a discovered unit with the same id. A plan that is not valid is left out whole, and `list_units` gives the reason in `planError`. The plan is JSON, not YAML, so the gateway needs no YAML parser. A plan has at most 1000 units and 1 MiB.
+A unit can be inside another unit, such as a sheet in a board folder. The unit with the longest path then owns the path. The claim on touch, the read-only binds of the runner and the gate use this rule. Thus the holder of the sheet can change and push the sheet, but no other file of the board. A plan unit replaces a discovered unit with the same id. A plan that is not valid is left out whole, and `list_units` gives the reason in `planError`. The plan is JSON, not YAML, so the gateway needs no YAML parser. A plan has at most 1000 units and 1 MiB.
 
 ### 11.3 Submit
 

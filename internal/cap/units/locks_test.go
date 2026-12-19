@@ -1,6 +1,7 @@
 package units
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,13 +58,37 @@ func TestTheRunnerLocksOtherUnits(t *testing.T) {
 	}
 }
 
-func TestLockPaths(t *testing.T) {
+func TestLockBinds(t *testing.T) {
 	t.Parallel()
 	list := []units.Unit{{ID: "a", Paths: []string{"x/", "shared/"}}, {ID: "b", Paths: []string{"y/", "shared/"}}, {ID: "c", Paths: []string{"z"}}}
-	if got := lockPaths(list, map[string]bool{"a": true}); !slices.Equal(got, []string{"y/", "z"}) {
-		t.Errorf("lockPaths = %v", got)
+	if got := lockBinds(list, map[string]bool{"a": true}); !maps.Equal(got, binds{"y/": false, "z": false}) {
+		t.Errorf("lockBinds = %v", got)
 	}
-	if got := diff([]string{"a", "b"}, []string{"b"}); !slices.Equal(got, []string{"a"}) {
-		t.Errorf("diff = %v", got)
+	// A sheet that the session holds inside a board that it does not hold opens inside the read-only board.
+	nested := []units.Unit{{ID: "board", Paths: []string{"b/"}}, {ID: "sheet", Paths: []string{"b/s.sch"}}}
+	got := lockBinds(nested, map[string]bool{"sheet": true})
+	if !maps.Equal(got, binds{"b/": false, "b/s.sch": true}) || !got.writable("b/s.sch") || got.writable("b/x") {
+		t.Errorf("nested lockBinds = %v", got)
+	}
+}
+
+func TestPlanBindsAFolderBeforeTheUnitsInIt(t *testing.T) {
+	t.Parallel()
+	nested := []units.Unit{{ID: "board", Paths: []string{"b/"}}, {ID: "sheet", Paths: []string{"b/s.sch"}}}
+	start := lockBinds(nested, nil)
+
+	// The session claims the sheet, then the board, then lets the board go.
+	claimSheet := plan(start, lockBinds(nested, map[string]bool{"sheet": true}))
+	claimBoard := plan(lockBinds(nested, map[string]bool{"sheet": true}), lockBinds(nested, map[string]bool{"sheet": true, "board": true}))
+	releaseBoard := plan(binds{"b/": true}, lockBinds(nested, map[string]bool{"sheet": true}))
+
+	if !slices.Equal(claimSheet, []step{{"b/s.sch", true}}) {
+		t.Errorf("claim of the sheet = %v", claimSheet)
+	}
+	if !slices.Equal(claimBoard, []step{{"b/", true}}) {
+		t.Errorf("claim of the board = %v", claimBoard)
+	}
+	if !slices.Equal(releaseBoard, []step{{"b/", false}, {"b/s.sch", true}}) {
+		t.Errorf("release of the board = %v", releaseBoard)
 	}
 }
