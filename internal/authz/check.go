@@ -1,11 +1,10 @@
-package portal
+package authz
 
 import (
-	"maps"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -73,17 +72,18 @@ func cleanPath(raw string) string {
 
 // opens reports whether a scope opens a path: an MCP path of one of its projects, or a path of a profile that the
 // check grants.
-func (p *Portal) opens(sc storedScope, path string) bool {
+func (a *Authz) opens(sc Scope, path string) bool {
+	self := a.cfg.Hosts.Self()
 	for _, m := range sc.Members {
-		f := p.facts(m.Host)
-		base := f.prefix + "/" + m.Project + "/"
-		if f.known && strings.HasPrefix(path, base) && (m.Host == p.cfg.Host || !p.contested(m.Host, base)) {
+		f := a.cfg.Hosts.Facts(m.Host)
+		base := f.Prefix + "/" + m.Project + "/"
+		if f.Known && strings.HasPrefix(path, base) && (m.Host == self || !a.contested(m.Host, base)) {
 			return true
 		}
 	}
-	granted, _ := p.grant(sc)
+	granted, _ := a.Grant(sc)
 	for _, name := range granted {
-		for _, re := range p.profilePaths[name] {
+		for _, re := range a.paths[name] {
 			if re.MatchString(path) {
 				return true
 			}
@@ -95,21 +95,20 @@ func (p *Portal) opens(sc storedScope, path string) bool {
 // contested reports whether a peer's project path reaches the path of another host's project, or of a profile. A
 // peer reports its own prefix and project names, so a peer could claim the paths of another server at the edge. The
 // hub then opens neither for the peer: its own config and the other hosts win.
-func (p *Portal) contested(host, base string) bool {
-	nests := func(a, b string) bool { return strings.HasPrefix(a, b) || strings.HasPrefix(b, a) }
-	others := append([]string{p.cfg.Host}, slices.Collect(maps.Keys(p.peers()))...)
-	for _, other := range others {
+func (a *Authz) contested(host, base string) bool {
+	nests := func(x, y string) bool { return strings.HasPrefix(x, y) || strings.HasPrefix(y, x) }
+	for _, other := range append([]string{a.cfg.Hosts.Self()}, a.cfg.Hosts.Peers()...) {
 		if other == host {
 			continue
 		}
-		f := p.facts(other)
-		for name := range f.projects {
-			if nests(base, f.prefix+"/"+name+"/") {
+		f := a.cfg.Hosts.Facts(other)
+		for name := range f.Projects {
+			if nests(base, f.Prefix+"/"+name+"/") {
 				return true
 			}
 		}
 	}
-	for _, pr := range p.cfg.Profiles {
+	for _, pr := range a.cfg.Profiles {
 		for _, pattern := range pr.Paths {
 			if literal, _, _ := strings.Cut(pattern, "*"); literal != "" && nests(base, literal) {
 				return true
@@ -140,18 +139,26 @@ func compileProfiles(profiles map[string]gateway.Profile) map[string][]*regexp.R
 	return out
 }
 
-// scopeCheck answers the edge's check. It needs the edge's address, as the portal does, but no signed-in user.
-func (p *Portal) scopeCheck(w http.ResponseWriter, r *http.Request) {
-	sc, ok := p.scopes.match(presentedKey(r.Header.Get(p.cfg.KeyHeader)), p.opt.Now())
+// ServeHTTP answers the edge's check. The caller lets only the edge reach it. It needs no signed-in user.
+func (a *Authz) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	now := a.cfg.Now()
+	sc, ok := a.book.match(presentedKey(r.Header.Get(a.cfg.KeyHeader)), now)
 	switch {
-	case !ok && !p.checks.allow(p.opt.Now()):
-		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many failed checks: try again later"})
+	case !ok && !a.fails.allow(now):
+		answer(w, http.StatusTooManyRequests, map[string]string{"error": "too many failed checks: try again later"})
 	case !ok:
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "no valid scope key"})
-	case !p.opens(sc, cleanPath(r.Header.Get(HeaderOriginalURI))):
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "the scope does not open this path", "scope": sc.Name})
+		answer(w, http.StatusUnauthorized, map[string]string{"error": "no valid scope key"})
+	case !a.opens(sc, cleanPath(r.Header.Get(HeaderOriginalURI))):
+		answer(w, http.StatusForbidden, map[string]string{"error": "the scope does not open this path", "scope": sc.Name})
 	default:
 		w.Header().Set(gateway.HeaderScope, sc.Name)
-		writeJSON(w, http.StatusOK, map[string]string{"scope": sc.Name})
+		answer(w, http.StatusOK, map[string]string{"scope": sc.Name})
 	}
+}
+
+// answer writes a small JSON answer.
+func answer(w http.ResponseWriter, status int, v map[string]string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
 }

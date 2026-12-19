@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/authz"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/logtext"
-	"github.com/Altirix/switchboard/internal/names"
 )
 
 // This file changes the scopes of the hub, and sends each gateway the scopes that hold its projects
@@ -32,71 +32,46 @@ func (p *Portal) scopeRoutes(m *http.ServeMux) {
 	p.scopePageRoutes(m)
 }
 
-// initScopes reads the hub and the peers, then the scopes on the hub, and makes the regexps of the profiles' paths.
-func (p *Portal) initScopes(cfg gateway.Config) error {
-	if err := p.hubOf(cfg.Portal); err != nil {
+// scopeEdit is the body of POST and PATCH /api/v1/scopes. PATCH changes only the fields that it names.
+type scopeEdit struct {
+	Name     string          `json:"name,omitempty"`
+	Members  *[]authz.Member `json:"members,omitempty"`
+	Profiles *[]string       `json:"profiles,omitempty"`
+}
+
+// initScopes reads the hub and the peers, then the scopes on the hub.
+func (p *Portal) initScopes(ctx context.Context, cfg gateway.Config) error {
+	if err := p.hubOf(ctx, cfg.Portal); err != nil {
 		return err
 	}
-	p.profilePaths = compileProfiles(cfg.Portal.Profiles)
-	p.cfg.KeyHeader = cmp.Or(p.cfg.KeyHeader, "Authorization")
 	if !p.hosts.open {
 		return nil
 	}
 	var err error
-	p.scopes, err = loadScopes(cfg.StateDir)
+	p.scopes, err = authz.Open(ctx, p.srv.State(), cfg.StateDir, authz.Config{
+		Hosts: hubHosts{p}, Profiles: p.cfg.Profiles, KeyHeader: p.cfg.KeyHeader, Now: p.opt.Now,
+	})
 	return err
 }
 
-// info gives a scope as the API shows it.
-func (p *Portal) info(sc storedScope) ScopeInfo {
-	granted, problem := p.grant(sc)
-	return ScopeInfo{
-		Name: sc.Name, Members: orEmpty(sc.Members), Profiles: orEmpty(sc.Profiles), Own: sc.Own != nil,
-		Created: sc.Created, LastUsed: sc.LastUsed, Granted: granted, Problem: problem,
-	}
+// issued gives a new key with its scope as the API shows it.
+func (p *Portal) issued(name, key string) (authz.Issued, error) {
+	sc, err := p.scopes.Get(name)
+	return authz.Issued{Scope: p.scopes.Info(sc), Key: key}, err
 }
 
-// createScope makes a scope with a new key. own names the project that the scope is made for, or is nil.
-func (p *Portal) createScope(ctx context.Context, actor string, name string, members []ScopeMember, profiles []string, own *ScopeMember) (NewScope, error) {
-	key, err := p.storeScope(name, members, profiles, own)
+// createScope makes a scope with a new key.
+func (p *Portal) createScope(ctx context.Context, actor string, name string, members []authz.Member, profiles []string) (authz.Issued, error) {
+	key, err := p.scopes.Create(ctx, name, members, profiles)
 	if err = p.recordAs(actor, gateway.AuditEntry{Action: "scope.create", Target: name, Detail: membersText(members, profiles)}, "refused", err); err != nil {
-		return NewScope{}, err
+		return authz.Issued{}, err
 	}
 	p.pushHeld(ctx)
-	stored, err := p.scopes.get(name)
-	return NewScope{Scope: p.info(stored), Key: key}, err
-}
-
-// storeScope checks a new scope and stores it with a new key.
-// It gives the key, which the hub does not keep.
-func (p *Portal) storeScope(name string, members []ScopeMember, profiles []string, own *ScopeMember) (string, error) {
-	if !names.Valid(name) {
-		return "", errScopeName
-	}
-	members, profiles, err := p.checkScope(members, profiles)
-	if err != nil {
-		return "", err
-	}
-	key, hash, err := newKey()
-	if err != nil {
-		return "", err
-	}
-	now := p.opt.Now().UTC().Truncate(time.Second)
-	sc := &storedScope{Name: name, Members: members, Profiles: profiles, Own: own, Hash: hash, Created: now, Added: map[string]time.Time{}}
-	for _, m := range members {
-		sc.Added[m.String()] = now
-	}
-	return key, p.scopes.change(func(scopes map[string]*storedScope) error {
-		if _, ok := scopes[name]; ok {
-			return errScopeExists
-		}
-		scopes[name] = sc
-		return nil
-	})
+	return p.issued(name, key)
 }
 
 // membersText names the members and profiles of a scope for the audit.
-func membersText(members []ScopeMember, profiles []string) string {
+func membersText(members []authz.Member, profiles []string) string {
 	parts := make([]string, 0, len(members)+len(profiles))
 	for _, m := range members {
 		parts = append(parts, m.String())
@@ -106,76 +81,31 @@ func membersText(members []ScopeMember, profiles []string) string {
 }
 
 // updateScope changes the members, the profiles or both of a scope.
-func (p *Portal) updateScope(ctx context.Context, actor, name string, edit scopeEdit) (ScopeInfo, error) {
-	old, err := p.scopes.get(name)
-	if err != nil {
-		return ScopeInfo{}, err
-	}
-	members, profiles := old.Members, old.Profiles
-	if edit.Members != nil {
-		members = *edit.Members
-	}
-	if edit.Profiles != nil {
-		profiles = *edit.Profiles
-	}
-	members, profiles, err = p.checkScope(members, profiles)
-	if err == nil {
-		err = p.scopes.change(func(scopes map[string]*storedScope) error {
-			sc := scopes[name]
-			if sc == nil {
-				return errNoScope
-			}
-			now := p.opt.Now().UTC().Truncate(time.Second)
-			for _, m := range members {
-				if !slices.Contains(sc.Members, m) {
-					if sc.Added == nil {
-						sc.Added = map[string]time.Time{}
-					}
-					sc.Added[m.String()] = now
-				}
-			}
-			sc.Members, sc.Profiles = members, profiles
-			return nil
-		})
+func (p *Portal) updateScope(ctx context.Context, actor, name string, edit scopeEdit) (authz.Info, error) {
+	members, profiles, err := p.scopes.Update(ctx, name, edit.Members, edit.Profiles)
+	if errors.Is(err, authz.ErrNoScope) {
+		return authz.Info{}, err
 	}
 	if err = p.recordAs(actor, gateway.AuditEntry{Action: "scope.update", Target: name, Detail: membersText(members, profiles)}, "refused", err); err != nil {
-		return ScopeInfo{}, err
+		return authz.Info{}, err
 	}
 	p.pushHeld(ctx)
-	sc, err := p.scopes.get(name)
-	return p.info(sc), err
+	sc, err := p.scopes.Get(name)
+	return p.scopes.Info(sc), err
 }
 
 // rotateScope gives a scope a new key. The old key stops at once.
-func (p *Portal) rotateScope(actor, name string) (NewScope, error) {
-	key, hash, err := newKey()
-	if err != nil {
-		return NewScope{}, err
-	}
-	err = p.scopes.change(func(scopes map[string]*storedScope) error {
-		sc := scopes[name]
-		if sc == nil {
-			return errNoScope
-		}
-		sc.Hash, sc.Created, sc.LastUsed = hash, p.opt.Now().UTC().Truncate(time.Second), time.Time{}
-		return nil
-	})
+func (p *Portal) rotateScope(ctx context.Context, actor, name string) (authz.Issued, error) {
+	key, err := p.scopes.Rotate(ctx, name)
 	if err = p.recordAs(actor, gateway.AuditEntry{Action: "scope.rotate", Target: name}, "refused", err); err != nil {
-		return NewScope{}, err
+		return authz.Issued{}, err
 	}
-	sc, err := p.scopes.get(name)
-	return NewScope{Scope: p.info(sc), Key: key}, err
+	return p.issued(name, key)
 }
 
 // removeScope deletes a scope and its key.
 func (p *Portal) removeScope(ctx context.Context, actor, name string) error {
-	err := p.scopes.change(func(scopes map[string]*storedScope) error {
-		if scopes[name] == nil {
-			return errNoScope
-		}
-		delete(scopes, name)
-		return nil
-	})
+	err := p.scopes.Remove(ctx, name)
 	if err = p.recordAs(actor, gateway.AuditEntry{Action: "scope.remove", Target: name}, "refused", err); err == nil {
 		p.pushHeld(ctx)
 	}
@@ -184,114 +114,60 @@ func (p *Portal) removeScope(ctx context.Context, actor, name string) error {
 
 // ownScope makes the scope of a new project, with a key. Its name is the project's, or <host>-<project> when a
 // scope has that name.
-func (p *Portal) ownScope(ctx context.Context, actor, host, project string) (NewScope, error) {
-	m := ScopeMember{Host: host, Project: project}
+func (p *Portal) ownScope(ctx context.Context, actor, host, project string) (authz.Issued, error) {
+	m := authz.Member{Host: host, Project: project}
 	var err error
 	for _, name := range []string{project, host + "-" + project} {
-		var ns NewScope
-		ns, err = p.createOwn(ctx, actor, name, m)
-		if !errors.Is(err, errScopeExists) && !errors.Is(err, errScopeName) {
-			return ns, err
+		var key string
+		key, err = p.scopes.CreateOwn(ctx, name, m)
+		if errors.Is(err, authz.ErrExists) || errors.Is(err, authz.ErrName) {
+			continue
 		}
+		if err = p.recordAs(actor, gateway.AuditEntry{Project: project, Action: "scope.create", Target: name, Detail: m.String()}, "refused", err); err != nil {
+			return authz.Issued{}, err
+		}
+		p.pushHeld(ctx)
+		return p.issued(name, key)
 	}
-	return NewScope{}, err
+	return authz.Issued{}, err
 }
 
-// createOwn makes the scope of a new project. The hub may not have read a new project of a peer yet, so it does not
-// check the member: the peer just made it, and a scope with one project and no profile keeps the rule.
-func (p *Portal) createOwn(ctx context.Context, actor, name string, m ScopeMember) (NewScope, error) {
-	if !names.Valid(name) {
-		return NewScope{}, errScopeName
-	}
-	key, hash, err := newKey()
-	if err != nil {
-		return NewScope{}, err
-	}
-	now := p.opt.Now().UTC().Truncate(time.Second)
-	sc := &storedScope{Name: name, Members: []ScopeMember{m}, Own: &m, Hash: hash, Created: now, Added: map[string]time.Time{m.String(): now}}
-	err = p.scopes.change(func(scopes map[string]*storedScope) error {
-		if _, ok := scopes[name]; ok {
-			return errScopeExists
-		}
-		scopes[name] = sc
-		return nil
-	})
-	if errors.Is(err, errScopeExists) {
-		return NewScope{}, err
-	}
-	if err = p.recordAs(actor, gateway.AuditEntry{Project: m.Project, Action: "scope.create", Target: name, Detail: m.String()}, "refused", err); err != nil {
-		return NewScope{}, err
-	}
-	p.pushHeld(ctx)
-	return NewScope{Scope: p.info(*sc), Key: key}, nil
-}
-
-// dropProject takes a removed project out of each scope. A scope made for it that holds nothing else goes too. It
-// takes out only a member added before since, so that a read of a peer that started before a new project does not
-// remove it. The gateway of the project forgot it already, so the hub sends no scopes.
-func (p *Portal) dropProject(actor, host, project string, since time.Time) {
-	m := ScopeMember{Host: host, Project: project}
-	var changed, removed []string
-	err := p.scopes.change(func(scopes map[string]*storedScope) error {
-		for name, sc := range scopes {
-			if !slices.Contains(sc.Members, m) || sc.Added[m.String()].After(since) {
-				continue
-			}
-			sc.Members = slices.DeleteFunc(sc.Members, func(x ScopeMember) bool { return x == m })
-			delete(sc.Added, m.String())
-			if sc.Own != nil && *sc.Own == m && len(sc.Members) == 0 {
-				delete(scopes, name)
-				removed = append(removed, name)
-				continue
-			}
-			changed = append(changed, name)
-		}
-		return nil
-	})
+// dropProject takes a removed project out of each scope, and records each change. The gateway of the project forgot
+// it already, so the hub sends no scopes.
+func (p *Portal) dropProject(ctx context.Context, actor, host, project string, since time.Time) {
+	m := authz.Member{Host: host, Project: project}
+	changed, removed, err := p.scopes.DropProject(ctx, m, since)
 	if err != nil {
 		p.opt.Log.Error("scopes of a removed project", "host", logtext.Clean(host), "project", logtext.Clean(project), "error", logtext.Clean(err.Error()))
 		return
 	}
-	for _, name := range slices.Sorted(slices.Values(changed)) {
+	for _, name := range changed {
 		p.srv.Audit(gateway.AuditEntry{Actor: actor, Project: project, Action: "scope.update", Target: name, Detail: "project " + m.String() + " is gone"})
 	}
-	for _, name := range slices.Sorted(slices.Values(removed)) {
+	for _, name := range removed {
 		p.srv.Audit(gateway.AuditEntry{Actor: actor, Project: project, Action: "scope.remove", Target: name, Detail: "its project " + m.String() + " is gone"})
 	}
 }
 
 // pruneHost takes out of the scopes each project of a peer that the peer no longer has.
-func (p *Portal) pruneHost(host string, projects []HostProject, asked time.Time) {
+func (p *Portal) pruneHost(ctx context.Context, host string, projects []HostProject, asked time.Time) {
 	has := map[string]bool{}
 	for _, hp := range projects {
 		has[hp.Name] = true
 	}
-	for _, sc := range p.scopes.all() {
+	for _, sc := range p.scopes.All() {
 		for _, m := range sc.Members {
 			if m.Host == host && !has[m.Project] {
-				p.dropProject("hub", host, m.Project, asked)
+				p.dropProject(ctx, "hub", host, m.Project, asked)
 			}
 		}
 	}
-}
-
-// heldFor gives the scopes that hold each project of a host.
-func (p *Portal) heldFor(host string) map[string][]string {
-	held := map[string][]string{}
-	for _, sc := range p.scopes.all() {
-		for _, m := range sc.Members {
-			if m.Host == host {
-				held[m.Project] = append(held[m.Project], sc.Name)
-			}
-		}
-	}
-	return held
 }
 
 // pushHeld sends each gateway the scopes that hold its projects: this gateway at once, and each peer whose last
 // answer shows other scopes. A peer that does not answer gets them at its next read.
 func (p *Portal) pushHeld(ctx context.Context) {
-	if err := p.srv.SetHeldScopes(ctx, p.heldFor(p.cfg.Host)); err != nil {
+	if err := p.srv.SetHeldScopes(ctx, p.scopes.Held(p.cfg.Host)); err != nil {
 		p.opt.Log.Error("scopes of this host", "error", logtext.Clean(err.Error()))
 	}
 	for _, pe := range p.peers() {
@@ -304,7 +180,7 @@ func (p *Portal) pushHeld(ctx context.Context) {
 
 // sendHeld sends a peer the scopes that hold its projects, when its last answer shows others.
 func (p *Portal) sendHeld(ctx context.Context, pe *peer, token []byte) {
-	want := p.heldFor(pe.name)
+	want := p.scopes.Held(pe.name)
 	pe.mu.Lock()
 	same, known := maps.EqualFunc(pe.info.Scopes, want, slices.Equal), !pe.contact.IsZero()
 	pe.mu.Unlock()
@@ -362,32 +238,32 @@ func (p *Portal) apiSetHeld(w http.ResponseWriter, r *http.Request) {
 }
 
 // flushScopes writes the last use of the keys, when one changed.
-func (p *Portal) flushScopes() {
-	if err := p.scopes.flush(); err != nil {
+func (p *Portal) flushScopes(ctx context.Context) {
+	if err := p.scopes.Flush(ctx); err != nil {
 		p.opt.Log.Error("scopes", "error", logtext.Clean(err.Error()))
 	}
 }
 
 func (p *Portal) apiScopes(w http.ResponseWriter, _ *http.Request) {
-	all := p.scopes.all()
-	out := make([]ScopeInfo, 0, len(all))
+	all := p.scopes.All()
+	out := make([]authz.Info, 0, len(all))
 	for _, sc := range all {
-		out = append(out, p.info(sc))
+		out = append(out, p.scopes.Info(sc))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 func (p *Portal) apiScope(w http.ResponseWriter, r *http.Request) {
-	sc, err := p.scopes.get(r.PathValue("scope"))
+	sc, err := p.scopes.Get(r.PathValue("scope"))
 	if err != nil {
 		apiError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, p.info(sc))
+	writeJSON(w, http.StatusOK, p.scopes.Info(sc))
 }
 
 func (p *Portal) apiCreateScope(r *http.Request, edit scopeEdit) (any, error) {
-	return p.createScope(r.Context(), user(r.Context()), edit.Name, deref(edit.Members), deref(edit.Profiles), nil)
+	return p.createScope(r.Context(), user(r.Context()), edit.Name, deref(edit.Members), deref(edit.Profiles))
 }
 
 // deref gives the slice of a pointer, or nil.
@@ -406,7 +282,7 @@ func (p *Portal) apiUpdateScope(r *http.Request, edit scopeEdit) (any, error) {
 }
 
 func (p *Portal) apiRotateScope(w http.ResponseWriter, r *http.Request) {
-	ns, err := p.rotateScope(user(r.Context()), r.PathValue("scope"))
+	ns, err := p.rotateScope(r.Context(), user(r.Context()), r.PathValue("scope"))
 	answer(w, http.StatusCreated, ns, err)
 }
 

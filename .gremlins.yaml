@@ -12,3 +12,4 @@ unleash:
     - internal/runnertest/
     - internal/gittest/
     - internal/gateway/gatewaytest/
+    - internal/remote/remotetest/

@@ -30,7 +30,6 @@ import (
 	"github.com/Altirix/switchboard/internal/portal"
 	"github.com/Altirix/switchboard/internal/relay"
 	"github.com/Altirix/switchboard/internal/remote"
-	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/state"
 )
 
@@ -92,9 +91,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "relay":
 		return relayCommand(ctx, args[1:], stdout, stderr)
 	case "runner":
-		return runnerCommand(ctx, args[1:], stdout, stderr)
+		return runnerCommand(ctx, "runner", args[1:], stdout, stderr)
 	case "remote-runner":
-		return remoteRunnerCommand(ctx, args[1:], stdout, stderr)
+		return runnerCommand(ctx, "remote-runner", args[1:], stdout, stderr)
 	}
 	_, _ = fmt.Fprintln(stderr, usage)
 	return 2
@@ -147,46 +146,19 @@ func relayCommand(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	return 0
 }
 
-func runnerCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	f, ok := parseRoleFlags("runner", args, stderr)
-	if !ok {
-		return 2
-	}
-	cfg, err := runner.LoadConfig(f.config)
-	if f.check {
-		return reportCheck("runner", f.config, runnerHostChecks, err, stdout, stderr)
-	}
-	log := slog.New(slog.NewJSONHandler(stderr, nil))
-	var l net.Listener
-	if err == nil {
-		var peer int
-		if peer, err = lookupUID(cfg.SocketUser); err == nil {
-			l, err = runner.Listen(ctx, cfg, peer, func(p string) error { return chownGroup(p, cfg.SocketGroup) })
-		}
-	}
-	if err != nil {
-		log.Error("cannot start", "error", err.Error())
-		return 1
-	}
-	stop := context.AfterFunc(ctx, func() { _ = l.Close() })
-	defer stop()
-	log.Info("runner running", "socket", cfg.Socket, "version", version)
-	if err := runner.NewServer(cfg, log).Serve(l); err != nil {
-		log.Error("runner stopped", "error", err.Error())
-		return 1
-	}
-	log.Info("runner stopped")
-	return 0
-}
-
-func remoteRunnerCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	f, ok := parseRoleFlags("remote-runner", args, stderr)
+// runnerCommand runs a runner: the runner of the gateway's host, as role runner, or a remote one, as role
+// remote-runner. Both are a remote.Agent; the first one's config is shared.
+func runnerCommand(ctx context.Context, role string, args []string, stdout, stderr io.Writer) int {
+	f, ok := parseRoleFlags(role, args, stderr)
 	if !ok {
 		return 2
 	}
 	cfg, err := remote.LoadConfig(f.config)
+	if err == nil && cfg.Shared != (role == "runner") {
+		err = errors.New("config: the runner role needs a shared config, and the remote-runner role one that is not")
+	}
 	if f.check {
-		return reportCheck("remote-runner", f.config, remoteRunnerHostChecks, err, stdout, stderr)
+		return reportCheck(role, f.config, runnerHostChecks, err, stdout, stderr)
 	}
 	log := slog.New(slog.NewJSONHandler(stderr, nil))
 	var a *remote.Agent
@@ -198,24 +170,16 @@ func remoteRunnerCommand(ctx context.Context, args []string, stdout, stderr io.W
 		return 1
 	}
 	a.ChownGroup = func(p string) error { return chownGroup(p, cfg.Group) }
-	log.Info("remote runner running", "gateway", cfg.Gateway, "name", cfg.Name, "version", version)
+	log.Info("runner running", "gateway", cfg.Gateway, "name", cfg.Name, "version", version)
 	if err := a.Run(ctx); err != nil {
-		log.Error("remote runner stopped", "error", err.Error())
+		log.Error("runner stopped", "error", err.Error())
 		return 1
 	}
-	log.Info("remote runner stopped")
+	log.Info("runner stopped")
 	return 0
 }
 
 // chownGroup gives path to group, or leaves it when group is empty.
-// lookupUID gives the user ID of a user name.
-func lookupUID(name string) (int, error) {
-	u, err := user.Lookup(name)
-	if err != nil {
-		return 0, fmt.Errorf("socket user: %w", err)
-	}
-	return strconv.Atoi(u.Uid)
-}
 
 func chownGroup(path, group string) error {
 	if group == "" {
@@ -252,8 +216,21 @@ func gatewayCommand(ctx context.Context, args []string, stdout, stderr io.Writer
 		log.Error("cannot start", "error", err.Error())
 		return 1
 	}
+	l, ok := openListeners(ctx, &cfg, log)
+	if !ok {
+		return 1
+	}
+	if err := serve(ctx, cfg, l, log); err != nil {
+		log.Error("gateway stopped", "error", err.Error())
+		return 1
+	}
+	return 0
+}
+
+// openListeners opens each listener of the config. On an error it closes the ones open so far and logs it.
+func openListeners(ctx context.Context, cfg *gateway.Config, log *slog.Logger) (listeners, bool) {
 	var l listeners
-	// listen opens one listener. On an error it closes the ones open so far and logs msg.
+	// listen opens one listener, or logs msg.
 	listen := func(ln *net.Listener, addr, msg string) bool {
 		var err error
 		if *ln, err = (&net.ListenConfig{}).Listen(ctx, "tcp", addr); err != nil {
@@ -266,37 +243,59 @@ func gatewayCommand(ctx context.Context, args []string, stdout, stderr io.Writer
 		cfg.Relay != nil && !listen(&l.relay, cfg.Relay.Listen, "cannot listen for the relay") ||
 		cfg.Portal != nil && !listen(&l.portal, cfg.Portal.Listen, "cannot listen for the portal") ||
 		cfg.Runners != nil && !listen(&l.runners, cfg.Runners.Listen, "cannot listen for the remote runners") {
-		return 1
+		return l, false
 	}
-	if err := serve(ctx, cfg, l, log); err != nil {
-		log.Error("gateway stopped", "error", err.Error())
-		return 1
+	if cfg.Runner != nil {
+		var err error
+		if l.local, err = listenUnix(ctx, cfg.Runner.Socket); err != nil {
+			l.close()
+			log.Error("cannot listen for the runner", "error", err.Error())
+			return l, false
+		}
 	}
-	return 0
+	return l, true
 }
 
-// listeners are the gateway's listeners. relay, portal and runners are nil when the config has none.
+// listeners are the gateway's listeners. relay, portal, runners and local are nil when the config has none.
 type listeners struct {
-	mcp, relay, portal, runners net.Listener
+	mcp, relay, portal, runners, local net.Listener
+}
+
+// listenUnix listens on a unix socket that only the gateway's user may open: the runner of its host dials it as
+// root.
+func listenUnix(ctx context.Context, path string) (net.Listener, error) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("old socket: %w", err)
+	}
+	l, err := (&net.ListenConfig{}).Listen(ctx, "unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		_ = l.Close()
+		return nil, err
+	}
+	return l, nil
 }
 
 func (l listeners) close() {
-	for _, ln := range []net.Listener{l.mcp, l.relay, l.portal, l.runners} {
+	for _, ln := range []net.Listener{l.mcp, l.relay, l.portal, l.runners, l.local} {
 		if ln != nil {
 			_ = ln.Close()
 		}
 	}
 }
 
-// portalOptions gives the portal the state of each capability that some kind has.
-func portalOptions(cfg *gateway.Config, st *state.Store, log *slog.Logger) portal.Options {
+// portalOptions gives the portal the state of each capability that some kind has. run runs the cache's builds on
+// the runner, or is nil.
+func portalOptions(cfg *gateway.Config, st *state.Store, run gateway.BuildRunner, log *slog.Logger) portal.Options {
 	opt := portal.Options{Log: log, Version: version}
 	for _, k := range cfg.Kinds {
 		if k.Has(unitscap.Name) {
 			opt.Units = unitscap.Open(cfg, st)
 		}
 		if k.Has(cachecap.Name) {
-			opt.Cache = cachecap.Open(cfg)
+			opt.Cache = cachecap.Open(cfg, run)
 		}
 		if k.Has(sharedcap.Name) {
 			opt.Changes = sharedcap.OpenBook(cfg, st)
@@ -323,7 +322,7 @@ func prepare(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Log
 		side[l.relay] = api
 	}
 	if l.portal != nil {
-		pt, err := portal.New(srv, cfg, storecap.Open(&cfg), portalOptions(&cfg, srv.State(), log))
+		pt, err := portal.New(ctx, srv, cfg, storecap.Open(&cfg), portalOptions(&cfg, srv.State(), srv.BuildRunner(), log))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -365,14 +364,22 @@ func serve(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Logge
 	if pt, ok := side[l.portal].(*portal.Portal); ok {
 		go pt.RunPeers(reapCtx)
 	}
+	// The runners stay connected until the sessions have ended, so each one ends its sessions on the runner.
+	runnersCtx, stopRunners := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopRunners()
 	if l.runners != nil {
-		// The runners stay connected until the sessions have ended, so each one ends its sessions on the runner.
-		runnersCtx, stopRunners := context.WithCancel(context.WithoutCancel(ctx))
-		defer stopRunners()
 		log.Info("remote runners listening", "address", l.runners.Addr().String())
 		go func() {
 			if err := srv.ServeRunners(runnersCtx, limitListen(l.runners, maxConns)); err != nil {
 				log.Error("remote runners", "error", err.Error())
+			}
+		}()
+	}
+	if l.local != nil {
+		log.Info("runner socket listening", "socket", l.local.Addr().String())
+		go func() {
+			if err := srv.ServeLocalRunner(runnersCtx, l.local); err != nil {
+				log.Error("runner", "error", err.Error())
 			}
 		}()
 	}

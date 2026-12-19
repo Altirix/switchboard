@@ -135,7 +135,7 @@ func TestAPeerAnswerOverItsLimitMakesNoScope(t *testing.T) {
 			t.Errorf("the hub passed on an answer over %d bytes", maxRecorded)
 		}
 	}
-	if _, err := hub.portal.scopes.get("fw"); err == nil {
+	if _, err := hub.portal.scopes.Get("fw"); err == nil {
 		t.Error("the hub made a scope from an answer over its limit")
 	}
 }
