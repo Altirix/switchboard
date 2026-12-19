@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Altirix/switchboard/internal/runnertest"
 	"github.com/Altirix/switchboard/internal/testcmd"
@@ -58,6 +59,26 @@ func TestUnitArgsSortTheEnvironmentAndSetLimits(t *testing.T) {
 	}
 	if !slices.Contains(args, "--property=MemoryMax=1048576") || slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, "TasksMax") }) {
 		t.Errorf("limits: %v", args)
+	}
+}
+
+func TestAUnitWithoutASharedTmpHasAPrivateOne(t *testing.T) {
+	t.Parallel()
+	args := UnitArgs(UnitSpec{Unit: "u", Command: []string{"/bin/x"}})
+	if !slices.Contains(args, "--property="+privateTmp) || slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, ":/tmp") }) {
+		t.Errorf("args = %v", args)
+	}
+}
+
+func TestAStopGraceIsSetOnlyWhenTheUnitHasOne(t *testing.T) {
+	t.Parallel()
+	stop := func(a string) bool { return strings.HasPrefix(a, "--property=TimeoutStopSec=") }
+
+	without := UnitArgs(UnitSpec{Unit: "u", Command: []string{"/bin/x"}})
+	with := UnitArgs(UnitSpec{Unit: "u", Command: []string{"/bin/x"}, Grace: 1500 * time.Millisecond})
+
+	if slices.ContainsFunc(without, stop) || !slices.Contains(with, "--property=TimeoutStopSec=1500ms") {
+		t.Errorf("without %v, with %v", without, with)
 	}
 }
 

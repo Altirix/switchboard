@@ -102,6 +102,15 @@ func TestBindOfASessionWithoutUnitsDoesNothing(t *testing.T) {
 	}
 }
 
+func TestBindWithABadSessionIDIsRefused(t *testing.T) {
+	t.Parallel()
+	r := newSharedRig(t, nil)
+
+	if err := r.client.Bind(ctx(t), BindRequest{Session: "../S1", Path: "/x/y"}); err == nil {
+		t.Fatal("the runner took a bind of a bad session id")
+	}
+}
+
 func TestBindOfAPathOutsideTheSessionIsRefused(t *testing.T) {
 	t.Parallel()
 	r := newSharedRig(t, nil)
