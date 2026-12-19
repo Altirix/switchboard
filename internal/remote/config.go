@@ -356,10 +356,10 @@ func probeID(kind, endpoint string) string {
 
 // probeIDs are the ids of each probe of a kind: its own, and one for each endpoint with a server of its own.
 func probeIDs(kind string, endpoints map[string]Endpoint) []string {
-	ids := make([]string, 0, 1+len(endpoints))
-	ids = append(ids, probeID(kind, ""))
-	for _, e := range slices.Sorted(maps.Keys(endpoints)) {
-		ids = append(ids, probeID(kind, e))
+	names := slices.Sorted(maps.Keys(endpoints))
+	ids := make([]string, len(names))
+	for i, e := range names {
+		ids[i] = probeID(kind, e)
 	}
-	return ids
+	return append([]string{probeID(kind, "")}, ids...)
 }
