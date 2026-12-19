@@ -101,16 +101,27 @@ func TestASubmitWhoseUnitAnotherSessionTakesDuringTheChecksIsNotReady(t *testing
 	e := newEnv(t)
 	a, b := e.open(), e.open()
 	e.mcp.OK("app", a, "write", `{"path":"boards/main/a.txt","content":"x"}`)
-	e.cap.m.AddSubmitCheck("eda", "shared", func(ctx context.Context, s *gateway.Session, u units.Unit) error {
-		if _, err := e.cap.m.Break(ctx, "app", u.ID, s.ID()); err != nil {
-			return err
-		}
-		e.mcp.OK("app", b, "claim_unit", `{"unit":"board:main"}`)
+	checking, taken := make(chan struct{}), make(chan struct{})
+	e.cap.m.AddSubmitCheck("eda", "shared", func(context.Context, *gateway.Session, units.Unit) error {
+		close(checking)
+		<-taken
 		return nil
 	})
+	var breakErr error
+	var claimFailed bool
+	go func() {
+		defer close(taken)
+		<-checking
+		if _, breakErr = e.cap.m.Break(t.Context(), "app", "board:main", a); breakErr == nil {
+			_, claimFailed = e.mcp.Call("app", b, "claim_unit", `{"unit":"board:main"}`)
+		}
+	}()
 
 	e.refused(a, "unit_submit", `{"unit":"board:main"}`, "this session no longer holds it")
 
+	if breakErr != nil || claimFailed {
+		t.Fatalf("break %v, claim failed %v", breakErr, claimFailed)
+	}
 	if list, err := e.cap.m.ReadyUnits(t.Context(), "app"); err != nil || len(list) != 0 {
 		t.Errorf("ready = %+v, %v", list, err)
 	}
