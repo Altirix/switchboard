@@ -77,7 +77,7 @@ func newEnv(t *testing.T, command []string, extra string) *env {
 	if _, _, err := storecap.Open(&cfg).Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
 		t.Fatal(err)
 	}
-	return &env{cfg: &cfg, m: cache.Open(&cfg), p: gateway.Project{Name: "app", Kind: "re"}}
+	return &env{cfg: &cfg, m: cache.Open(&cfg, nil), p: gateway.Project{Name: "app", Kind: "re"}}
 }
 
 func (e *env) build(t *testing.T) cache.Entry {

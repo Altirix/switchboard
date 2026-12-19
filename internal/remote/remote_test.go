@@ -56,6 +56,18 @@ func TestSessionServerRunsInTheRunnersOwnFolders(t *testing.T) {
 	}
 }
 
+func TestASessionWithoutSidecarsHasNoSocketFolder(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+
+	_, err := r.start(sessionReq("web"))
+	must(t, err)
+
+	if exists(filepath.Join(r.cfg.StateDir, "sock", "S1")) {
+		t.Error("the runner made a socket folder for a kind without sidecars")
+	}
+}
+
 func TestProbeRunsInAFolderOfItsOwnThatGoesWithIt(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, nil)

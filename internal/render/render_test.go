@@ -80,7 +80,7 @@ func setup(t *testing.T, env map[string]string) (*Manager, gateway.Project, stri
 	gittest.Run(t, seed, "add", ".")
 	gittest.Run(t, seed, "commit", "--quiet", "-m", "first")
 	gittest.Run(t, seed, "push", "--quiet", cache, "main")
-	return New(&cfg, gitx.Git{}), p, gittest.Run(t, seed, "rev-parse", "HEAD")
+	return New(&cfg, gitx.Git{}, nil), p, gittest.Run(t, seed, "rev-parse", "HEAD")
 }
 
 func TestRender(t *testing.T) {

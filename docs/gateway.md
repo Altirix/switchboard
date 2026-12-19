@@ -115,7 +115,8 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `git` | `git` | The git executable |
 | `relay.listen` | None | The address of the relay API. Only the relay's host may reach it. |
 | `relay.secretFile` | None | An absolute path. The file holds the relay's shared secret, at least 16 characters. |
-| `runner.socket` | None | An absolute path: the runner's socket. With it, the runner starts each server. See section 15. |
+| `runner.socket` | None | An absolute path. The gateway listens there, and the runner of its host dials it. With it, the runner starts each server. See section 15. |
+| `runner.tokenFile` | Required with `runner` | An absolute path: a file with the runner's token. The runner has the same token. |
 | `runners.listen` | None | The address that remote runners dial, such as `0.0.0.0:8403`. See section 16. |
 | `runners.certFile`, `runners.keyFile` | Required, unless `insecure` | Absolute paths of the listener's TLS certificate and key, in PEM |
 | `runners.insecure` | `false` | Plain TCP. Only for tests: the tokens go in clear. |
@@ -1223,17 +1224,19 @@ The body limit applies only while the gateway reads a request body. A GET stream
 
 The runner is a small root service. It starts each server in a transient systemd unit, as another user. The NixOS module sets it up. See [nixos.md](nixos.md), section 4.
 
+The runner of the gateway's host is a shared runner. It is the remote runner of section 16, with `shared` set. It speaks the same protocol, but it dials the gateway's unix socket, not a TCP port. Root thus listens on no socket. Only the gateway's user and root may enter the socket's folder.
+
 ```bash
 switchboard runner -config /etc/switchboard/runner.json
 ```
 
-With `-check`, the runner checks the config and exits, as the gateway does (section 2.1). It does not open the socket, find the socket group, or find the users of the kinds. The runner does these at start or when it starts a unit.
+With `-check`, the runner checks the config and exits, as the gateway does (section 2.1). It does not read the token, or find the group or the users of the kinds. The runner does these at start or when it starts a unit.
 
 ```json
 {
-  "socket": "/run/switchboard-runner/runner.sock",
-  "socketGroup": "switchboard",
-  "socketUser": "switchboard",
+  "gateway": "unix:/run/switchboard-gateway/runner.sock",
+  "shared": true,
+  "tokenFile": "/run/credentials/switchboard-runner.service/token",
   "stateDir": "/var/lib/switchboard",
   "group": "switchboard",
   "kinds": {
@@ -1245,32 +1248,38 @@ With `-check`, the runner checks the config and exits, as the gateway does (sect
 }
 ```
 
+The fields are those of section 16, with these changes:
+
 | Field | Default | Meaning |
 |---|---|---|
-| `socket` | Required | An absolute path. The runner makes the socket. |
-| `socketGroup` | Required | Only this group may open the socket. Use the gateway's group. |
-| `socketUser` | Required | The runner answers only the processes of this user. Use the gateway's user. The servers are in the socket's group too, so the group alone does not keep them out. |
+| `gateway` | Required | `unix:` and the absolute path of the gateway's `runner.socket` |
+| `shared` | Required | `true` |
+| `name` | `local` | Only the shared runner has this name. The gateway's `runners.remote` cannot use it. |
+| `certSha256`, `caFile`, `insecure` | None | Not allowed. A unix socket has no TLS. |
 | `stateDir` | Required | The gateway's `stateDir` |
 | `group` | Required | The group of each server. Use the gateway's group. |
-| `systemdRun`, `systemctl` | From `PATH` | The systemd tools |
-| `kinds.<name>.user` | Required | The user of this kind's servers. It cannot be root or the `socketUser`. |
-| `kinds.<name>.memoryMax`, `kinds.<name>.tasksMax` | None | The cap of each unit of the kind, as systemd writes it, such as `2G` and `512` |
-| `kinds.<name>.server` | Required | The kind's `server` of the gateway's config: `command` and `env` |
-| `kinds.<name>.endpoints.<e>.server` | None | The `server` of each endpoint that has a server of its own |
-| `kinds.<name>.sidecars.<s>` | None | The `command` and `env` of each sidecar |
-| `kinds.<name>.cache`, `kinds.<name>.view` | None | The `command` and `env` of the cache's builder, and of a render view's builder |
+| `kinds.<name>.user` | Required | The user of this kind's servers. It cannot be root or the gateway's user. |
+| `kinds.<name>.cache`, `kinds.<name>.view` | None | The `command` and `env` of the cache's builder, and of a render view's builder. Only a shared runner has them. |
+
+The gateway's config names the socket and the token:
+
+```json
+{"runner": {"socket": "/run/switchboard-gateway/runner.sock", "tokenFile": "/run/credentials/switchboard-gateway.service/runner-local-token"}}
+```
+
+The gateway makes the socket with mode `0600`. The runner reads the user of the socket's other end from the kernel. It refuses a gateway that runs as the user of a kind. The units of that kind could otherwise read the gateway's state.
 
 The commands are a copy of the gateway's commands for the kind. The NixOS module writes them from the gateway's `kinds`, so you write them once. The runner starts no other program.
 
-The gateway sends one request for each server. The request names the kind, the project, the session, the command and the env. The runner refuses a request when:
+The gateway sends no command. Each request names the kind, the project, the session and the endpoint. The runner takes the command and its env from its own config. It refuses a request when:
 
-- The kind is not in its config
+- The kind or the endpoint is not in its config
 - A name has characters outside its rules
-- The command is not one of the kind's commands in the runner's config
-- The env has a variable that is not in the command's `env`, and is not a `SWITCHBOARD_` variable
-- A template has a value that the runner does not allow
-- The session folder or the working directory is not a real folder in the state directory
+- The working directory is not a real folder in the session's folder
+- A locked path is not in the session's folder
 - A unit with the same name is live
+
+A shared runner runs a session in the gateway's session folder, `projects/<project>/sessions/<session>`. The gateway makes the folder. A remote runner uses a folder of its own, and refuses a working directory and locked paths.
 
 The runner fills in each template only with a value that it checks itself:
 
@@ -1306,9 +1315,9 @@ systemd resolves each path again after the runner's check. So a unit of the sess
 
 - It gives the locked paths at the start as `ReadOnlyPaths`. systemd resolves them in the unit's own view. A link can then only make a folder of that view read only.
 - Before a `systemctl bind`, it freezes `switchboard.slice` with `systemctl freeze`. It checks the path only when systemd says that the slice is frozen. It thaws the slice after the bind. If the slice does not freeze, the runner refuses the bind. Each bind stops all the units for a short time.
-- The gateway gives the session's socket folder the sticky bit. A unit can then not rename the gateway's `tmp` folder in it. The runner refuses a `tmp` folder that is a link, or that the gateway does not own. It also refuses one in a socket folder that the units can write without the sticky bit.
+- The runner gives the session's socket folder the sticky bit. A unit can then not rename the runner's `tmp` folder in it. The runner refuses a `tmp` folder that is a link.
 
-A cache build runs with `systemd-run --wait`, in the unit `switchboard-build-<id>`. It is not connected to the gateway. Its output goes to the journal. The unit binds only the build's folder, sees the samples read only, and has `PrivateNetwork=yes`. The runner sends the exit code to the gateway when the unit ends.
+The gateway asks the shared runner for a build. The request names the kind, the project, the build, the builder (`cache` or `view`) and its values. A cache build runs with `systemd-run --wait`, in the unit `switchboard-build-<id>`. It is not connected to the gateway. Its output goes to the journal. The unit binds only the build's folder, sees the samples read only, and has `PrivateNetwork=yes`. The runner sends the exit code to the gateway when the unit ends. When the gateway cancels the request, the runner kills the unit.
 
 With the runner, each sidecar runs in a unit of its own, `switchboard-sidecar-<session>-<name>`. The probe's sidecars use `switchboard-sidecar-probe-<kind>-<name>`. The probe of an endpoint with its own server adds `_<endpoint>` to the kind in these names, such as `switchboard-probe-<kind>_<endpoint>`. No kind has a `_` in its name, so two probes never share a unit. A sidecar's unit has the same user, limits, folders and hardening as the server's unit. Its input is empty. Its output goes to the gateway's log.
 
@@ -1322,15 +1331,9 @@ curl -X PUT -H 'X-Portal-Request: 1' -d '{"memoryMax":"1G","tasksMax":"256"}' ht
 
 An empty field takes the cap. The gateway keeps the limits in its store. Each spawn of a session's server or sidecar sends them to the runner. The runner refuses a spawn above the cap. A project's `memoryMax` can lower the memory of its own sessions more (section 5). The probe and the cache builds always get the cap. Only units that start after a change get it. If Nix lowers the cap below a saved limit, the cap applies.
 
-The gateway reads the caps from its own config, to check a change and to show it:
+The runner tells the gateway its caps when it connects. Before then, the gateway refuses a change of the limits. Without the runner, a kind has no unit limits, and the request gives 409.
 
-```json
-{"runner": {"socket": "/run/switchboard-runner/runner.sock", "caps": {"firmware": {"memoryMax": "2G", "tasksMax": "512"}}}}
-```
-
-The NixOS module writes `runner.caps` from `runner.kinds`. Without the runner, a kind has no unit limits, and the request gives 409.
-
-The gateway makes the socket folder `sock/<session>` with mode `1770`: the sticky bit keeps a unit from renaming the gateway's entries. The runner binds it into each unit of the session. Thus the server, the sidecars and the gateway reach the sockets through the group.
+The runner makes the socket folder `sock/<session>` with mode `1770`: the sticky bit keeps a unit from renaming the runner's entries. The runner binds it into each unit of the session. Thus the server, the sidecars and the gateway reach the sockets through the group.
 
 The gateway makes a locked path read only in the server's unit and in each sidecar's unit. Thus a sidecar cannot change a unit that the session does not hold.
 

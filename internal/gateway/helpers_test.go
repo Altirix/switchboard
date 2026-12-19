@@ -17,6 +17,7 @@ import (
 
 	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
+	"github.com/Altirix/switchboard/internal/remote/remotetest"
 	"github.com/Altirix/switchboard/internal/runnertest"
 	"github.com/Altirix/switchboard/internal/testcmd"
 	"github.com/Altirix/switchboard/internal/testmcp"
@@ -107,6 +108,7 @@ func newEnv(tb testing.TB, change func(*Config, *Options)) *env {
 	ts := httptest.NewServer(srv)
 	tb.Cleanup(ts.Close)
 	tb.Cleanup(srv.Shutdown)
+	startSharedRunner(tb, srv)
 	return &env{t: tb, srv: srv, http: ts, url: ts.URL + "/p/mcp", clock: clock, cfg: cfg, client: gatewaytest.Client(ts.Client())}
 }
 
@@ -273,15 +275,9 @@ func next(t *testing.T, lines <-chan string) string {
 }
 
 // waitFor polls a condition: the gateway's work happens on other goroutines.
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(wait)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		<-time.After(5 * time.Millisecond)
-	}
+func waitFor(tb testing.TB, what string, cond func() bool) {
+	tb.Helper()
+	remotetest.Wait(tb, what, cond)
 }
 
 // lockedLog is a log destination that many goroutines may write.

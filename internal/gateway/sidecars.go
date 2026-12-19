@@ -2,14 +2,11 @@ package gateway
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/runner"
@@ -30,7 +27,7 @@ func (k *kindState) sockets(dir string) map[string]string {
 func sidecarVars(sockets map[string]string) map[string]string {
 	vars := make(map[string]string, len(sockets))
 	for name, path := range sockets {
-		vars["SWITCHBOARD_SIDECAR_"+strings.ToUpper(strings.ReplaceAll(name, "-", "_"))] = path
+		vars[runner.SidecarVar(name)] = path
 	}
 	return vars
 }
@@ -54,38 +51,10 @@ func (k *kindState) sidecarSpecs(expand func(string) string, sockDir, dir string
 	return specs
 }
 
-// sidecarStarter starts each sidecar through the runner, in a unit like the server's of req, or gives nil without the
-// runner: the sidecars are then child processes.
-func (s *Server) sidecarStarter(req runner.Request, grace time.Duration) sidecar.Starter {
-	if s.cfg.Runner == nil {
-		return nil
-	}
-	return func(ctx context.Context, sc sidecar.Spec) (sidecar.Process, error) {
-		r := req
-		r.Sidecar, r.Command, r.Env, r.Dir, r.Grace = sc.Name, append([]string{sc.Path}, sc.Args...), sc.Env, sc.Dir, grace
-		return runner.StartSidecar(ctx, s.cfg.Runner.Socket, r, sc.Stderr)
-	}
-}
-
-// makeSocketDir makes a socket folder. With the runner, the units make their sockets in it through the group. The
-// sticky bit keeps them from renaming the gateway's tmp folder, which systemd binds by its path. For a kind with
-// sharedTmp, it also makes the folder that the runner binds at /tmp in each unit of the session.
-func (s *Server) makeSocketDir(dir string, k *kindState) error {
-	mode := os.FileMode(0o700)
-	if s.cfg.Runner != nil {
-		mode = 0o770 | os.ModeSticky
-	}
-	// The mode is set again, as the umask may have cleared the group's bits.
-	if err := errors.Join(os.MkdirAll(dir, mode), os.Chmod(dir, mode)); err != nil {
+// makeSocketDir makes the socket folder of the gateway's own sidecars, which only the gateway uses.
+func makeSocketDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("socket directory: %w", err)
-	}
-	if !k.SharedTmp {
-		return nil
-	}
-	// The sticky bit keeps one unit's files from the others, as on the machine's /tmp.
-	tmp := filepath.Join(dir, "tmp")
-	if err := errors.Join(os.MkdirAll(tmp, 0o700), os.Chmod(tmp, mode|os.ModeSticky)); err != nil {
-		return fmt.Errorf("tmp directory: %w", err)
 	}
 	return nil
 }
@@ -103,12 +72,11 @@ func (s *Session) startSidecars(ctx context.Context, expand func(string) string)
 	}
 	s.stopSidecars()
 	dir := SocketDir(s.srv.cfg.StateDir, s.id)
-	if err := s.srv.makeSocketDir(dir, k); err != nil {
+	if err := makeSocketDir(dir); err != nil {
 		return err
 	}
-	req := runner.Request{Kind: s.project.Kind, Project: s.project.Name, Session: s.id, Locked: s.locked(ctx), Limits: s.srv.spawnLimits(s.project.Project)}
 	specs := k.sidecarSpecs(expand, dir, s.Workdir(), s.envVars(), &logWriter{log: s.srv.opt.Log, session: s.id})
-	g, err := sidecar.Start(ctx, specs, s.grace(), s.srv.sidecarStarter(req, s.grace()))
+	g, err := sidecar.Start(ctx, specs, s.grace(), nil)
 	if err != nil {
 		return err
 	}
@@ -120,7 +88,7 @@ func (s *Session) startSidecars(ctx context.Context, expand func(string) string)
 
 // stopSidecars stops the session's sidecars and removes their sockets.
 func (s *Session) stopSidecars() {
-	if s.project.kind.runner != "" {
+	if s.project.kind.runs != "" {
 		// At the end, the runner also deletes the session's folders. A restart keeps them.
 		s.endRemote(s.leaving())
 		return

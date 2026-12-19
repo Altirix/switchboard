@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Altirix/switchboard/internal/remote"
 	"github.com/Altirix/switchboard/internal/runner"
 )
 
@@ -17,8 +18,8 @@ func memoryEnv(t *testing.T) (e *env, fake string) {
 		k := c.Kinds["p"]
 		k.Projects = true
 		c.Kinds["code"] = k
-		capped := runner.Kind{User: "switchboard-server", MemoryMax: "1G"}
-		fake = withRunnerKinds(t, c, map[string]runner.Kind{"p": capped, "code": capped})
+		capped := remote.Kind{User: "switchboard-server", MemoryMax: "1G"}
+		fake = withRunnerKinds(t, c, map[string]remote.Kind{"p": capped, "code": capped})
 	})
 	return e, fake
 }

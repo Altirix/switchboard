@@ -12,8 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/Altirix/switchboard/internal/authz"
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/state"
@@ -54,7 +54,7 @@ func (e *env) newScope(body string) string {
 	if status != http.StatusCreated {
 		e.t.Fatalf("add scope %s = %d %s", body, status, reply)
 	}
-	var ns NewScope
+	var ns authz.Issued
 	if err := json.Unmarshal([]byte(reply), &ns); err != nil {
 		e.t.Fatal(err)
 	}
@@ -67,11 +67,11 @@ func (e *env) check(key, path string) reply {
 	saved := e.user
 	e.user = ""
 	defer func() { e.user = saved }()
-	h := map[string]string{HeaderOriginalURI: path}
+	h := map[string]string{authz.HeaderOriginalURI: path}
 	if key != "" {
 		h["Authorization"] = "Bearer " + key
 	}
-	return e.do(http.MethodGet, CheckPath, nil, h)
+	return e.do(http.MethodGet, authz.CheckPath, nil, h)
 }
 
 func checkIs(t *testing.T, r reply, status int) {
@@ -87,13 +87,16 @@ func TestANewProjectGetsAScopeWithAKey(t *testing.T) {
 
 	created := e.newProject("app", "code")
 
-	if created.Scope == nil || created.Scope.Scope.Name != "app" || !strings.HasPrefix(created.Scope.Key, KeyPrefix) {
+	if created.Scope == nil || created.Scope.Scope.Name != "app" || !strings.HasPrefix(created.Scope.Key, authz.KeyPrefix) {
 		t.Fatalf("created = %+v, want the scope app with a key", created)
 	}
-	if got := created.Scope.Scope; !slices.Equal(got.Members, []ScopeMember{{Host: "local", Project: "app"}}) || !got.Own {
+	if got := created.Scope.Scope; !slices.Equal(got.Members, []authz.Member{{Host: "local", Project: "app"}}) || !got.Own {
 		t.Errorf("scope = %+v, want the project's own scope with only app", got)
 	}
 }
+
+// scopeDocs is the collection of the scopes in the store, as internal/authz names it.
+const scopeDocs state.Coll[authz.Scope] = "scopes"
 
 func TestTheHubKeepsNoKey(t *testing.T) {
 	t.Parallel()
@@ -109,7 +112,7 @@ func TestTheHubKeepsNoKey(t *testing.T) {
 		"the store": string(stored), "the API": e.get("/api/v1/scopes", http.StatusOK), "the audit": e.get("/api/v1/audit", http.StatusOK),
 		"the scope page": e.get("/scopes/app", http.StatusOK),
 	} {
-		if strings.Contains(text, key) || strings.Contains(text, key[len(KeyPrefix):]) {
+		if strings.Contains(text, key) || strings.Contains(text, key[len(authz.KeyPrefix):]) {
 			t.Errorf("%s holds the key", where)
 		}
 	}
@@ -157,7 +160,7 @@ func TestTheCheckRefusesNoKeyOrABadKeyTheSameForEachPath(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	key := e.newProject("app", "code").Scope.Key
-	bad := KeyPrefix + strings.Repeat("A", len(key)-len(KeyPrefix))
+	bad := authz.KeyPrefix + strings.Repeat("A", len(key)-len(authz.KeyPrefix))
 
 	var bodies []string
 	for _, k := range []string{"", bad, "not-a-key", key[:len(key)-1]} {
@@ -179,8 +182,8 @@ func TestTheCheckTakesTheKeyFromTheConfiguredHeader(t *testing.T) {
 	key := e.newProject("app", "code").Scope.Key
 	e.user = ""
 
-	inOther := e.do(http.MethodGet, CheckPath, nil, map[string]string{HeaderOriginalURI: "/lab/app/mcp", "X-Scope-Key": key})
-	inAuthorization := e.do(http.MethodGet, CheckPath, nil, map[string]string{HeaderOriginalURI: "/lab/app/mcp", "Authorization": "Bearer " + key})
+	inOther := e.do(http.MethodGet, authz.CheckPath, nil, map[string]string{authz.HeaderOriginalURI: "/lab/app/mcp", "X-Scope-Key": key})
+	inAuthorization := e.do(http.MethodGet, authz.CheckPath, nil, map[string]string{authz.HeaderOriginalURI: "/lab/app/mcp", "Authorization": "Bearer " + key})
 
 	checkIs(t, inOther, http.StatusOK)
 	checkIs(t, inAuthorization, http.StatusUnauthorized)
@@ -191,9 +194,9 @@ func TestTheCheckAnswersOnlyTheEdge(t *testing.T) {
 	e := newEnv(t)
 	key := e.newProject("app", "code").Scope.Key
 	r := httptestRequest("192.0.2.9:1234")
-	r.URL.Path = CheckPath
+	r.URL.Path = authz.CheckPath
 	r.Header.Set("Authorization", "Bearer "+key)
-	r.Header.Set(HeaderOriginalURI, "/lab/app/mcp")
+	r.Header.Set(authz.HeaderOriginalURI, "/lab/app/mcp")
 	w := httptest.NewRecorder()
 
 	e.portal.ServeHTTP(w, r)
@@ -201,41 +204,6 @@ func TestTheCheckAnswersOnlyTheEdge(t *testing.T) {
 	if w.Code != http.StatusForbidden || w.Header().Get(gateway.HeaderScope) != "" {
 		t.Errorf("check from outside the edge = %d %v", w.Code, w.Header())
 	}
-}
-
-func TestManyFailedChecksAreLimitedButAGoodKeyIsNot(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	key := e.newProject("app", "code").Scope.Key
-	// The clock stands still, so no token comes back while the test runs.
-	still := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	e.portal.opt.Now = func() time.Time { return still }
-	var lastOfBurst reply
-	for range failBurst {
-		lastOfBurst = e.check("", "/lab/app/mcp")
-	}
-
-	limited := e.check("", "/lab/app/mcp")
-	good := e.check(key, "/lab/app/mcp")
-
-	checkIs(t, lastOfBurst, http.StatusUnauthorized)
-	checkIs(t, limited, http.StatusTooManyRequests)
-	checkIs(t, good, http.StatusOK)
-}
-
-func TestFailedChecksAnswerAgainASecondLater(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	e.portal.opt.Now = func() time.Time { return now }
-	for range failBurst + 1 {
-		e.check("", "/lab/app/mcp")
-	}
-	now = now.Add(time.Second)
-
-	r := e.check("", "/lab/app/mcp")
-
-	checkIs(t, r, http.StatusUnauthorized)
 }
 
 func TestAPeerHasNoCheck(t *testing.T) {
@@ -246,7 +214,7 @@ func TestAPeerHasNoCheck(t *testing.T) {
 		c.Hub = &gateway.PortalHub{Address: "192.0.2.1", TokenFile: token}
 	})
 
-	r := rea.do(http.MethodGet, CheckPath, nil, map[string]string{HeaderOriginalURI: "/lab/app/mcp"})
+	r := rea.do(http.MethodGet, authz.CheckPath, nil, map[string]string{authz.HeaderOriginalURI: "/lab/app/mcp"})
 
 	if r.StatusCode != http.StatusNotFound || r.Header.Get(gateway.HeaderScope) != "" {
 		t.Errorf("check on a peer = %d %s, want 404", r.StatusCode, r.Body)
@@ -260,7 +228,7 @@ func TestANewKeyStopsTheOldOneAtOnce(t *testing.T) {
 
 	status, body := e.api(http.MethodPost, "/api/v1/scopes/app/rotate", "")
 
-	var ns NewScope
+	var ns authz.Issued
 	if status != http.StatusCreated || json.Unmarshal([]byte(body), &ns) != nil {
 		t.Fatalf("rotate = %d %s", status, body)
 	}
@@ -437,7 +405,7 @@ func TestARemovedProjectLeavesItsScopes(t *testing.T) {
 
 	e.apiTo(http.StatusNoContent, http.MethodDelete, "/api/v1/projects/app", "")
 
-	var scopes []ScopeInfo
+	var scopes []authz.Info
 	if err := json.Unmarshal([]byte(e.get("/api/v1/scopes", http.StatusOK)), &scopes); err != nil {
 		t.Fatal(err)
 	}
@@ -445,7 +413,7 @@ func TestARemovedProjectLeavesItsScopes(t *testing.T) {
 	for _, sc := range scopes {
 		names = append(names, sc.Name)
 	}
-	if !slices.Equal(names, []string{"both", "other"}) || !slices.Equal(scopes[0].Members, []ScopeMember{{Host: "local", Project: "other"}}) {
+	if !slices.Equal(names, []string{"both", "other"}) || !slices.Equal(scopes[0].Members, []authz.Member{{Host: "local", Project: "other"}}) {
 		t.Errorf("scopes = %+v, want both with only other, and no scope app", scopes)
 	}
 	contains(t, e.get("/api/v1/audit?action=scope.remove", http.StatusOK), `"target":"app"`, "its project local/app is gone")
@@ -781,7 +749,7 @@ func TestAScopesFileWithABadHashStopsTheStart(t *testing.T) {
 			e := scopeEnvWith(t, testProfiles)
 			e.newProject("app", "code")
 			err := e.srv.State().Update(t.Context(), func(tx *state.Tx) error {
-				return scopeDocs.Each(tx, "", func(name string, sc storedScope) error {
+				return scopeDocs.Each(tx, "", func(name string, sc authz.Scope) error {
 					sc.Hash = hash
 					return scopeDocs.Put(tx, name, sc)
 				})
@@ -822,7 +790,7 @@ func TestAScopesPageShowsOnlyItsOwnRecentEntries(t *testing.T) {
 func TestAnOldScopesFileIsMovedIntoTheStore(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	sum, sum2 := sha256.Sum256([]byte(KeyPrefix+"old")), sha256.Sum256([]byte(KeyPrefix+"older"))
+	sum, sum2 := sha256.Sum256([]byte(authz.KeyPrefix+"old")), sha256.Sum256([]byte(authz.KeyPrefix+"older"))
 	body := `{"version":1,"scopes":[{"name":"old","members":[],"hash":"` + hex.EncodeToString(sum[:]) + `","created":"2026-01-01T00:00:00Z"},
 		{"name":"older","members":[],"hash":"` + hex.EncodeToString(sum2[:]) + `","created":"2026-01-01T00:00:00Z"}]}`
 	if err := os.WriteFile(filepath.Join(e.state, "scopes.json"), []byte(body), 0o600); err != nil {
@@ -832,7 +800,7 @@ func TestAnOldScopesFileIsMovedIntoTheStore(t *testing.T) {
 	r := e.restarted(testProfiles)
 
 	for _, name := range []string{"old", "older"} {
-		if _, err := r.portal.scopes.get(name); err != nil {
+		if _, err := r.portal.scopes.Get(name); err != nil {
 			t.Errorf("the old scope %s = %v", name, err)
 		}
 	}
@@ -857,32 +825,5 @@ func TestABrokenScopesFileStopsThePortal(t *testing.T) {
 				t.Errorf("New = %v", err)
 			}
 		})
-	}
-}
-
-func TestAFlushWithNoNewUseDoesNotWrite(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	st, err := state.Open(filepath.Join(dir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := loadScopes(t.Context(), st, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b.mu.Lock()
-	b.dirty = true
-	err = b.save(t.Context())
-	b.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := b.flush(t.Context()); err != nil {
-		t.Errorf("flush wrote to the store after a save: %v", err)
 	}
 }

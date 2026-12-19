@@ -1,73 +1,86 @@
 package gateway
 
 import (
-	"context"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 
+	"github.com/Altirix/switchboard/internal/remote"
+	"github.com/Altirix/switchboard/internal/remote/remotetest"
 	"github.com/Altirix/switchboard/internal/runner"
-	"github.com/Altirix/switchboard/internal/runnertest"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
-// withRunner gives the gateway a runner that runs the fakes of systemd-run and systemctl. It gives the folder of
-// the fakes' records.
+// sharedRunners are the shared runners that withRunner made, by the gateway's runner socket. newEnv starts each one
+// once the gateway is made.
+var sharedRunners sync.Map
+
+// withRunner gives the gateway a shared runner that runs the fakes of systemd-run and systemctl. It gives the folder
+// of the fakes' records.
 func withRunner(t *testing.T, c *Config) string {
 	t.Helper()
-	return withRunnerKind(t, c, runner.Kind{User: "switchboard-server"})
+	return withRunnerKind(t, c, remote.Kind{User: "switchboard-server"})
 }
 
-// withRunnerKind is withRunner with the runner's kind "p", such as one with a cap. The gateway gets the same cap.
-func withRunnerKind(t *testing.T, c *Config, k runner.Kind) string {
+// withRunnerKind is withRunner with the runner's kind "p", such as one with a cap.
+func withRunnerKind(t *testing.T, c *Config, k remote.Kind) string {
 	t.Helper()
-	return withRunnerKinds(t, c, map[string]runner.Kind{"p": k})
+	return withRunnerKinds(t, c, map[string]remote.Kind{"p": k})
 }
 
-// withRunnerKinds starts a runner with fake systemd tools for the named kinds, with each kind's limits as its cap. It
-// gives the folder where the fakes write their arguments.
-func withRunnerKinds(t *testing.T, c *Config, kinds map[string]runner.Kind) string {
+// withRunnerKinds gives the gateway a shared runner with fake systemd tools for the named kinds. The runner's kinds
+// get the commands of the gateway's kinds. It gives the folder where the fakes write their records.
+func withRunnerKinds(t *testing.T, c *Config, kinds map[string]remote.Kind) string {
 	t.Helper()
-	dir := shortDir(t)
-	fake := filepath.Join(dir, "fake")
-	must(t, os.MkdirAll(fake, 0o700))
-	run, ctl := runnertest.Link(t, fake, "systemd-run"), runnertest.Link(t, fake, "systemctl")
 	for name, k := range kinds {
 		kinds[name] = runnerCommands(k, c.Kinds[name])
 	}
-	rc := runner.Config{
-		Socket: filepath.Join(dir, "r.sock"), StateDir: c.StateDir, Group: "switchboard", SystemdRun: run, Systemctl: ctl,
-		Kinds: kinds,
+	r := remotetest.New(t, c.StateDir, kinds)
+	c.Runner = &RunnerClient{Socket: r.Socket, TokenFile: r.TokenFile}
+	sharedRunners.Store(r.Socket, r)
+	return r.Fake
+}
+
+// startSharedRunner starts the shared runner of the gateway's config, if it has one, and waits until it has probed
+// each kind.
+func startSharedRunner(tb testing.TB, srv *Server) {
+	tb.Helper()
+	if srv.cfg.Runner == nil {
+		return
 	}
-	l, err := runner.Listen(context.Background(), rc, os.Getuid(), nil)
-	must(t, err)
-	t.Cleanup(func() { _ = l.Close() })
-	go func() { _ = runner.NewServer(rc, slog.New(slog.DiscardHandler)).Serve(l) }()
-	caps := map[string]RunnerCap{}
-	for name, k := range kinds {
-		caps[name] = RunnerCap{MemoryMax: k.MemoryMax, TasksMax: k.TasksMax}
+	r, ok := sharedRunners.Load(srv.cfg.Runner.Socket)
+	if !ok {
+		return // A runner that never connects.
 	}
-	c.Runner = &RunnerClient{Socket: rc.Socket, Caps: caps}
-	must(t, c.Runner.complete())
-	return fake
+	r.(*remotetest.Shared).Start(tb, srv.ServeLocalRunner)
+	waitFor(tb, "the runner's probes", func() bool {
+		for _, k := range srv.kinds {
+			for _, ep := range k.endpoints {
+				if ep.seen.Load() == nil {
+					return false
+				}
+			}
+		}
+		return true
+	})
 }
 
 // runnerCommands gives the runner's kind k the commands of the gateway's kind, as the NixOS module does. So change
 // a kind's commands before withRunner.
-func runnerCommands(k runner.Kind, gk Kind) runner.Kind {
-	k.Server = runner.Command(gk.Server)
-	k.Endpoints, k.Sidecars = map[string]runner.Endpoint{}, map[string]runner.Command{}
+func runnerCommands(k remote.Kind, gk Kind) remote.Kind {
+	k.Server, k.SharedTmp = runner.Command(gk.Server), gk.SharedTmp
+	k.Endpoints, k.Sidecars = map[string]runner.Endpoint{}, map[string]remote.Sidecar{}
 	for name, e := range gk.Endpoints {
 		if e.Server != nil {
 			k.Endpoints[name] = runner.Endpoint{Server: runner.Command(*e.Server)}
 		}
 	}
 	for name, sc := range gk.Sidecars {
-		k.Sidecars[name] = runner.Command{Command: sc.Command, Env: sc.Env}
+		k.Sidecars[name] = remote.Sidecar{Command: sc.Command, Env: sc.Env, Ready: sc.Ready, StartTimeout: remote.Duration(sc.StartTimeout)}
 	}
 	return k
 }
@@ -130,10 +143,13 @@ func TestAServerKilledInItsUnitBreaksTheSession(t *testing.T) {
 
 func TestRunnerConfig(t *testing.T) {
 	t.Parallel()
-	if _, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","runner":{"socket":"r.sock"},"kinds":{"p":{"server":{"command":["/bin/x"]}}}}`)); err == nil || !strings.Contains(err.Error(), "absolute socket") {
+	if _, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","runner":{"socket":"r.sock","tokenFile":"/t"},"kinds":{"p":{"server":{"command":["/bin/x"]}}}}`)); err == nil || !strings.Contains(err.Error(), "absolute socket") {
 		t.Errorf("relative socket: %v", err)
 	}
-	_, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","runner":{"socket":"/r.sock"},"kinds":{"p":{"capabilities":["sidecars"],"server":{"command":["/bin/x"]},"sidecars":{"e":{"command":["/bin/e"]}}}}}`))
+	if _, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","runner":{"socket":"/r.sock"},"kinds":{"p":{"server":{"command":["/bin/x"]}}}}`)); err == nil || !strings.Contains(err.Error(), "tokenFile") {
+		t.Errorf("no token file: %v", err)
+	}
+	_, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","runner":{"socket":"/r.sock","tokenFile":"/t"},"kinds":{"p":{"capabilities":["sidecars"],"server":{"command":["/bin/x"]},"sidecars":{"e":{"command":["/bin/e"]}}}}}`))
 	if err != nil {
 		t.Errorf("sidecars with the runner: %v", err)
 	}

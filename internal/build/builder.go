@@ -43,10 +43,14 @@ type Job struct {
 	Project  gateway.Project
 	Timeout  time.Duration
 	MaxBytes int64
-	Command  []string
-	Env      map[string]string
-	// Vars gives the old, new pairs that fill the command and the env, from the build folder and its out folder.
-	Vars func(work, out string) []string
+	// Builder names the builder for the runner: runner.BuilderCache or runner.BuilderView. Command and Env are the
+	// builder of the gateway's config, which runs without the runner.
+	Builder string
+	Command []string
+	Env     map[string]string
+	// Vars fill the templates of the command and the env, such as runner.VarCommit for {commit}. The build's folder
+	// fills {out} and {src}.
+	Vars map[string]string
 	// Prepare runs before the command, such as to write a work tree. It may be nil.
 	Prepare func(ctx context.Context, work string) error
 	// Manifest gives the manifest.json of the output. It must have the files, bytes and built time under the names
@@ -68,6 +72,8 @@ type job struct {
 // until a new start.
 type Builder struct {
 	cfg *gateway.Config
+	// runner runs a build on the runner, or is nil: the builds then run as the gateway's child processes.
+	runner gateway.BuildRunner
 	// Log gets the start and end of each build.
 	Log *slog.Logger
 	// Now is the clock. Tests change it.
@@ -81,10 +87,10 @@ type Builder struct {
 	wg    sync.WaitGroup
 }
 
-// NewBuilder makes a builder that runs at most slots builds at once.
-func NewBuilder(cfg *gateway.Config, slots int) *Builder {
+// NewBuilder makes a builder that runs at most slots builds at once, through run when it is not nil.
+func NewBuilder(cfg *gateway.Config, slots int, run gateway.BuildRunner) *Builder {
 	return &Builder{
-		cfg: cfg, Log: slog.New(slog.DiscardHandler), Now: time.Now, ctx: context.Background(),
+		cfg: cfg, runner: run, Log: slog.New(slog.DiscardHandler), Now: time.Now, ctx: context.Background(),
 		slots: make(chan struct{}, slots), jobs: map[string]*job{},
 	}
 }
@@ -183,16 +189,7 @@ func (b *Builder) run(dir string, j Job) error {
 			return err
 		}
 	}
-	repl := strings.NewReplacer(append(j.Vars(work, out), "{out}", out)...)
-	cmd := make([]string, len(j.Command))
-	for i, a := range j.Command {
-		cmd[i] = repl.Replace(a)
-	}
-	env := make([]string, 0, len(j.Env))
-	for k, v := range j.Env {
-		env = append(env, k+"="+repl.Replace(v))
-	}
-	if err := Exec(ctx, b.cfg, j.Project, id, work, cmd, env); err != nil {
+	if err := Exec(ctx, b.runner, &j, id, work); err != nil {
 		return err
 	}
 	files, total, err := Files(out, j.MaxBytes)

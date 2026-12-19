@@ -97,13 +97,21 @@ func (p *Project) checkMemory(cfg *Config) error {
 		return fmt.Errorf("project %s: memory per session %d is below 0", p.Name, p.MemoryMax)
 	case p.MemoryMax == 0:
 		return nil
-	case cfg.Kinds[p.Kind].runner != "":
-		// A remote runner says its cap when it connects. spawnLimits keeps each session under it.
-		return nil
-	case cfg.Runner == nil:
+	case cfg.runsOf(cfg.Kinds[p.Kind]) == "":
 		return fmt.Errorf("project %s: memory per session needs the runner", p.Name)
 	}
-	if err := cfg.Runner.caps[p.Kind].Allows(runner.Limits{MemoryMax: p.MemoryMax}); err != nil {
+	// The runner says its cap when it connects: checkCap holds it then. spawnLimits keeps each session under it.
+	return nil
+}
+
+// checkCap refuses a memory per session over the cap that the kind's runner said when it last connected. Before the
+// runner connects, the gateway does not know the cap: spawnLimits keeps each session under it.
+func (s *Server) checkCap(p Project) error {
+	c, ok := s.capOf(p.Kind)
+	if p.MemoryMax <= 0 || !ok {
+		return nil
+	}
+	if err := c.Allows(runner.Limits{MemoryMax: p.MemoryMax}); err != nil {
 		return fmt.Errorf("project %s: memory per session: %w", p.Name, err)
 	}
 	return nil
@@ -213,7 +221,7 @@ func ProjectDir(stateDir, project string) string { return filepath.Join(stateDir
 
 // addProject checks a project and adds it to the table, without saving.
 func (s *Server) addProject(p Project) (Project, error) {
-	if err := p.complete(&s.cfg); err != nil {
+	if err := errors.Join(p.complete(&s.cfg), s.checkCap(p)); err != nil {
 		return Project{}, err
 	}
 	s.mu.Lock()

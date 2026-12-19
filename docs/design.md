@@ -35,7 +35,9 @@ Examples use `example.com` and `192.0.2.0/24`. Lab wiring belongs in the repo th
 - No CI, no merge bot and no code review. Pull requests are merged by the owner on GitHub.
 - No multi-tenant hosting. One owner, a few clients, one lab.
 - No Git LFS. Large files are samples or assets and stay outside git.
-- No replacement for the edge token check. The gateway trusts only what the edge and the router let in.
+- No new edge. The edge still enforces each path, and the hub only answers its key check (section 12.3). A scope
+  profile can open a path of a server outside Switchboard through that check. The gateway trusts only what the edge
+  and the router let in.
 
 ## 2. What exists today
 
@@ -429,10 +431,13 @@ root. So a second tiny process does that:
 
 The runner:
 
-1. Listens on a unix socket owned by the gateway user. No network.
+1. Dials the gateway's unix socket, as a remote runner dials the gateway's TCP port (6.6). It is the same agent and
+   protocol, in shared mode. Root thus listens on no socket. Only the gateway's user may enter the socket's folder.
+   The runner refuses a gateway that runs as the user of a kind.
 2. Accepts only `spawn(project, session-id, claim-paths)`. Project settings (user, slice, memory, binaries, allowed
-   mount roots) come from its own NixOS-generated config, never from the request. The request's command and env
-   must be one of the kind's commands in that config. Each template must have a value that the runner checks itself.
+   mount roots) come from its own NixOS-generated config, never from the request. The request names the kind and
+   the endpoint. A build names its builder. The runner takes the command and its env from that config. It fills in
+   each template with a value that it makes or checks itself.
 3. Validates each path: absolute, inside the session directory, no symlink, no `..`. systemd resolves a path again
    later. A unit of the session must not be able to swap in a link before. Locked paths are `ReadOnlyPaths`, which
    systemd resolves in the unit's view. A live bind happens while the slice is frozen.
@@ -1051,6 +1056,8 @@ scope closes that gap and keeps the setup without a deploy: scopes, keys and mem
    for each check.
 7. Upgrade: `scopes` is `optional` by default. A request with no scope works as before, so a running lab keeps
    working. Set `required` when the edge does the check for every project.
+8. Code (0.7): the package `internal/authz` holds the scopes, the keys, the rule and the check. It renders no page and
+   writes no audit. The portal shows and changes scopes through it, and writes the audit.
 
 Decisions in this design, and why:
 
@@ -1061,6 +1068,7 @@ Decisions in this design, and why:
 | The check is on the hub's portal listener | The edge reaches it already. The scopes and their keys stay on one host, and a peer never holds a key. |
 | The key header of the check is `portal.keyHeader` | An edge may use `Authorization` for its own token. This is the small part of a configurable client header. |
 | The gateway does not see the key | The edge checks the key. The gateway checks only the scope's name, from the edge's address. A peer thus holds no secret of a scope. |
+| Scopes are a package of their own | The rule and the check are the security boundary. Their tests run without the portal, and the portal cannot skip the rule. |
 | A failed check is limited, a good one is not | A key has 256 bits, so guessing fails anyway. The limit bounds the work and the log of a flood. |
 | `scopes` is a gateway setting, not one for each kind | The edge checks each host as a whole. One setting is simpler to reason about during an upgrade. |
 
