@@ -871,9 +871,11 @@ func TestANixPeerIsNotSavedWithTheHostsOfThePortal(t *testing.T) {
 	hub := hubWithNixPeer(t)
 	putToken(t, hub, "rea", reaToken)
 
+	putToken(t, hub, "fw", reaToken)
 	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "fw", URL: "http://192.0.2.16:8102", TokenFile: "fw"}))
 
-	if saved := savedHosts(t, hub); strings.Contains(saved, "kicad") || !strings.Contains(saved, "rea") {
+	if saved := savedHosts(t, hub); strings.Contains(saved, "kicad") || !strings.Contains(saved, `"rea"`) || !strings.Contains(saved, `"fw"`) {
 		t.Errorf("the saved hosts = %s", saved)
 	}
 }

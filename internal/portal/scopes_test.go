@@ -822,16 +822,19 @@ func TestAScopesPageShowsOnlyItsOwnRecentEntries(t *testing.T) {
 func TestAnOldScopesFileIsMovedIntoTheStore(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	sum := sha256.Sum256([]byte(KeyPrefix + "old"))
-	body := `{"version":1,"scopes":[{"name":"old","members":[],"hash":"` + hex.EncodeToString(sum[:]) + `","created":"2026-01-01T00:00:00Z"}]}`
+	sum, sum2 := sha256.Sum256([]byte(KeyPrefix+"old")), sha256.Sum256([]byte(KeyPrefix+"older"))
+	body := `{"version":1,"scopes":[{"name":"old","members":[],"hash":"` + hex.EncodeToString(sum[:]) + `","created":"2026-01-01T00:00:00Z"},
+		{"name":"older","members":[],"hash":"` + hex.EncodeToString(sum2[:]) + `","created":"2026-01-01T00:00:00Z"}]}`
 	if err := os.WriteFile(filepath.Join(e.state, "scopes.json"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	r := e.restarted(testProfiles)
 
-	if _, err := r.portal.scopes.get("old"); err != nil {
-		t.Errorf("the old scope = %v", err)
+	for _, name := range []string{"old", "older"} {
+		if _, err := r.portal.scopes.get(name); err != nil {
+			t.Errorf("the old scope %s = %v", name, err)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(e.state, "scopes.json.imported")); err != nil {
 		t.Errorf("the old file is not set aside: %v", err)
