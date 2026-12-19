@@ -50,6 +50,9 @@ func (c *Capability) submit(ctx context.Context, s *gateway.Session, args json.R
 		return "", fmt.Errorf("%s is not ready: this session has saved no work", id)
 	}
 	err = c.m.with(ctx, p.Name, func(t *Table) (bool, error) {
+		if h, ok := t.Holder(id); !ok || h.Session != s.ID() {
+			return false, fmt.Errorf("%s is not ready: this session no longer holds it", id)
+		}
 		t.Submit(Ready{Unit: id, Session: s.ID(), Client: s.Client(), Branch: branch, Commit: commit, At: c.m.Now().UTC()})
 		return true, nil
 	})

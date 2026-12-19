@@ -142,8 +142,6 @@ func (c *Capability) lookup(ctx context.Context, p gateway.Project) ([]units.Uni
 	return list, claims, err
 }
 
-func isLead(l *unitscap.Lead, session string) bool { return l != nil && l.Session == session }
-
 func holder(claims []unitscap.Claim, unit string) (unitscap.Claim, bool) {
 	i := slices.IndexFunc(claims, func(c unitscap.Claim) bool { return c.Unit == unit && c.Parked.IsZero() })
 	if i < 0 {

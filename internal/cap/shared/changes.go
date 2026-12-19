@@ -11,6 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	unitscap "github.com/Altirix/switchboard/internal/cap/units"
+
 	"github.com/Altirix/switchboard/internal/cap/kit"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -104,16 +106,8 @@ func (c *Capability) resolve(ctx context.Context, s *gateway.Session, raw json.R
 	if err := checkResolve(a.Status, a.Note); err != nil {
 		return "", err
 	}
-	_, claims, err := c.lookup(ctx, s.Project())
-	if err != nil {
-		return "", err
-	}
-	lead, err := c.units.LeadOf(ctx, s.Project().Name)
-	if err != nil {
-		return "", err
-	}
-	may := func(ch Change) error {
-		if h, ok := holder(claims, ch.Target); (!ok || h.Session != s.ID()) && !isLead(lead, s.ID()) {
+	may := func(ch Change, t *unitscap.Table) error {
+		if h, ok := t.Holder(ch.Target); (!ok || h.Session != s.ID() || !h.Parked.IsZero()) && !t.IsLead(s.ID()) {
 			return fmt.Errorf("only the holder of %s or the lead may resolve change %s", ch.Target, ch.ID)
 		}
 		return nil
@@ -139,26 +133,34 @@ func checkResolve(status, note string) error {
 	return nil
 }
 
-// resolveIn resolves an open change of a project, when may allows it.
-func resolveIn(ctx context.Context, st *store, project, id, status, note, by string, now time.Time, may func(Change) error) (Change, error) {
+// resolveIn resolves an open change of a project, when may allows it. may reads the claim table in the same
+// transaction, so a session that lets the unit go meanwhile cannot resolve.
+func resolveIn(ctx context.Context, st *store, project, id, status, note, by string, now time.Time,
+	may func(Change, *unitscap.Table) error,
+) (Change, error) {
 	var ch Change
-	err := st.with(ctx, project, func(state *State) (bool, error) {
-		i := slices.IndexFunc(state.Changes, func(x Change) bool { return x.ID == id })
-		if i < 0 {
-			return false, fmt.Errorf("%w: there is no change %s: call list_changes", ErrNoChange, id)
-		}
-		ch = state.Changes[i]
-		if ch.Status != StatusOpen {
-			return false, fmt.Errorf("change %s is %s already", id, ch.Status)
-		}
-		if err := may(ch); err != nil {
-			return false, err
-		}
-		ch.Status, ch.Note, ch.Resolved, ch.ResolvedBy = status, note, now, by
-		state.Changes[i] = ch
-		return true, nil
+	err := st.withClaims(ctx, project, func(state *State, t *unitscap.Table) (bool, error) {
+		return resolveOne(state, &ch, id, status, note, by, now, func(c Change) error { return may(c, t) })
 	})
 	return ch, err
+}
+
+// resolveOne resolves the open change id in state.
+func resolveOne(state *State, ch *Change, id, status, note, by string, now time.Time, may func(Change) error) (bool, error) {
+	i := slices.IndexFunc(state.Changes, func(x Change) bool { return x.ID == id })
+	if i < 0 {
+		return false, fmt.Errorf("%w: there is no change %s: call list_changes", ErrNoChange, id)
+	}
+	*ch = state.Changes[i]
+	if ch.Status != StatusOpen {
+		return false, fmt.Errorf("change %s is %s already", id, ch.Status)
+	}
+	if err := may(*ch); err != nil {
+		return false, err
+	}
+	ch.Status, ch.Note, ch.Resolved, ch.ResolvedBy = status, note, now, by
+	state.Changes[i] = *ch
+	return true, nil
 }
 
 // ErrNoChange says that a project has no change with the id.
@@ -200,5 +202,5 @@ func (b *Book) Resolve(ctx context.Context, project, id, status, note, by string
 	if err := checkResolve(status, note); err != nil {
 		return Change{}, err
 	}
-	return resolveIn(ctx, b.store, project, id, status, note, by, b.Now().UTC(), func(Change) error { return nil })
+	return resolveIn(ctx, b.store, project, id, status, note, by, b.Now().UTC(), func(Change, *unitscap.Table) error { return nil })
 }

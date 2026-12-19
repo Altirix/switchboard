@@ -403,10 +403,13 @@ func TestBreak(t *testing.T) {
 	e := newEnv(t)
 	a, b := e.open(), e.open()
 	e.mcp.OK("app", a, "claim_unit", `{"unit":"board:main"}`)
-	if _, err := e.cap.m.Break(t.Context(), "app", "board:io"); !errors.Is(err, ErrNotHeld) {
+	if _, err := e.cap.m.Break(t.Context(), "app", "board:io", a); !errors.Is(err, ErrNotHeld) {
 		t.Errorf("break of a free unit = %v", err)
 	}
-	c, err := e.cap.m.Break(t.Context(), "app", "board:main")
+	if _, err := e.cap.m.Break(t.Context(), "app", "board:main", b); !errors.Is(err, ErrHolderChanged) {
+		t.Errorf("break with the wrong holder = %v", err)
+	}
+	c, err := e.cap.m.Break(t.Context(), "app", "board:main", a)
 	if err != nil || c.Session != a {
 		t.Fatalf("break = %+v, %v", c, err)
 	}

@@ -3,6 +3,7 @@ package shared
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -60,10 +61,14 @@ func (c *Capability) sync(ctx context.Context, s *gateway.Session, raw json.RawM
 		return "", err
 	}
 	held := heldBy(claims, s.ID())
+	branch, _ := workspace.Branch(s)
 	err = c.store.with(ctx, s.Project().Name, func(st *State) (bool, error) {
 		changed := false
 		for _, unit := range held {
 			changed = st.clear(unit, u.ID) || changed
+		}
+		if cur := st.Units[u.ID]; cur != nil && cur.Number == v.Number && !slices.Contains(cur.Branches, branch) {
+			cur.Branches, changed = append(cur.Branches, branch), true
 		}
 		return changed, nil
 	})
@@ -98,7 +103,7 @@ func (c *Capability) Observe(s *gateway.Session, e gateway.Event) {
 	if e.Type != gateway.EventBranchUpdated {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+	ctx, cancel := context.WithTimeout(s.Context(), gitTimeout)
 	defer cancel()
 	p := s.Project()
 	list, claims, err := c.lookup(ctx, p)
@@ -117,10 +122,17 @@ func (c *Capability) Observe(s *gateway.Session, e gateway.Event) {
 		files, _ := tree(ctx, c.git, cache, base, u.Paths) // no base branch, or too large: compare with nothing
 		return files
 	}
+	descends, err := c.descends(ctx, cache, p.Name, e.Commit, list, trees, baseline)
+	if err != nil {
+		s.Log().Error("shared: cannot compare with the versions", "error", err.Error()) // Such a unit is not published.
+	}
 	var news []Stale
-	err = c.store.with(ctx, p.Name, func(st *State) (bool, error) {
+	var behind []string
+	err = c.store.withClaims(ctx, p.Name, func(st *State, t *unitscap.Table) (bool, error) {
+		// A unit that the session let go since the lookup is not published.
+		still := slices.DeleteFunc(slices.Clone(held), func(id string) bool { h, ok := t.Holder(id); return !ok || h.Session != s.ID() })
 		var changed bool
-		news, changed = c.record(st, list, held, trees, e, baseline)
+		news, behind, changed = c.record(st, list, still, trees, e, baseline, descends)
 		return changed, nil
 	})
 	if err != nil {
@@ -130,6 +142,41 @@ func (c *Capability) Observe(s *gateway.Session, e gateway.Event) {
 	for _, n := range news {
 		c.announce(s, list, claims, n, e.Branch)
 	}
+	for _, id := range behind {
+		s.Notify(fmt.Sprintf("this branch changes %s, but it does not have its latest version. The change is not published: "+
+			"it would undo that version. Call sync_shared with unit %s, then save again.", id, id))
+	}
+}
+
+// descends gives, for each shared unit in trees that has a version, the version's commit when commit has that
+// version: it descends from the version's commit, or the base branch has the version's files, as after a squash
+// merge. A version may only follow the one before it: a branch that lacks it would undo it.
+func (c *Capability) descends(ctx context.Context, cache, project, commit string, list []units.Unit, trees map[string]map[string]entry,
+	baseline func(units.Unit) map[string]entry,
+) (map[string]string, error) {
+	versions := map[string]Version{}
+	if err := c.store.read(ctx, project, func(st *State) {
+		for id := range trees {
+			if v := st.Units[id]; v != nil {
+				versions[id] = *v
+			}
+		}
+	}); err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	var errs []error
+	for id, v := range versions {
+		ok, err := c.git.IsAncestor(ctx, cache, v.Commit, commit)
+		if u, found := units.Find(list, id); !ok && found {
+			ok = maps.Equal(ids(baseline(u)), v.Files)
+		}
+		if ok {
+			out[id] = v.Commit
+		}
+		errs = append(errs, err)
+	}
+	return out, errors.Join(errs...)
 }
 
 // trees reads the files of each shared unit at a commit: the ones that the session holds, and the ones that its
@@ -151,14 +198,19 @@ func (c *Capability) trees(ctx context.Context, s *gateway.Session, cache, commi
 }
 
 // record publishes each shared unit that the session holds and marks the units that need a new version. It also
-// clears the marks of the session's other units that now have the latest version.
-func (c *Capability) record(st *State, list []units.Unit, held []string, trees map[string]map[string]entry, e gateway.Event, baseline func(units.Unit) map[string]entry) ([]Stale, bool) {
-	var news []Stale
-	changed := false
+// clears the marks of the session's other units that now have the latest version. A unit whose latest version is not
+// in descends is not published: it is behind.
+func (c *Capability) record(st *State, list []units.Unit, held []string, trees map[string]map[string]entry, e gateway.Event,
+	baseline func(units.Unit) map[string]entry, descends map[string]string,
+) (news []Stale, behind []string, changed bool) {
 	for _, id := range held {
 		files, ok := trees[id]
 		if !ok {
 			changed = st.clearHeld(id, trees) || changed
+			continue
+		}
+		if v := st.Units[id]; v != nil && !v.follows(e.Branch, descends, id) && !maps.Equal(ids(files), v.Files) {
+			behind = append(behind, id)
 			continue
 		}
 		u, _ := units.Find(list, id)
@@ -173,7 +225,7 @@ func (c *Capability) record(st *State, list []units.Unit, held []string, trees m
 			}
 		}
 	}
-	return news, changed
+	return news, behind, changed
 }
 
 // clearHeld drops each stale mark of unit whose shared unit has the latest version in trees.

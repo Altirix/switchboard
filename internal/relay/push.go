@@ -195,9 +195,8 @@ func (r *Relay) update(ctx context.Context, dir string, p relayapi.Project, bran
 		if old == commit {
 			return u, nil, nil
 		}
-		_, err := r.git.Run(ctx, dir, "merge-base", "--is-ancestor", old, commit)
-		u.FastForward = err == nil
-		if err != nil && !gitx.IsExit(err, 1) {
+		var err error
+		if u.FastForward, err = r.git.IsAncestor(ctx, dir, old, commit); err != nil {
 			return u, nil, err
 		}
 	} else if from, err = r.forkPoint(ctx, dir, p, commit); err != nil {

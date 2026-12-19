@@ -87,15 +87,7 @@ func (s *States[T]) With(ctx context.Context, project string, f func(st *T, load
 		return err
 	}
 	err = s.Store.Update(ctx, func(tx *state.Tx) error {
-		st, err := s.Get(tx, project)
-		if err != nil {
-			return err
-		}
-		changed, err := f(st, loaded)
-		if err != nil || !changed {
-			return err
-		}
-		return s.Coll.Put(tx, project, *st)
+		return s.In(tx, project, func(st *T) (bool, error) { return f(st, loaded) })
 	})
 	if err != nil && loaded {
 		s.seen.Delete(project) // The next use loads it again.
@@ -126,6 +118,20 @@ func (s *States[T]) Prepare(ctx context.Context, project string) (bool, error) {
 	}
 	_, again := s.seen.LoadOrStore(project, struct{}{})
 	return !again, nil
+}
+
+// In runs f on the state of a project in a transaction that the caller runs, so that one change can span the state
+// of more than one capability. When f reports a change, In puts the state back. Call Prepare before the transaction.
+func (s *States[T]) In(tx *state.Tx, project string, f func(st *T) (bool, error)) error {
+	st, err := s.Get(tx, project)
+	if err != nil {
+		return err
+	}
+	changed, err := f(st)
+	if err != nil || !changed {
+		return err
+	}
+	return s.Coll.Put(tx, project, *st)
 }
 
 // Get reads the state of a project in a transaction. A project with no state gets New.

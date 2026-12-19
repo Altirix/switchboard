@@ -219,6 +219,24 @@ func (m *Manager) with(ctx context.Context, project string, f func(t *Table) (bo
 	})
 }
 
+// Prepare readies a project's claim table for TableIn. It parks the claims at the first use after a start.
+func (m *Manager) Prepare(ctx context.Context, project string) error {
+	return m.read(ctx, project, func(*Table) {})
+}
+
+// TableIn reads a project's claim table in a transaction of another capability, so that the capability can check a
+// holder in the same transaction as its own change. Call Prepare before the transaction.
+func (m *Manager) TableIn(tx *state.Tx, project string) (*Table, error) {
+	cf, err := m.tables.Get(tx, project)
+	if err != nil {
+		return nil, err
+	}
+	return &cf.Table, nil
+}
+
+// Store is the store of the claim tables.
+func (m *Manager) Store() *state.Store { return m.tables.Store }
+
 // read runs f on a project's claim table, for a caller that does not change it.
 func (m *Manager) read(ctx context.Context, project string, f func(t *Table)) error {
 	return m.with(ctx, project, func(t *Table) (bool, error) {
@@ -308,22 +326,29 @@ func (m *Manager) BreakAfterSave(ctx context.Context, live func(id string) (*gat
 			note = err.Error()
 		}
 	}
-	c, err := m.Break(ctx, project, unit)
+	c, err := m.Break(ctx, project, unit, holder.Session)
 	if err == nil && ok {
 		s.Notify("the owner took " + unit + " from this session. " + note + " Work on another unit: call list_units.")
 	}
 	return c, note, err
 }
 
-// Break frees a unit and keeps its holder from taking it again. It does not save the holder's work.
-func (m *Manager) Break(ctx context.Context, project, unit string) (Claim, error) {
+// ErrHolderChanged says that another session holds a unit now than the one that a change expected.
+var ErrHolderChanged = errors.New("another session holds this unit now")
+
+// Break frees a unit and keeps its holder from taking it again. It does not save the holder's work. It breaks the
+// claim only when session still holds the unit: a claim that the holder let go and another session took stays.
+func (m *Manager) Break(ctx context.Context, project, unit, session string) (Claim, error) {
 	var c Claim
 	err := m.with(ctx, project, func(t *Table) (bool, error) {
-		var ok bool
-		c, ok = t.Break(unit)
-		if !ok {
+		h, ok := t.Holder(unit)
+		switch {
+		case !ok:
 			return false, ErrNotHeld
+		case h.Session != session:
+			return false, ErrHolderChanged
 		}
+		c, _ = t.Break(unit)
 		return true, nil
 	})
 	return c, err

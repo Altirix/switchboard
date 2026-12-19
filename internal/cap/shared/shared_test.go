@@ -417,3 +417,31 @@ func TestListChangesShowsRecordConflicts(t *testing.T) {
 		t.Errorf("list_changes = %s", out)
 	}
 }
+
+func TestTheNextHolderOfASharedUnitCannotUndoItsVersion(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	a := e.open()
+	e.mcp.OK("app", a, "write", `{"path":"interfaces/a.yaml","content":"v1\n"}`)
+	e.mcp.OK("app", a, "workspace_save", `{"message":"v1"}`)
+	e.mcp.OK("app", a, "release_unit", `{"unit":"iface:a"}`)
+
+	// The next holder starts from the base branch, which does not have version 1.
+	b := e.open()
+	e.mcp.OK("app", b, "write", `{"path":"interfaces/a.yaml","content":"old and more\n"}`)
+	texts, _ := e.mcp.CallAll("app", b, "workspace_save", `{"message":"b"}`)
+
+	if v := e.saved().Units["iface:a"]; v == nil || v.Number != 1 {
+		t.Fatalf("a branch without version 1 published %+v", v)
+	}
+	if !hasNotice(append(texts, e.notices(b)...), "it does not have its latest version") {
+		t.Error("the holder is not told why nothing was published")
+	}
+	// After sync_shared, its next save is version 2.
+	e.mcp.OK("app", b, "sync_shared", `{"unit":"iface:a"}`)
+	e.mcp.OK("app", b, "write", `{"path":"interfaces/a.yaml","content":"v2\n"}`)
+	e.mcp.OK("app", b, "workspace_save", `{"message":"v2"}`)
+	if v := e.saved().Units["iface:a"]; v == nil || v.Number != 2 {
+		t.Errorf("after sync_shared = %+v", v)
+	}
+}

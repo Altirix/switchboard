@@ -234,7 +234,13 @@ func (c *Capability) release(ctx context.Context, s *gateway.Session, args json.
 	if err != nil {
 		return "", err
 	}
-	if err := c.m.with(ctx, s.Project().Name, func(t *Table) (bool, error) { return t.Release(id, s.ID()), nil }); err != nil {
+	err = c.m.with(ctx, s.Project().Name, func(t *Table) (bool, error) {
+		if !t.Release(id, s.ID()) {
+			return false, fmt.Errorf("%s this session no longer holds %s: the owner took it", note, id)
+		}
+		return true, nil
+	})
+	if err != nil {
 		return "", err
 	}
 	s.Emit(gateway.Event{Type: EventReleased, Detail: id})
