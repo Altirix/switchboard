@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Altirix/switchboard/internal/authz"
 	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
 	recordscap "github.com/Altirix/switchboard/internal/cap/records"
 	sharedcap "github.com/Altirix/switchboard/internal/cap/shared"
@@ -155,17 +156,17 @@ func statusOf(err error) int {
 	switch {
 	case errors.Is(err, gateway.ErrNoSession), errors.Is(err, store.ErrNotFound), errors.Is(err, errNoProject),
 		errors.Is(err, unitscap.ErrNotHeld), errors.Is(err, sharedcap.ErrNoChange), errors.Is(err, recordscap.ErrNoConflict), errors.Is(err, render.ErrNotFound),
-		errors.Is(err, gateway.ErrNoKind), errors.Is(err, errNoHost), errors.Is(err, errNoScope):
+		errors.Is(err, gateway.ErrNoKind), errors.Is(err, errNoHost), errors.Is(err, authz.ErrNoScope):
 		return http.StatusNotFound
 	case errors.Is(err, gateway.ErrProjectExists), errors.Is(err, gateway.ErrProjectBusy), errors.Is(err, gateway.ErrProjectChanged),
-		errors.Is(err, store.ErrExists), errors.Is(err, errHostExists), errors.Is(err, errHostNix), errors.Is(err, errScopeExists),
+		errors.Is(err, store.ErrExists), errors.Is(err, errHostExists), errors.Is(err, errHostNix), errors.Is(err, authz.ErrExists),
 		errors.Is(err, cachecap.ErrBuilding), errors.Is(err, gateway.ErrNoRunner):
 		return http.StatusConflict
 	case errors.Is(err, store.ErrTooLarge), errors.Is(err, store.ErrQuota), errors.As(err, &mbe):
 		return http.StatusRequestEntityTooLarge
 	case errors.Is(err, errNoDownload):
 		return http.StatusForbidden
-	case errors.Is(err, store.ErrName), errors.Is(err, store.ErrBadTags), errors.Is(err, store.ErrNotesSize), errors.Is(err, errBadRequest), errors.Is(err, errScopeName):
+	case errors.Is(err, store.ErrName), errors.Is(err, store.ErrBadTags), errors.Is(err, store.ErrNotesSize), errors.Is(err, errBadRequest), errors.Is(err, authz.ErrName), errors.Is(err, authz.ErrInvalid):
 		return http.StatusBadRequest
 	}
 	return http.StatusInternalServerError
@@ -181,9 +182,10 @@ func badRequest(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", errBadRequest, fmt.Sprintf(format, a...))
 }
 
-// problemText is an error's text for a page, without its "bad request" start.
+// problemText is an error's text for a page, without its "bad request" or "invalid scope" start.
 func problemText(err error) string {
-	return strings.TrimPrefix(err.Error(), errBadRequest.Error()+": ")
+	text := strings.TrimPrefix(err.Error(), errBadRequest.Error()+": ")
+	return strings.TrimPrefix(text, authz.ErrInvalid.Error()+": ")
 }
 
 // ProjectInfo is a project as the API gives it.

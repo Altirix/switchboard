@@ -100,7 +100,7 @@ services.switchboard.gateway = {
 };
 ```
 
-The hub keeps the scopes in `scopes.json` in its state folder. Back it up with the state folder. It holds no key, only the hash of each key.
+The hub keeps the scopes in `state.db` in its state folder. Back it up with the state folder. It holds no key, only the hash of each key.
 
 ## 3. The relay
 
@@ -147,9 +147,9 @@ The runner starts each session's server in a transient systemd unit of its own. 
 
 | Option | Default | Meaning |
 |---|---|---|
-| `runner.enable` | `false` | Runs the `switchboard-runner` service as root, and points the gateway at its socket |
+| `runner.enable` | `false` | Runs the `switchboard-runner` service as root. It dials a socket of the gateway. |
 | `runner.user` | `switchboard-server` | The user of each server. The module makes it, in the group `switchboard`. |
-| `runner.kinds.<name>.user` | `runner.user` | The user of this kind's servers. You make this user, in the group `switchboard`. |
+| `runner.kinds.<name>.user` | `runner.user` | The user of this kind's servers. You make this user, in the group `switchboard`. It cannot be root or `switchboard`. |
 | `runner.kinds.<name>.memoryMax` | None | The cap of `MemoryMax` of each unit of the kind. The owner can set a lower limit in the portal. |
 | `runner.kinds.<name>.tasksMax` | None | The cap of `TasksMax` of each unit of the kind. The owner can set a lower limit in the portal. |
 | `runner.slice.memoryMax` | `80%` | The `MemoryMax` of `switchboard.slice`, for all the runner's units together. `null` sets no limit. |
@@ -157,7 +157,7 @@ The runner starts each session's server in a transient systemd unit of its own. 
 | `runner.slice.cpuWeight` | None | The `CPUWeight` of `switchboard.slice`, against the other slices |
 | `runner.slice.cpuQuota` | None | The `CPUQuota` of `switchboard.slice`, such as `400%` for four CPUs |
 
-The gateway sends a small request on a unix socket. Only the group `switchboard` can open the socket. The runner checks each request against its config. The config comes from the module, not from the gateway. The runner then starts the unit `switchboard-<session>.service`:
+The gateway listens on `/run/switchboard-gateway/runner.sock`. Only the user `switchboard` and root may enter that folder. The runner dials the socket as root, so root listens on no socket. The unit `switchboard-runner-token` makes a new token for the runner at each boot. The gateway and the runner each get it as a credential. The runner starts after the gateway, and stops after it. The runner checks each request against its config. The config comes from the module, not from the gateway. The runner then starts the unit `switchboard-<session>.service`:
 
 - The server runs as the user of its kind, not as the user `switchboard`.
 - The state directory is an empty tmpfs. The server sees only its own session folder and the samples, read only.

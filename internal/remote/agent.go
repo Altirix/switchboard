@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -52,9 +53,11 @@ func New(cfg Config, version string, log *slog.Logger) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	tc, err := cfg.tlsOptions().clientTLS()
-	if err != nil {
-		return nil, err
+	var tc *tls.Config
+	if !cfg.Shared {
+		if tc, err = cfg.tlsOptions().clientTLS(); err != nil {
+			return nil, err
+		}
 	}
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -96,7 +99,7 @@ func (a *Agent) connect(ctx context.Context) error {
 	_ = c.SetDeadline(time.Now().Add(greetTimeout))
 	hello := Hello{
 		Name: a.cfg.Name, Token: string(a.token), Protocol: Protocol, Version: a.version,
-		Grace: time.Duration(a.cfg.ReconnectGrace), Kinds: a.cfg.offers(),
+		Grace: time.Duration(a.cfg.ReconnectGrace), Kinds: a.cfg.offers(), Shared: a.cfg.Shared,
 	}
 	var welcome Welcome
 	// The runner stops: it does not wait for the greeting's deadline.
@@ -178,8 +181,21 @@ func (a *Agent) notify(up bool) {
 	}
 }
 
-// dial opens the connection: TCP, then TLS unless the config is insecure.
+// dial opens the connection: the gateway's unix socket for a shared runner, else TCP, then TLS unless the config is
+// insecure.
 func (a *Agent) dial(ctx context.Context) (net.Conn, error) {
+	if path, ok := strings.CutPrefix(a.cfg.Gateway, "unix:"); ok && a.cfg.Shared {
+		var d net.Dialer
+		c, err := d.DialContext(ctx, "unix", path)
+		if err == nil {
+			err = a.checkGatewayUser(c)
+		}
+		if err != nil && c != nil {
+			_ = c.Close()
+			c = nil
+		}
+		return c, err
+	}
 	u, err := url.Parse(a.cfg.Gateway)
 	if err != nil {
 		return nil, err
@@ -209,6 +225,10 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("GET "+PathUsage, a.usage)
 	mux.HandleFunc("POST "+PathLogs, a.logs)
 	mux.HandleFunc("POST "+PathView, a.view)
+	if a.cfg.Shared {
+		mux.HandleFunc("POST "+PathBind, a.bind)
+		mux.HandleFunc("POST "+PathBuild, a.build)
+	}
 	return mux
 }
 
