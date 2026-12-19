@@ -822,18 +822,67 @@ func TestAScopesPageShowsOnlyItsOwnRecentEntries(t *testing.T) {
 func TestAnOldScopesFileIsMovedIntoTheStore(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	sum := sha256.Sum256([]byte(KeyPrefix + "old"))
-	body := `{"version":1,"scopes":[{"name":"old","members":[],"hash":"` + hex.EncodeToString(sum[:]) + `","created":"2026-01-01T00:00:00Z"}]}`
+	sum, sum2 := sha256.Sum256([]byte(KeyPrefix+"old")), sha256.Sum256([]byte(KeyPrefix+"older"))
+	body := `{"version":1,"scopes":[{"name":"old","members":[],"hash":"` + hex.EncodeToString(sum[:]) + `","created":"2026-01-01T00:00:00Z"},
+		{"name":"older","members":[],"hash":"` + hex.EncodeToString(sum2[:]) + `","created":"2026-01-01T00:00:00Z"}]}`
 	if err := os.WriteFile(filepath.Join(e.state, "scopes.json"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	r := e.restarted(testProfiles)
 
-	if _, err := r.portal.scopes.get("old"); err != nil {
-		t.Errorf("the old scope = %v", err)
+	for _, name := range []string{"old", "older"} {
+		if _, err := r.portal.scopes.get(name); err != nil {
+			t.Errorf("the old scope %s = %v", name, err)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(e.state, "scopes.json.imported")); err != nil {
 		t.Errorf("the old file is not set aside: %v", err)
+	}
+}
+
+func TestABrokenScopesFileStopsThePortal(t *testing.T) {
+	t.Parallel()
+	for name, body := range map[string]string{"not JSON": "{", "a newer version": `{"version":2,"scopes":[]}`} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			if err := os.WriteFile(filepath.Join(e.state, "scopes.json"), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			_, err := New(t.Context(), e.srv, e.cfg, nil, Options{})
+
+			if err == nil || !strings.Contains(err.Error(), "scopes") {
+				t.Errorf("New = %v", err)
+			}
+		})
+	}
+}
+
+func TestAFlushWithNoNewUseDoesNotWrite(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	st, err := state.Open(filepath.Join(dir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := loadScopes(t.Context(), st, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	b.dirty = true
+	err = b.save(t.Context())
+	b.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := b.flush(t.Context()); err != nil {
+		t.Errorf("flush wrote to the store after a save: %v", err)
 	}
 }
