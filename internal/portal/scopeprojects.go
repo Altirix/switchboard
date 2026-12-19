@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/Altirix/switchboard/internal/authz"
 	"github.com/Altirix/switchboard/internal/logtext"
 	"github.com/Altirix/switchboard/internal/names"
 )
@@ -20,13 +21,13 @@ import (
 // ProjectCreated is the answer to POST /api/v1/projects. On the hub, it holds the new project's scope and key.
 type ProjectCreated struct {
 	ProjectInfo
-	Scope *NewScope `json:"scope,omitempty"`
+	Scope *authz.Issued `json:"scope,omitempty"`
 	// ScopeError says why the project has no scope of its own, when the hub could not make it.
 	ScopeError string `json:"scopeError,omitempty"`
 }
 
 // projectScope makes the scope of a new project, on the hub. It gives nil on a peer.
-func (p *Portal) projectScope(r *http.Request, host, project string) (*NewScope, string) {
+func (p *Portal) projectScope(r *http.Request, host, project string) (*authz.Issued, string) {
 	if p.scopes == nil {
 		return nil, ""
 	}
@@ -41,7 +42,7 @@ func (p *Portal) projectScope(r *http.Request, host, project string) (*NewScope,
 // projectGone takes a removed project out of its scopes, on the hub.
 func (p *Portal) projectGone(r *http.Request, host, project string) {
 	if p.scopes != nil {
-		p.dropProject(user(r.Context()), host, project, p.opt.Now())
+		p.dropProject(r.Context(), user(r.Context()), host, project, p.opt.Now())
 	}
 }
 

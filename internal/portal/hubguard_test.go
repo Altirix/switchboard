@@ -288,7 +288,7 @@ func displayHub(t *testing.T, web string, h http.Handler) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := New(srv, cfg, nil, Options{})
+	p, err := New(t.Context(), srv, cfg, nil, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -97,13 +97,21 @@ func (p *Project) checkMemory(cfg *Config) error {
 		return fmt.Errorf("project %s: memory per session %d is below 0", p.Name, p.MemoryMax)
 	case p.MemoryMax == 0:
 		return nil
-	case cfg.Kinds[p.Kind].runner != "":
-		// A remote runner says its cap when it connects. spawnLimits keeps each session under it.
-		return nil
-	case cfg.Runner == nil:
+	case cfg.runsOf(cfg.Kinds[p.Kind]) == "":
 		return fmt.Errorf("project %s: memory per session needs the runner", p.Name)
 	}
-	if err := cfg.Runner.caps[p.Kind].Allows(runner.Limits{MemoryMax: p.MemoryMax}); err != nil {
+	// The runner says its cap when it connects: checkCap holds it then. spawnLimits keeps each session under it.
+	return nil
+}
+
+// checkCap refuses a memory per session over the cap that the kind's runner said when it last connected. Before the
+// runner connects, the gateway does not know the cap: spawnLimits keeps each session under it.
+func (s *Server) checkCap(p Project) error {
+	c, ok := s.capOf(p.Kind)
+	if p.MemoryMax <= 0 || !ok {
+		return nil
+	}
+	if err := c.Allows(runner.Limits{MemoryMax: p.MemoryMax}); err != nil {
 		return fmt.Errorf("project %s: memory per session: %w", p.Name, err)
 	}
 	return nil
@@ -117,7 +125,7 @@ func (p *Project) ProtectedBranches() []string {
 }
 
 // projectDocs holds the projects of kinds with projects, by name.
-var projectDocs state.Coll[Project] = "projects"
+var projectDocs state.Coll[Project] = state.ProjectScope + "info"
 
 // projectsPath is the readable list of the projects that the gateway writes after each change, for backups
 // (docs/design.md, section 14b). The store is the truth. A state folder with an empty store and this file, such as
@@ -213,7 +221,7 @@ func ProjectDir(stateDir, project string) string { return filepath.Join(stateDir
 
 // addProject checks a project and adds it to the table, without saving.
 func (s *Server) addProject(p Project) (Project, error) {
-	if err := p.complete(&s.cfg); err != nil {
+	if err := errors.Join(p.complete(&s.cfg), s.checkCap(p)); err != nil {
 		return Project{}, err
 	}
 	s.mu.Lock()
@@ -266,8 +274,7 @@ func (s *Server) RemoveProject(ctx context.Context, name string) error {
 		return fmt.Errorf("project %s: %w", name, ErrProjectBusy)
 	}
 	err := s.opt.State.Update(ctx, func(tx *state.Tx) error {
-		return errors.Join(projectDocs.Delete(tx, name), deployKeys.Delete(tx, name), relayStates.Delete(tx, name),
-			pushes.DeletePrefix(tx, name+"/"), heldScopes.Delete(tx, name), tx.DropCommands(name))
+		return tx.DropProject(name) // The capabilities' state goes with it.
 	})
 	if err != nil {
 		return err

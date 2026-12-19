@@ -3,6 +3,7 @@ package state_test
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -179,6 +180,19 @@ func TestOpenRefusesAFolderThatIsNotThere(t *testing.T) {
 	}
 }
 
+func TestOpenRefusesAStoreThatALinkLeadsOutOfItsFolder(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.db")
+	if err := os.Symlink(filepath.Join(t.TempDir(), "elsewhere.db"), path); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := state.Open(path); err == nil {
+		t.Error("open through a link out of the folder worked")
+	}
+}
+
 func TestAWriteInAViewIsRefused(t *testing.T) {
 	t.Parallel()
 	s, _ := open(t)
@@ -187,5 +201,12 @@ func TestAWriteInAViewIsRefused(t *testing.T) {
 
 	if err == nil {
 		t.Error("a view wrote")
+	}
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

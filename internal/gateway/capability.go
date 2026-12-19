@@ -28,6 +28,8 @@ type CapabilityEnv struct {
 	// State is the gateway's store. A capability keeps what must survive a restart in its own collections there.
 	State *state.Store
 	Log   *slog.Logger
+	// Builds runs a build on the runner of the gateway's host, or is nil without it.
+	Builds BuildRunner
 }
 
 // Opener is called when a session starts, with the query of its initialize request. It may refuse the session.
@@ -99,7 +101,7 @@ type Observer interface {
 
 // PolicyProvider adds to the gate policy that the relay gets for a project's branch.
 type PolicyProvider interface {
-	Policy(p Project, branch string, pol *gate.Policy) error
+	Policy(ctx context.Context, p Project, branch string, pol *gate.Policy) error
 }
 
 // Tool is an injected tool (docs/design.md, section 6.4).

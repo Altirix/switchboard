@@ -6,15 +6,35 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Altirix/switchboard/internal/remote"
 	"github.com/Altirix/switchboard/internal/runner"
 )
+
+// withCaps gives the config a runner of the gateway's host, which has not connected. cappedServer makes a gateway
+// that knows the runner's caps as if it had.
+func withCaps(t *testing.T, cfg *Config) {
+	t.Helper()
+	dir := shortDir(t)
+	tokenFile := filepath.Join(dir, "token")
+	writeFile(t, tokenFile, runnerToken)
+	cfg.Runner = &RunnerClient{Socket: filepath.Join(dir, "r.sock"), TokenFile: tokenFile}
+}
+
+// cappedServer makes a gateway of cfg, whose runner of its host says that the kind "p" has the cap.
+func cappedServer(t *testing.T, cfg Config, capLimits runner.Limits) *Server {
+	t.Helper()
+	withCaps(t, &cfg)
+	s := mustNew(t, cfg, Options{})
+	s.runners.state[LocalRunner].hello = remote.Hello{Kinds: map[string]remote.Offer{"p": {Cap: capLimits}}}
+	return s
+}
 
 func TestOwnerLimitsReachTheSessionsUnitButNotTheProbes(t *testing.T) {
 	t.Parallel()
 	var fake string
 	e := newEnv(t, func(c *Config, _ *Options) {
 		c.StateDir = shortDir(t)
-		fake = withRunnerKind(t, c, runner.Kind{User: "switchboard-server", MemoryMax: "1G", TasksMax: "64"})
+		fake = withRunnerKind(t, c, remote.Kind{User: "switchboard-server", MemoryMax: "1G", TasksMax: "64"})
 	})
 	if _, err := e.srv.SetKindLimits(t.Context(), "p", runner.Limits{TasksMax: 8}); err != nil {
 		t.Fatal(err)
@@ -37,15 +57,13 @@ func TestOwnerLimitsReachTheSessionsUnitButNotTheProbes(t *testing.T) {
 func TestKindLimitsSurviveARestart(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
-	cfg.Runner = &RunnerClient{Socket: "/run/r.sock", Caps: map[string]RunnerCap{"p": {MemoryMax: "2G"}}}
-	must(t, cfg.Runner.complete())
-	first := mustNew(t, cfg, Options{})
+	first := cappedServer(t, cfg, runner.Limits{MemoryMax: 2 << 30})
 	if _, err := first.SetKindLimits(t.Context(), "p", runner.Limits{MemoryMax: 512 << 20}); err != nil {
 		t.Fatal(err)
 	}
 	first.Shutdown()
 
-	second := mustNew(t, cfg, Options{})
+	second := cappedServer(t, cfg, runner.Limits{MemoryMax: 2 << 30})
 	t.Cleanup(second.Shutdown)
 
 	got, ok := second.KindLimits("p")
@@ -59,10 +77,7 @@ func TestKindLimitsSurviveARestart(t *testing.T) {
 
 func TestClearedLimitsTakeTheCap(t *testing.T) {
 	t.Parallel()
-	cfg := testConfig(t)
-	cfg.Runner = &RunnerClient{Socket: "/run/r.sock", Caps: map[string]RunnerCap{"p": {TasksMax: "64"}}}
-	must(t, cfg.Runner.complete())
-	s := mustNew(t, cfg, Options{})
+	s := cappedServer(t, testConfig(t), runner.Limits{TasksMax: 64})
 	t.Cleanup(s.Shutdown)
 	if _, err := s.SetKindLimits(t.Context(), "p", runner.Limits{TasksMax: 8}); err != nil {
 		t.Fatal(err)
@@ -80,10 +95,7 @@ func TestClearedLimitsTakeTheCap(t *testing.T) {
 
 func TestKindLimitsAreRefused(t *testing.T) {
 	t.Parallel()
-	capped := testConfig(t)
-	capped.Runner = &RunnerClient{Socket: "/run/r.sock", Caps: map[string]RunnerCap{"p": {MemoryMax: "1G", TasksMax: "64"}}}
-	must(t, capped.Runner.complete())
-	s := mustNew(t, capped, Options{})
+	s := cappedServer(t, testConfig(t), runner.Limits{MemoryMax: 1 << 30, TasksMax: 64})
 	t.Cleanup(s.Shutdown)
 	bare := mustNew(t, testConfig(t), Options{})
 	t.Cleanup(bare.Shutdown)
@@ -130,13 +142,5 @@ func TestABadLimitsFileStopsTheStart(t *testing.T) {
 		if _, err := New(cfg, Options{}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: err = %v", body, err)
 		}
-	}
-}
-
-func TestRunnerCapsMustReadAsSystemdLimits(t *testing.T) {
-	t.Parallel()
-	_, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","runner":{"socket":"/r.sock","caps":{"p":{"memoryMax":"lots"}}},"kinds":{"p":{"server":{"command":["/bin/x"]}}}}`))
-	if err == nil || !strings.Contains(err.Error(), "caps: p") {
-		t.Errorf("a bad cap: %v", err)
 	}
 }

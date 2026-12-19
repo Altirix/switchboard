@@ -59,14 +59,14 @@ func TestSubmit(t *testing.T) {
 		t.Error("a save kept the ready mark")
 	}
 	e.mcp.OK("app", a, "unit_submit", `{"unit":"board:main"}`)
-	list, err := e.cap.m.ReadyUnits("app")
+	list, err := e.cap.m.ReadyUnits(t.Context(), "app")
 	if err != nil || len(list) != 1 || list[0].Unit != "board:main" {
 		t.Fatalf("ready = %+v, %v", list, err)
 	}
-	if had, err := e.cap.m.ClearReady("app", "board:main"); !had || err != nil {
+	if had, err := e.cap.m.ClearReady(t.Context(), "app", "board:main"); !had || err != nil {
 		t.Errorf("clear = %v, %v", had, err)
 	}
-	if had, _ := e.cap.m.ClearReady("app", "board:main"); had {
+	if had, _ := e.cap.m.ClearReady(t.Context(), "app", "board:main"); had {
 		t.Error("cleared twice")
 	}
 }
@@ -77,6 +77,54 @@ func TestSubmitWithoutSavedWork(t *testing.T) {
 	a := e.open()
 	e.mcp.OK("app", a, "claim_unit", `{"unit":"board:io"}`)
 	e.refused(a, "unit_submit", `{"unit":"board:io"}`, "has saved no work")
+}
+
+func TestASubmitWhoseClaimIsBrokenDuringTheChecksIsNotReady(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	a := e.open()
+	e.mcp.OK("app", a, "write", `{"path":"boards/main/a.txt","content":"x"}`)
+	e.cap.m.AddSubmitCheck("eda", "shared", func(ctx context.Context, s *gateway.Session, u units.Unit) error {
+		_, err := e.cap.m.Break(ctx, "app", u.ID, s.ID())
+		return err
+	})
+
+	e.refused(a, "unit_submit", `{"unit":"board:main"}`, "this session no longer holds it")
+
+	if list, err := e.cap.m.ReadyUnits(t.Context(), "app"); err != nil || len(list) != 0 {
+		t.Errorf("ready = %+v, %v", list, err)
+	}
+}
+
+func TestASubmitWhoseUnitAnotherSessionTakesDuringTheChecksIsNotReady(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	a, b := e.open(), e.open()
+	e.mcp.OK("app", a, "write", `{"path":"boards/main/a.txt","content":"x"}`)
+	checking, taken := make(chan struct{}), make(chan struct{})
+	e.cap.m.AddSubmitCheck("eda", "shared", func(context.Context, *gateway.Session, units.Unit) error {
+		close(checking)
+		<-taken
+		return nil
+	})
+	var breakErr error
+	var claimFailed bool
+	go func() {
+		defer close(taken)
+		<-checking
+		if _, breakErr = e.cap.m.Break(t.Context(), "app", "board:main", a); breakErr == nil {
+			_, claimFailed = e.mcp.Call("app", b, "claim_unit", `{"unit":"board:main"}`)
+		}
+	}()
+
+	e.refused(a, "unit_submit", `{"unit":"board:main"}`, "this session no longer holds it")
+
+	if breakErr != nil || claimFailed {
+		t.Fatalf("break %v, claim failed %v", breakErr, claimFailed)
+	}
+	if list, err := e.cap.m.ReadyUnits(t.Context(), "app"); err != nil || len(list) != 0 {
+		t.Errorf("ready = %+v, %v", list, err)
+	}
 }
 
 func TestExpand(t *testing.T) {

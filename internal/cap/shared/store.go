@@ -1,11 +1,15 @@
 package shared
 
 import (
+	"context"
 	"fmt"
-	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/cap/kit"
+	unitscap "github.com/Altirix/switchboard/internal/cap/units"
+	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/state"
 )
 
 // Change is a change request (docs/design.md, section 9.5).
@@ -44,6 +48,14 @@ type Version struct {
 	Files map[string]string `json:"files"`
 	// Gone lists files that an earlier version or the base branch had, and this one does not.
 	Gone []string `json:"gone,omitempty"`
+	// Branches lists the branches that took this version with sync_shared. Such a branch may publish the next one.
+	Branches []string `json:"branches,omitempty"`
+}
+
+// follows reports whether a branch may publish the version after v: it made v, took it with sync_shared, or its
+// commit descends from v's.
+func (v *Version) follows(branch string, descends map[string]string, unit string) bool {
+	return v.Branch == branch || slices.Contains(v.Branches, branch) || descends[unit] == v.Commit
 }
 
 // Stale says that a unit needs a newer version of a shared unit.
@@ -91,18 +103,22 @@ func (st *State) clear(unit, shared string) bool {
 	return false
 }
 
-// store keeps the shared state of every project of a gateway, one lock for all.
+// sharedStates is the collection of the shared state, by project.
+const sharedStates state.Coll[State] = state.ProjectScope + "shared"
+
+// store keeps the shared state of every project of a gateway.
 type store struct {
-	dir    string
 	states kit.States[State]
+	units  *unitscap.Manager
 }
 
 var opened kit.PerDir[store]
 
-// open gives the store of a state folder. Every kind of a gateway shares it.
-func open(stateDir string) *store {
-	return opened.Get(stateDir, func(dir string) *store {
-		return &store{dir: dir, states: kit.States[State]{
+// open gives the store of a gateway config and its store. Every kind of a gateway shares it.
+func open(cfg *gateway.Config, st *state.Store) *store {
+	return opened.Get(cfg.StateDir, func(dir string) *store {
+		return &store{units: unitscap.Open(cfg, st), states: kit.States[State]{
+			Store: st, Dir: dir, Coll: sharedStates, File: "shared.json",
 			New: func() *State { return &State{Format: 1, Next: 1} },
 			Check: func(st *State) error {
 				if st.Format != 1 {
@@ -114,14 +130,33 @@ func open(stateDir string) *store {
 	})
 }
 
-// with runs f on a project's state under the lock. When f reports a change, with saves the state.
-func (s *store) with(project string, f func(st *State) (bool, error)) error {
-	return s.states.With(filepath.Join(s.dir, "projects", project, "shared.json"), func(st *State, _ bool) (bool, error) { return f(st) })
+// with runs f on a project's state in one transaction. When f reports a change, with saves the state. When f fails,
+// nothing is saved.
+func (s *store) with(ctx context.Context, project string, f func(st *State) (bool, error)) error {
+	return s.states.With(ctx, project, func(st *State, _ bool) (bool, error) { return f(st) })
 }
 
-// read runs f on a project's state under the lock, for a caller that does not change it.
-func (s *store) read(project string, f func(st *State)) error {
-	return s.with(project, func(st *State) (bool, error) {
+// withClaims runs f on a project's state and its claim table in one transaction, so that a change can check a holder
+// that cannot change meanwhile. When f reports a change, withClaims saves the state.
+func (s *store) withClaims(ctx context.Context, project string, f func(st *State, t *unitscap.Table) (bool, error)) error {
+	if err := s.units.Prepare(ctx, project); err != nil {
+		return err
+	}
+	if _, err := s.states.Prepare(ctx, project); err != nil {
+		return err
+	}
+	return s.states.Store.Update(ctx, func(tx *state.Tx) error {
+		t, err := s.units.TableIn(tx, project)
+		if err != nil {
+			return err
+		}
+		return s.states.In(tx, project, func(st *State) (bool, error) { return f(st, t) })
+	})
+}
+
+// read runs f on a project's state, for a caller that does not change it.
+func (s *store) read(ctx context.Context, project string, f func(st *State)) error {
+	return s.with(ctx, project, func(st *State) (bool, error) {
 		f(st)
 		return false, nil
 	})

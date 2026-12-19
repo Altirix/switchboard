@@ -72,7 +72,7 @@ func newRemoteEnvWithRunner(t *testing.T, token string) *env {
 			close(ran)
 		}()
 	}
-	p, err := New(srv, cfg, nil, Options{})
+	p, err := New(t.Context(), srv, cfg, nil, Options{})
 	must(t, err)
 	web := httptest.NewServer(p)
 	mcpSrv := httptest.NewServer(srv)

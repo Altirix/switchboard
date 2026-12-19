@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -41,8 +43,12 @@ type Store struct {
 	changed chan struct{}
 }
 
-// Open opens or makes the database at path.
+// Open opens or makes the database at path. A new database has mode 0600, and SQLite gives its journal files the
+// same mode: the store holds the hashes of keys.
 func Open(path string) (*Store, error) {
+	if err := create(path); err != nil {
+		return nil, fmt.Errorf("state: %w", err)
+	}
 	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(10000)" +
 		"&_pragma=synchronous(FULL)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
@@ -52,6 +58,18 @@ func Open(path string) (*Store, error) {
 	// One connection: SQLite has one writer, and a second connection would only wait on the file lock.
 	db.SetMaxOpenConns(1)
 	return &Store{db: db, changed: make(chan struct{})}, nil
+}
+
+// create makes the file of a new database with mode 0600. An existing one keeps its mode.
+func create(path string) error {
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	f, err := root.OpenFile(filepath.Base(path), os.O_RDONLY|os.O_CREATE, 0o600)
+	// Close of a nil file gives os.ErrInvalid, so a failed open still fails.
+	return errors.Join(err, f.Close())
 }
 
 // ready makes the tables at the first transaction, so that Open needs no context.
@@ -154,8 +172,23 @@ func (tx *Tx) exec(query string, args ...any) (sql.Result, error) {
 }
 
 // Coll is a collection of documents of type T, by key. The name is the collection's name in the database. Each
-// package that owns a collection declares it once, as a package variable.
+// package that owns a collection declares it once, as a package variable. The name of a collection of a project's
+// state starts with ProjectScope, and its keys are the project's name or start with the name and a slash. DropProject
+// then removes the documents of a project from all of them.
 type Coll[T any] string
+
+// ProjectScope starts the name of each collection that holds the state of projects.
+const ProjectScope = "project/"
+
+// DropProject removes the documents and the commands of a project, in every collection of ProjectScope.
+func (tx *Tx) DropProject(project string) error {
+	_, err := tx.exec("DELETE FROM docs WHERE substr(coll, 1, ?) = ? AND (key = ? OR substr(key, 1, ?) = ?)",
+		len(ProjectScope), ProjectScope, project, len(project)+1, project+"/")
+	if err == nil {
+		_, err = tx.exec("DELETE FROM outbox WHERE project = ?", project)
+	}
+	return err
+}
 
 // Get reads the document of key. It reports false when there is none.
 func (c Coll[T]) Get(tx *Tx, key string) (T, bool, error) {

@@ -66,6 +66,14 @@ func TestBadConfigIsRefused(t *testing.T) {
 		{"bad ready", `["/bin/display"]}`, `["/bin/display"],"ready":"soon"}`, "ready"},
 		{"negative sidecar timeout", `["/bin/display"]}`, `["/bin/display"],"startTimeout":"-1s"}`, "below zero"},
 		{"long state dir", `/var/lib/sbr`, `/var/lib/` + strings.Repeat("s", 90), "longer than"},
+		{"name local", `"name":"web"`, `"name":"local"`, "only it, is local"},
+		{"cache on a runner not shared", `"sidecars"`, `"cache":{"command":["/bin/cache"]},"sidecars"`, "need a shared runner"},
+		{"shared with a TLS gateway", `"name":"web"`, `"shared":true`, "dials unix:/path"},
+		{"shared with a pin", `"https://gw.example:8403","name":"web"`, `"unix:/run/sb.sock","shared":true`, "has no TLS"},
+		{"shared with a relative socket", `"https://gw.example:8403","name":"web","tokenFile":"/run/secrets/runner-web",
+	"certSha256":"` + goodPin + `"`, `"unix:run/sb.sock","shared":true,"tokenFile":"/run/t"`, "dials unix:/path"},
+		{"shared with a remote name", `"https://gw.example:8403","name":"web","tokenFile":"/run/secrets/runner-web",
+	"certSha256":"` + goodPin + `"`, `"unix:/run/sb.sock","shared":true,"name":"web","tokenFile":"/run/t"`, "only it, is local"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -76,6 +84,21 @@ func TestBadConfigIsRefused(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestSharedConfigIsTheLocalRunnerWithBuilders(t *testing.T) {
+	t.Parallel()
+
+	c, err := parse(t, func(s string) string {
+		s = strings.Replace(s, `"https://gw.example:8403","name":"web"`, `"unix:/run/sb.sock","shared":true`, 1)
+		s = strings.Replace(s, `"certSha256":"`+goodPin+`",`, ``, 1)
+		return strings.Replace(s, `"sidecars"`, `"cache":{"command":["/bin/cache"]},"view":{"command":["/bin/view"]},"sidecars"`, 1)
+	})
+
+	must(t, err)
+	if c.Name != SharedName || c.Kinds["browser"].Cache == nil || c.Kinds["browser"].View == nil {
+		t.Fatalf("config = %+v", c)
 	}
 }
 

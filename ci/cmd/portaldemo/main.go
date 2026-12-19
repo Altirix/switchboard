@@ -195,7 +195,7 @@ func run(ctx context.Context, d demo, ready func(addr string)) error {
 	if err := srv.Probe(ctx); err != nil {
 		return err
 	}
-	pt, err := portal.New(srv, cfg, storecap.Open(&cfg), portal.Options{Log: log, Units: unitscap.Open(&cfg), Version: demoVersion, Now: clock.Now})
+	pt, err := portal.New(ctx, srv, cfg, storecap.Open(&cfg), portal.Options{Log: log, Units: unitscap.Open(&cfg, srv.State()), Version: demoVersion, Now: clock.Now})
 	if err != nil {
 		return err
 	}
@@ -241,7 +241,7 @@ func demoPeers(ctx context.Context, servers *sync.WaitGroup, state, self, listen
 	if err := srv.Probe(ctx); err != nil {
 		return nil, err
 	}
-	pt, err := portal.New(srv, cfg, nil, portal.Options{Log: log, Version: demoVersion})
+	pt, err := portal.New(ctx, srv, cfg, nil, portal.Options{Log: log, Version: demoVersion})
 	if err != nil {
 		return nil, err
 	}

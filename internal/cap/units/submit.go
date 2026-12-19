@@ -35,7 +35,7 @@ func (c *Capability) submit(ctx context.Context, s *gateway.Session, args json.R
 	if !ok {
 		return "", fmt.Errorf("%s is not a unit of this project. Call list_units for the ids", id)
 	}
-	if !c.holds(s, id) {
+	if !c.holds(ctx, s, id) {
 		return "", fmt.Errorf("this session does not hold %s: claim it first", id)
 	}
 	if err := c.check(ctx, s, u); err != nil {
@@ -49,7 +49,10 @@ func (c *Capability) submit(ctx context.Context, s *gateway.Session, args json.R
 	if !ok {
 		return "", fmt.Errorf("%s is not ready: this session has saved no work", id)
 	}
-	err = c.m.with(p.Name, func(t *Table) (bool, error) {
+	err = c.m.with(ctx, p.Name, func(t *Table) (bool, error) {
+		if h, ok := t.Holder(id); !ok || h.Session != s.ID() {
+			return false, fmt.Errorf("%s is not ready: this session no longer holds it", id)
+		}
 		t.Submit(Ready{Unit: id, Session: s.ID(), Client: s.Client(), Branch: branch, Commit: commit, At: c.m.Now().UTC()})
 		return true, nil
 	})
@@ -111,11 +114,12 @@ func Expand(args json.RawMessage, pairs ...string) json.RawMessage {
 
 // Observe drops the ready marks of a branch that has new work.
 func (c *Capability) Observe(s *gateway.Session, e gateway.Event) {
+	ctx := s.Context()
 	if e.Type != gateway.EventBranchUpdated || e.Branch == "" {
 		return
 	}
 	var dropped []string
-	err := c.m.with(s.Project().Name, func(t *Table) (bool, error) {
+	err := c.m.with(ctx, s.Project().Name, func(t *Table) (bool, error) {
 		dropped = t.Moved(e.Branch, e.Commit)
 		return len(dropped) > 0, nil
 	})

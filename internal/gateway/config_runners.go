@@ -53,8 +53,8 @@ func (r *RunnersConfig) complete(kinds map[string]Kind) (map[string]string, erro
 	for _, name := range slices.Sorted(maps.Keys(r.Remote)) {
 		rr := r.Remote[name]
 		switch {
-		case !remote.ValidName(name):
-			return nil, fmt.Errorf("runners: name %q: use 1 to 63 of a-z, 0-9 and -", name)
+		case !remote.ValidName(name) || name == LocalRunner:
+			return nil, fmt.Errorf("runners: name %q: use 1 to 63 of a-z, 0-9 and -, but not %s", name, LocalRunner)
 		case !filepath.IsAbs(rr.TokenFile):
 			return nil, fmt.Errorf("runners: %s: tokenFile must be an absolute path", name)
 		case len(rr.Kinds) == 0:

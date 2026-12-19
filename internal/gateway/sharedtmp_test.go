@@ -37,7 +37,7 @@ func TestASessionsServerAndSidecarsShareOnePrivateTmp(t *testing.T) {
 	if fi, err := os.Stat(tmp); err != nil || fi.Mode()&(os.ModePerm|os.ModeSticky) != 0o770|os.ModeSticky {
 		t.Errorf("the shared /tmp is not 1770 for the units' group: %v, %v", fi.Mode(), err)
 	}
-	if probe := readFile(t, filepath.Join(fake, "switchboard-probe-p.service.args")); !strings.Contains(probe, runner.TmpDir(e.srv.cfg.StateDir, "probe")+":/tmp") {
+	if probe := readFile(t, filepath.Join(fake, "switchboard-probe-p.service.args")); !strings.Contains(probe, runner.TmpDir(e.srv.cfg.StateDir, "probe-p")+":/tmp") {
 		t.Errorf("the probe's server does not share /tmp with its sidecars: %s", probe)
 	}
 

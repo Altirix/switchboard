@@ -9,9 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/user"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -273,25 +271,28 @@ func TestRunnerCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	me, err := user.LookupId(strconv.Itoa(os.Getuid()))
-	if err != nil {
+	token := filepath.Join(dir, "token")
+	if err := os.WriteFile(token, []byte(strings.Repeat("t", 32)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := func(group, socketUser string) string {
-		return writeJSON(t, map[string]any{
-			"socket": filepath.Join(dir, "r.sock"), "socketGroup": group, "socketUser": socketUser, "stateDir": dir, "group": "g",
+	cfg := func(shared bool) string {
+		c := map[string]any{
+			"gateway": "unix:" + filepath.Join(dir, "r.sock"), "shared": true, "tokenFile": token, "stateDir": dir, "group": "g",
 			"kinds": map[string]any{"a": map[string]any{"user": "u", "server": map[string]any{"command": []string{"/bin/server"}}}},
-		})
+		}
+		if !shared {
+			c["shared"], c["gateway"], c["name"], c["insecure"] = false, "http://127.0.0.1:1", "web", true
+		}
+		return writeJSON(t, c)
 	}
-	g, err := user.LookupGroupId(strconv.Itoa(os.Getgid()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, path := range map[string]string{"missing config": filepath.Join(dir, "none.json"), "unknown group": cfg("no-such-group-x", me.Username), "unknown socket user": cfg(g.Name, "no-such-user-x")} {
+	for name, path := range map[string]string{"missing config": filepath.Join(dir, "none.json"), "config not shared": cfg(false)} {
 		var errOut bytes.Buffer
 		if code := run(context.Background(), []string{"runner", "-config", path}, io.Discard, &errOut); code != 1 {
 			t.Errorf("%s: code %d, stderr %s", name, code, errOut.String())
 		}
+	}
+	if code := run(context.Background(), []string{"remote-runner", "-config", cfg(true)}, io.Discard, io.Discard); code != 1 {
+		t.Errorf("a shared config for a remote runner: code %d", code)
 	}
 	if code := run(context.Background(), []string{"runner"}, io.Discard, io.Discard); code != 2 {
 		t.Errorf("no config: code %d", code)
@@ -299,7 +300,7 @@ func TestRunnerCommand(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	var errOut mcptest.LogBuffer
-	if code := run(ctx, []string{"runner", "-config", cfg(g.Name, me.Username)}, io.Discard, &errOut); code != 0 {
+	if code := run(ctx, []string{"runner", "-config", cfg(true)}, io.Discard, &errOut); code != 0 {
 		t.Errorf("code %d, stderr %s", code, errOut.String())
 	}
 	if !strings.Contains(errOut.String(), "runner running") || !strings.Contains(errOut.String(), "runner stopped") {
@@ -314,11 +315,11 @@ func TestPortalOptions(t *testing.T) {
 		"b": {Capabilities: []string{"store", "cache"}},
 		"c": {},
 	}}
-	opt := portalOptions(&cfg, slog.New(slog.DiscardHandler))
+	opt := portalOptions(&cfg, nil, nil, slog.New(slog.DiscardHandler))
 	if opt.Units == nil || opt.Cache == nil || opt.Changes == nil || opt.Records == nil {
 		t.Errorf("options = %+v", opt)
 	}
-	if opt := portalOptions(&gateway.Config{StateDir: t.TempDir()}, nil); opt.Units != nil || opt.Records != nil {
+	if opt := portalOptions(&gateway.Config{StateDir: t.TempDir()}, nil, nil, nil); opt.Units != nil || opt.Records != nil {
 		t.Errorf("options without kinds = %+v", opt)
 	}
 }

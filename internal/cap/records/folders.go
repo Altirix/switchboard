@@ -70,8 +70,8 @@ func cleanDir(dir string) string {
 }
 
 // Policy denies the reducer's files to every branch but the lead's.
-func (c *Capability) Policy(p gateway.Project, branch string, pol *gate.Policy) error {
-	l, err := c.units.LeadOf(p.Name)
+func (c *Capability) Policy(ctx context.Context, p gateway.Project, branch string, pol *gate.Policy) error {
+	l, err := c.units.LeadOf(ctx, p.Name)
 	if err != nil || (l != nil && l.Branch == branch) {
 		return err
 	}

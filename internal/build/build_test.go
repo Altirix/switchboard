@@ -2,105 +2,95 @@ package build
 
 import (
 	"context"
-	"log/slog"
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/remote"
 	"github.com/Altirix/switchboard/internal/runner"
-	"github.com/Altirix/switchboard/internal/runnertest"
 	"github.com/Altirix/switchboard/internal/testcmd"
 )
 
 func TestMain(m *testing.M) {
-	testcmd.Main(testcmd.Tools, runnertest.Commands)
+	testcmd.Main(testcmd.Tools)
 	os.Exit(m.Run())
 }
 
-// withRunner starts a runner with fake systemd tools. It gives the gateway's config and the build folder of the
-// build "B1" of project "app".
-func withRunner(t *testing.T) (*gateway.Config, string) {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "bd") //nolint:usetesting // t.TempDir holds the test's name: too long for a socket path.
-	if err != nil {
-		t.Fatal(err)
+// fakeRunner is a runner of builds that keeps each request and ends with code, or fails with err.
+type fakeRunner struct {
+	code int
+	err  error
+	got  []remote.BuildRequest
+}
+
+func (f *fakeRunner) run(ctx context.Context, r remote.BuildRequest) (int, error) {
+	f.got = append(f.got, r)
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	state, fake := filepath.Join(dir, "state"), filepath.Join(dir, "fake")
-	work := Dir(filepath.Join(state, "projects", "app"), "B1")
-	for _, d := range []string{fake, work} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	run := runnertest.Link(t, fake, "systemd-run")
-	ctl := runnertest.Link(t, fake, "systemctl")
-	rc := runner.Config{
-		Socket: filepath.Join(dir, "r.sock"), StateDir: state, Group: "switchboard", SystemdRun: run, Systemctl: ctl,
-		Kinds: map[string]runner.Kind{"re": {
-			User: "switchboard-server", Server: runner.Command{Command: []string{"/bin/server"}},
-			Cache: &runner.Command{Command: testcmd.Command(t, "write", "$OUT/a", "built\n"), Env: map[string]string{"OUT": "{out}"}},
-			View:  &runner.Command{Command: testcmd.Command(t, "exit", "3")},
-		}},
-	}
-	l, err := runner.Listen(context.Background(), rc, os.Getuid(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
-	go func() { _ = runner.NewServer(rc, slog.New(slog.DiscardHandler)).Serve(l) }()
-	return &gateway.Config{Runner: &gateway.RunnerClient{Socket: rc.Socket}}, work
+	return f.code, f.err
 }
 
 var app = gateway.Project{Name: "app", Kind: "re"}
 
-func TestABuildRunsThroughTheRunnerInItsFolder(t *testing.T) {
-	t.Parallel()
-	cfg, work := withRunner(t)
+// viewJob is the render of a commit of app.
+func viewJob() *Job {
+	return &Job{Project: app, Builder: runner.BuilderView, Vars: map[string]string{runner.VarCommit: strings.Repeat("c", 40)}}
+}
 
-	err := Exec(t.Context(), cfg, app, "B1", work, testcmd.Command(t, "write", "$OUT/a", "built\n"), []string{"OUT=" + work})
-	if err != nil {
+// localJob runs command without the runner.
+func localJob(command []string, env map[string]string) *Job {
+	return &Job{Project: app, Command: command, Env: env}
+}
+
+func TestABuildAsksTheRunnerForItsBuilder(t *testing.T) {
+	t.Parallel()
+	f := &fakeRunner{}
+
+	if err := Exec(t.Context(), f.run, viewJob(), "B1", t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile(filepath.Join(work, "a")) //nolint:gosec // G304: a file in the test's folder.
-	if err != nil || string(b) != "built\n" {
-		t.Errorf("the build's file = %q, %v", b, err)
+
+	want := remote.BuildRequest{Kind: "re", Project: "app", ID: "B1", Builder: runner.BuilderView, Vars: viewJob().Vars}
+	if len(f.got) != 1 || !reflect.DeepEqual(f.got[0], want) {
+		t.Errorf("requests = %+v", f.got)
 	}
 }
 
 func TestAFailedBuildNamesItsCodeAndUnit(t *testing.T) {
 	t.Parallel()
-	cfg, work := withRunner(t)
+	f := &fakeRunner{code: 3}
 
-	err := Exec(t.Context(), cfg, app, "B1", work, testcmd.Command(t, "exit", "3"), nil)
+	err := Exec(t.Context(), f.run, viewJob(), "B1", t.TempDir())
 
 	if err == nil || !strings.Contains(err.Error(), "code 3") || !strings.Contains(err.Error(), "switchboard-build-b1") {
 		t.Errorf("err = %v", err)
 	}
 }
 
-func TestABuildOutsideItsFolderIsRefused(t *testing.T) {
+func TestABuildPastItsTimeoutSaysSo(t *testing.T) {
 	t.Parallel()
-	cfg, _ := withRunner(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
 
-	err := Exec(t.Context(), cfg, app, "B1", t.TempDir(), testcmd.Command(t, "exit", "0"), nil)
+	err := Exec(ctx, (&fakeRunner{}).run, viewJob(), "B1", t.TempDir())
 
-	if err == nil || !strings.Contains(err.Error(), "not inside") {
+	if err == nil || !strings.Contains(err.Error(), "longer than its timeout") {
 		t.Errorf("err = %v", err)
 	}
 }
 
-func TestABuildPastItsTimeoutSaysSo(t *testing.T) {
+func TestARunnerErrorFailsTheBuild(t *testing.T) {
 	t.Parallel()
-	cfg, work := withRunner(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
+	f := &fakeRunner{err: errors.New("the runner's config has no view builder")}
 
-	err := Exec(ctx, cfg, app, "B1", work, testcmd.Command(t, "exit", "0"), nil)
+	err := Exec(t.Context(), f.run, viewJob(), "B1", t.TempDir())
 
-	if err == nil || !strings.Contains(err.Error(), "longer than its timeout") {
+	if err == nil || !strings.Contains(err.Error(), "runner's config") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -108,7 +98,7 @@ func TestABuildPastItsTimeoutSaysSo(t *testing.T) {
 func TestALocalBuildGivesTheEndOfItsOutputWhenItFails(t *testing.T) {
 	t.Parallel()
 
-	err := Exec(t.Context(), &gateway.Config{}, app, "B1", t.TempDir(), testcmd.Command(t, "exit", "1", "broken"), nil)
+	err := Exec(t.Context(), nil, localJob(testcmd.Command(t, "exit", "1", "broken"), nil), "B1", t.TempDir())
 
 	if err == nil || !strings.Contains(err.Error(), "broken") {
 		t.Errorf("err = %v", err)
@@ -122,7 +112,7 @@ func TestALocalBuildWithoutEnvironmentGetsNone(t *testing.T) {
 	// fail to write.
 	cmd := testcmd.Command(t, "write", filepath.Join(work, "path-$PATH"), "x")
 
-	err := Exec(t.Context(), &gateway.Config{}, app, "B1", work, cmd, nil)
+	err := Exec(t.Context(), nil, localJob(cmd, nil), "B1", work)
 
 	if _, statErr := os.Stat(filepath.Join(work, "path-")); err != nil || statErr != nil {
 		t.Fatalf("err = %v, %v: want a builder without the gateway's PATH", err, statErr)
@@ -208,13 +198,40 @@ func TestFilesOfAMissingFolderFails(t *testing.T) {
 	}
 }
 
-func TestABuilderThatTheRunnersConfigLacksIsRefused(t *testing.T) {
+func TestALocalBuildFillsInItsTemplates(t *testing.T) {
 	t.Parallel()
-	cfg, work := withRunner(t)
+	work := t.TempDir()
+	j := localJob(testcmd.Command(t, "write", "$OUT/{name}", "x"), map[string]string{"OUT": "{out}"})
+	j.Vars = map[string]string{runner.VarName: "a.bin"}
+	if err := os.MkdirAll(filepath.Join(work, "out"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 
-	err := Exec(t.Context(), cfg, app, "B1", work, testcmd.Command(t, "write", filepath.Join(work, "a"), "x"), nil)
+	if err := Exec(t.Context(), nil, j, "B1", work); err != nil {
+		t.Fatal(err)
+	}
 
-	if _, statErr := os.Stat(filepath.Join(work, "a")); err == nil || !strings.Contains(err.Error(), "runner's config") || statErr == nil {
-		t.Errorf("err = %v, the builder ran: %v", err, statErr == nil)
+	if _, err := os.Stat(filepath.Join(work, "out", "a.bin")); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestReplaceKeepsTheOldOutputWhenTheNewOneIsMissing(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "entry")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := replace(dir, filepath.Join(t.TempDir(), "gone")); err == nil {
+		t.Fatal("replace from a missing folder worked")
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Errorf("the old output is gone: %v", err)
+	}
+	if err := replace(dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(dir + "*"); len(left) != 0 {
+		t.Errorf("a purge left %v", left)
 	}
 }

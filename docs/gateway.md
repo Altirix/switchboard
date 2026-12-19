@@ -115,7 +115,8 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `git` | `git` | The git executable |
 | `relay.listen` | None | The address of the relay API. Only the relay's host may reach it. |
 | `relay.secretFile` | None | An absolute path. The file holds the relay's shared secret, at least 16 characters. |
-| `runner.socket` | None | An absolute path: the runner's socket. With it, the runner starts each server. See section 15. |
+| `runner.socket` | None | An absolute path. The gateway listens there, and the runner of its host dials it. With it, the runner starts each server. See section 15. |
+| `runner.tokenFile` | Required with `runner` | An absolute path: a file with the runner's token. The runner has the same token. |
 | `runners.listen` | None | The address that remote runners dial, such as `0.0.0.0:8403`. See section 16. |
 | `runners.certFile`, `runners.keyFile` | Required, unless `insecure` | Absolute paths of the listener's TLS certificate and key, in PEM |
 | `runners.insecure` | `false` | Plain TCP. Only for tests: the tokens go in clear. |
@@ -617,7 +618,7 @@ openssl rand -hex 32 > /var/lib/switchboard-host-tokens/tools
 
 | Rule | Detail |
 |---|---|
-| Where | `<stateDir>/hosts.json`, one file for all hosts the portal added. It has mode 0600, and the gateway's user owns it. It holds the name, the address and the token file of each host, but no token. |
+| Where | The state store, `<stateDir>/state.db` (section 13). It has mode 0600, and the gateway's user owns it. It holds the name, the address and the token file of each host, but no token. |
 | The token file | A file name in `portal.hostTokenDir`: 1 to 64 of a-z, 0-9, `-`, `_` and `.`, with no dot first. |
 | The token | One token in the file, at least 16 characters, with no spaces. White space at the ends is ignored. No page, API answer, log, event or audit entry holds it. |
 | The folder | The gateway's user or root must own it. The group and other users must not write to it: use mode 0700. Then only its owner can put a file or a link in it. |
@@ -633,7 +634,7 @@ The API is `GET` and `POST /api/v1/hosts`, then `PUT` and `DELETE /api/v1/hosts/
 
 #### Hosts from an older gateway
 
-An earlier build kept each token in `hosts.json`, with version 1. At its first start, a newer gateway moves each token to a file. The file is in `portal.hostTokenDir`, has the host's name and mode 0600. Then the gateway writes `hosts.json` again, with version 2 and no token. The log names each file that it made.
+An earlier build kept the hosts in `hosts.json`. Version 1 of the file also held each token. At its first start, a newer gateway moves the hosts into the store, and renames the file to `hosts.json.imported`. It moves each token of version 1 to a file. The file is in `portal.hostTokenDir`, has the host's name and mode 0600. The log names each file that it made.
 
 | Case | Result |
 |---|---|
@@ -760,7 +761,7 @@ The portal sends each image with a `sandbox` Content-Security-Policy, so a scrip
 
 ### 10.4 Scopes and the edge's check
 
-A scope gives an agent one key for a set of projects and profiles. The key opens nothing else. The hub keeps the scopes in `<stateDir>/scopes.json`, with mode 0600. A single gateway is its own hub.
+A scope gives an agent one key for a set of projects and profiles. The key opens nothing else. The hub keeps the scopes in its state store, `<stateDir>/state.db`, with mode 0600. A `scopes.json` of an older gateway moves into the store at the first start. A single gateway is its own hub.
 
 | Part | Detail |
 |---|---|
@@ -857,7 +858,7 @@ The API is `GET` and `POST /api/v1/scopes`, then `GET`, `PATCH` and `DELETE /api
 
 ## 11. Units
 
-A unit is a part of a project, such as a board or a sample. One session holds a unit at a time. The `units` capability keeps the claims in `<stateDir>/projects/<p>/claims.json`. A kind sets the rules in its `units` field:
+A unit is a part of a project, such as a board or a sample. One session holds a unit at a time. The `units` capability keeps the claims in the state store (section 13). A kind sets the rules in its `units` field:
 
 ```json
 "units": {
@@ -935,7 +936,7 @@ The owner can also resolve a request on the portal's Changes page. The API is `P
 
 A notice rides on the next result of any tool, as a text block that starts with `Switchboard notice:`. A session with a GET stream also gets it at once as `notifications/message`.
 
-The state is in `<stateDir>/projects/<p>/shared.json`. These limits apply:
+The state is in the state store (section 13). These limits apply:
 
 | Limit | Value |
 |---|---|
@@ -974,7 +975,7 @@ The lead may:
 ]}
 ```
 
-A plan unit replaces a discovered unit with the same id. A plan that is not valid is left out whole, and `list_units` gives the reason in `planError`. The plan is JSON, not YAML, so the gateway needs no YAML parser. A plan has at most 1000 units and 1 MiB.
+A unit can be inside another unit, such as a sheet in a board folder. The unit with the longest path then owns the path. The claim on touch, the read-only binds of the runner and the gate use this rule. Thus the holder of the sheet can change and push the sheet, but no other file of the board. A plan unit replaces a discovered unit with the same id. A plan that is not valid is left out whole, and `list_units` gives the reason in `planError`. The plan is JSON, not YAML, so the gateway needs no YAML parser. A plan has at most 1000 units and 1 MiB.
 
 ### 11.3 Submit
 
@@ -1058,7 +1059,7 @@ With a template in `dir`, the record's sample gives its folder. The unit that ow
 
 The record goes to `<dir><session>.jsonl` when the session may write there. That is so when the session holds the unit whose `ranges` own the address. When no unit owns the address, the session must hold a unit. The lead may write anywhere. Any other record goes to `<dir>rejected-<session>.jsonl`, and the agent gets a notice. This is the commit filter of design.md section 9.2. A save commits the files with the rest of the work.
 
-The lead merges the workers' branches into its own branch, then calls `reduce_records`. It reads each `<dir>*.jsonl` but the rejected files. It reads `merged.jsonl` too, so records of a file that a branch no longer holds stay. A record in two files counts once. It writes `<dir>merged.jsonl` and `<dir>conflicts.md`. With a template, it merges each sample's folder on its own. These rules apply in order:
+The lead merges the workers' branches into its own branch, then calls `reduce_records`. It reads each `<dir>*.jsonl` but the rejected files. It reads `merged.jsonl` too, so records of a file that a branch no longer holds stay. A record in two files counts once. The gateway also keeps each record that it writes in a journal in its store. The files only say which records a branch has. The reducer takes each record from the journal. It leaves out a line that the journal does not have, or that differs from it. It also leaves out a rejected record in any file. The agent can change its files, so this keeps a worker from taking the lead's authority. `reduce_records` tells the lead how many lines it left out. It writes `<dir>merged.jsonl` and `<dir>conflicts.md`. With a template, it merges each sample's folder on its own. These rules apply in order:
 
 1. A session's later record for an address and kind replaces its earlier one.
 2. A record of the lead with `supersedes` replaces that record, and wins its address and kind. The unit that owns the address can do the same.
@@ -1067,7 +1068,7 @@ The lead merges the workers' branches into its own branch, then calls `reduce_re
 
 `reduce_records` lists the conflicts with their record ids. The lead picks a winner with `pick`, a record id. The gateway then adds a lead record that supersedes it, and merges again. Only the lead's branch may push `merged.jsonl` and `conflicts.md`: the gate refuses them from other branches.
 
-The gateway keeps the conflicts of the lead's last merge in `<stateDir>/projects/<p>/records.json`. `list_changes` gives them in `recordConflicts`, when the kind also has `shared`. The portal's units page shows them. The owner can pick a winner there, or with `POST /api/v1/projects/<p>/picks` and `{"id": "<record id>"}`. The audit log records it, and the lead gets a notice. The lead's next merge adds a lead record for each pick that its work tree holds. `GET /api/v1/projects/<p>/conflicts` gives the conflicts.
+The gateway keeps the conflicts of the lead's last merge in the state store (section 13). `list_changes` gives them in `recordConflicts`, when the kind also has `shared`. The portal's units page shows them. The owner can pick a winner there, or with `POST /api/v1/projects/<p>/picks` and `{"id": "<record id>"}`. The audit log records it, and the lead gets a notice. The lead's next merge adds a lead record for each pick that its work tree holds. `GET /api/v1/projects/<p>/conflicts` gives the conflicts.
 
 The reducer also runs when a unit is submitted, before the save:
 
@@ -1176,7 +1177,7 @@ The hub's Hosts page shows "Not ready" and the failed checks for each host that 
 
 ## 13. Crash recovery
 
-The gateway keeps its state in one SQLite database, `<stateDir>/state.db`, in WAL mode. It holds the projects, the session records, the parked sessions, the kind limits and the held scopes. It also holds the deploy keys, the relay's reports and the outbox of commands for the relay. A change that touches more than one of them is one transaction. A failed change leaves the store as it was. At start, the gateway moves each JSON file of an older version into the store once. Then it renames the file to `<name>.imported`. The file `projects.json` is the exception. The gateway reads it only into an empty store. It keeps the file as a readable copy of the projects. It writes the file again after each change.
+The gateway keeps its state in one SQLite database, `<stateDir>/state.db`, in WAL mode. It holds the projects, the session records, the parked sessions, the kind limits and the held scopes. It also holds the deploy keys, the relay's reports and the outbox of commands for the relay. The capabilities keep their state of each project there too: the claims, the shared units and the records. On the hub, it also holds the scopes and the hosts that the portal added. The file has mode 0600: it holds the hashes of the scope keys. When a project is removed, all its state goes in one transaction. A change that touches more than one of them is one transaction. A failed change leaves the store as it was. At start, the gateway moves each JSON file of an older version into the store once. Then it renames the file to `<name>.imported`. The file `projects.json` is the exception. The gateway reads it only into an empty store. It keeps the file as a readable copy of the projects. It writes the file again after each change.
 
 Each session has a private directory, `<stateDir>/projects/<project>/private/<session>`. The server does not use it. The gateway writes the session's record to the store when the session is prepared. The workspace capability writes `workspace.json` in the private directory, with the branch. At start, the gateway reads each session directory, and the records of the store.
 
@@ -1223,17 +1224,19 @@ The body limit applies only while the gateway reads a request body. A GET stream
 
 The runner is a small root service. It starts each server in a transient systemd unit, as another user. The NixOS module sets it up. See [nixos.md](nixos.md), section 4.
 
+The runner of the gateway's host is a shared runner. It is the remote runner of section 16, with `shared` set. It speaks the same protocol, but it dials the gateway's unix socket, not a TCP port. Root thus listens on no socket. Only the gateway's user and root may enter the socket's folder.
+
 ```bash
 switchboard runner -config /etc/switchboard/runner.json
 ```
 
-With `-check`, the runner checks the config and exits, as the gateway does (section 2.1). It does not open the socket, find the socket group, or find the users of the kinds. The runner does these at start or when it starts a unit.
+With `-check`, the runner checks the config and exits, as the gateway does (section 2.1). It does not read the token, or find the group or the users of the kinds. The runner does these at start or when it starts a unit.
 
 ```json
 {
-  "socket": "/run/switchboard-runner/runner.sock",
-  "socketGroup": "switchboard",
-  "socketUser": "switchboard",
+  "gateway": "unix:/run/switchboard-gateway/runner.sock",
+  "shared": true,
+  "tokenFile": "/run/credentials/switchboard-runner.service/token",
   "stateDir": "/var/lib/switchboard",
   "group": "switchboard",
   "kinds": {
@@ -1245,32 +1248,38 @@ With `-check`, the runner checks the config and exits, as the gateway does (sect
 }
 ```
 
+The fields are those of section 16, with these changes:
+
 | Field | Default | Meaning |
 |---|---|---|
-| `socket` | Required | An absolute path. The runner makes the socket. |
-| `socketGroup` | Required | Only this group may open the socket. Use the gateway's group. |
-| `socketUser` | Required | The runner answers only the processes of this user. Use the gateway's user. The servers are in the socket's group too, so the group alone does not keep them out. |
+| `gateway` | Required | `unix:` and the absolute path of the gateway's `runner.socket` |
+| `shared` | Required | `true` |
+| `name` | `local` | Only the shared runner has this name. The gateway's `runners.remote` cannot use it. |
+| `certSha256`, `caFile`, `insecure` | None | Not allowed. A unix socket has no TLS. |
 | `stateDir` | Required | The gateway's `stateDir` |
 | `group` | Required | The group of each server. Use the gateway's group. |
-| `systemdRun`, `systemctl` | From `PATH` | The systemd tools |
-| `kinds.<name>.user` | Required | The user of this kind's servers. It cannot be root or the `socketUser`. |
-| `kinds.<name>.memoryMax`, `kinds.<name>.tasksMax` | None | The cap of each unit of the kind, as systemd writes it, such as `2G` and `512` |
-| `kinds.<name>.server` | Required | The kind's `server` of the gateway's config: `command` and `env` |
-| `kinds.<name>.endpoints.<e>.server` | None | The `server` of each endpoint that has a server of its own |
-| `kinds.<name>.sidecars.<s>` | None | The `command` and `env` of each sidecar |
-| `kinds.<name>.cache`, `kinds.<name>.view` | None | The `command` and `env` of the cache's builder, and of a render view's builder |
+| `kinds.<name>.user` | Required | The user of this kind's servers. It cannot be root or the gateway's user. |
+| `kinds.<name>.cache`, `kinds.<name>.view` | None | The `command` and `env` of the cache's builder, and of a render view's builder. Only a shared runner has them. |
+
+The gateway's config names the socket and the token:
+
+```json
+{"runner": {"socket": "/run/switchboard-gateway/runner.sock", "tokenFile": "/run/credentials/switchboard-gateway.service/runner-local-token"}}
+```
+
+The gateway makes the socket with mode `0600`. The runner reads the user of the socket's other end from the kernel. It refuses a gateway that runs as the user of a kind. The units of that kind could otherwise read the gateway's state.
 
 The commands are a copy of the gateway's commands for the kind. The NixOS module writes them from the gateway's `kinds`, so you write them once. The runner starts no other program.
 
-The gateway sends one request for each server. The request names the kind, the project, the session, the command and the env. The runner refuses a request when:
+The gateway sends no command. Each request names the kind, the project, the session and the endpoint. The runner takes the command and its env from its own config. It refuses a request when:
 
-- The kind is not in its config
+- The kind or the endpoint is not in its config
 - A name has characters outside its rules
-- The command is not one of the kind's commands in the runner's config
-- The env has a variable that is not in the command's `env`, and is not a `SWITCHBOARD_` variable
-- A template has a value that the runner does not allow
-- The session folder or the working directory is not a real folder in the state directory
+- The working directory is not a real folder in the session's folder
+- A locked path is not in the session's folder
 - A unit with the same name is live
+
+A shared runner runs a session in the gateway's session folder, `projects/<project>/sessions/<session>`. The gateway makes the folder. A remote runner uses a folder of its own, and refuses a working directory and locked paths.
 
 The runner fills in each template only with a value that it checks itself:
 
@@ -1306,9 +1315,9 @@ systemd resolves each path again after the runner's check. So a unit of the sess
 
 - It gives the locked paths at the start as `ReadOnlyPaths`. systemd resolves them in the unit's own view. A link can then only make a folder of that view read only.
 - Before a `systemctl bind`, it freezes `switchboard.slice` with `systemctl freeze`. It checks the path only when systemd says that the slice is frozen. It thaws the slice after the bind. If the slice does not freeze, the runner refuses the bind. Each bind stops all the units for a short time.
-- The gateway gives the session's socket folder the sticky bit. A unit can then not rename the gateway's `tmp` folder in it. The runner refuses a `tmp` folder that is a link, or that the gateway does not own. It also refuses one in a socket folder that the units can write without the sticky bit.
+- The runner gives the session's socket folder the sticky bit. A unit can then not rename the runner's `tmp` folder in it. The runner refuses a `tmp` folder that is a link.
 
-A cache build runs with `systemd-run --wait`, in the unit `switchboard-build-<id>`. It is not connected to the gateway. Its output goes to the journal. The unit binds only the build's folder, sees the samples read only, and has `PrivateNetwork=yes`. The runner sends the exit code to the gateway when the unit ends.
+The gateway asks the shared runner for a build. The request names the kind, the project, the build, the builder (`cache` or `view`) and its values. A cache build runs with `systemd-run --wait`, in the unit `switchboard-build-<id>`. It is not connected to the gateway. Its output goes to the journal. The unit binds only the build's folder, sees the samples read only, and has `PrivateNetwork=yes`. The runner sends the exit code to the gateway when the unit ends. When the gateway cancels the request, the runner kills the unit.
 
 With the runner, each sidecar runs in a unit of its own, `switchboard-sidecar-<session>-<name>`. The probe's sidecars use `switchboard-sidecar-probe-<kind>-<name>`. The probe of an endpoint with its own server adds `_<endpoint>` to the kind in these names, such as `switchboard-probe-<kind>_<endpoint>`. No kind has a `_` in its name, so two probes never share a unit. A sidecar's unit has the same user, limits, folders and hardening as the server's unit. Its input is empty. Its output goes to the gateway's log.
 
@@ -1322,15 +1331,9 @@ curl -X PUT -H 'X-Portal-Request: 1' -d '{"memoryMax":"1G","tasksMax":"256"}' ht
 
 An empty field takes the cap. The gateway keeps the limits in its store. Each spawn of a session's server or sidecar sends them to the runner. The runner refuses a spawn above the cap. A project's `memoryMax` can lower the memory of its own sessions more (section 5). The probe and the cache builds always get the cap. Only units that start after a change get it. If Nix lowers the cap below a saved limit, the cap applies.
 
-The gateway reads the caps from its own config, to check a change and to show it:
+The runner tells the gateway its caps when it connects. Before then, the gateway refuses a change of the limits. Without the runner, a kind has no unit limits, and the request gives 409.
 
-```json
-{"runner": {"socket": "/run/switchboard-runner/runner.sock", "caps": {"firmware": {"memoryMax": "2G", "tasksMax": "512"}}}}
-```
-
-The NixOS module writes `runner.caps` from `runner.kinds`. Without the runner, a kind has no unit limits, and the request gives 409.
-
-The gateway makes the socket folder `sock/<session>` with mode `1770`: the sticky bit keeps a unit from renaming the gateway's entries. The runner binds it into each unit of the session. Thus the server, the sidecars and the gateway reach the sockets through the group.
+The runner makes the socket folder `sock/<session>` with mode `1770`: the sticky bit keeps a unit from renaming the runner's entries. The runner binds it into each unit of the session. Thus the server, the sidecars and the gateway reach the sockets through the group.
 
 The gateway makes a locked path read only in the server's unit and in each sidecar's unit. Thus a sidecar cannot change a unit that the session does not hold.
 

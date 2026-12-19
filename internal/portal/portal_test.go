@@ -25,11 +25,11 @@ func TestNewNeedsAPortal(t *testing.T) {
 	e := newEnv(t)
 	cfg := e.cfg
 	cfg.Portal = nil
-	if _, err := New(e.srv, cfg, e.portal.store, Options{}); err == nil {
+	if _, err := New(t.Context(), e.srv, cfg, e.portal.store, Options{}); err == nil {
 		t.Error("New without a portal config must fail")
 	}
 	cfg.Portal = &gateway.PortalListener{TrustedProxies: []string{"nonsense"}}
-	if _, err := New(e.srv, cfg, e.portal.store, Options{}); err == nil {
+	if _, err := New(t.Context(), e.srv, cfg, e.portal.store, Options{}); err == nil {
 		t.Error("New with a bad proxy must fail")
 	}
 }
