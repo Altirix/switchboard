@@ -79,6 +79,25 @@ func TestRequiredScopesRefuseARequestWithoutOne(t *testing.T) {
 	scopeRefused(t, r)
 }
 
+// Without a scope that admits it, a caller must not learn which projects the gateway has.
+func TestARefusedCallerCannotTellAMissingProject(t *testing.T) {
+	t.Parallel()
+	for name, headers := range map[string][]string{
+		"no scope":                  nil,
+		"a scope without a project": {HeaderScope, "board"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := scopeEnv(t, ScopesRequired, 0)
+			e.url = e.http.URL + "/missing/mcp"
+
+			r := e.do(http.MethodPost, "", initBody, headers...)
+
+			scopeRefused(t, r)
+		})
+	}
+}
+
 func TestOptionalScopesLetARequestWithoutOneIn(t *testing.T) {
 	t.Parallel()
 	e := scopeEnv(t, ScopesOptional, 0)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -42,6 +43,14 @@ func readOnlyHost(args []string) int {
 	}
 	_, _ = fmt.Fprintln(os.Stderr, "read-only-host:", err)
 	return 1
+}
+
+// silent is a host that answers nothing: it waits for SIGTERM and writes no byte.
+func silent([]string) int {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGTERM)
+	<-c
+	return 0
 }
 
 func (w *world) check(project string) gateway.AccessCheck {

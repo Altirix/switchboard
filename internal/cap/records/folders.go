@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Altirix/switchboard/internal/cap/kit"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -121,8 +122,5 @@ func errText(text string) error {
 	if text == "" {
 		return nil
 	}
-	if len(text) > 500 {
-		text = text[:500] + "…"
-	}
-	return errors.New(text)
+	return errors.New(kit.Clip(text, 500))
 }

@@ -42,36 +42,19 @@ func Inspect(ctx context.Context, s *gateway.Session) (d Details, ok bool, err e
 		return Details{}, true, err
 	}
 	if head != "" {
-		if d.Commits, err = commits(ctx, c, s, work); err != nil {
+		log, err := g.Run(ctx, work, "log", "-"+strconv.Itoa(maxCommits), "--format=%H%x09%ct%x09%s", "HEAD", "--")
+		if err != nil {
 			return Details{}, true, err
 		}
+		for line := range strings.SplitSeq(strings.TrimSpace(log), "\n") {
+			if f := strings.SplitN(line, "\t", 3); len(f) == 3 {
+				unix, _ := strconv.ParseInt(f[1], 10, 64)
+				d.Commits = append(d.Commits, Commit{ID: f[0], Subject: f[2], When: time.Unix(unix, 0).UTC()})
+			}
+		}
 	}
+	// Each changed file is one line: a name with a newline is quoted.
 	status, err := g.Run(ctx, work, "status", "--porcelain=v1", "--untracked-files=all")
-	if err != nil {
-		return Details{}, true, err
-	}
-	for line := range strings.SplitSeq(status, "\n") {
-		if line != "" {
-			d.Changed++
-		}
-	}
-	return d, true, nil
-}
-
-// commits gives the last commits of the clone's HEAD, newest first.
-func commits(ctx context.Context, c *Capability, s *gateway.Session, work string) ([]Commit, error) {
-	log, err := c.repo(s).Run(ctx, work, "log", "-"+strconv.Itoa(maxCommits), "--format=%H%x09%ct%x09%s", "HEAD", "--")
-	if err != nil {
-		return nil, err
-	}
-	var out []Commit
-	for line := range strings.SplitSeq(strings.TrimSpace(log), "\n") {
-		f := strings.SplitN(line, "\t", 3)
-		if len(f) != 3 {
-			continue
-		}
-		unix, _ := strconv.ParseInt(f[1], 10, 64)
-		out = append(out, Commit{ID: f[0], Subject: f[2], When: time.Unix(unix, 0).UTC()})
-	}
-	return out, nil
+	d.Changed = strings.Count(status, "\n")
+	return d, true, err
 }

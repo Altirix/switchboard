@@ -22,6 +22,10 @@ func TestHelperEdges(t *testing.T) {
 	if short("123456789012") != "123456789012" || short("1234567890123") != "1234…0123" {
 		t.Errorf("short = %q, %q", short("123456789012"), short("1234567890123"))
 	}
+	// A peer can send a session id shorter than the Views page shows, which slice made an error of the whole page.
+	if head("abc", 6) != "abc" || head("abcdefgh", 6) != "abcdef" {
+		t.Errorf("head = %q, %q", head("abc", 6), head("abcdefgh", 6))
+	}
 	active := gateway.SessionInfo{Status: gateway.Status{State: gateway.StateBound, LastActive: now.Add(-activeFor + 1)}}
 	if uiState(active, now).Key != "active" {
 		t.Error("just inside the active time")

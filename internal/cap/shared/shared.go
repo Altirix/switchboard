@@ -36,6 +36,7 @@ const (
 	maxPatch   = 64 << 10
 	maxOpen    = 500
 	maxListed  = 100
+	maxNotice  = 200
 	gitTimeout = 30 * time.Second
 )
 
@@ -129,17 +130,6 @@ type (
 	}
 )
 
-// args reads a tool's arguments, refusing unknown keys.
-func args[T any](raw json.RawMessage) (T, error) {
-	var v T
-	d := json.NewDecoder(strings.NewReader(string(raw)))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&v); err != nil {
-		return v, fmt.Errorf("arguments: %w", err)
-	}
-	return v, nil
-}
-
 // lookup gives the project's units and its claims.
 func (c *Capability) lookup(ctx context.Context, p gateway.Project) ([]units.Unit, []unitscap.Claim, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
@@ -166,6 +156,8 @@ func holder(claims []unitscap.Claim, unit string) (unitscap.Claim, bool) {
 func (c *Capability) sharedUnit(list []units.Unit, id string) (units.Unit, error) {
 	u, ok := units.Find(list, id)
 	switch {
+	case !units.ValidID(id):
+		return u, errors.New("that is not a unit id: call list_units")
 	case !ok:
 		return u, fmt.Errorf("%s is not a unit of this project: call list_units", id)
 	case !c.cfg.IsShared(id):

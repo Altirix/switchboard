@@ -25,6 +25,13 @@ func (s *Session) bind(ctx context.Context) (*child.Process, error) {
 	defer s.bindLock.Unlock()
 	s.mu.Lock()
 	st, proc := s.state, s.proc
+	if st == StateNew {
+		// The end path cancels the start through binding, so a server that hangs in initialize stops with the session.
+		var cancel context.CancelCauseFunc
+		ctx, cancel = context.WithCancelCause(ctx)
+		defer cancel(nil)
+		s.binding = cancel
+	}
 	s.mu.Unlock()
 	switch st {
 	case StateBound:
@@ -35,34 +42,23 @@ func (s *Session) bind(ctx context.Context) (*child.Process, error) {
 	default:
 		return nil, errGone
 	}
-	// The end path cancels the start through binding, so a server that hangs in initialize stops with the session.
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	s.mu.Lock()
-	if s.state != StateNew {
-		s.mu.Unlock()
-		return nil, errGone
-	}
-	s.binding = cancel
-	s.mu.Unlock()
 	proc, err := s.start(ctx)
 	s.mu.Lock()
 	s.binding = nil
-	if err == nil && s.state != StateNew {
-		s.mu.Unlock()
+	left := s.state != StateNew
+	if err == nil && !left {
+		s.state, s.proc = StateBound, proc
+	}
+	s.mu.Unlock()
+	switch {
+	case left && err == nil:
 		proc.Stop(s.grace())
 		return nil, errGone
-	}
-	if err != nil {
-		left := s.state != StateNew
-		s.mu.Unlock()
-		if left {
-			return nil, errGone
-		}
+	case left:
+		return nil, errGone
+	case err != nil:
 		return nil, err
 	}
-	s.state, s.proc = StateBound, proc
-	s.mu.Unlock()
 	go s.watch(proc)
 	s.srv.opt.Log.Info("session bind", "session", s.id, "project", s.project.Name)
 	return proc, nil
@@ -139,7 +135,7 @@ func (s *Session) spawn(ctx context.Context, spec child.Spec) (*child.Process, e
 		return nil, err
 	}
 	req := runner.Request{Kind: s.project.Kind, Project: s.project.Name, Session: s.id, Locked: s.locked(ctx), Limits: s.srv.spawnLimits(s.project.Project)}
-	spec.Path, spec.Args, spec.Dir, spec.Env = s.endpoint.server.Command[0], s.endpoint.args(expand), s.Workdir(), s.env(expand)
+	spec.Path, spec.Args, spec.Dir, spec.Env = s.endpoint.server.Command[0], expandAll(expand, s.endpoint.server.Command[1:]), s.Workdir(), s.env(expand)
 	return s.srv.startServer(ctx, req, spec, s.grace())
 }
 
@@ -176,13 +172,13 @@ func templates(session, project, work, home string, sockets map[string]string) f
 	return strings.NewReplacer(pairs...).Replace
 }
 
-// args are the server's arguments, with the templates replaced.
-func (e *endpoint) args(expand func(string) string) []string {
-	args := make([]string, 0, len(e.server.Command))
-	for _, a := range e.server.Command[1:] {
-		args = append(args, expand(a))
+// expandAll gives each string of list with the templates replaced.
+func expandAll(expand func(string) string, list []string) []string {
+	out := make([]string, 0, len(list))
+	for _, a := range list {
+		out = append(out, expand(a))
 	}
-	return args
+	return out
 }
 
 // env is the endpoint's environment, with templates replaced, and the session's variables, sorted so the order does

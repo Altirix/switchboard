@@ -34,10 +34,20 @@ type serverIO struct {
 	orphan *time.Timer
 }
 
-// readLines passes each whole line of r to out, then closes out. A line longer than maxLineBytes goes, all of it:
-// the gateway would refuse it.
+// readLines passes each whole line of r to out, then closes out.
 func readLines(r io.Reader, out chan<- []byte) {
 	defer close(out)
+	_ = eachLine(r, func(line []byte) error {
+		out <- line
+		return nil
+	})
+}
+
+// eachLine calls fn with each whole line of r, its end included, until r ends or fn fails. A line longer than
+// maxLineBytes goes, all of it: the other side would refuse it, and it is never held whole. So a peer that sends no
+// line end cannot fill the memory. A part of a line at the end of r is dropped. It gives nil when r ends, else the
+// error of r or of fn. fn may keep the line.
+func eachLine(r io.Reader, fn func(line []byte) error) error {
 	br := bufio.NewReaderSize(r, 64<<10)
 	var line []byte
 	tooLong := false
@@ -52,11 +62,16 @@ func readLines(r io.Reader, out chan<- []byte) {
 		switch {
 		case err == nil:
 			if !tooLong {
-				out <- line
+				if err := fn(line); err != nil {
+					return err
+				}
 			}
 			line, tooLong = nil, false
-		case !errors.Is(err, bufio.ErrBufferFull):
-			return
+		case errors.Is(err, bufio.ErrBufferFull):
+		case errors.Is(err, io.EOF):
+			return nil
+		default:
+			return err
 		}
 	}
 }
@@ -110,26 +125,13 @@ func (s *serverIO) serve(w http.ResponseWriter, r *http.Request) (broke bool) {
 // input passes each whole line of the stream to the server. The end of the stream's body closes the server's input:
 // the gateway closed it. A broken stream leaves the input open, and drops the part of a line that it holds.
 func (s *serverIO) input(body io.Reader) {
-	br := bufio.NewReaderSize(body, 64<<10)
-	var line []byte
-	for {
-		chunk, err := br.ReadSlice('\n')
-		line = append(line, chunk...)
-		switch {
-		case err == nil:
-			s.inMu.Lock()
-			_, err = s.stdin.Write(line)
-			s.inMu.Unlock()
-			if err != nil {
-				return
-			}
-			line = nil
-		case errors.Is(err, bufio.ErrBufferFull):
-		case errors.Is(err, io.EOF):
-			_ = s.stdin.Close()
-			return
-		default:
-			return
-		}
+	err := eachLine(body, func(line []byte) error {
+		s.inMu.Lock()
+		defer s.inMu.Unlock()
+		_, err := s.stdin.Write(line)
+		return err
+	})
+	if err == nil {
+		_ = s.stdin.Close()
 	}
 }

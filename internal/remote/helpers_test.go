@@ -101,7 +101,7 @@ func newRig(t *testing.T, edit func(*Config)) *rig {
 	if edit != nil {
 		edit(&cfg)
 	}
-	must(t, cfg.complete())
+	must(t, errors.Join(cfg.completeAll()...))
 	logs := &syncBuffer{}
 	a, err := New(cfg, "test", slog.New(slog.NewTextHandler(logs, nil)))
 	must(t, err)

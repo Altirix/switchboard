@@ -54,10 +54,8 @@ func (r *Relay) ensureKey(project string) (string, error) {
 		return "", err
 	}
 	// The private key first: a public key without it would hide a missing private key.
+	// WriteFileAtomic makes the file with mode 0600.
 	if err := gateway.WriteFileAtomic(path, priv); err != nil {
-		return "", err
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
 		return "", err
 	}
 	if err := gateway.WriteFileAtomic(path+".pub", []byte(pub+"\n")); err != nil {
@@ -81,20 +79,26 @@ func (r *Relay) reportKeys(ctx context.Context) {
 		r.mu.Lock()
 		seen := r.reported[p.Name] == pub
 		r.mu.Unlock()
-		if seen {
-			continue
+		if !seen {
+			r.reportKey(ctx, p.Name, pub, 0)
 		}
-		if r.report(ctx, gateway.Report{Type: gateway.EventDeployKey, Project: p.Name, Detail: pub}) {
-			r.mu.Lock()
-			r.reported[p.Name] = pub
-			r.mu.Unlock()
-		}
+	}
+}
+
+// reportKey sends a project's public key, as the answer to the request answers or to none, and notes that the gateway
+// has it.
+func (r *Relay) reportKey(ctx context.Context, name, pub string, answers int64) {
+	if r.report(ctx, gateway.Report{Type: gateway.EventDeployKey, Project: name, Detail: pub, Answers: answers}) {
+		r.mu.Lock()
+		r.reported[name] = pub
+		r.mu.Unlock()
 	}
 }
 
 // removeKey deletes the key of a removed project. A key made while deployKeys was on goes too, when it is off now.
 func (r *Relay) removeKey(project string) {
-	if !validProject(project) {
+	// A name from an event could leave the keys folder.
+	if !gateway.ValidName(project) {
 		return
 	}
 	r.mu.Lock()
@@ -141,16 +145,9 @@ func (r *Relay) rotate(ctx context.Context, name string, answers int64) string {
 	if err != nil {
 		return "cannot make the deploy key: " + err.Error()
 	}
-	if r.report(ctx, gateway.Report{Type: gateway.EventDeployKey, Project: name, Detail: pub, Answers: answers}) {
-		r.mu.Lock()
-		r.reported[name] = pub
-		r.mu.Unlock()
-	}
+	r.reportKey(ctx, name, pub, answers)
 	return ""
 }
-
-// validProject refuses a name from an event that could leave the keys folder.
-func validProject(name string) bool { return gateway.ValidName(name) }
 
 // accessReport checks the project's access to its remote and reports the result to the request answers. It reads the
 // projects first, so that the check uses the project's repo as it is now.
@@ -168,35 +165,23 @@ func (r *Relay) accessReport(ctx context.Context, name string, answers int64) {
 // checkAccess reads the remote's branches, then makes a dry-run push of an empty commit to a test branch. The
 // remote checks the key's write access for the dry run, but takes nothing.
 func (r *Relay) checkAccess(ctx context.Context, p gateway.RelayProject) string {
-	if p.Repo == "" {
-		return gateway.AccessRefused + ": the project has no repo"
-	}
 	dir, err := r.repo(ctx, p)
 	if err != nil {
 		return gateway.AccessRefused + ": " + err.Error()
 	}
-	if _, err := r.remote(ctx, dir, p, "ls-remote", "--heads", "--end-of-options", p.Repo); err != nil {
-		return gateway.AccessRefused + ": " + gitReason(err)
+	if err := r.remote(ctx, dir, p, []string{"ls-remote", "--heads"}); err != nil {
+		return gateway.AccessRefused + ": " + gitx.Reason(err)
 	}
-	tree, err := r.git.RunInput(ctx, dir, nil, strings.NewReader(""), "mktree")
+	tree, err := r.emptyTree(ctx, dir)
 	if err != nil {
 		return gateway.AccessRefused + ": " + err.Error()
 	}
-	commit, err := r.git.Run(ctx, dir, "commit-tree", "-m", "switchboard access check", strings.TrimSpace(tree))
+	commit, err := r.git.Run(ctx, dir, "commit-tree", "-m", "switchboard access check", tree)
 	if err != nil {
 		return gateway.AccessRefused + ": " + err.Error()
 	}
-	spec := strings.TrimSpace(commit) + ":" + accessRef
-	if _, err := r.remote(ctx, dir, p, "push", "--dry-run", "--quiet", "--no-verify", "--end-of-options", p.Repo, spec); err != nil {
-		return gateway.AccessReadOnly + ": " + gitReason(err)
+	if err := r.remote(ctx, dir, p, []string{"push", "--dry-run", "--quiet", "--no-verify"}, strings.TrimSpace(commit)+":"+accessRef); err != nil {
+		return gateway.AccessReadOnly + ": " + gitx.Reason(err)
 	}
 	return gateway.AccessOK
-}
-
-// gitReason is the remote's own message of a failed git command, or the error when git wrote none.
-func gitReason(err error) string {
-	if ge, ok := errors.AsType[*gitx.Error](err); ok {
-		return cmp.Or(strings.TrimSpace(ge.Stderr), err.Error())
-	}
-	return err.Error()
 }

@@ -14,7 +14,7 @@ func (p *Portal) changeRoutes(m *http.ServeMux, host string) {
 		return
 	}
 	m.HandleFunc("GET /api/v1/projects/{project}/changes", p.apiChanges)
-	m.HandleFunc("POST /api/v1/projects/{project}/changes/{id}", p.apiResolve)
+	m.HandleFunc("POST /api/v1/projects/{project}/changes/{id}", jsonAPI("change", http.StatusOK, p.apiResolve))
 	m.HandleFunc("GET "+host+"/changes", p.changesPage)
 	m.HandleFunc("POST "+host+"/changes/resolve", p.resolveForm)
 }
@@ -58,21 +58,18 @@ func (p *Portal) resolveChange(r *http.Request, name, id, status, note string) (
 	return ch, nil
 }
 
-func (p *Portal) apiResolve(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Status string `json:"status"`
-		Note   string `json:"note"`
-	}
-	if err := decodeJSON(w, r, "change", &body); err != nil {
-		apiError(w, err)
-		return
-	}
-	ch, err := p.resolveChange(r, r.PathValue("project"), r.PathValue("id"), body.Status, body.Note)
-	answer(w, http.StatusOK, ch, err)
+// resolution is the body of a change's resolution.
+type resolution struct {
+	Status string `json:"status"`
+	Note   string `json:"note"`
+}
+
+func (p *Portal) apiResolve(r *http.Request, body resolution) (any, error) {
+	return p.resolveChange(r, r.PathValue("project"), r.PathValue("id"), body.Status, body.Note)
 }
 
 func (p *Portal) changesPage(w http.ResponseWriter, r *http.Request) {
-	projects, project := p.pickProject(r, sharedcap.Name)
+	projects, project := p.pickProject(r, func(kind string) bool { return p.hasCapability(kind, sharedcap.Name) })
 	data := map[string]any{"Projects": projects, "Project": project}
 	if project != "" {
 		list, err := p.changesOf(project)

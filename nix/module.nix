@@ -146,8 +146,11 @@ let
       touch $out
     '';
 
-  # Settings that both services share. Each service may run a child as its own user, so it gets a private /tmp.
+  # Settings that every service shares. Each service may run a child as its own user, so it gets a private /tmp.
   hardening = {
+    Restart = "on-failure";
+    RestartSec = "5s";
+    SystemCallErrorNumber = "EPERM";
     NoNewPrivileges = true;
     PrivateTmp = true;
     PrivateDevices = true;
@@ -170,6 +173,24 @@ let
     ];
     SystemCallArchitectures = "native";
     UMask = "0077";
+  };
+
+  # The gateway, with no runner, runs the servers of the sessions itself, so it gets no syscall filter and keeps its
+  # capabilities. Its children are unknown code (docs/nixos.md, section 2). The other services run known code only.
+  filtered = {
+    SystemCallFilter = [ "@system-service" ];
+    CapabilityBoundingSet = "";
+  };
+
+  # The runners run as root, to start units as other users. Their own process needs only to own, chmod and read the
+  # session folders. The units they start are children of systemd, so these limits do not reach them.
+  runnerHardening = hardening // {
+    SystemCallFilter = [ "@system-service" ];
+    CapabilityBoundingSet = [
+      "CAP_CHOWN"
+      "CAP_DAC_OVERRIDE"
+      "CAP_FOWNER"
+    ];
   };
 in
 {
@@ -612,34 +633,35 @@ in
         requires = lib.optional cfg.runner.enable "${runnerUnit}.service";
         wants = [ "network-online.target" ];
         path = [ pkgs.git ] ++ cfg.gateway.path;
-        serviceConfig = hardening // {
-          ExecStart = "${lib.getExe cfg.package} gateway -config ${gatewayConfig}";
-          User = "switchboard";
-          Group = "switchboard";
-          StateDirectory =
-            lib.optional (cfg.gateway.settings.stateDir == "/var/lib/switchboard") "switchboard"
-            ++ lib.optional (
-              portalSettings != { } && cfg.gateway.hostTokenDir == "/var/lib/switchboard-host-tokens"
-            ) "switchboard-host-tokens";
-          StateDirectoryMode = "0700";
-          # The gateway writes the token folder only to move the tokens of an older hosts.json (docs/nixos.md).
-          ReadWritePaths = [
-            "-${cfg.gateway.settings.stateDir}"
-          ]
-          ++ lib.optional (portalSettings != { }) "-${cfg.gateway.hostTokenDir}";
-          # With the runner, the session folders are shared with the servers' group.
-          UMask = if cfg.runner.enable then "0007" else "0077";
-          LoadCredential =
-            lib.optional (cfg.gateway.relaySecretFile != null) "relay-secret:${cfg.gateway.relaySecretFile}"
-            ++ lib.mapAttrsToList (name: file: "${name}:${file}") (
-              hubTokens // peerTokens // runnerTokens // runnersCert
-            );
-          Restart = "on-failure";
-          RestartSec = "5s";
-          # SIGTERM to the gateway only: it stops each session's server itself, after the WIP push.
-          KillMode = "mixed";
-          TimeoutStopSec = cfg.gateway.stopTimeout;
-        };
+        serviceConfig =
+          hardening
+          // lib.optionalAttrs cfg.runner.enable filtered
+          // {
+            ExecStart = "${lib.getExe cfg.package} gateway -config ${gatewayConfig}";
+            User = "switchboard";
+            Group = "switchboard";
+            StateDirectory =
+              lib.optional (cfg.gateway.settings.stateDir == "/var/lib/switchboard") "switchboard"
+              ++ lib.optional (
+                portalSettings != { } && cfg.gateway.hostTokenDir == "/var/lib/switchboard-host-tokens"
+              ) "switchboard-host-tokens";
+            StateDirectoryMode = "0700";
+            # The gateway writes the token folder only to move the tokens of an older hosts.json (docs/nixos.md).
+            ReadWritePaths = [
+              "-${cfg.gateway.settings.stateDir}"
+            ]
+            ++ lib.optional (portalSettings != { }) "-${cfg.gateway.hostTokenDir}";
+            # With the runner, the session folders are shared with the servers' group.
+            UMask = if cfg.runner.enable then "0007" else "0077";
+            LoadCredential =
+              lib.optional (cfg.gateway.relaySecretFile != null) "relay-secret:${cfg.gateway.relaySecretFile}"
+              ++ lib.mapAttrsToList (name: file: "${name}:${file}") (
+                hubTokens // peerTokens // runnerTokens // runnersCert
+              );
+            # SIGTERM to the gateway only: it stops each session's server itself, after the WIP push.
+            KillMode = "mixed";
+            TimeoutStopSec = cfg.gateway.stopTimeout;
+          };
       };
     })
 
@@ -669,19 +691,12 @@ in
       systemd.services.${runnerUnit} = {
         description = "Switchboard runner";
         wantedBy = [ "multi-user.target" ];
-        serviceConfig = {
+        serviceConfig = runnerHardening // {
           ExecStart = "${lib.getExe cfg.package} runner -config ${runnerConfig}";
           RuntimeDirectory = runnerUnit;
           RuntimeDirectoryMode = "0755";
-          UMask = "0077";
-          NoNewPrivileges = true;
-          ProtectSystem = "strict";
-          ProtectHome = true;
-          PrivateTmp = true;
           RestrictAddressFamilies = [ "AF_UNIX" ];
           IPAddressDeny = "any";
-          Restart = "on-failure";
-          RestartSec = "5s";
         };
       };
     })
@@ -755,7 +770,7 @@ in
         wantedBy = [ "multi-user.target" ];
         after = [ "network-online.target" ];
         wants = [ "network-online.target" ];
-        serviceConfig = {
+        serviceConfig = runnerHardening // {
           ExecStart = "${lib.getExe cfg.package} remote-runner -config ${remoteConfig}";
           StateDirectory = lib.mkIf (remote.stateDir == "/var/lib/switchboard-runner") "switchboard-runner";
           StateDirectoryMode = "0750";
@@ -764,18 +779,6 @@ in
             "token:${remote.tokenFile}"
           ]
           ++ lib.optional (remote.caFile != null) "ca:${remote.caFile}";
-          UMask = "0077";
-          NoNewPrivileges = true;
-          ProtectSystem = "strict";
-          ProtectHome = true;
-          PrivateTmp = true;
-          RestrictAddressFamilies = [
-            "AF_UNIX"
-            "AF_INET"
-            "AF_INET6"
-          ];
-          Restart = "on-failure";
-          RestartSec = "5s";
           # SIGTERM to the runner only: it stops its servers first, so the gateway sees each session end.
           KillMode = "mixed";
         };
@@ -813,20 +816,21 @@ in
           pkgs.git
           pkgs.openssh
         ];
-        serviceConfig = hardening // {
-          ExecStart = "${lib.getExe cfg.package} relay -config ${relayConfig}";
-          User = "switchboard-relay";
-          Group = "switchboard-relay";
-          SupplementaryGroups = cfg.relay.supplementaryGroups;
-          StateDirectory = lib.mkIf (
-            cfg.relay.settings.stateDir == "/var/lib/switchboard-relay"
-          ) "switchboard-relay";
-          StateDirectoryMode = "0700";
-          ReadWritePaths = [ "-${cfg.relay.settings.stateDir}" ];
-          LoadCredential = [ "relay-secret:${cfg.relay.secretFile}" ];
-          Restart = "on-failure";
-          RestartSec = "5s";
-        };
+        serviceConfig =
+          hardening
+          // filtered
+          // {
+            ExecStart = "${lib.getExe cfg.package} relay -config ${relayConfig}";
+            User = "switchboard-relay";
+            Group = "switchboard-relay";
+            SupplementaryGroups = cfg.relay.supplementaryGroups;
+            StateDirectory = lib.mkIf (
+              cfg.relay.settings.stateDir == "/var/lib/switchboard-relay"
+            ) "switchboard-relay";
+            StateDirectoryMode = "0700";
+            ReadWritePaths = [ "-${cfg.relay.settings.stateDir}" ];
+            LoadCredential = [ "relay-secret:${cfg.relay.secretFile}" ];
+          };
       };
     })
   ];

@@ -46,9 +46,7 @@ func (s *Server) admit(sess *Session) (int, error) {
 			s.mu.Unlock()
 			return code, s.refusal(code, sess, scope)
 		}
-		if proc, stream, ok := victim.startEnd("evicted"); ok {
-			s.ending.Go(func() { victim.finishEnd("evicted", proc, stream, nil) })
-		}
+		victim.endLater("evicted")
 	}
 }
 
@@ -84,7 +82,7 @@ func (s *Server) overLimit(start *Session) (int, []*Session) {
 // sameClient reports whether other is a session of the same client as s, as named by the edge. A name from clientInfo
 // is the agent's choice, so it never counts: an agent could take another client's name and fill its limit.
 func (s *Session) sameClient(other *Session) bool {
-	return s.named && other.named && s.client == other.client
+	return s.edge.named() && other.edge.named() && s.client == other.client
 }
 
 // holding lists the sessions that are not leaving and that keep accepts. It needs s.mu.
@@ -117,10 +115,19 @@ func (s *Server) refusal(code int, start *Session, scope []*Session) error {
 	slices.SortFunc(scope, func(a, b *Session) int { return cmp.Compare(a.idleFor(now), b.idleFor(now)) })
 	live := make([]string, 0, len(scope))
 	retry := time.Duration(math.MaxInt64)
+	others := 0
 	for _, sess := range scope {
 		idle := sess.idleFor(now)
-		live = append(live, fmt.Sprintf("%s on %s (idle %s)", sess.client, cmp.Or(sess.info().Branch(), sess.project.Name), idle.Round(time.Second)))
 		retry = min(retry, time.Duration(sess.project.kind.EvictAfterIdle)-idle)
+		// The agent may name the sessions of its project and its own. Another project may be in no scope of the agent.
+		if sess.project.Name != p.Name && !start.sameClient(sess) {
+			others++
+			continue
+		}
+		live = append(live, fmt.Sprintf("%s on %s (idle %s)", sess.client, cmp.Or(sess.info().Branch(), sess.project.Name), idle.Round(time.Second)))
+	}
+	if others > 0 {
+		live = append(live, fmt.Sprintf("%d of other projects", others))
 	}
 	var what string
 	switch code {
@@ -178,9 +185,7 @@ func (s *Server) Drain(project string) error {
 		if project != "" && sess.project.Name != project {
 			continue
 		}
-		if proc, stream, ok := sess.startEnd("drain"); ok {
-			s.ending.Go(func() { sess.finishEnd("drain", proc, stream, nil) })
-		}
+		sess.endLater("drain")
 	}
 	return nil
 }

@@ -138,10 +138,8 @@ func LoadConfig(path string) (Config, error) {
 
 // ParseConfig reads and checks a config. Unknown fields are errors.
 func ParseConfig(b []byte) (Config, error) {
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
 	var c Config
-	if err := d.Decode(&c); err != nil {
+	if err := decodeStrict(bytes.NewReader(b), &c); err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
 	}
 	if problems := c.completeAll(); len(problems) > 0 {
@@ -152,9 +150,6 @@ func ParseConfig(b []byte) (Config, error) {
 	}
 	return c, nil
 }
-
-// complete checks and completes the config. Its error joins every problem of completeAll.
-func (c *Config) complete() error { return errors.Join(c.completeAll()...) }
 
 // completeAll checks and completes each part of the config: the link, the top fields and each kind. It gives the
 // problem of each part that has one, so a fix of one problem does not only show the next.
@@ -264,7 +259,7 @@ func (k *Kind) complete(name, stateDir string) error {
 			return err
 		}
 		for _, id := range probeIDs(name, k.Endpoints) {
-			if p := socketPath(socketDir(stateDir, id), sname); len(p) > maxSocketPath {
+			if p := socketPath(runner.SocketDir(stateDir, id), sname); len(p) > maxSocketPath {
 				return fmt.Errorf("sidecar %s: its socket path %s is longer than %d bytes: use a shorter stateDir", sname, p, maxSocketPath)
 			}
 		}

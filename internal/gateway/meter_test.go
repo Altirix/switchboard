@@ -35,6 +35,21 @@ func TestMeter(t *testing.T) {
 	}
 }
 
+// The meter keeps a day of points for each project. A removed project must not keep its points for ever.
+func TestTheMeterForgetsARemovedProject(t *testing.T) {
+	t.Parallel()
+	e := projectEnv(t)
+	e.addProject(Project{Name: "app", Kind: "code"})
+	e.srv.Sample()
+	must(t, e.srv.RemoveProject("app"))
+
+	e.srv.Sample()
+
+	if h := e.srv.UseHistory(time.Time{}); h["app"] != nil || h["p"] == nil {
+		t.Errorf("history = %+v, want the points of p only", h)
+	}
+}
+
 func TestMeterReadsTheUsageOfTheOptions(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(_ *Config, o *Options) {

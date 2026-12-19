@@ -355,7 +355,9 @@ func TestPublishKeepsGoneFiles(t *testing.T) {
 	}
 	var pol gate.Policy
 	s := open(t.TempDir())
-	s.states["app"] = st
+	if err := s.with("app", func(x *State) (bool, error) { *x = *st; return false, nil }); err != nil {
+		t.Fatal(err)
+	}
 	if err := (&Capability{store: s}).Policy(gateway.Project{Name: "app"}, "agent/y", &pol); err != nil {
 		t.Fatal(err)
 	}

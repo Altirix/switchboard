@@ -97,6 +97,11 @@ func short(h string) string {
 	return h[:4] + "…" + h[len(h)-4:]
 }
 
+// head is at most the first n bytes of id. A peer sends the session ids of its views, so one may be shorter than n.
+func head(id string, n int) string {
+	return id[:min(n, len(id))]
+}
+
 func dict(kv ...any) (map[string]any, error) {
 	if len(kv)%2 != 0 {
 		return nil, errors.New("dict needs pairs")
@@ -134,6 +139,7 @@ var funcs = template.FuncMap{
 	"size":    size,
 	"group":   group,
 	"short":   short,
+	"head":    head,
 	"dict":    dict,
 	"percent": percent,
 	"icon":    icon,

@@ -125,17 +125,16 @@ func Spawn(ctx context.Context, socket string, req Request) (conn *net.UnixConn,
 }
 
 // Ping asks the runner at socket to answer. It gives nil when the runner answers without an error.
-func Ping(ctx context.Context, socket string) error {
-	c, _, err := roundTrip(ctx, socket, Request{Op: OpPing})
-	if err != nil {
-		return err
-	}
-	return c.Close()
-}
+func Ping(ctx context.Context, socket string) error { return ask(ctx, socket, Request{Op: OpPing}) }
 
 // Signal asks the runner to send a signal to a unit that it started.
 func Signal(ctx context.Context, socket, unit, signal string) error {
-	c, _, err := roundTrip(ctx, socket, Request{Op: OpSignal, Unit: unit, Signal: signal})
+	return ask(ctx, socket, Request{Op: OpSignal, Unit: unit, Signal: signal})
+}
+
+// ask sends a request that has nothing after its answer.
+func ask(ctx context.Context, socket string, req Request) error {
+	c, _, err := roundTrip(ctx, socket, req)
 	if err != nil {
 		return err
 	}
@@ -281,11 +280,7 @@ func SessionUnit(session string) string {
 
 // Bind asks the runner to make path read only in a live session's unit, or writable again.
 func Bind(ctx context.Context, socket, unit, path string, readOnly bool) error {
-	c, _, err := roundTrip(ctx, socket, Request{Op: OpBind, Unit: unit, Path: path, ReadOnly: readOnly})
-	if err != nil {
-		return err
-	}
-	return c.Close()
+	return ask(ctx, socket, Request{Op: OpBind, Unit: unit, Path: path, ReadOnly: readOnly})
 }
 
 // SidecarUnit is the unit of a session's sidecar.

@@ -7,9 +7,6 @@ import (
 	"github.com/Altirix/switchboard/internal/gateway"
 )
 
-// errEpochChanged means that the gateway restarted while the relay read its log.
-var errEpochChanged = errors.New("the gateway restarted while the relay read its events")
-
 // catchUp reads the log of a gateway run from its first event, as the gateway's Events says a reader does. It acts on
 // what still waits there: a session or the portal may wait for the answer to a request made before this relay ran,
 // or before it saw a restart. It gives the run's epoch and its newest event.
@@ -27,7 +24,7 @@ func (r *Relay) catchUp(ctx context.Context) (string, int64, error) {
 		return "", 0, err
 	}
 	if all.Epoch != ev.Epoch {
-		return "", 0, errEpochChanged
+		return "", 0, errors.New("the gateway restarted while the relay read its events")
 	}
 	if todo := waiting(all.Events); len(todo) > 0 {
 		// A sync answers only for a project that the relay knows.

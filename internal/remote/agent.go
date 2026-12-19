@@ -38,8 +38,8 @@ type Agent struct {
 
 	mu       sync.Mutex
 	sessions map[string]*session
-	// units are the units that run now, by name.
-	units map[string]ownUnit
+	// units are the units that this runner started and that run now: the runner's own copy of each name, by name.
+	units map[string]string
 	// servers are the servers of the sessions, by session, so a new stream can take one again.
 	servers map[string]*serverIO
 	// lost ends every session when the gateway does not come back within the grace.
@@ -61,7 +61,7 @@ func New(cfg Config, version string, log *slog.Logger) (*Agent, error) {
 	}
 	return &Agent{
 		cfg: cfg, token: token, tls: tc, log: log, version: version, Retry: 2 * time.Second, CgroupRoot: runner.CgroupRoot,
-		sessions: map[string]*session{}, units: map[string]ownUnit{}, servers: map[string]*serverIO{},
+		sessions: map[string]*session{}, units: map[string]string{}, servers: map[string]*serverIO{},
 	}, nil
 }
 

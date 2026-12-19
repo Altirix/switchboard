@@ -4,19 +4,21 @@
 package records
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
+	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/reduce/records"
 	"github.com/Altirix/switchboard/internal/store"
@@ -172,13 +174,16 @@ func (c *Capability) add(s *gateway.Session, name string, r records.Record) erro
 	defer root.Close()
 	n, ok := s.Value(nextKey).(int)
 	if !ok {
-		n = 1 + c.count(root, s.ID())
+		if n, err = c.count(root, s.ID()); err != nil {
+			return err
+		}
+		n++
 	}
 	r.ID = fmt.Sprintf("%s/%d", s.ID(), n)
 	if err := root.MkdirAll(path.Dir(name), 0o770); err != nil {
 		return err
 	}
-	f, err := root.OpenFile(name, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o660)
+	f, err := workspace.OpenFile(root, name, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o660)
 	if err != nil {
 		return err
 	}
@@ -191,14 +196,19 @@ func (c *Capability) add(s *gateway.Session, name string, r records.Record) erro
 
 // count gives the number of records that a session's files in the work tree hold, so a session that starts again
 // on its branch goes on with its numbers.
-func (c *Capability) count(root *os.Root, session string) int {
+func (c *Capability) count(root *os.Root, session string) (int, error) {
 	n := 0
 	for _, dir := range c.folders(root, true) {
 		for _, file := range []string{session + ".jsonl", rejectedFile + session + ".jsonl"} {
-			if b, err := root.ReadFile(dir + file); err == nil {
-				n += strings.Count(string(b), "\n")
+			b, err := workspace.ReadFile(root, dir+file, maxFile)
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
+			case err != nil:
+				return 0, err
+			default:
+				n += bytes.Count(b, []byte{'\n'})
 			}
 		}
 	}
-	return n
+	return n, nil
 }

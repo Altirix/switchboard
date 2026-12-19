@@ -25,8 +25,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
+	"github.com/Altirix/switchboard/internal/logtext"
 )
 
 // Config is the relay's config file.
@@ -80,25 +82,22 @@ func ParseConfig(b []byte) (Config, error) {
 
 // check gives every problem of the config, joined.
 func (c *Config) check() error {
-	var problems []string
+	var errs []error
+	problem := func(p string) { errs = append(errs, errors.New("config: "+p)) }
 	if u, err := url.Parse(c.Gateway); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		problems = append(problems, fmt.Sprintf("gateway %q is not an http or https address", c.Gateway))
+		problem(fmt.Sprintf("gateway %q is not an http or https address", c.Gateway))
 	}
 	if !filepath.IsAbs(c.SecretFile) {
-		problems = append(problems, "secretFile must be an absolute path")
+		problem("secretFile must be an absolute path")
 	}
 	if !filepath.IsAbs(c.StateDir) {
-		problems = append(problems, "stateDir must be an absolute path")
+		problem("stateDir must be an absolute path")
 	}
 	if c.DeployKeys && strings.ContainsAny(c.StateDir, "'\n") {
-		problems = append(problems, "with deployKeys, stateDir must hold no quote and no new line")
+		problem("with deployKeys, stateDir must hold no quote and no new line")
 	}
 	if c.DeployKeys && slices.Contains(strings.Fields(c.SSHCommand), "-i") {
-		problems = append(problems, "with deployKeys, sshCommand must name no key: the relay adds each project's key")
-	}
-	errs := make([]error, 0, len(problems))
-	for _, p := range problems {
-		errs = append(errs, errors.New("config: "+p))
+		problem("with deployKeys, sshCommand must name no key: the relay adds each project's key")
 	}
 	return errors.Join(errs...)
 }
@@ -112,6 +111,8 @@ type Relay struct {
 	log    *slog.Logger
 	// Retry is the wait after a failed events request. New sets it to 2 seconds.
 	Retry time.Duration
+	// remoteWait is the longest time of one git command against a remote. Zero means remoteTimeout.
+	remoteWait time.Duration
 
 	mu       sync.Mutex
 	projects map[string]gateway.RelayProject
@@ -154,7 +155,10 @@ func (r *Relay) Run(ctx context.Context) error {
 				continue
 			}
 			nextSync = time.Time{}
-			r.forgetKeyReports()
+			// The new gateway run may have lost no key, but a report costs little: report each key again.
+			r.mu.Lock()
+			clear(r.reported)
+			r.mu.Unlock()
 		}
 		if time.Now().After(nextSync) {
 			r.syncAll(ctx)
@@ -184,14 +188,6 @@ func (r *Relay) Run(ctx context.Context) error {
 	return nil
 }
 
-// forgetKeyReports makes the relay report each key again. A new gateway run may have lost no key, but a report
-// costs little.
-func (r *Relay) forgetKeyReports() {
-	r.mu.Lock()
-	clear(r.reported)
-	r.mu.Unlock()
-}
-
 func (r *Relay) wait(ctx context.Context, msg string, err error) {
 	if ctx.Err() != nil {
 		return
@@ -207,10 +203,7 @@ func (r *Relay) handle(ctx context.Context, e gateway.Event) {
 	switch e.Type {
 	case gateway.EventProjectAdded, gateway.EventProjectUpdated:
 		// A changed project may have a new remote: the sync fetches from the repo that the gateway lists now.
-		if err := r.refresh(ctx); err != nil {
-			r.log.Warn("cannot read the projects", "error", err.Error())
-		}
-		r.reportKeys(ctx)
+		r.refreshAndReportKeys(ctx)
 		r.syncReport(ctx, e.Project, 0)
 	case gateway.EventProjectRemoved:
 		r.removeKey(e.Project)
@@ -228,11 +221,9 @@ func (r *Relay) handle(ctx context.Context, e gateway.Event) {
 
 // syncAll syncs every project. It also pushes every session branch that the remote does not have.
 func (r *Relay) syncAll(ctx context.Context) {
-	if err := r.refresh(ctx); err != nil {
-		r.log.Warn("cannot read the projects", "error", err.Error())
+	if !r.refreshAndReportKeys(ctx) {
 		return
 	}
-	r.reportKeys(ctx)
 	for _, p := range r.projectList() {
 		r.syncReport(ctx, p.Name, 0)
 		branches, err := r.sessionBranches(ctx, p)
@@ -244,6 +235,16 @@ func (r *Relay) syncAll(ctx context.Context) {
 			r.pushReport(ctx, p.Name, b)
 		}
 	}
+}
+
+// refreshAndReportKeys reads the projects, then makes and reports their keys. It tells whether it read them.
+func (r *Relay) refreshAndReportKeys(ctx context.Context) bool {
+	err := r.refresh(ctx)
+	if err != nil {
+		r.log.Warn("cannot read the projects", "error", err.Error())
+	}
+	r.reportKeys(ctx)
+	return err == nil
 }
 
 func (r *Relay) projectList() []gateway.RelayProject {
@@ -266,6 +267,12 @@ func (r *Relay) refresh(ctx context.Context) error {
 	}
 	m := make(map[string]gateway.RelayProject, len(ps))
 	for _, p := range ps {
+		// The name goes into paths and into the ssh command, and the branches into git's arguments: take only what
+		// the gateway itself accepts.
+		if !gateway.ValidName(p.Name) || slices.ContainsFunc(append([]string{p.BaseBranch}, p.Protected...), func(b string) bool { return !gate.ValidBranch(b) }) {
+			r.log.Warn("ignored a project with a name or a branch that is not valid", "project", logtext.Clean(p.Name))
+			continue
+		}
 		m[p.Name] = p
 	}
 	r.mu.Lock()

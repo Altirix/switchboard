@@ -46,10 +46,8 @@ type Session struct {
 	endpoint *endpoint
 	id       string
 	client   string
-	// named is true when the edge named the client with X-MCP-Client. Only such a name counts for maxSessionsPerClient.
-	named bool
-	// scope is the scope that the edge named for the session, or "". Each request must come with the same scope.
-	scope    string
+	// edge is the caller that the edge named when the session opened. Each request must come with the same.
+	edge     caller
 	version  string
 	init     json.RawMessage
 	created  time.Time
@@ -99,7 +97,7 @@ func (s *Session) Client() string { return s.client }
 // actor is the session's actor in the audit: scope:<name>, or client:<name>. The prefix keeps an agent's chosen name
 // apart from an SSO user.
 func (s *Session) actor() string {
-	if s.scope != "" {
+	if s.edge.scope != "" {
 		return s.client
 	}
 	return "client:" + s.client

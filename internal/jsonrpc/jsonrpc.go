@@ -118,20 +118,13 @@ func (m *Message) Kind() Kind {
 }
 
 // validID accepts a string or a number. A response to a message that could not be read has a null id; the gateway
-// never receives such a response from a client, so null is not valid here.
+// never receives such a response from a client, so null is not valid here. The first byte of a JSON value tells its
+// type, so an id of another type is refused before it is read.
 func validID(id json.RawMessage) bool {
 	if _, ok := plainID(id); ok {
 		return true
 	}
-	var v any
-	if json.Unmarshal(id, &v) != nil {
-		return false
-	}
-	switch v.(type) {
-	case string, float64:
-		return true
-	}
-	return false
+	return len(id) > 0 && (id[0] == '"' || id[0] == '-' || '0' <= id[0] && id[0] <= '9') && json.Valid(id)
 }
 
 // IDKey gives a string that is equal for two ids when the ids are equal. Use it as a map key. A string id and a

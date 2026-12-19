@@ -1,9 +1,7 @@
 package units
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -15,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/cap/kit"
 	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -32,8 +31,8 @@ type Manager struct {
 	// Now is the clock. Tests change it before the first claim.
 	Now func() time.Time
 
+	tables kit.States[claimsFile]
 	mu     sync.Mutex
-	tables map[string]*Table
 	found  map[string]discovered
 	// checks are the submit checks of other capabilities, by kind, then by capability.
 	checks map[string]map[string]SubmitCheck
@@ -73,29 +72,27 @@ type discovered struct {
 	planErr error
 }
 
-var (
-	openMu sync.Mutex
-	opened = map[string]*Manager{}
-)
+var opened kit.PerDir[Manager]
 
 // Open gives the manager of a gateway config. Every caller with the same state folder gets the same Manager.
 func Open(cfg *gateway.Config) *Manager {
-	openMu.Lock()
-	defer openMu.Unlock()
-	root := filepath.Clean(cfg.StateDir)
-	if m, ok := opened[root]; ok {
-		return m
-	}
-	m := newManager(cfg)
-	opened[root] = m
-	return m
+	return opened.Get(cfg.StateDir, func(string) *Manager { return newManager(cfg) })
 }
 
 // newManager makes a manager that no other caller shares.
 func newManager(cfg *gateway.Config) *Manager {
 	return &Manager{
 		cfg: cfg, git: gitx.Git{Path: cfg.Git}, store: store.Open(cfg.StateDir), Now: time.Now,
-		tables: map[string]*Table{}, found: map[string]discovered{}, checks: map[string]map[string]SubmitCheck{},
+		found: map[string]discovered{}, checks: map[string]map[string]SubmitCheck{},
+		tables: kit.States[claimsFile]{
+			New: func() *claimsFile { return &claimsFile{Version: 1} },
+			Check: func(f *claimsFile) error {
+				if f.Version != 1 {
+					return fmt.Errorf("version %d is not known", f.Version)
+				}
+				return nil
+			},
+		},
 	}
 }
 
@@ -206,30 +203,17 @@ func (m *Manager) claimsPath(project string) string {
 // with runs f on a project's claim table under the lock. When f reports a change, with saves the table. The first
 // load after a start parks every claim: no session lives through a gateway restart in this version.
 func (m *Manager) with(project string, f func(t *Table) (bool, error)) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	t, ok := m.tables[project]
-	changed := false
-	if !ok {
-		loaded, err := m.load(project)
-		if err != nil {
-			return err
+	return m.tables.With(m.claimsPath(project), func(cf *claimsFile, loaded bool) (bool, error) {
+		t, now, changed := &cf.Table, m.Now().UTC(), false
+		if loaded {
+			for _, c := range t.Claims {
+				changed = t.Park(c.Session, now) || changed
+			}
 		}
-		t = loaded
-		for _, c := range t.Claims {
-			changed = t.Park(c.Session, m.Now().UTC()) || changed
-		}
-		m.tables[project] = t
-	}
-	changed = t.Expire(m.Now().UTC()) || changed
-	did, err := f(t)
-	if !changed && !did {
-		return err
-	}
-	if serr := m.save(project, t); serr != nil {
-		return errors.Join(err, serr)
-	}
-	return err
+		changed = t.Expire(now) || changed
+		did, err := f(t)
+		return changed || did, err
+	})
 }
 
 // read runs f on a project's claim table under the lock, for a caller that does not change it.
@@ -238,37 +222,6 @@ func (m *Manager) read(project string, f func(t *Table)) error {
 		f(t)
 		return false, nil
 	})
-}
-
-func (m *Manager) load(project string) (*Table, error) {
-	b, err := os.ReadFile(m.claimsPath(project))
-	if errors.Is(err, fs.ErrNotExist) {
-		return &Table{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var f claimsFile
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&f); err != nil {
-		return nil, fmt.Errorf("%s: %w", m.claimsPath(project), err)
-	}
-	if f.Version != 1 {
-		return nil, fmt.Errorf("%s: version %d is not known", m.claimsPath(project), f.Version)
-	}
-	return &f.Table, nil
-}
-
-func (m *Manager) save(project string, t *Table) error {
-	if err := os.MkdirAll(m.projectDir(project), 0o750); err != nil {
-		return err
-	}
-	b, err := json.MarshalIndent(claimsFile{Version: 1, Table: *t}, "", "  ")
-	if err != nil {
-		return err
-	}
-	return gateway.WriteFileAtomic(m.claimsPath(project), append(b, '\n'))
 }
 
 // Claims gives the claims of a project, for the portal.
