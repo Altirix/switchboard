@@ -67,10 +67,7 @@ type hosts struct{}
 
 func (hosts) Self() string    { return "hub" }
 func (hosts) Peers() []string { return nil }
-func (hosts) Facts(host string) authz.Facts {
-	if host != "hub" {
-		return authz.Facts{}
-	}
+func (hosts) Facts(string) authz.Facts {
 	return authz.Facts{Known: true, Prefix: "/sb", Projects: map[string]authz.Project{"app": {Kind: "code"}, "other": {Kind: "code"}}}
 }
 
