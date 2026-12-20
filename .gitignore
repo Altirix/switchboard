@@ -8,3 +8,5 @@
 # The review sheets of make design-review, and its cache of Before pictures.
 /design-review/
 /design-review-cache/
+# The program that go build makes at the root.
+/switchboard
