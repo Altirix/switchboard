@@ -384,6 +384,18 @@ func TestPortalEndpointsNeedNoDashboard(t *testing.T) {
 	}
 }
 
+func TestAPeersPrefixMustBeACleanPath(t *testing.T) {
+	t.Parallel()
+	for _, bad := range []string{"lab", "/", "/lab/", "/lab/../x", "/la b", "/lab*"} {
+		if err := CheckPrefix(bad); err == nil {
+			t.Errorf("CheckPrefix(%q) passed", bad)
+		}
+	}
+	if err := CheckPrefix("/lab/rea"); err != nil {
+		t.Errorf("CheckPrefix(/lab/rea) = %v", err)
+	}
+}
+
 func TestAnUnknownScopesModeIsRefused(t *testing.T) {
 	t.Parallel()
 

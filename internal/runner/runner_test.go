@@ -227,3 +227,14 @@ func TestABindIsRefusedUnlessTheUnitsOfTheSliceAreFrozen(t *testing.T) {
 		}
 	}
 }
+
+// Units of one user must not reach each other's /proc/<pid>/root, so each has a PID namespace of its own.
+func TestEachUnitHasItsOwnProcesses(t *testing.T) {
+	t.Parallel()
+	for _, build := range []bool{false, true} {
+		args := UnitArgs(UnitSpec{Unit: "u", Build: build, Command: []string{"/bin/x"}})
+		if !slices.Contains(args, "--property=PrivatePIDs=yes") {
+			t.Errorf("build %v: no PrivatePIDs in %v", build, args)
+		}
+	}
+}

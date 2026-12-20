@@ -178,6 +178,15 @@ if RUNNER:
         machine.succeed(f"systemctl is-active switchboard-{handle(sid).lower()}.service")
         machine.succeed(f"systemctl is-active switchboard-sidecar-{handle(sid).lower()}-engine.service")
 
+    with subtest("the runner: each unit has its own processes, so it cannot open another unit's /proc/<pid>/root"):
+        seen = json.loads(call(sid, "look", {"path": "/proc"}))
+        pids = sorted(int(n) for n in seen["names"] if n.isdigit())
+        assert 1 in pids, seen
+        sidecar = handle(sid).lower()
+        sidecar_pid = int(machine.succeed(f"systemctl show -p MainPID --value switchboard-sidecar-{sidecar}-engine.service").strip())
+        server_pid = int(machine.succeed(f"systemctl show -p MainPID --value switchboard-{sidecar}.service").strip())
+        assert server_pid not in pids and sidecar_pid not in pids, (pids, server_pid, sidecar_pid)
+
     with subtest("the runner: a server's user cannot reach the gateway's runner socket"):
         # The runner of the host dials the gateway, so root listens on no socket. Only the gateway's user and root
         # may enter the folder of the gateway's socket.
@@ -189,6 +198,12 @@ if RUNNER:
         got = machine.succeed(f"{unit_user} {PYTHON} -c \"{probe}\"").strip()
         assert got == "denied", f"a server's user reached the runner socket: {got}"
         machine.fail("test -e /run/switchboard-runner/runner.sock")
+
+    with subtest("the runner: a server's user cannot reach the gateway's ports, so it cannot act as the edge"):
+        # The gateway trusts 127.0.0.1 as the edge. runner.firewall refuses the units' users its ports.
+        for port in [8411, 8412, 8413]:
+            machine.fail(f"{unit_user} curl -s -m 5 -o /dev/null http://127.0.0.1:{port}/")
+        machine.succeed(f"curl -s -m 5 -o /dev/null {READY}")
 
     with subtest("the runner: the server and its sidecar share one private /tmp"):
         seen = json.loads(call(sid, "look", {"path": "/tmp"}))

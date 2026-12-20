@@ -59,14 +59,20 @@ func TestAScopeThatDoesNotHoldTheProjectIsRefused(t *testing.T) {
 	scopeRefused(t, r)
 }
 
-func TestAScopeFromOutsideTheEdgeIsIgnored(t *testing.T) {
+// A process on the edge's host, such as a session's server, that calls the gateway past the edge gets nothing, also
+// with optional scopes and with or without a scope header.
+func TestARequestFromOutsideTheEdgeIsRefused(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, func(c *Config, _ *Options) { c.TrustedProxies = []string{notTheEdge} })
+	for name, headers := range map[string][]string{"no scope": nil, "a scope": {HeaderScope, "board"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, func(c *Config, _ *Options) { c.TrustedProxies = []string{notTheEdge} })
+			must(t, e.srv.SetHeldScopes(t.Context(), map[string][]string{"p": {"board"}}))
 
-	r := e.initAs("firmware")
+			r := e.do(http.MethodPost, "", initBody, headers...)
 
-	if sess := e.srv.session(r.header.Get(HeaderSession)); sess == nil || sess.Client() != "tester" {
-		t.Errorf("initialize = %d %s, want a session of the clientInfo name", r.status, r.body)
+			scopeRefused(t, r)
+		})
 	}
 }
 

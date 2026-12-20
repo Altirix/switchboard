@@ -34,7 +34,8 @@ func hubAndPeer(t *testing.T, hubToken, peerToken string) (hub, rea *env) {
 		c.Hub = &gateway.PortalHub{Address: "127.0.0.1", TokenFile: peerToken}
 	})
 	hub = newEnvWith(t, func(c *gateway.PortalListener) {
-		c.Peers = map[string]gateway.PortalPeer{"rea": {URL: rea.web.URL, TokenFile: hubToken}}
+		// The peer's mcpBase, from newEnvWith, is under /lab at the edge. The hub takes the path from its own config.
+		c.Peers = map[string]gateway.PortalPeer{"rea": {URL: rea.web.URL, TokenFile: hubToken, Prefix: "/lab"}}
 	})
 	hub.portal.PollPeers(t.Context())
 	return hub, rea

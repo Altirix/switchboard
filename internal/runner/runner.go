@@ -131,11 +131,15 @@ type UnitSpec struct {
 // privateTmp gives a unit a /tmp of its own. A unit with a shared /tmp gets the session's folder in its place.
 const privateTmp = "PrivateTmp=yes"
 
-// hardening is the sandbox of every unit.
+// hardening is the sandbox of every unit. The units of all sessions may run as one user. ProtectProc=invisible hides
+// only the processes of other users, and a process may open /proc/<pid>/root of a process of its own user, which
+// leads into that unit's folders. So PrivatePIDs gives each unit a PID namespace and a /proc of its own. The unit's
+// command is then PID 1 of its namespace: it gets SIGTERM only when it has a handler for it, and SIGKILL after the
+// grace always.
 var hardening = []string{
 	"NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=yes", privateTmp, "PrivateDevices=yes",
 	"ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectKernelLogs=yes", "ProtectControlGroups=yes",
-	"ProtectClock=yes", "ProtectHostname=yes", "ProtectProc=invisible", "ProcSubset=pid", "RestrictSUIDSGID=yes",
+	"ProtectClock=yes", "ProtectHostname=yes", "ProtectProc=invisible", "ProcSubset=pid", "PrivatePIDs=yes", "RestrictSUIDSGID=yes",
 	"RestrictRealtime=yes", "RestrictNamespaces=yes", "LockPersonality=yes", "SystemCallArchitectures=native",
 	"CapabilityBoundingSet=", "AmbientCapabilities=", "UMask=0007", "KillMode=control-group",
 }

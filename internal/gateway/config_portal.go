@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -75,6 +76,18 @@ type PortalPeer struct {
 	URL string `json:"url"`
 	// TokenFile holds the token that the peer expects from the hub. It is not in the Nix store.
 	TokenFile string `json:"tokenFile"`
+	// Prefix is the path of the peer's MCP addresses at the edge, such as "/lab". The default is "/<name>". The
+	// edge's check opens the paths of the peer's projects only under it, whatever mcpBase the peer reports.
+	Prefix string `json:"prefix,omitempty"`
+}
+
+// CheckPrefix checks the edge path of a peer: "/" and a clean path, with no "/" at the end.
+func CheckPrefix(prefix string) error {
+	if !strings.HasPrefix(prefix, "/") || len(prefix) < 2 || path.Clean(prefix) != prefix ||
+		strings.ContainsAny(prefix, "*?#%\\ \t\n") {
+		return errors.New("prefix must be a clean path that starts with / and does not end with /, such as /lab")
+	}
+	return nil
 }
 
 // ReadSecret reads a secret file, such as a token. It trims white space and needs at least 16 characters.
@@ -189,6 +202,11 @@ func (p *PortalListener) checkHub() error {
 		}
 		if !filepath.IsAbs(peer.TokenFile) {
 			return fmt.Errorf("portal: peer %s: an absolute tokenFile is required", name)
+		}
+		if peer.Prefix != "" {
+			if err := CheckPrefix(peer.Prefix); err != nil {
+				return fmt.Errorf("portal: peer %s: %w", name, err)
+			}
 		}
 	}
 	return nil

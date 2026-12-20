@@ -1218,7 +1218,7 @@ owner to check "I reviewed all N files" before Accept, and the audit records it.
 | Boundary | Mechanism |
 |----------|-----------|
 | Project from project | One Unix user per project (as `rea-<project>` today). `TemporaryFileSystem` plus `BindPaths` show only the project's directory. |
-| Session from session (same project) | New: one transient unit per session. Each sees only its own `sessions/<id>`, the shared read-only mounts, and nothing else. Per-session socket for git. Own `PrivateTmp`. Same user is acceptable because the mounts hide the others. Per-session `DynamicUser` is an option if `ProtectProc=invisible` and hidden directories are not enough. |
+| Session from session (same project) | New: one transient unit per session. Each sees only its own `sessions/<id>`, the shared read-only mounts, and nothing else. Per-session socket for git. Own `PrivateTmp`. Same user is acceptable because the mounts hide the others and each unit has its own PID namespace (`PrivatePIDs`). Without it, a process could open `/proc/<pid>/root` of another unit of the same user. Per-session `DynamicUser` is an option if this is not enough. |
 | Session from gateway state | The store, `db`, `audit` and other sessions are not in the session's mount namespace. Nor is the session's own private directory, with its git directory and recovery records. |
 | Session from the key | Deploy keys are on the key VM, behind the sync user. Neither the session nor the gateway reads them. |
 | Gateway from root | Gateway is unprivileged. The runner (root) takes only validated, small requests. |
