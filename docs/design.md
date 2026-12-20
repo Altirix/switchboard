@@ -143,6 +143,8 @@ Rules for the modules:
 5. The portal shows only the pages of the capabilities a project uses.
 6. Main makes the state that the capabilities share, once for each gateway, in package `internal/cap/services`. It
    gives that state to each capability's factory and to the portal. No capability keeps a global value.
+7. The core carries the relay's reports, and the relay capability keeps what they say (`gateway.RelayBook`). The core
+   keeps only the relay API, the outbox and the policy hooks.
 
 Where it can be reused in this lab (candidates, none planned yet):
 

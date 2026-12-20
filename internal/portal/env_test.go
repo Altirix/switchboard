@@ -122,9 +122,9 @@ func newEnvWith(t *testing.T, edit func(*gateway.PortalListener)) *env {
 	}
 	st := gatewaytest.State(t, state)
 	svc := services.New(&cfg, st, nil)
-	caps := svc.Factories()
-	caps["relay"] = func(gateway.CapabilityEnv) (gateway.Capability, error) { return failingRelay{}, nil }
-	srv, err := gateway.New(cfg, gateway.Options{State: st, Capabilities: caps})
+	opt := svc.Options(gateway.Options{State: st})
+	opt.Capabilities["relay"] = func(gateway.CapabilityEnv) (gateway.Capability, error) { return failingRelay{}, nil }
+	srv, err := gateway.New(cfg, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func newEnvWith(t *testing.T, edit func(*gateway.PortalListener)) *env {
 	if err := srv.Probe(ctx); err != nil {
 		t.Fatal(err)
 	}
-	p, err := New(t.Context(), srv, cfg, svc.Samples, Options{Heartbeat: 50 * time.Millisecond, Units: svc.Units, Cache: svc.Cache, Changes: svc.Changes, Records: svc.Records})
+	p, err := New(t.Context(), srv, cfg, svc.Samples, Options{Heartbeat: 50 * time.Millisecond, Units: svc.Units, Cache: svc.Cache, Changes: svc.Changes, Records: svc.Records, Relay: svc.Relay})
 	if err != nil {
 		t.Fatal(err)
 	}

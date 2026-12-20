@@ -1,5 +1,3 @@
-// Package relay is the relay capability (docs/design.md, section 8.4). At the end of a session it waits until the
-// relay reports on the branch that the session published last, and workspace_status shows that report.
 package relay
 
 import (
@@ -18,31 +16,35 @@ const Name = "relay"
 // PushWait is how long the end path waits for the relay's report on the last commit.
 var PushWait = 5 * time.Minute
 
-// Capability is the relay capability. It holds no state of its own: the gateway's store has the relay's reports.
-type Capability struct{}
+// Capability is the relay capability of one kind. The book holds the relay's reports.
+type Capability struct {
+	book *Book
+}
 
-// New makes the capability.
-func New(gateway.CapabilityEnv) (gateway.Capability, error) { return Capability{}, nil }
+// New gives the capability's factory. Every kind shares the book.
+func New(book *Book) gateway.Factory {
+	return func(gateway.CapabilityEnv) (gateway.Capability, error) { return Capability{book: book}, nil }
+}
 
 // Name gives the capability's name.
 func (Capability) Name() string { return Name }
 
 // End waits for the relay's report on the last published commit. A refusal or no report parks the session, so its
 // work stays.
-func (Capability) End(ctx context.Context, s *gateway.Session, _ string) error {
-	return WaitPushed(ctx, s)
+func (c Capability) End(ctx context.Context, s *gateway.Session, _ string) error {
+	return c.book.WaitPushed(ctx, s)
 }
 
 // WaitPushed waits until the relay pushed the session's last published commit, for at most PushWait. A session that
 // published nothing waits for nothing.
-func WaitPushed(ctx context.Context, s *gateway.Session) error {
+func (b *Book) WaitPushed(ctx context.Context, s *gateway.Session) error {
 	branch, commit, _, ok := workspace.Published(s)
 	if !ok {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, PushWait)
 	defer cancel()
-	p, err := s.WaitPush(ctx, branch, func(p gateway.Push) bool { return answers(p, commit) })
+	p, err := b.WaitPush(ctx, s.Project().Name, branch, func(p Push) bool { return answers(p, commit) })
 	switch {
 	case err != nil:
 		return fmt.Errorf("no report from the relay on %s of branch %s: %w", kit.Short(commit), branch, err)
@@ -53,12 +55,12 @@ func WaitPushed(ctx context.Context, s *gateway.Session) error {
 }
 
 // Status adds the push state of the last published commit to workspace_status.
-func (Capability) Status(s *gateway.Session) any {
+func (c Capability) Status(s *gateway.Session) any {
 	branch, commit, _, ok := workspace.Published(s)
 	if !ok {
 		return map[string]any{"push": "nothing published yet"}
 	}
-	p, found, err := s.LastPush(context.Background(), branch)
+	p, found, err := c.book.LastPush(context.Background(), s.Project().Name, branch)
 	switch {
 	case err != nil:
 		return map[string]any{"push": "cannot read the relay's report: " + err.Error()}
@@ -70,11 +72,11 @@ func (Capability) Status(s *gateway.Session) any {
 
 // answers reports whether a report is the answer on commit: its push, or a refusal of it. A refusal with no commit
 // is of the branch as a whole, so it answers too.
-func answers(p gateway.Push, commit string) bool {
+func answers(p Push, commit string) bool {
 	return p.Commit == commit || !p.Pushed && p.Commit == ""
 }
 
-func describe(p gateway.Push, commit string) string {
+func describe(p Push, commit string) string {
 	switch {
 	case !p.Pushed && answers(p, commit):
 		return "refused: " + p.Detail

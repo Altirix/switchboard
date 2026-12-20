@@ -90,7 +90,7 @@ type viewsPage struct {
 }
 
 func (p *Portal) viewsPage(w http.ResponseWriter, r *http.Request) {
-	hosts, all := p.labHosts()
+	hosts, all := p.labHosts(r.Context())
 	p.render(w, r, http.StatusOK, "views", "Views", "views", viewsPage{
 		Views: labViews(hosts), All: all, Hub: hubOfContext(r.Context()).Hub,
 	})

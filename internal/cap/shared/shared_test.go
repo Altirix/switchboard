@@ -63,7 +63,7 @@ func newEnvWith(t *testing.T, caps, kind string) *env {
 	}
 	var capability *Capability
 	st, samples := gatewaytest.State(t, state), samplestore.New(state)
-	m := unitscap.NewManager(&cfg, st, samples)
+	m := unitscap.NewManager(&cfg, st, samples, nil)
 	records := recordscap.NewBook(&cfg, st)
 	srv, err := gateway.New(cfg, gateway.Options{State: st, Capabilities: map[string]gateway.Factory{
 		workspace.Name: workspace.New, unitscap.Name: unitscap.New(m), recordscap.Name: recordscap.New(m, records, samples),

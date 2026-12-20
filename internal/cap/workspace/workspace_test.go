@@ -606,9 +606,11 @@ func relayEnv(t *testing.T) *env {
 	}
 	state := filepath.Join(dir, "state")
 	log := &mcptest.LogBuffer{}
+	st := gatewaytest.State(t, state)
+	book := relay.NewBook(st)
 	srv := startServer(t, `"stateDir":`+quote(state)+`,"relay":{"listen":"y","secretFile":`+quote(secret)+`},
 		"kinds":{"code":{"capabilities":["relay","workspace"],"workspace":"git","projects":true,`+server+`}}`,
-		gateway.Options{Log: slog.New(slog.NewTextHandler(log, nil)), Capabilities: map[string]gateway.Factory{workspace.Name: workspace.New, relay.Name: relay.New}})
+		gateway.Options{Log: slog.New(slog.NewTextHandler(log, nil)), State: st, Relay: book, Capabilities: map[string]gateway.Factory{workspace.Name: workspace.New, relay.Name: relay.New(book)}})
 	e := serve(t, srv, state, "")
 	e.log = log
 	return e

@@ -21,6 +21,8 @@ import (
 	"strings"
 	"time"
 
+	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
+
 	"github.com/Altirix/switchboard/internal/authz"
 	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
 	recordscap "github.com/Altirix/switchboard/internal/cap/records"
@@ -51,6 +53,9 @@ type Options struct {
 	Changes *sharedcap.Book
 	// Records is the state of the records reducer, or nil when no kind has the records capability. It needs Units.
 	Records *recordscap.Book
+	// Relay is what the relay reports, or nil when no kind has the relay capability. Without it the portal shows no
+	// relay state and no deploy keys.
+	Relay *relaycap.Book
 	// Heartbeat is the time between two keep-alive comments on the event stream.
 	Heartbeat time.Duration
 	// Version is the gateway's version, for GET /api/v1/version and the Hosts page.
@@ -156,7 +161,7 @@ func New(ctx context.Context, srv *gateway.Server, cfg gateway.Config, st *store
 		if k.Has("store") {
 			p.stores[name] = true
 		}
-		if k.Has("relay") {
+		if k.Has("relay") && opt.Relay != nil {
 			p.relayKinds[name] = true
 		}
 		if k.Has("cache") {

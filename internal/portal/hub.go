@@ -379,13 +379,13 @@ func (pe *peer) tokenFailed(err error) {
 }
 
 // hostInfo is this gateway's own row of the Hosts page.
-func (p *Portal) hostInfo() HostInfo {
+func (p *Portal) hostInfo(ctx context.Context) HostInfo {
 	d := p.srv.Drained("")
 	ready := p.srv.Ready()
 	info := HostInfo{
 		VersionInfo: p.versionInfo(), Budget: p.budget, Cores: runtime.NumCPU(),
 		Draining: d.Draining, Live: d.Live, Parked: d.Parked, Ready: &ready, Runners: p.srv.Runners(),
-		MCPBase: p.cfg.MCPBase, Projects: p.hostProjects(), Scopes: p.srv.HeldScopes(),
+		MCPBase: p.cfg.MCPBase, Projects: p.hostProjects(ctx), Scopes: p.srv.HeldScopes(),
 	}
 	info.KindDetails = p.srv.Kinds()
 	for _, k := range info.KindDetails {
@@ -416,8 +416,8 @@ func (p *Portal) apiVersion(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, p.versionInfo())
 }
 
-func (p *Portal) apiHost(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, p.hostInfo())
+func (p *Portal) apiHost(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, p.hostInfo(r.Context()))
 }
 
 // hostRow is a row of the Hosts page.
@@ -443,10 +443,10 @@ type hostRow struct {
 	URL, TokenFile string
 }
 
-func (p *Portal) hostRows() []hostRow {
+func (p *Portal) hostRows(ctx context.Context) []hostRow {
 	peers := p.peers()
 	rows := make([]hostRow, 1, 1+len(peers))
-	rows[0] = hostRow{Name: p.cfg.Host, Info: p.hostInfo(), Self: true, Known: true, Nix: true}
+	rows[0] = hostRow{Name: p.cfg.Host, Info: p.hostInfo(ctx), Self: true, Known: true, Nix: true}
 	for _, name := range slices.Sorted(maps.Keys(peers)) {
 		pe := peers[name]
 		pe.mu.Lock()
@@ -488,12 +488,12 @@ func semver(v string) ([]int, bool) {
 }
 
 // hostNeeds are the overview's items for the peers: one that does not answer, and one with parked sessions.
-func (p *Portal) hostNeeds() []need {
+func (p *Portal) hostNeeds(ctx context.Context) []need {
 	if len(p.peers()) == 0 {
 		return nil
 	}
 	var needs []need
-	for _, row := range p.hostRows() {
+	for _, row := range p.hostRows(ctx) {
 		switch {
 		case row.Self:
 		case row.BadToken:

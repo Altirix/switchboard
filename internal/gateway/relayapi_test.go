@@ -9,10 +9,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/state"
 	"github.com/Altirix/switchboard/internal/wire/relayapi"
 )
 
@@ -35,6 +38,7 @@ func relayEnv(t *testing.T) (*env, *httptest.Server) {
 			"workspace": func(CapabilityEnv) (Capability, error) { return &fakeCap{}, nil },
 			"relay":     func(CapabilityEnv) (Capability, error) { return &fakeCap{}, nil },
 		}
+		o.Relay = &fakeBook{}
 	})
 	e.addProject(Project{Name: "app", Kind: "code", Repo: "git@example.com:o/app.git", Protected: []string{"release"}})
 	api, err := e.srv.NewRelayAPI()
@@ -43,6 +47,31 @@ func relayEnv(t *testing.T) (*env, *httptest.Server) {
 	ts := httptest.NewServer(api)
 	t.Cleanup(ts.Close)
 	return e, ts
+}
+
+// fakeBook keeps the reports that it gets. It refuses the types that are not reports of the relay's state.
+type fakeBook struct {
+	mu   sync.Mutex
+	kept []relayapi.Report
+}
+
+func (b *fakeBook) Apply(_ *state.Tx, rep relayapi.Report, _ time.Time) error {
+	switch rep.Type {
+	case relayapi.ReportSynced, relayapi.ReportPushed, relayapi.ReportRefused, relayapi.ReportDeployKey,
+		relayapi.ReportAccessChecked, relayapi.ReportRotationFailed:
+	default:
+		return errors.New("unknown type")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.kept = append(b.kept, rep)
+	return nil
+}
+
+func (b *fakeBook) reports() []relayapi.Report {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.kept)
 }
 
 func relayDo(t *testing.T, ts *httptest.Server, method, path, body, token string) (int, string) {
@@ -138,7 +167,7 @@ func TestRelayAPICommandsWithABrokenStore(t *testing.T) {
 	}
 }
 
-// A new commit of a session branch asks the relay to push it, and the report keeps the push state.
+// A new commit of a session branch asks the relay to push it, and the report goes to the relay's book.
 func TestABranchUpdateAsksForAPushAndTheReportIsKept(t *testing.T) {
 	t.Parallel()
 	e, _ := relayEnv(t)
@@ -149,13 +178,10 @@ func TestABranchUpdateAsksForAPushAndTheReportIsKept(t *testing.T) {
 	sess.Emit(Event{Type: EventBranchUpdated, Branch: "agent/x", Commit: "c1"})
 	must(t, e.srv.Report(t.Context(), relayapi.Report{Type: relayapi.ReportRefused, Project: "app", Branch: "agent/x", Commit: "c1", Detail: "no"}))
 
-	push, found, err := sess.LastPush(t.Context(), "agent/x")
 	cmds := commandsOf(t, e, relayapi.CommandPush)
-	if len(cmds) != 1 || cmds[0].Branch != "agent/x" || err != nil || !found || push.Pushed || push.Detail != "no" {
-		t.Errorf("commands %+v; push %+v, %v, %v", cmds, push, found, err)
-	}
-	if st, ok := e.srv.RelayState("app"); !ok || st.Refused != 1 || st.OK() {
-		t.Errorf("relay state = %+v, %v", st, ok)
+	got := e.srv.opt.Relay.(*fakeBook).reports()
+	if len(cmds) != 1 || cmds[0].Branch != "agent/x" || len(got) != 1 || got[0].Branch != "agent/x" || got[0].Detail != "no" {
+		t.Errorf("commands %+v; reports %+v", cmds, got)
 	}
 }
 

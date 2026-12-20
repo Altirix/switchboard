@@ -116,7 +116,7 @@ func (d demo) near(offset int) (string, error) {
 // options are the gateway options of the demo. A fixed demo counts its session ids up, and each server uses 48 MiB
 // and a twentieth of a core.
 func (d demo) options(log *slog.Logger, clock *demoClock, st *state.Store, svc *services.Services) gateway.Options {
-	o := gateway.Options{Log: log, Now: clock.Now, State: st, Capabilities: svc.Factories()}
+	o := svc.Options(gateway.Options{Log: log, Now: clock.Now, State: st})
 	if d.fixed {
 		var n atomic.Int64
 		o.NewID = func() string { return fmt.Sprintf("DEMO%022d", n.Add(1)) }

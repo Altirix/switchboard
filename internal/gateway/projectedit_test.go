@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -406,122 +405,19 @@ func TestTheCacheTakesNoPushFromTheOldRemote(t *testing.T) {
 	}
 }
 
-// waitDeployKey waits until the project app's key passes done.
-func waitDeployKey(t *testing.T, e *env, done func(DeployKey) bool) DeployKey {
-	t.Helper()
-	var k DeployKey
-	waitFor(t, "the deploy key", func() bool { k, _ = e.srv.DeployKey("app"); return done(k) })
-	return k
-}
-
-func TestAKeyRotationWaitsForTheRelay(t *testing.T) {
+func TestAnAddedProjectHasItsAddTime(t *testing.T) {
 	t.Parallel()
 	// Arrange
-	e, _ := relayEnv(t)
-	reportKey(t, e, newKey(t))
+	e := projectEnv(t)
 
 	// Act
-	k, err := e.srv.RequestKeyRotation(t.Context(), "app")
+	got := e.addProject(Project{Name: "app", Kind: "code"})
 
 	// Assert
-	got := commandsOf(t, e, relayapi.CommandRotateKey)
-	if err != nil || k.Rotation == nil || k.Rotation.Result != RotationWaiting || len(got) != 1 || got[0].ID != k.Rotation.Command {
-		t.Errorf("rotation = %+v, %v, commands %+v", k.Rotation, err, got)
+	if !got.Added.Equal(e.clock.Now()) {
+		t.Errorf("Added = %s, want %s", got.Added, e.clock.Now())
+	}
+	if after := mustNew(t, e.cfg, Options{}).project("app"); !after.Added.Equal(e.clock.Now()) {
+		t.Errorf("after a restart Added = %s", after.Added)
 	}
 }
-
-func TestANewKeyAnswersTheRotation(t *testing.T) {
-	t.Parallel()
-	// Arrange
-	e, ts := relayEnv(t)
-	reportKey(t, e, newKey(t))
-	k, err := e.srv.RequestKeyRotation(t.Context(), "app")
-	must(t, err)
-	pub := newKey(t)
-
-	// Act
-	status, _ := relayDo(t, ts, http.MethodPost, "/v1/reports", `{"type":"deploy_key","project":"app","detail":"`+pub+`","command":`+itoa(k.Rotation.Command)+`}`, testSecret)
-
-	// Assert
-	got := waitDeployKey(t, e, func(k DeployKey) bool { return k.PublicKey == pub })
-	if status != http.StatusNoContent || got.Rotation == nil || got.Rotation.Result != RotationDone || got.Rotation.Done.IsZero() {
-		t.Errorf("status %d, rotation = %+v", status, got.Rotation)
-	}
-}
-
-func TestANewKeyWithNoRotationWaitingSaysNothingOfARotation(t *testing.T) {
-	t.Parallel()
-	// Arrange: a rotation that was answered, then a later new key.
-	e, _ := relayEnv(t)
-	reportKey(t, e, newKey(t))
-	_, err := e.srv.RequestKeyRotation(t.Context(), "app")
-	must(t, err)
-	reportKey(t, e, newKey(t))
-	pub := newKey(t)
-
-	// Act
-	reportKey(t, e, pub)
-
-	// Assert
-	if k, _ := e.srv.DeployKey("app"); k.PublicKey != pub || k.Rotation != nil {
-		t.Errorf("key = %+v", k)
-	}
-}
-
-func TestTheRelaysRefusalOfTheRotationGivesItsReason(t *testing.T) {
-	t.Parallel()
-	// Arrange
-	e, ts := relayEnv(t)
-	pub := newKey(t)
-	reportKey(t, e, pub)
-	k, err := e.srv.RequestKeyRotation(t.Context(), "app")
-	must(t, err)
-
-	// Act
-	status, _ := relayDo(t, ts, http.MethodPost, "/v1/reports", `{"type":"key_rotation_failed","project":"app","detail":"deployKeys is off","command":`+itoa(k.Rotation.Command)+`}`, testSecret)
-
-	// Assert
-	k, _ = e.srv.DeployKey("app")
-	if status != http.StatusNoContent || k.PublicKey != pub || k.Rotation.Result != RotationFailed || k.Rotation.Detail != "deployKeys is off" {
-		t.Errorf("status %d, key = %+v, rotation %+v", status, k, k.Rotation)
-	}
-}
-
-func TestARefusalOfAnotherRotationChangesNothing(t *testing.T) {
-	t.Parallel()
-	// Arrange
-	e, ts := relayEnv(t)
-	reportKey(t, e, newKey(t))
-	k, err := e.srv.RequestKeyRotation(t.Context(), "app")
-	must(t, err)
-
-	// Act
-	status, _ := relayDo(t, ts, http.MethodPost, "/v1/reports", `{"type":"key_rotation_failed","project":"app","detail":"old","command":`+itoa(k.Rotation.Command-1)+`}`, testSecret)
-
-	// Assert
-	k, _ = e.srv.DeployKey("app")
-	if status != http.StatusNoContent || k.Rotation.Result != RotationWaiting {
-		t.Errorf("status %d, rotation %+v", status, k.Rotation)
-	}
-}
-
-func TestOnlyAProjectWithTheRelayHasAKeyToRotate(t *testing.T) {
-	t.Parallel()
-	for _, name := range []string{"p", "nothing"} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			// Arrange: p is a project whose kind does not use the relay.
-			e, _ := relayEnv(t)
-
-			// Act
-			_, err := e.srv.RequestKeyRotation(t.Context(), name)
-
-			// Assert
-			if err == nil || len(commandsOf(t, e, relayapi.CommandRotateKey)) != 0 {
-				t.Errorf("err = %v", err)
-			}
-		})
-	}
-}
-
-func itoa(n int64) string { return strconv.FormatInt(n, 10) }

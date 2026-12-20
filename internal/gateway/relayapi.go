@@ -170,7 +170,7 @@ func (a *RelayAPI) report(w http.ResponseWriter, r *http.Request) {
 // the outbox, in one transaction, then emits it as an event. A project whose kind does not use the relay is
 // ErrNoRelay.
 func (s *Server) Report(ctx context.Context, rep relayapi.Report) error {
-	pr, err := s.relayProject(rep.Project)
+	pr, err := s.RelayProject(rep.Project)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrNoRelay, err)
 	}
@@ -198,21 +198,30 @@ func (s *Server) Report(ctx context.Context, rep relayapi.Report) error {
 	return nil
 }
 
-// applyReport keeps what a report of the relay changes.
+// applyReport keeps what a report of the relay changes, through the relay book.
 func (s *Server) applyReport(tx *state.Tx, rep relayapi.Report) error {
-	switch rep.Type {
-	case relayapi.ReportDone:
+	switch {
+	case rep.Type == relayapi.ReportDone:
 		return nil
-	case relayapi.ReportSynced, relayapi.ReportPushed, relayapi.ReportRefused:
-		return noteReport(tx, rep, s.opt.Now().UTC())
-	case relayapi.ReportDeployKey:
-		return s.setDeployKey(tx, rep.Project, rep.Detail)
-	case relayapi.ReportAccessChecked:
-		return s.setAccessCheck(tx, rep)
-	case relayapi.ReportRotationFailed:
-		return s.answerRelay(tx, rep, RotationFailed, func(k *DeployKey) *AccessCheck { return k.Rotation })
+	case s.opt.Relay == nil:
+		return errors.New("the gateway keeps no relay reports")
 	}
-	return errors.New("unknown type")
+	return s.opt.Relay.Apply(tx, rep, s.opt.Now().UTC())
+}
+
+// ErrNoRelay says that the project's kind does not use the relay, so it has no relay state and no deploy key.
+var ErrNoRelay = errors.New("the project's kind does not use the relay")
+
+// RelayProject gives the project of a kind that uses the relay.
+func (s *Server) RelayProject(name string) (Project, error) {
+	p := s.project(name)
+	if p == nil {
+		return Project{}, fmt.Errorf("project %s: not found", name)
+	}
+	if !p.kind.Has("relay") {
+		return Project{}, fmt.Errorf("project %s: %w", name, ErrNoRelay)
+	}
+	return p.Project, nil
 }
 
 // enqueue puts a command for the relay in the outbox when the project's kind uses the relay.

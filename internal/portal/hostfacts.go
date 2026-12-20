@@ -1,10 +1,13 @@
 package portal
 
 import (
+	"context"
 	"maps"
 	"net/url"
 	"slices"
 	"strings"
+
+	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 
 	"github.com/Altirix/switchboard/internal/authz"
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -28,8 +31,8 @@ type HostProject struct {
 	Max    int `json:"max,omitempty"`
 	// Relay is the relay's state, when the project's kind uses the relay. RelayKnown is false before its first
 	// report.
-	Relay      *gateway.RelayState `json:"relay,omitempty"`
-	RelayKnown bool                `json:"relayKnown,omitempty"`
+	Relay      *relaycap.ProjectState `json:"relay,omitempty"`
+	RelayKnown bool                   `json:"relayKnown,omitempty"`
 }
 
 // localProjects gives this gateway's projects for the scope rule.
@@ -48,7 +51,7 @@ func (p *Portal) localProjects() []HostProject {
 
 // hostProjects gives this gateway's projects for the hub: the scope rule's facts, and the sessions and relay state
 // that the overview shows.
-func (p *Portal) hostProjects() []HostProject {
+func (p *Portal) hostProjects(ctx context.Context) []HostProject {
 	out := p.localProjects()
 	parked := map[string]int{}
 	for _, s := range p.srv.Sessions("") {
@@ -64,7 +67,7 @@ func (p *Portal) hostProjects() []HostProject {
 		hp := &out[i]
 		hp.Live, hp.Parked, hp.Max = p.srv.Live(hp.Name), parked[hp.Name], limit[hp.Name]
 		if p.relayKinds[hp.Kind] {
-			st, ok := p.srv.RelayState(hp.Name)
+			st, ok := p.opt.Relay.State(ctx, hp.Name)
 			hp.Relay, hp.RelayKnown = &st, ok
 		}
 	}

@@ -2,8 +2,6 @@ package relay
 
 import (
 	"testing"
-
-	"github.com/Altirix/switchboard/internal/gateway"
 )
 
 // A report answers the session's commit when it names that commit. A refusal with no commit refuses the branch name,
@@ -11,15 +9,15 @@ import (
 func TestAnswers(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		p    gateway.Push
+		p    Push
 		want bool
 	}{
-		{gateway.Push{Pushed: true, Commit: "c1"}, true},
-		{gateway.Push{Pushed: true, Commit: "c0"}, false},
-		{gateway.Push{Pushed: true}, false},
-		{gateway.Push{Commit: "c1"}, true},
-		{gateway.Push{}, true},
-		{gateway.Push{Commit: "c0"}, false},
+		{Push{Pushed: true, Commit: "c1"}, true},
+		{Push{Pushed: true, Commit: "c0"}, false},
+		{Push{Pushed: true}, false},
+		{Push{Commit: "c1"}, true},
+		{Push{}, true},
+		{Push{Commit: "c0"}, false},
 	}
 	for _, tt := range tests {
 		if got := answers(tt.p, "c1"); got != tt.want {
@@ -27,12 +25,12 @@ func TestAnswers(t *testing.T) {
 		}
 	}
 	for _, tt := range []struct {
-		p    gateway.Push
+		p    Push
 		want string
 	}{
-		{gateway.Push{Commit: "c1", Detail: "x"}, "refused: x"},
-		{gateway.Push{Detail: "x"}, "refused: x"},
-		{gateway.Push{Commit: "c0", Detail: "x"}, "an older commit was refused; waiting for the relay"},
+		{Push{Commit: "c1", Detail: "x"}, "refused: x"},
+		{Push{Detail: "x"}, "refused: x"},
+		{Push{Commit: "c0", Detail: "x"}, "an older commit was refused; waiting for the relay"},
 	} {
 		if got := describe(tt.p, "c1"); got != tt.want {
 			t.Errorf("describe(%+v) = %q, want %q", tt.p, got, tt.want)

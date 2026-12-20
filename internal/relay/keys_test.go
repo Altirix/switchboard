@@ -1,6 +1,7 @@
 package relay_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/sshkey"
@@ -64,15 +67,15 @@ func (w *world) idOf(name string) string {
 	return ""
 }
 
-func (w *world) check(project string) gateway.AccessCheck {
+func (w *world) check(project string) relaycap.AccessCheck {
 	w.t.Helper()
-	if _, err := w.srv.RequestAccessCheck(w.t.Context(), project); err != nil {
+	if err := w.requestKey(w.t.Context(), project, true); err != nil {
 		w.t.Fatal(err)
 	}
-	var k gateway.DeployKey
+	var k relaycap.DeployKey
 	w.waitFor("the access check of "+project, func() bool {
-		k, _ = w.srv.DeployKey(project)
-		return k.Check != nil && k.Check.Result != gateway.AccessWaiting
+		k, _ = w.deployKey(project)
+		return k.Check != nil && k.Check.Result != relaycap.AccessWaiting
 	})
 	return *k.Check
 }
@@ -88,8 +91,8 @@ func TestDeployKeys(t *testing.T) {
 		}
 	}
 	w.startRelay()
-	var k gateway.DeployKey
-	w.waitFor("the key of app", func() bool { k, _ = w.srv.DeployKey("app"); return k.PublicKey != "" })
+	var k relaycap.DeployKey
+	w.waitFor("the key of app", func() bool { k, _ = w.deployKey("app"); return k.PublicKey != "" })
 	keyFile := filepath.Join(w.cfg.StateDir, "keys", w.idOf("app"))
 	fi, err := os.Stat(keyFile)
 	if err != nil || fi.Mode().Perm() != 0o600 {
@@ -99,14 +102,14 @@ func TestDeployKeys(t *testing.T) {
 	if fp, _ := sshkey.Fingerprint(string(pub)); strings.TrimSpace(string(pub)) != k.PublicKey || fp != k.Fingerprint || !strings.HasSuffix(k.PublicKey, " switchboard-app") {
 		t.Fatalf("key = %+v, file %q", k, pub)
 	}
-	if c := w.check("app"); c.Result != gateway.AccessOK || c.Done.IsZero() {
+	if c := w.check("app"); c.Result != relaycap.AccessOK || c.Done.IsZero() {
 		t.Errorf("app = %+v", c)
 	}
 	// The owner sees the remote's own message, not git's command line.
-	if c := w.check("ro"); c.Result != gateway.AccessReadOnly || !strings.HasPrefix(c.Detail, readOnlyMessage) {
+	if c := w.check("ro"); c.Result != relaycap.AccessReadOnly || !strings.HasPrefix(c.Detail, readOnlyMessage) {
 		t.Errorf("ro = %+v", c)
 	}
-	if c := w.check("gone"); c.Result != gateway.AccessRefused || c.Detail == "" {
+	if c := w.check("gone"); c.Result != relaycap.AccessRefused || c.Detail == "" {
 		t.Errorf("gone = %+v", c)
 	}
 	// The dry run pushed nothing.
@@ -128,12 +131,12 @@ func TestDeployKeys(t *testing.T) {
 	w.waitFor("the note to remove the key from the repository", func() bool {
 		return strings.Contains(w.log.String(), "remove it from the repository too")
 	})
-	if _, err := w.srv.DeployKey("gone"); err == nil {
+	if _, err := w.deployKey("gone"); err == nil {
 		t.Error("a removed project has no key")
 	}
 	// A restart of the gateway: the relay reports each key again, and the gateway keeps it.
 	w.startGateway()
-	w.waitFor("the key after a restart", func() bool { k2, _ := w.srv.DeployKey("app"); return k2.PublicKey == k.PublicKey })
+	w.waitFor("the key after a restart", func() bool { k2, _ := w.deployKey("app"); return k2.PublicKey == k.PublicKey })
 }
 
 func TestRemovingAProjectWithNoDeployKeySaysNothingOfKeys(t *testing.T) {
@@ -157,4 +160,27 @@ func TestRemovingAProjectWithNoDeployKeySaysNothingOfKeys(t *testing.T) {
 	if log := w.log.String(); strings.Contains(log, "deploy key") {
 		t.Errorf("the log speaks of a deploy key:\n%s", log)
 	}
+}
+
+// deployKey gives a project's deploy key from the relay's book.
+func (w *world) deployKey(name string) (relaycap.DeployKey, error) {
+	p, err := w.srv.RelayProject(name)
+	if err != nil {
+		return relaycap.DeployKey{}, err
+	}
+	return w.svc.Relay.DeployKey(context.Background(), p)
+}
+
+// requestKey asks the relay for a key rotation, or for an access check with check.
+func (w *world) requestKey(ctx context.Context, name string, check bool) error {
+	p, err := w.srv.RelayProject(name)
+	if err != nil {
+		return err
+	}
+	if check {
+		_, err = w.svc.Relay.RequestAccessCheck(ctx, p)
+	} else {
+		_, err = w.svc.Relay.RequestKeyRotation(ctx, p)
+	}
+	return err
 }

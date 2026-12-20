@@ -298,7 +298,7 @@ func prepare(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Log
 		return nil, nil, err
 	}
 	svc := services.New(&cfg, st, log)
-	srv, err := gateway.New(cfg, gateway.Options{Log: log, State: st, Capabilities: svc.Factories()})
+	srv, err := gateway.New(cfg, svc.Options(gateway.Options{Log: log, State: st}))
 	if err != nil {
 		return nil, nil, err
 	}

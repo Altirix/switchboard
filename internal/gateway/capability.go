@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/url"
+	"time"
 
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/state"
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 )
 
 // Capability is one module of docs/design.md, section 3. The core imports no capability. The command builds them
@@ -30,6 +32,12 @@ type CapabilityEnv struct {
 	Log   *slog.Logger
 	// Builds runs a build on the runner of the gateway's host, or is nil without it.
 	Builds BuildRunner
+}
+
+// RelayBook keeps what the relay reports. The relay capability implements it, and Options.Relay gives it to the
+// gateway. Apply runs in the transaction that removes the report's command from the outbox.
+type RelayBook interface {
+	Apply(tx *state.Tx, rep relayapi.Report, now time.Time) error
 }
 
 // Opener is called when a session starts, with the query of its initialize request. It may refuse the session.

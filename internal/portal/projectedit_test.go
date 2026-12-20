@@ -230,7 +230,7 @@ func TestTheProjectPageTellsTheOwnerToReplaceTheNewKey(t *testing.T) {
 	e, api := relayEnv(t)
 	e.formTo("/local/projects/fw?msg=key-rotation", "/local/projects/fw/deploy-key/rotate", url.Values{"confirm": {"fw"}})
 	contains(t, e.get("/local/projects/fw", http.StatusOK), "Waiting for the relay")
-	k, err := e.srv.DeployKey("fw")
+	k, err := e.deployKey("fw")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestTheProjectPageGivesTheReasonOfAFailedRotation(t *testing.T) {
 	t.Parallel()
 	// Arrange
 	e, api := relayEnv(t)
-	k, err := e.srv.RequestKeyRotation(t.Context(), "fw")
+	k, err := e.portal.opt.Relay.RequestKeyRotation(t.Context(), e.mustProject("fw"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func TestANewKeyNeedsTheProjectNameTyped(t *testing.T) {
 	e.formTo("/local/projects/fw?msg=name-mismatch", "/local/projects/fw/deploy-key/rotate", url.Values{"confirm": {"wrong"}})
 
 	// Assert
-	if k, _ := e.srv.DeployKey("fw"); k.Rotation != nil {
+	if k, _ := e.deployKey("fw"); k.Rotation != nil {
 		t.Errorf("rotation = %+v", k.Rotation)
 	}
 }
