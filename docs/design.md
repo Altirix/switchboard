@@ -1290,7 +1290,7 @@ In this repo (generic, no lab values), exported by its `flake.nix`:
 | Package | `nix/package.nix` (`buildGoModule`, one binary) |
 | NixOS module | `nix/module.nix`, exported as `nixosModules.default` |
 | Capabilities | `internal/cap/<name>` (`workspace`, `sidecars`, `relay`, `units`, `shared`, `store`, `cache`), one Go package each |
-| Presets | `nix/presets/<family>.nix`: `reverseEngineering`, `eda`, `browser`, `tool` (14d) |
+| Presets | `nix/presets.nix`, as `services.switchboard.presets`. Built: `browser` (0.8). Planned: `reverseEngineering`, `eda`, `tool` (14d) |
 | Adapters | Declarative in the module options. Go only for family logic that data cannot say: the records reducer, `internal/reduce/records` |
 | README | `README.md` (usage). `docs/design.md` stays the design record. |
 | Checks | `nix/checks.nix`: unit tests, a VM test with a local "GitHub" bare repo |
@@ -1469,7 +1469,7 @@ server.
 |---|---|---|---|
 | `presets.reverseEngineering` | REA and alike | `workspace = git`, `relay`, `units` per sample, `shared` with the records reducer, `store`, `cache`, evidence layout `notes/<sample>/` | Server command, how it opens a sample, its claim rules, its tool-to-record map |
 | `presets.eda` | KiCad and alike | `workspace = git`, `relay`, `units` per board or sheet, `shared` with owners and change requests (no merge), `view = render`, read-only mounts outside the claim | Server command, sidecar (the headless engine), unit discovery globs, interface file globs, render command |
-| `presets.browser` | The playwrights | Nothing beyond `transport`. Usually no gateway at all, since the server isolates sessions itself. If not: `workspace = scratch`, `view = vnc` | Server command, display |
+| `presets.browser` (built in 0.8) | The playwrights | `workspace = scratch`, projects, `web`, a `display` sidecar (Xvnc and websockify, the helper `switchboard-display`), `sharedTmp`, `view = vnc` with noVNC | Server command, more endpoints such as `firefox`, display size |
 | `presets.tool` | A single-tenant tool | `transport`, `workspace = scratch` | Server command |
 
 A kind uses one:

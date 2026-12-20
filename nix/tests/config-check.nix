@@ -16,6 +16,16 @@ let
       }).config.system.checks;
 
   server = [ "${pkgs.coreutils}/bin/true" ];
+  # A browser kind from the preset, with a second endpoint.
+  browser =
+    (import ../presets.nix {
+      inherit pkgs;
+      inherit (pkgs) lib;
+    }).browser
+      {
+        inherit server;
+        endpoints.firefox = server;
+      };
 
   good = checksOf {
     gateway = {
@@ -33,6 +43,7 @@ let
           projects = true;
           server.command = server;
         };
+        kinds.browser = browser.kind;
       };
     };
     runner = {
@@ -56,7 +67,7 @@ let
         runnersKeyFile = "/run/secrets/runners.key";
         settings = {
           listen = "127.0.0.1:8411";
-          kinds.web = { };
+          kinds.web = browser.gateway;
           runners = {
             listen = "0.0.0.0:8403";
             remote.web.kinds = [ "web" ];
@@ -71,7 +82,7 @@ let
         name = "web";
         tokenFile = "/run/secrets/runner-web";
         caFile = "/run/secrets/ca.pem";
-        kinds.web.server.command = server;
+        kinds.web = browser.runner;
       };
     };
 
