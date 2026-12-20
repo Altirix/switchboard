@@ -912,6 +912,8 @@ reach it. The check sets `X-Switchboard-Scope` and `X-Switchboard-User` on each 
 `includeResponseHeaders` then replaces an agent's own copies. Do not remove these headers with
 `requestHeaderModifier`: agentgateway 1.8.1 removes them after `extAuthz`, so the scope from the check goes too, and
 the gateway refuses each request.
+`make extauthz` runs this setup with agentgateway 1.8.1, a signed token and a stub upstream. CI runs it for each pull
+request.
 Without HTTP `extAuthz`, let agentgateway verify the token. Then it passes the request to an internal nginx
 location. That location sends the identity headers and does the `auth_request` above.
 
