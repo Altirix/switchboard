@@ -908,7 +908,10 @@ extAuthz:
 ```
 
 By default the HTTP protocol sends only `Authorization` to the check. Thus an agent's own identity headers do not
-reach it. Also remove an agent's `X-Switchboard-Scope` and `X-Switchboard-User` before the request goes upstream.
+reach it. The check sets `X-Switchboard-Scope` and `X-Switchboard-User` on each 200, the user also when it is empty.
+`includeResponseHeaders` then replaces an agent's own copies. Do not remove these headers with
+`requestHeaderModifier`: agentgateway 1.8.1 removes them after `extAuthz`, so the scope from the check goes too, and
+the gateway refuses each request.
 Without HTTP `extAuthz`, let agentgateway verify the token. Then it passes the request to an internal nginx
 location. That location sends the identity headers and does the `auth_request` above.
 
