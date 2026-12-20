@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
+
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gittest"
 )
@@ -35,9 +37,9 @@ func (w *world) hideProjects() {
 }
 
 // keyOf gives the public key of the project app as the gateway has it.
-func (w *world) keyOf() gateway.DeployKey {
+func (w *world) keyOf() relaycap.DeployKey {
 	w.t.Helper()
-	k, err := w.srv.DeployKey("app")
+	k, err := w.deployKey("app")
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -73,7 +75,7 @@ func TestARotatedKeyReplacesTheOldKey(t *testing.T) {
 	old := w.keyOf().PublicKey
 
 	// Act
-	if _, err := w.srv.RequestKeyRotation(t.Context(), "app"); err != nil {
+	if err := w.requestKey(t.Context(), "app", false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -81,7 +83,7 @@ func TestARotatedKeyReplacesTheOldKey(t *testing.T) {
 	w.waitFor("the new key", func() bool { return w.keyOf().PublicKey != old })
 	k := w.keyOf()
 	pub, err := os.ReadFile(filepath.Join(w.cfg.StateDir, "keys", w.idOf("app")+".pub"))
-	if err != nil || strings.TrimSpace(string(pub)) != k.PublicKey || k.Rotation == nil || k.Rotation.Result != gateway.RotationDone {
+	if err != nil || strings.TrimSpace(string(pub)) != k.PublicKey || k.Rotation == nil || k.Rotation.Result != relaycap.RotationDone {
 		t.Errorf("key file %q, %v; key = %+v, rotation %+v", pub, err, k, k.Rotation)
 	}
 }
@@ -93,12 +95,12 @@ func TestARelayThatMakesNoKeysRefusesARotation(t *testing.T) {
 	w.startRelay()
 
 	// Act
-	if _, err := w.srv.RequestKeyRotation(t.Context(), "app"); err != nil {
+	if err := w.requestKey(t.Context(), "app", false); err != nil {
 		t.Fatal(err)
 	}
 
 	// Assert
-	w.waitFor("the refusal", func() bool { r := w.keyOf().Rotation; return r != nil && r.Result == gateway.RotationFailed })
+	w.waitFor("the refusal", func() bool { r := w.keyOf().Rotation; return r != nil && r.Result == relaycap.RotationFailed })
 	if r := w.keyOf().Rotation; !strings.Contains(r.Detail, "deployKeys") {
 		t.Errorf("rotation = %+v", r)
 	}
@@ -115,12 +117,12 @@ func TestARotationOfAProjectThatTheRelayDoesNotServeIsRefused(t *testing.T) {
 	w.hideProjects()
 
 	// Act
-	if _, err := w.srv.RequestKeyRotation(t.Context(), "app"); err != nil {
+	if err := w.requestKey(t.Context(), "app", false); err != nil {
 		t.Fatal(err)
 	}
 
 	// Assert: the relay kept the key, and says why.
-	w.waitFor("the refusal", func() bool { r := w.keyOf().Rotation; return r != nil && r.Result == gateway.RotationFailed })
+	w.waitFor("the refusal", func() bool { r := w.keyOf().Rotation; return r != nil && r.Result == relaycap.RotationFailed })
 	if k := w.keyOf(); k.PublicKey != old || !strings.Contains(k.Rotation.Detail, "does not list") {
 		t.Errorf("key = %+v, rotation %+v", k, k.Rotation)
 	}
@@ -135,7 +137,7 @@ func TestARotationRequestedWhileTheRelayIsDownIsDoneWhenItStarts(t *testing.T) {
 	w.waitFor("the first key", func() bool { return w.keyOf().PublicKey != "" })
 	old := w.keyOf().PublicKey
 	stop()
-	if _, err := w.srv.RequestKeyRotation(t.Context(), "app"); err != nil {
+	if err := w.requestKey(t.Context(), "app", false); err != nil {
 		t.Fatal(err)
 	}
 

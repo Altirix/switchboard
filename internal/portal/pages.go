@@ -3,6 +3,7 @@ package portal
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"embed"
 	"errors"
 	"fmt"
@@ -19,6 +20,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -202,11 +205,11 @@ type projectRow struct {
 	// Cache counts the samples by the state of their analysis cache, when the kind has the cache.
 	Cache map[string]int
 	// Relay is the relay's state, when the kind uses the relay. RelayKnown is false before its first report.
-	Relay      *gateway.RelayState
+	Relay      *relaycap.ProjectState
 	RelayKnown bool
 }
 
-func (p *Portal) projectRows() []projectRow {
+func (p *Portal) projectRows(ctx context.Context) []projectRow {
 	projects := p.srv.Projects()
 	rows := make([]projectRow, 0, len(projects))
 	parked := map[string]int{}
@@ -231,7 +234,7 @@ func (p *Portal) projectRows() []projectRow {
 			}
 		}
 		if p.relayKinds[pr.Kind] {
-			st, ok := p.srv.RelayState(pr.Name)
+			st, ok := p.opt.Relay.State(ctx, pr.Name)
 			row.Relay, row.RelayKnown = &st, ok
 		}
 		rows = append(rows, row)
@@ -250,10 +253,10 @@ func (p *Portal) overview(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	needs = append(needs, p.hostNeeds()...)
+	needs = append(needs, p.hostNeeds(r.Context())...)
 	needs = append(needs, p.scopeNeeds()...)
 	needs = append(needs, p.endpointNeeds(r.Context())...)
-	for _, pr := range p.projectRows() {
+	for _, pr := range p.projectRows(r.Context()) {
 		if pr.Live >= pr.MaxSessions { // A project always has a limit.
 			needs = append(needs, need{
 				Tone: "warn", Label: "At cap", Title: fmt.Sprintf("%s: %d of %d sessions", pr.Name, pr.Live, pr.MaxSessions),
@@ -261,7 +264,7 @@ func (p *Portal) overview(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	lab := labOf(p.hostRows())
+	lab := labOf(p.hostRows(r.Context()))
 	p.render(w, r, http.StatusOK, "overview", "Overview", "overview", map[string]any{
 		"Needs": needs, "Lab": lab, "Recent": p.srv.AuditTail(5, nil),
 	})
@@ -375,7 +378,7 @@ func (p *Portal) sessionAction(w http.ResponseWriter, r *http.Request) {
 type projectsPage struct{ Projects []projectRow }
 
 func (p *Portal) projectsPage(w http.ResponseWriter, r *http.Request) {
-	p.render(w, r, http.StatusOK, "projects", "Projects", "projects", projectsPage{Projects: p.projectRows()})
+	p.render(w, r, http.StatusOK, "projects", "Projects", "projects", projectsPage{Projects: p.projectRows(r.Context())})
 }
 
 func (p *Portal) newProjectPage(w http.ResponseWriter, r *http.Request) {
@@ -474,7 +477,7 @@ type projectPage struct {
 	Used, Quota int64
 	Files       int
 	// Key is the deploy key, when the kind uses the relay. KeysPage adds it on GitHub.
-	Key      *gateway.DeployKey
+	Key      *relaycap.DeployKey
 	KeysPage string
 }
 
@@ -499,7 +502,7 @@ func (p *Portal) showProject(w http.ResponseWriter, r *http.Request, status int,
 		files, _ := p.store.List(pr.Name)
 		data.Used, data.Quota, data.Files = used, p.store.Quota, len(files)
 	}
-	p.keyData(pr, data)
+	p.keyData(r.Context(), pr, data)
 	p.render(w, r, status, "project", pr.Name, "projects", data)
 }
 

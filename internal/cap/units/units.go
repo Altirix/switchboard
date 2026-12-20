@@ -33,14 +33,15 @@ const (
 type Capability struct {
 	m   *Manager
 	cfg gateway.UnitsConfig
-	// relay is true when the kind's pushes go through the relay. release_unit then waits for the push.
-	relay bool
+	// relay keeps the relay's reports when the kind's pushes go through the relay, or is nil. release_unit then
+	// waits for the push.
+	relay *relaycap.Book
 }
 
 // New gives the capability's factory. Every kind shares the manager m.
 func New(m *Manager) gateway.Factory {
 	return func(env gateway.CapabilityEnv) (gateway.Capability, error) {
-		c := &Capability{m: m, relay: env.Kind.Has(relaycap.Name)}
+		c := &Capability{m: m, relay: m.relayOf(env.Kind)}
 		if env.Kind.Units != nil {
 			c.cfg = *env.Kind.Units
 		}
@@ -270,9 +271,9 @@ func (c *Capability) saveAndPush(ctx context.Context, s *gateway.Session, id str
 	return note, nil
 }
 
-// saveAndPush saves a session's work with a message and, with the relay, waits for its push. It gives a note of
+// saveAndPush saves a session's work with a message and, with the relay's book, waits for its push. It gives a note of
 // what it did.
-func saveAndPush(ctx context.Context, s *gateway.Session, message string, relay bool) (string, error) {
+func saveAndPush(ctx context.Context, s *gateway.Session, message string, relay *relaycap.Book) (string, error) {
 	if _, writable := workspace.Branch(s); !writable {
 		return "Nothing to save.", nil
 	}
@@ -284,8 +285,8 @@ func saveAndPush(ctx context.Context, s *gateway.Session, message string, relay 
 	if changed {
 		note = "Saved " + kit.Short(commit) + "."
 	}
-	if relay {
-		if err := relaycap.WaitPushed(ctx, s); err != nil {
+	if relay != nil {
+		if err := relay.WaitPushed(ctx, s); err != nil {
 			return "", fmt.Errorf("the push did not finish: %w", err)
 		}
 		note += " Pushed."

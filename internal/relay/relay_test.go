@@ -126,7 +126,7 @@ func (w *world) newGateway() http.Handler {
 	w.t.Helper()
 	st := gatewaytest.State(w.t, w.state)
 	w.svc = services.New(&w.gwCfg, st, nil)
-	srv, err := gateway.New(w.gwCfg, gateway.Options{Log: slog.New(slog.NewTextHandler(w.log, nil)), State: st, Capabilities: w.svc.Factories()})
+	srv, err := gateway.New(w.gwCfg, w.svc.Options(gateway.Options{Log: slog.New(slog.NewTextHandler(w.log, nil)), State: st}))
 	if err != nil {
 		w.t.Fatal(err)
 	}

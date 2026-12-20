@@ -29,6 +29,8 @@ type Manager struct {
 	cfg   *gateway.Config
 	git   gitx.Git
 	store *store.Store
+	// relay keeps the relay's reports, for a kind whose pushes go through the relay.
+	relay *relaycap.Book
 	// Now is the clock. Tests change it before the first claim.
 	Now func() time.Time
 
@@ -73,14 +75,22 @@ type discovered struct {
 	planErr error
 }
 
+// relayOf gives the relay's book when the kind's pushes go through the relay, or nil.
+func (m *Manager) relayOf(k gateway.Kind) *relaycap.Book {
+	if k.Has(relaycap.Name) {
+		return m.relay
+	}
+	return nil
+}
+
 // claimTables is the collection of the claim tables, by project.
 const claimTables state.Coll[claimsFile] = state.ProjectScope + "claims"
 
-// NewManager makes the manager of a gateway, its store and its sample store. Main makes one, for every kind and the
-// portal.
-func NewManager(cfg *gateway.Config, st *state.Store, samples *store.Store) *Manager {
+// NewManager makes the manager of a gateway, its store, its sample store and the relay's book. Main makes one, for
+// every kind and the portal.
+func NewManager(cfg *gateway.Config, st *state.Store, samples *store.Store, relay *relaycap.Book) *Manager {
 	return &Manager{
-		cfg: cfg, git: gitx.Git{Path: cfg.Git}, store: samples, Now: time.Now,
+		cfg: cfg, git: gitx.Git{Path: cfg.Git}, store: samples, relay: relay, Now: time.Now,
 		found: map[string]discovered{}, checks: map[string]map[string]SubmitCheck{},
 		tables: &kit.States[claimsFile]{
 			Store: st, Dir: cfg.StateDir, Coll: claimTables, File: "claims.json",
@@ -312,8 +322,7 @@ func (m *Manager) BreakAfterSave(ctx context.Context, live func(id string) (*gat
 	note := "the holder is not live: nothing was saved"
 	s, ok := live(holder.Session)
 	if ok && holder.Parked.IsZero() {
-		k := m.cfg.Kinds[s.Project().Kind]
-		saved, err := saveAndPush(ctx, s, "WIP: the owner broke the claim on "+unit, k.Has(relaycap.Name))
+		saved, err := saveAndPush(ctx, s, "WIP: the owner broke the claim on "+unit, m.relayOf(m.cfg.Kinds[s.Project().Kind]))
 		note = saved
 		if err != nil {
 			note = err.Error()

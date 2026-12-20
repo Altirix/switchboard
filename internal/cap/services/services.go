@@ -30,23 +30,31 @@ type Services struct {
 	Changes *sharedcap.Book
 	// Records is the state of the records reducer.
 	Records *recordscap.Book
+	// Relay keeps what the relay reports. The gateway takes it as Options.Relay.
+	Relay *relaycap.Book
 }
 
 // New makes the services of a gateway config and its store. The sample store logs to log when it is not nil.
 func New(cfg *gateway.Config, st *state.Store, log *slog.Logger) *Services {
-	samples := storecap.NewStore(cfg, log)
-	units := unitscap.NewManager(cfg, st, samples)
+	samples, relay := storecap.NewStore(cfg, log), relaycap.NewBook(st)
+	units := unitscap.NewManager(cfg, st, samples, relay)
 	return &Services{
 		Samples: samples, Units: units, Cache: cachecap.NewManager(cfg, samples),
-		Changes: sharedcap.NewBook(cfg, st, units), Records: recordscap.NewBook(cfg, st),
+		Changes: sharedcap.NewBook(cfg, st, units), Records: recordscap.NewBook(cfg, st), Relay: relay,
 	}
+}
+
+// Options gives the gateway options with the capabilities' factories and the relay's book.
+func (s *Services) Options(opt gateway.Options) gateway.Options {
+	opt.Capabilities, opt.Relay = s.Factories(), s.Relay
+	return opt
 }
 
 // Factories gives the factory of each capability that this build knows, by name.
 func (s *Services) Factories() map[string]gateway.Factory {
 	return map[string]gateway.Factory{
 		workspace.Name:  workspace.New,
-		relaycap.Name:   relaycap.New,
+		relaycap.Name:   relaycap.New(s.Relay),
 		storecap.Name:   storecap.New(s.Samples),
 		unitscap.Name:   unitscap.New(s.Units),
 		sharedcap.Name:  sharedcap.New(s.Changes, s.Records),

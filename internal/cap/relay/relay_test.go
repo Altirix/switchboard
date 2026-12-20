@@ -32,6 +32,7 @@ type env struct {
 	srv   *gateway.Server
 	mcp   *mcptest.Client
 	state string
+	book  *relay.Book
 }
 
 func newEnv(t *testing.T) *env {
@@ -44,16 +45,22 @@ func newEnv(t *testing.T) *env {
 	state := filepath.Join(dir, "state")
 	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + state + `","relay":{"listen":"y","secretFile":"` + secret + `"},
 		"kinds":{"code":{"capabilities":["relay","workspace"],"workspace":"git","projects":true,
+			"server":{"command":["` + os.Args[0] + `"],"env":{"` + testmcp.EnvVar + `":"serve"}},"stopGrace":"5s"},
+			"plain":{"capabilities":["workspace"],"workspace":"git","projects":true,
 			"server":{"command":["` + os.Args[0] + `"],"env":{"` + testmcp.EnvVar + `":"serve"}},"stopGrace":"5s"}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := gateway.New(cfg, gateway.Options{Capabilities: map[string]gateway.Factory{workspace.Name: workspace.New, relay.Name: relay.New}})
+	st := gatewaytest.State(t, state)
+	book := relay.NewBook(st)
+	srv, err := gateway.New(cfg, gateway.Options{State: st, Relay: book, Capabilities: map[string]gateway.Factory{workspace.Name: workspace.New, relay.Name: relay.New(book)}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.AddProject(t.Context(), gateway.Project{Name: "app", Kind: "code"}); err != nil {
-		t.Fatal(err)
+	for _, p := range []gateway.Project{{Name: "app", Kind: "code"}, {Name: "p", Kind: "plain"}} {
+		if _, err := srv.AddProject(t.Context(), p); err != nil {
+			t.Fatal(err)
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -63,7 +70,7 @@ func newEnv(t *testing.T) *env {
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	t.Cleanup(srv.Shutdown)
-	return &env{srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: gatewaytest.Client(ts.Client())}, state: state}
+	return &env{srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: gatewaytest.Client(ts.Client())}, state: state, book: book}
 }
 
 // save writes a file and saves it. It gives the commit.

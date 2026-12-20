@@ -93,9 +93,10 @@ func newEnvWith(t *testing.T, relay, withRunner bool) *env {
 	}
 	var capability *Capability
 	st, samples := gatewaytest.State(t, state), storecap.NewStore(&cfg, nil)
-	m := NewManager(&cfg, st, samples)
-	srv, err := gateway.New(cfg, gateway.Options{State: st, Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, storecap.Name: storecap.New(samples), relaycap.Name: relaycap.New,
+	book := relaycap.NewBook(st)
+	m := NewManager(&cfg, st, samples, book)
+	srv, err := gateway.New(cfg, gateway.Options{State: st, Relay: book, Capabilities: map[string]gateway.Factory{
+		workspace.Name: workspace.New, storecap.Name: storecap.New(samples), relaycap.Name: relaycap.New(book),
 		Name: func(env gateway.CapabilityEnv) (gateway.Capability, error) {
 			c, err := New(m)(env)
 			capability, _ = c.(*Capability)
@@ -422,7 +423,7 @@ func TestNoCacheYet(t *testing.T) {
 
 // manager makes a Manager of its own for a state folder, as after a gateway start.
 func manager(e *env, now time.Time) *Manager {
-	m := NewManager(&e.cfg, e.srv.State(), e.cap.m.store)
+	m := NewManager(&e.cfg, e.srv.State(), e.cap.m.store, e.cap.m.relay)
 	m.Now = func() time.Time { return now }
 	return m
 }

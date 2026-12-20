@@ -70,7 +70,7 @@ func newEnvWith(t *testing.T, caps, kind string, files map[string]string) *env {
 	var capability *Capability
 	log := &mcptest.LogBuffer{}
 	st, samples := gatewaytest.State(t, state), storecap.NewStore(&cfg, nil)
-	m, book := unitscap.NewManager(&cfg, st, samples), NewBook(&cfg, st)
+	m, book := unitscap.NewManager(&cfg, st, samples, nil), NewBook(&cfg, st)
 	srv, err := gateway.New(cfg, gateway.Options{Log: slog.New(slog.NewTextHandler(log, nil)), State: st, Capabilities: map[string]gateway.Factory{
 		workspace.Name: workspace.New, unitscap.Name: unitscap.New(m), storecap.Name: storecap.New(samples),
 		Name: func(env gateway.CapabilityEnv) (gateway.Capability, error) {

@@ -76,6 +76,8 @@ type Options struct {
 	Usage func(*child.Process) (child.Usage, error)
 	// State is the gateway's store. Nil means the file state.db in the config's state folder.
 	State *state.Store
+	// Relay keeps the relay's reports. Without it, the gateway refuses every report but done.
+	Relay RelayBook
 }
 
 // Server is the gateway. It implements http.Handler.

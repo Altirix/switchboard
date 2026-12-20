@@ -317,7 +317,7 @@ func (p *Portal) hostsPage(w http.ResponseWriter, r *http.Request) {
 
 func (p *Portal) renderHosts(w http.ResponseWriter, r *http.Request, status int, form hostForm) {
 	p.render(w, r, status, "hosts", "Hosts", "hosts", map[string]any{
-		"Rows": p.hostRows(), "Every": peerEvery, "Version": cmp.Or(p.opt.Version, "dev"), "Form": form,
+		"Rows": p.hostRows(r.Context()), "Every": peerEvery, "Version": cmp.Or(p.opt.Version, "dev"), "Form": form,
 		"TokenDir": p.hosts.tokens.dir,
 	})
 }
