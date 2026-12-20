@@ -54,7 +54,7 @@ func (p *Portal) routes() {
 		p.viewRoutes(m, h)
 	}
 	m.HandleFunc("/", p.notFound)
-	p.mux = m
+	p.mux, p.peerMux = m, p.peerRoutes()
 }
 
 // coreRoutes are the projects, the sessions, the kinds, the audit and the overview.

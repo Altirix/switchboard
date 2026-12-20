@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/store"
 )
@@ -140,9 +141,20 @@ func (p *Portal) download(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", x.Uploaded, f)
 }
 
+// samplesPage is the data of the Samples page: the projects with samples, the one it shows, the limits, and that
+// project's samples, their use and the state of each one's analysis cache.
+type samplesPage struct {
+	Projects       []gateway.Project
+	Project        string
+	MaxFile, Quota int64
+	Samples        []store.Sample
+	Used           int64
+	Caches         map[string]string
+}
+
 func (p *Portal) samplesPage(w http.ResponseWriter, r *http.Request) {
 	projects, project := p.pickProject(r, func(kind string) bool { return p.stores[kind] })
-	data := map[string]any{"Projects": projects, "Project": project, "MaxFile": p.store.MaxFile, "Quota": p.store.Quota}
+	data := samplesPage{Projects: projects, Project: project, MaxFile: p.store.MaxFile, Quota: p.store.Quota}
 	if project != "" {
 		stored, err := p.storeProject(project)
 		list, _ := p.samplesOf(stored)
@@ -151,7 +163,7 @@ func (p *Portal) samplesPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		used, _ := p.store.Used(stored)
-		data["Samples"], data["Used"], data["Caches"] = list, used, p.cacheStates(stored, list)
+		data.Samples, data.Used, data.Caches = list, used, p.cacheStates(stored, list)
 	}
 	p.render(w, r, http.StatusOK, "samples", "Samples", "samples", data)
 }
@@ -244,12 +256,24 @@ func (p *Portal) samplePage(w http.ResponseWriter, r *http.Request) {
 			same = append(same, o.Name)
 		}
 	}
-	p.render(w, r, http.StatusOK, "sample", x.Name, "samples", map[string]any{
-		"Project": project, "X": x, "Same": same, "NoDownload": slices.Contains(x.Tags, "no-download"),
-		"Cache":    p.cacheEntry(project, x.Name),
-		"Evidence": p.evidenceLink(project, x),
-		"Download": "/api/v1/projects/" + url.PathEscape(project) + "/samples/" + url.PathEscape(x.Name) + "/content",
+	p.render(w, r, http.StatusOK, "sample", x.Name, "samples", samplePage{
+		Project: project, X: x, Same: same, NoDownload: slices.Contains(x.Tags, "no-download"),
+		Cache:    p.cacheEntry(project, x.Name),
+		Evidence: p.evidenceLink(project, x),
+		Download: "/api/v1/projects/" + url.PathEscape(project) + "/samples/" + url.PathEscape(x.Name) + "/content",
 	})
+}
+
+// samplePage is the data of a sample's page: the sample, the other names of its content, its analysis cache, and
+// the links to its evidence and its content.
+type samplePage struct {
+	Project    string
+	X          store.Sample
+	Same       []string
+	NoDownload bool
+	Cache      *cachecap.Entry
+	Evidence   string
+	Download   string
 }
 
 func (p *Portal) sampleAction(w http.ResponseWriter, r *http.Request) {

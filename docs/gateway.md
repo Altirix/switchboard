@@ -587,7 +587,7 @@ Each host runs its own gateway. One gateway's portal can also show the others. T
 | Part | Does |
 |---|---|
 | The hub | Any gateway that is not a peer. Its peers come from `portal.peers` or from its Hosts page. It reads each peer's `GET /api/v1/host` every 15 seconds. It passes each request under `/<peer>/` on to that peer. |
-| A peer | Has `portal.hub`. It makes its own pages, under `/<peer>/`, as without a hub. |
+| A peer | Has `portal.hub`. It gives the hub its pages as data, under `/<peer>/`. The hub renders them. |
 | The token | The hub sends a token for each peer. A request from the hub's address without the token gets HTTP 403. |
 | The owner | The hub sends the owner's name from the edge. The peer checks and audits a change as if the owner made it. |
 

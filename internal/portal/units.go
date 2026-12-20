@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	recordscap "github.com/Altirix/switchboard/internal/cap/records"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -119,9 +120,19 @@ func (p *Portal) apiClearReady(w http.ResponseWriter, r *http.Request) {
 	answer(w, http.StatusNoContent, nil, p.clearReady(r, r.PathValue("project"), r.PathValue("unit")))
 }
 
+// unitsPage is the data of the Units page: the projects with units, the one it shows, its units, its lead and the
+// conflicts of its records.
+type unitsPage struct {
+	Projects  []gateway.Project
+	Project   string
+	Units     []unitRow
+	Lead      *unitscap.Lead
+	Conflicts []recordscap.FolderConflicts
+}
+
 func (p *Portal) unitsPage(w http.ResponseWriter, r *http.Request) {
 	projects, project := p.pickProject(r, p.hasUnits)
-	data := map[string]any{"Projects": projects, "Project": project}
+	data := unitsPage{Projects: projects, Project: project}
 	if project != "" {
 		pr, err := p.project(project)
 		var rows []unitRow
@@ -132,12 +143,12 @@ func (p *Portal) unitsPage(w http.ResponseWriter, r *http.Request) {
 			p.render(w, r, statusOf(err), "notfound", "Not found", "units", "That project does not exist, or its units cannot be read.")
 			return
 		}
-		data["Units"] = rows
-		if lead, err := p.opt.Units.LeadOf(r.Context(), pr.Name); err == nil && lead != nil {
-			data["Lead"] = lead
+		data.Units = rows
+		if lead, err := p.opt.Units.LeadOf(r.Context(), pr.Name); err == nil {
+			data.Lead = lead
 		}
 		if conflicts, err := p.conflictsOf(r.Context(), pr.Name); err == nil {
-			data["Conflicts"] = conflicts
+			data.Conflicts = conflicts
 		}
 	}
 	p.render(w, r, http.StatusOK, "units", "Units", "units", data)

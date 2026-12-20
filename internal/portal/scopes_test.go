@@ -586,7 +586,7 @@ func TestAProjectAddedThroughTheHubsFormShowsItsKey(t *testing.T) {
 	token := hubToken(t, "a-hub-token-of-enough-characters")
 	hub, rea := hubAndPeer(t, token, token)
 
-	page := hub.peerForm(rea, "/rea/projects", url.Values{"name": {"fw"}, "kind": {"code"}})
+	page := hub.peerForm("/rea/projects", url.Values{"name": {"fw"}, "kind": {"code"}})
 
 	if page.StatusCode != http.StatusOK || !strings.Contains(page.Body, "Copy the key now.") || !strings.Contains(page.Body, "on host rea") {
 		t.Errorf("add through the hub's form = %d", page.StatusCode)
@@ -677,10 +677,10 @@ func TestAnOlderPeerKeepsItsProjectsInTheirScopes(t *testing.T) {
 func TestAProjectRemovedThroughTheHubsFormLeavesItsScopes(t *testing.T) {
 	t.Parallel()
 	token := hubToken(t, "a-hub-token-of-enough-characters")
-	hub, rea := hubAndPeer(t, token, token)
+	hub, _ := hubAndPeer(t, token, token)
 	hub.apiTo(http.StatusCreated, http.MethodPost, "/rea/api/v1/projects", `{"name":"fw","kind":"code"}`)
 
-	page := hub.peerForm(rea, "/rea/projects/fw/remove", url.Values{"confirm": {"fw"}})
+	page := hub.peerForm("/rea/projects/fw/remove", url.Values{"confirm": {"fw"}})
 
 	if page.StatusCode != http.StatusSeeOther {
 		t.Errorf("remove through the hub's form = %d", page.StatusCode)
@@ -695,11 +695,11 @@ func TestAChangeThePeerRefusesLeavesTheScopes(t *testing.T) {
 	hub.apiTo(http.StatusCreated, http.MethodPost, "/rea/api/v1/projects", `{"name":"fw","kind":"code"}`)
 
 	hub.apiTo(http.StatusBadRequest, http.MethodPost, "/rea/api/v1/projects", `{"name":"gw","kind":"none"}`)
-	refusedForm := hub.peerForm(rea, "/rea/projects", url.Values{"name": {"hw"}, "kind": {"none"}})
-	mismatch := hub.peerForm(rea, "/rea/projects/fw/remove", url.Values{"confirm": {"other"}})
+	refusedForm := hub.peerForm("/rea/projects", url.Values{"name": {"hw"}, "kind": {"none"}})
+	mismatch := hub.peerForm("/rea/projects/fw/remove", url.Values{"confirm": {"other"}})
 	hub.apiTo(http.StatusBadRequest, http.MethodDelete, "/rea/api/v1/projects/none", "")
 	hub.apiTo(http.StatusOK, http.MethodPatch, "/rea/api/v1/projects/fw", `{"baseBranch":"dev"}`)
-	edited := hub.peerForm(rea, "/rea/projects/fw/edit", url.Values{"baseBranch": {"main"}})
+	edited := hub.peerForm("/rea/projects/fw/edit", url.Values{"baseBranch": {"main"}})
 
 	if strings.Contains(refusedForm.Body, "Copy the key now.") {
 		t.Error("a refused add through the form shows a key")
@@ -721,10 +721,10 @@ func TestAChangeThePeerRefusesLeavesTheScopes(t *testing.T) {
 	}
 }
 
-// peerForm posts a form to a peer's page through the hub, with the peer's form token.
-func (e *env) peerForm(peer *env, path string, values url.Values) reply {
+// peerForm posts a form to a peer's page through the hub, with the hub's form token.
+func (e *env) peerForm(path string, values url.Values) reply {
 	e.t.Helper()
-	values.Set("csrf", peer.portal.token(e.user))
+	values.Set("csrf", e.portal.token(e.user))
 	return e.do(http.MethodPost, path, strings.NewReader(values.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Origin": e.web.URL})
 }
 

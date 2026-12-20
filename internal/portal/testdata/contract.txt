@@ -1,0 +1,1902 @@
+## GET /api/v1/host
+{
+  host: string
+  version: string
+  capabilities: []string
+  kinds: []string
+  live: int
+  max: int
+  parked: int
+  memory: int64
+  budget: int64
+  cpu: float64
+  cores: int
+  draining: bool
+  ready (omitempty): ?{
+    ready: bool
+    checks: []{
+      name: string
+      ok: bool
+      reason (omitempty): string
+    }
+    warnings (omitempty): []{
+      name: string
+      ok: bool
+      reason (omitempty): string
+    }
+  }
+  mcpBase (omitempty): string
+  projects: []{
+    name: string
+    kind: string
+    pushes (omitempty): bool
+    data (omitempty): bool
+    live (omitempty): int
+    parked (omitempty): int
+    max (omitempty): int
+    relay (omitempty): ?{
+      fetched (omitzero): time
+      syncError (omitempty): string
+      refused (omitempty): int
+    }
+    relayKnown (omitempty): bool
+  }
+  scopes (omitempty): map[string][]string
+  runners (omitempty): []{
+    name: string
+    kinds: []string
+    connected: bool
+    since (omitzero): time
+    version (omitempty): string
+    refused (omitempty): string
+    sessions: int
+    memory: int64
+    cpu: float64
+  }
+  sessions (omitempty): []{
+    session: string
+    project: string
+    kind: string
+    endpoint (omitempty): string
+    client: string
+    state: string
+    protocolVersion: string
+    created: time
+    lastActive: time
+    idleTimeout: string
+    sidecars (omitempty): []{
+      name: string
+      running: bool
+    }
+    capabilities (omitempty): map[string]any
+    reason (omitempty): string
+    error (omitempty): string
+    ended (omitzero): time
+    deleteAfter (omitzero): time
+    calls (omitempty): []{
+      time: time
+      tool: string
+      duration: int64
+      size: int
+      result: string
+      detail (omitempty): string
+    }
+    notices (omitempty): []string
+    memory: int64
+  }
+  kindDetails (omitempty): []{
+    name: string
+    capabilities (omitempty): []string
+    workspace (omitempty): string
+    projects (omitempty): bool
+    server: {
+      command: []string
+      env (omitempty): map[string]string
+    }
+    tools (omitempty): ?{
+      allow (omitempty): []string
+      deny (omitempty): []string
+    }
+    endpoints (omitempty): map[string]{
+      server (omitempty): ?{
+        command: []string
+        env (omitempty): map[string]string
+      }
+      tools (omitempty): ?{
+        allow (omitempty): []string
+        deny (omitempty): []string
+      }
+    }
+    idleTimeout (omitempty): int64
+    callTimeout (omitempty): int64
+    stopGrace (omitempty): int64
+    maxSessions (omitempty): int
+    evictAfterIdle (omitempty): int64
+    memoryReserve (omitempty): int64
+    units (omitempty): ?{
+      discover (omitempty): []{
+        match: string
+        id: string
+        paths: []string
+      }
+      samples (omitempty): ?{
+        paths (omitempty): []string
+      }
+      claims (omitempty): []{
+        tool: string
+        arg: string
+        kind: string
+      }
+      readOnly (omitempty): []string
+      maxPerSession (omitempty): int
+      submit (omitempty): ?{
+        checks (omitempty): []{
+          tool: string
+          arguments (omitempty): raw
+        }
+      }
+    }
+    shared (omitempty): ?{
+      units: []string
+      requires (omitempty): []{
+        unit: string
+        needs: []string
+      }
+      staleness (omitempty): string
+    }
+    cache (omitempty): ?{
+      command: []string
+      env (omitempty): map[string]string
+      profile (omitempty): string
+      version: string
+      timeout (omitempty): int64
+      maxBytes (omitempty): int64
+      onUpload (omitempty): bool
+    }
+    records (omitempty): ?{
+      dir (omitempty): string
+      tools: []{
+        tool: string
+        record: string
+        addr: string
+        value: string
+        why (omitempty): string
+      }
+      import (omitempty): ?{
+        tool: string
+        arguments (omitempty): raw
+      }
+    }
+    sidecars (omitempty): map[string]{
+      command: []string
+      env (omitempty): map[string]string
+      ready (omitempty): string
+      startTimeout (omitempty): int64
+    }
+    sharedTmp (omitempty): bool
+    view (omitempty): ?{
+      type: string
+      url (omitempty): string
+      sidecar (omitempty): string
+      web (omitempty): string
+      path (omitempty): string
+      command (omitempty): []string
+      env (omitempty): map[string]string
+      version (omitempty): string
+      timeout (omitempty): int64
+      maxBytes (omitempty): int64
+    }
+    data (omitempty): bool
+    tools: int
+    live: int
+    limits (omitempty): ?{
+      cap: {
+        memoryMax (omitempty): int64
+        tasksMax (omitempty): int64
+      }
+      set: {
+        memoryMax (omitempty): int64
+        tasksMax (omitempty): int64
+      }
+    }
+    runner (omitempty): string
+  }
+}
+
+## GET /api/v1/version
+{
+  host: string
+  version: string
+  capabilities: []string
+}
+
+## POST /api/v1/projects
+{
+  id (omitempty): string
+  name: string
+  kind: string
+  repo (omitempty): string
+  baseBranch (omitempty): string
+  protected (omitempty): []string
+  maxSessions (omitempty): int
+  added (omitzero): time
+  memoryMax (omitempty): int64
+  live: int
+  mcpAddress: string
+  endpoints (omitempty): map[string]string
+  scope (omitempty): ?{
+    scope: {
+      name: string
+      members: []{
+        host: string
+        project: string
+      }
+      profiles: []string
+      own: bool
+      created: time
+      lastUsed (omitzero): time
+      granted: []string
+      problem (omitempty): string
+    }
+    key: string
+  }
+  scopeError (omitempty): string
+}
+
+## POST /api/v1/projects (in)
+{
+  id (omitempty): string
+  name: string
+  kind: string
+  repo (omitempty): string
+  baseBranch (omitempty): string
+  protected (omitempty): []string
+  maxSessions (omitempty): int
+  added (omitzero): time
+  memoryMax (omitempty): int64
+}
+
+## PUT /api/v1/scopes/held
+map[string][]string
+
+## error
+map[string]string
+
+## page
+{
+  status: int
+  name: string
+  title: string
+  nav: string
+  host: string
+  samples: bool
+  units: bool
+  changes: bool
+  branches: bool
+  evidence: bool
+  views: bool
+  endpoints: bool
+  data: raw
+}
+
+## page audit
+?{
+  Entries: []{
+    ts: time
+    actor: string
+    project (omitempty): string
+    session (omitempty): string
+    action: string
+    target (omitempty): string
+    result: string
+    detail (omitempty): string
+  }
+  Count: int
+  Project: string
+  Actor: string
+  Action: string
+  Refused: bool
+}
+
+## page branches
+?{
+  Projects: []{
+    id (omitempty): string
+    name: string
+    kind: string
+    repo (omitempty): string
+    baseBranch (omitempty): string
+    protected (omitempty): []string
+    maxSessions (omitempty): int
+    added (omitzero): time
+    memoryMax (omitempty): int64
+  }
+  Project: string
+  Filter: string
+  Branches: []{
+    name: string
+    commit: string
+    when: time
+    ahead: int
+    behind: int
+    session (omitempty): string
+    state (omitempty): string
+    client (omitempty): string
+    old: bool
+    compare (omitempty): string
+  }
+  Filters: []{
+    Key: string
+    Label: string
+    Count: int
+  }
+  Base: string
+}
+
+## page changes
+?{
+  Projects: []{
+    id (omitempty): string
+    name: string
+    kind: string
+    repo (omitempty): string
+    baseBranch (omitempty): string
+    protected (omitempty): []string
+    maxSessions (omitempty): int
+    added (omitzero): time
+    memoryMax (omitempty): int64
+  }
+  Project: string
+  Changes: []{
+    id: string
+    target: string
+    from: string
+    branch (omitempty): string
+    client (omitempty): string
+    text: string
+    patch (omitempty): string
+    status: string
+    note (omitempty): string
+    created: time
+    resolved (omitzero): time
+    resolvedBy (omitempty): string
+  }
+}
+
+## page display
+?{
+  View: {
+    Kind: string
+    ViewConfig: ?{
+      type: string
+      url (omitempty): string
+      sidecar (omitempty): string
+      web (omitempty): string
+      path (omitempty): string
+      command (omitempty): []string
+      env (omitempty): map[string]string
+      version (omitempty): string
+      timeout (omitempty): int64
+      maxBytes (omitempty): int64
+    }
+    Sessions: []{
+      session: string
+      project: string
+      kind: string
+      endpoint (omitempty): string
+      client: string
+      state: string
+      protocolVersion: string
+      created: time
+      lastActive: time
+      idleTimeout: string
+      sidecars (omitempty): []{
+        name: string
+        running: bool
+      }
+      capabilities (omitempty): map[string]any
+      reason (omitempty): string
+      error (omitempty): string
+      ended (omitzero): time
+      deleteAfter (omitzero): time
+      calls (omitempty): []{
+        time: time
+        tool: string
+        duration: int64
+        size: int
+        result: string
+        detail (omitempty): string
+      }
+      notices (omitempty): []string
+    }
+    Live: []{
+      session: string
+      project: string
+      kind: string
+      endpoint (omitempty): string
+      client: string
+      state: string
+      protocolVersion: string
+      created: time
+      lastActive: time
+      idleTimeout: string
+      sidecars (omitempty): []{
+        name: string
+        running: bool
+      }
+      capabilities (omitempty): map[string]any
+      reason (omitempty): string
+      error (omitempty): string
+      ended (omitzero): time
+      deleteAfter (omitzero): time
+      calls (omitempty): []{
+        time: time
+        tool: string
+        duration: int64
+        size: int
+        result: string
+        detail (omitempty): string
+      }
+      notices (omitempty): []string
+    }
+  }
+  S: {
+    session: string
+    project: string
+    kind: string
+    endpoint (omitempty): string
+    client: string
+    state: string
+    protocolVersion: string
+    created: time
+    lastActive: time
+    idleTimeout: string
+    sidecars (omitempty): []{
+      name: string
+      running: bool
+    }
+    capabilities (omitempty): map[string]any
+    reason (omitempty): string
+    error (omitempty): string
+    ended (omitzero): time
+    deleteAfter (omitzero): time
+    calls (omitempty): []{
+      time: time
+      tool: string
+      duration: int64
+      size: int
+      result: string
+      detail (omitempty): string
+    }
+    notices (omitempty): []string
+  }
+  URL: string
+}
+
+## page drain
+?{
+  draining: bool
+  hostDrains (omitempty): bool
+  live: int
+  parked: int
+  project (omitempty): string
+  sessions: []{
+    session: string
+    project: string
+    kind: string
+    endpoint (omitempty): string
+    client: string
+    state: string
+    protocolVersion: string
+    created: time
+    lastActive: time
+    idleTimeout: string
+    sidecars (omitempty): []{
+      name: string
+      running: bool
+    }
+    capabilities (omitempty): map[string]any
+    reason (omitempty): string
+    error (omitempty): string
+    ended (omitzero): time
+    deleteAfter (omitzero): time
+    calls (omitempty): []{
+      time: time
+      tool: string
+      duration: int64
+      size: int
+      result: string
+      detail (omitempty): string
+    }
+    notices (omitempty): []string
+  }
+  safe: bool
+}
+
+## page evidence
+?{
+  Projects: []{
+    id (omitempty): string
+    name: string
+    kind: string
+    repo (omitempty): string
+    baseBranch (omitempty): string
+    protected (omitempty): []string
+    maxSessions (omitempty): int
+    added (omitzero): time
+    memoryMax (omitempty): int64
+  }
+  Project: string
+  SHA: string
+  Name: string
+  Total: int
+  Kinds: []string
+  View: ?{
+    branch: string
+    commit (omitempty): string
+    needSample (omitempty): bool
+    records (omitempty): string
+    merged: []{
+      id: string
+      addr: string
+      kind: string
+      value: string
+      why (omitempty): string
+      session: string
+      unit (omitempty): string
+      ts: time
+      supersedes (omitempty): string
+      lead (omitempty): bool
+    }
+    conflicts: int
+    tooBig (omitempty): bool
+    files: []{
+      path: string
+      size: int64
+      download: string
+    }
+  }
+  Q: string
+  Kind: string
+  JSON: string
+  Samples: []{
+    name: string
+    sha256: string
+    size: int64
+    tags (omitempty): []string
+    notes (omitempty): string
+    uploadedBy (omitempty): string
+    uploaded: time
+    path (omitempty): string
+  }
+}
+
+## page kinds
+?{
+  Rows: []{
+    name: string
+    capabilities (omitempty): []string
+    workspace (omitempty): string
+    projects (omitempty): bool
+    server: {
+      command: []string
+      env (omitempty): map[string]string
+    }
+    tools (omitempty): ?{
+      allow (omitempty): []string
+      deny (omitempty): []string
+    }
+    endpoints (omitempty): map[string]{
+      server (omitempty): ?{
+        command: []string
+        env (omitempty): map[string]string
+      }
+      tools (omitempty): ?{
+        allow (omitempty): []string
+        deny (omitempty): []string
+      }
+    }
+    idleTimeout (omitempty): int64
+    callTimeout (omitempty): int64
+    stopGrace (omitempty): int64
+    maxSessions (omitempty): int
+    evictAfterIdle (omitempty): int64
+    memoryReserve (omitempty): int64
+    units (omitempty): ?{
+      discover (omitempty): []{
+        match: string
+        id: string
+        paths: []string
+      }
+      samples (omitempty): ?{
+        paths (omitempty): []string
+      }
+      claims (omitempty): []{
+        tool: string
+        arg: string
+        kind: string
+      }
+      readOnly (omitempty): []string
+      maxPerSession (omitempty): int
+      submit (omitempty): ?{
+        checks (omitempty): []{
+          tool: string
+          arguments (omitempty): raw
+        }
+      }
+    }
+    shared (omitempty): ?{
+      units: []string
+      requires (omitempty): []{
+        unit: string
+        needs: []string
+      }
+      staleness (omitempty): string
+    }
+    cache (omitempty): ?{
+      command: []string
+      env (omitempty): map[string]string
+      profile (omitempty): string
+      version: string
+      timeout (omitempty): int64
+      maxBytes (omitempty): int64
+      onUpload (omitempty): bool
+    }
+    records (omitempty): ?{
+      dir (omitempty): string
+      tools: []{
+        tool: string
+        record: string
+        addr: string
+        value: string
+        why (omitempty): string
+      }
+      import (omitempty): ?{
+        tool: string
+        arguments (omitempty): raw
+      }
+    }
+    sidecars (omitempty): map[string]{
+      command: []string
+      env (omitempty): map[string]string
+      ready (omitempty): string
+      startTimeout (omitempty): int64
+    }
+    sharedTmp (omitempty): bool
+    view (omitempty): ?{
+      type: string
+      url (omitempty): string
+      sidecar (omitempty): string
+      web (omitempty): string
+      path (omitempty): string
+      command (omitempty): []string
+      env (omitempty): map[string]string
+      version (omitempty): string
+      timeout (omitempty): int64
+      maxBytes (omitempty): int64
+    }
+    data (omitempty): bool
+    tools: int
+    live: int
+    limits (omitempty): ?{
+      cap: {
+        memoryMax (omitempty): int64
+        tasksMax (omitempty): int64
+      }
+      set: {
+        memoryMax (omitempty): int64
+        tasksMax (omitempty): int64
+      }
+    }
+    runner (omitempty): string
+    Host: string
+    Prefix: string
+    Down: bool
+  }
+  All: bool
+  Picked: ?{
+    name: string
+    capabilities (omitempty): []string
+    workspace (omitempty): string
+    projects (omitempty): bool
+    server: {
+      command: []string
+      env (omitempty): map[string]string
+    }
+    tools (omitempty): ?{
+      allow (omitempty): []string
+      deny (omitempty): []string
+    }
+    endpoints (omitempty): map[string]{
+      server (omitempty): ?{
+        command: []string
+        env (omitempty): map[string]string
+      }
+      tools (omitempty): ?{
+        allow (omitempty): []string
+        deny (omitempty): []string
+      }
+    }
+    idleTimeout (omitempty): int64
+    callTimeout (omitempty): int64
+    stopGrace (omitempty): int64
+    maxSessions (omitempty): int
+    evictAfterIdle (omitempty): int64
+    memoryReserve (omitempty): int64
+    units (omitempty): ?{
+      discover (omitempty): []{
+        match: string
+        id: string
+        paths: []string
+      }
+      samples (omitempty): ?{
+        paths (omitempty): []string
+      }
+      claims (omitempty): []{
+        tool: string
+        arg: string
+        kind: string
+      }
+      readOnly (omitempty): []string
+      maxPerSession (omitempty): int
+      submit (omitempty): ?{
+        checks (omitempty): []{
+          tool: string
+          arguments (omitempty): raw
+        }
+      }
+    }
+    shared (omitempty): ?{
+      units: []string
+      requires (omitempty): []{
+        unit: string
+        needs: []string
+      }
+      staleness (omitempty): string
+    }
+    cache (omitempty): ?{
+      command: []string
+      env (omitempty): map[string]string
+      profile (omitempty): string
+      version: string
+      timeout (omitempty): int64
+      maxBytes (omitempty): int64
+      onUpload (omitempty): bool
+    }
+    records (omitempty): ?{
+      dir (omitempty): string
+      tools: []{
+        tool: string
+        record: string
+        addr: string
+        value: string
+        why (omitempty): string
+      }
+      import (omitempty): ?{
+        tool: string
+        arguments (omitempty): raw
+      }
+    }
+    sidecars (omitempty): map[string]{
+      command: []string
+      env (omitempty): map[string]string
+      ready (omitempty): string
+      startTimeout (omitempty): int64
+    }
+    sharedTmp (omitempty): bool
+    view (omitempty): ?{
+      type: string
+      url (omitempty): string
+      sidecar (omitempty): string
+      web (omitempty): string
+      path (omitempty): string
+      command (omitempty): []string
+      env (omitempty): map[string]string
+      version (omitempty): string
+      timeout (omitempty): int64
+      maxBytes (omitempty): int64
+    }
+    data (omitempty): bool
+    tools: int
+    live: int
+    limits (omitempty): ?{
+      cap: {
+        memoryMax (omitempty): int64
+        tasksMax (omitempty): int64
+      }
+      set: {
+        memoryMax (omitempty): int64
+        tasksMax (omitempty): int64
+      }
+    }
+    runner (omitempty): string
+    Host: string
+    Prefix: string
+    Down: bool
+  }
+  Kinds: []{
+    name: string
+    capabilities (omitempty): []string
+    workspace (omitempty): string
+    projects (omitempty): bool
+    server: {
+      command: []string
+      env (omitempty): map[string]string
+    }
+    tools (omitempty): ?{
+      allow (omitempty): []string
+      deny (omitempty): []string
+    }
+    endpoints (omitempty): map[string]{
+      server (omitempty): ?{
+        command: []string
+        env (omitempty): map[string]string
+      }
+      tools (omitempty): ?{
+        allow (omitempty): []string
+        deny (omitempty): []string
+      }
+    }
+    idleTimeout (omitempty): int64
+    callTimeout (omitempty): int64
+    stopGrace (omitempty): int64
+    maxSessions (omitempty): int
+    evictAfterIdle (omitempty): int64
+    memoryReserve (omitempty): int64
+    units (omitempty): ?{
+      discover (omitempty): []{
+        match: string
+        id: string
+        paths: []string
+      }
+      samples (omitempty): ?{
+        paths (omitempty): []string
+      }
+      claims (omitempty): []{
+        tool: string
+        arg: string
+        kind: string
+      }
+      readOnly (omitempty): []string
+      maxPerSession (omitempty): int
+      submit (omitempty): ?{
+        checks (omitempty): []{
+          tool: string
+          arguments (omitempty): raw
+        }
+      }
+    }
+    shared (omitempty): ?{
+      units: []string
+      requires (omitempty): []{
+        unit: string
+        needs: []string
+      }
+      staleness (omitempty): string
+    }
+    cache (omitempty): ?{
+      command: []string
+      env (omitempty): map[string]string
+      profile (omitempty): string
+      version: string
+      timeout (omitempty): int64
+      maxBytes (omitempty): int64
+      onUpload (omitempty): bool
+    }
+    records (omitempty): ?{
+      dir (omitempty): string
+      tools: []{
+        tool: string
+        record: string
+        addr: string
+        value: string
+        why (omitempty): string
+      }
+      import (omitempty): ?{
+        tool: string
+        arguments (omitempty): raw
+      }
+    }
+    sidecars (omitempty): map[string]{
+      command: []string
+      env (omitempty): map[string]string
+      ready (omitempty): string
+      startTimeout (omitempty): int64
+    }
+    sharedTmp (omitempty): bool
+    view (omitempty): ?{
+      type: string
+      url (omitempty): string
+      sidecar (omitempty): string
+      web (omitempty): string
+      path (omitempty): string
+      command (omitempty): []string
+      env (omitempty): map[string]string
+      version (omitempty): string
+      timeout (omitempty): int64
+      maxBytes (omitempty): int64
+    }
+    data (omitempty): bool
+    tools: int
+    live: int
+    limits (omitempty): ?{
+      cap: {
+        memoryMax (omitempty): int64
+        tasksMax (omitempty): int64
+      }
+      set: {
+        memoryMax (omitempty): int64
+        tasksMax (omitempty): int64
+      }
+    }
+    runner (omitempty): string
+  }
+  Hub: string
+}
+
+## page newproject
+?{
+  Kinds: []{
+    name: string
+    capabilities (omitempty): []string
+    workspace (omitempty): string
+    projects (omitempty): bool
+    server: {
+      command: []string
+      env (omitempty): map[string]string
+    }
+    tools (omitempty): ?{
+      allow (omitempty): []string
+      deny (omitempty): []string
+    }
+    endpoints (omitempty): map[string]{
+      server (omitempty): ?{
+        command: []string
+        env (omitempty): map[string]string
+      }
+      tools (omitempty): ?{
+        allow (omitempty): []string
+        deny (omitempty): []string
+      }
+    }
+    idleTimeout (omitempty): int64
+    callTimeout (omitempty): int64
+    stopGrace (omitempty): int64
+    maxSessions (omitempty): int
+    evictAfterIdle (omitempty): int64
+    memoryReserve (omitempty): int64
+    units (omitempty): ?{
+      discover (omitempty): []{
+        match: string
+        id: string
+        paths: []string
+      }
+      samples (omitempty): ?{
+        paths (omitempty): []string
+      }
+      claims (omitempty): []{
+        tool: string
+        arg: string
+        kind: string
+      }
+      readOnly (omitempty): []string
+      maxPerSession (omitempty): int
+      submit (omitempty): ?{
+        checks (omitempty): []{
+          tool: string
+          arguments (omitempty): raw
+        }
+      }
+    }
+    shared (omitempty): ?{
+      units: []string
+      requires (omitempty): []{
+        unit: string
+        needs: []string
+      }
+      staleness (omitempty): string
+    }
+    cache (omitempty): ?{
+      command: []string
+      env (omitempty): map[string]string
+      profile (omitempty): string
+      version: string
+      timeout (omitempty): int64
+      maxBytes (omitempty): int64
+      onUpload (omitempty): bool
+    }
+    records (omitempty): ?{
+      dir (omitempty): string
+      tools: []{
+        tool: string
+        record: string
+        addr: string
+        value: string
+        why (omitempty): string
+      }
+      import (omitempty): ?{
+        tool: string
+        arguments (omitempty): raw
+      }
+    }
+    sidecars (omitempty): map[string]{
+      command: []string
+      env (omitempty): map[string]string
+      ready (omitempty): string
+      startTimeout (omitempty): int64
+    }
+    sharedTmp (omitempty): bool
+    view (omitempty): ?{
+      type: string
+      url (omitempty): string
+      sidecar (omitempty): string
+      web (omitempty): string
+      path (omitempty): string
+      command (omitempty): []string
+      env (omitempty): map[string]string
+      version (omitempty): string
+      timeout (omitempty): int64
+      maxBytes (omitempty): int64
+    }
+    data (omitempty): bool
+    tools: int
+    live: int
+    limits (omitempty): ?{
+      cap: {
+        memoryMax (omitempty): int64
+        tasksMax (omitempty): int64
+      }
+      set: {
+        memoryMax (omitempty): int64
+        tasksMax (omitempty): int64
+      }
+    }
+    runner (omitempty): string
+  }
+  P: {
+    id (omitempty): string
+    name: string
+    kind: string
+    repo (omitempty): string
+    baseBranch (omitempty): string
+    protected (omitempty): []string
+    maxSessions (omitempty): int
+    added (omitzero): time
+    memoryMax (omitempty): int64
+  }
+  Mem: string
+  Problem: string
+  MCPBase: string
+}
+
+## page notfound
+?string
+
+## page project
+?{
+  P: {
+    id (omitempty): string
+    name: string
+    kind: string
+    repo (omitempty): string
+    baseBranch (omitempty): string
+    protected (omitempty): []string
+    maxSessions (omitempty): int
+    added (omitzero): time
+    memoryMax (omitempty): int64
+  }
+  Kind: {
+    name: string
+    capabilities (omitempty): []string
+    workspace (omitempty): string
+    projects (omitempty): bool
+    server: {
+      command: []string
+      env (omitempty): map[string]string
+    }
+    tools (omitempty): ?{
+      allow (omitempty): []string
+      deny (omitempty): []string
+    }
+    endpoints (omitempty): map[string]{
+      server (omitempty): ?{
+        command: []string
+        env (omitempty): map[string]string
+      }
+      tools (omitempty): ?{
+        allow (omitempty): []string
+        deny (omitempty): []string
+      }
+    }
+    idleTimeout (omitempty): int64
+    callTimeout (omitempty): int64
+    stopGrace (omitempty): int64
+    maxSessions (omitempty): int
+    evictAfterIdle (omitempty): int64
+    memoryReserve (omitempty): int64
+    units (omitempty): ?{
+      discover (omitempty): []{
+        match: string
+        id: string
+        paths: []string
+      }
+      samples (omitempty): ?{
+        paths (omitempty): []string
+      }
+      claims (omitempty): []{
+        tool: string
+        arg: string
+        kind: string
+      }
+      readOnly (omitempty): []string
+      maxPerSession (omitempty): int
+      submit (omitempty): ?{
+        checks (omitempty): []{
+          tool: string
+          arguments (omitempty): raw
+        }
+      }
+    }
+    shared (omitempty): ?{
+      units: []string
+      requires (omitempty): []{
+        unit: string
+        needs: []string
+      }
+      staleness (omitempty): string
+    }
+    cache (omitempty): ?{
+      command: []string
+      env (omitempty): map[string]string
+      profile (omitempty): string
+      version: string
+      timeout (omitempty): int64
+      maxBytes (omitempty): int64
+      onUpload (omitempty): bool
+    }
+    records (omitempty): ?{
+      dir (omitempty): string
+      tools: []{
+        tool: string
+        record: string
+        addr: string
+        value: string
+        why (omitempty): string
+      }
+      import (omitempty): ?{
+        tool: string
+        arguments (omitempty): raw
+      }
+    }
+    sidecars (omitempty): map[string]{
+      command: []string
+      env (omitempty): map[string]string
+      ready (omitempty): string
+      startTimeout (omitempty): int64
+    }
+    sharedTmp (omitempty): bool
+    view (omitempty): ?{
+      type: string
+      url (omitempty): string
+      sidecar (omitempty): string
+      web (omitempty): string
+      path (omitempty): string
+      command (omitempty): []string
+      env (omitempty): map[string]string
+      version (omitempty): string
+      timeout (omitempty): int64
+      maxBytes (omitempty): int64
+    }
+    data (omitempty): bool
+    tools: int
+    live: int
+    limits (omitempty): ?{
+      cap: {
+        memoryMax (omitempty): int64
+        tasksMax (omitempty): int64
+      }
+      set: {
+        memoryMax (omitempty): int64
+        tasksMax (omitempty): int64
+      }
+    }
+    runner (omitempty): string
+  }
+  MCP: string
+  Endpoints: map[string]string
+  Sessions: []{
+    session: string
+    project: string
+    kind: string
+    endpoint (omitempty): string
+    client: string
+    state: string
+    protocolVersion: string
+    created: time
+    lastActive: time
+    idleTimeout: string
+    sidecars (omitempty): []{
+      name: string
+      running: bool
+    }
+    capabilities (omitempty): map[string]any
+    reason (omitempty): string
+    error (omitempty): string
+    ended (omitzero): time
+    deleteAfter (omitzero): time
+    calls (omitempty): []{
+      time: time
+      tool: string
+      duration: int64
+      size: int
+      result: string
+      detail (omitempty): string
+    }
+    notices (omitempty): []string
+  }
+  Recent: []{
+    ts: time
+    actor: string
+    project (omitempty): string
+    session (omitempty): string
+    action: string
+    target (omitempty): string
+    result: string
+    detail (omitempty): string
+  }
+  Draining: bool
+  Edit: {
+    id (omitempty): string
+    name: string
+    kind: string
+    repo (omitempty): string
+    baseBranch (omitempty): string
+    protected (omitempty): []string
+    maxSessions (omitempty): int
+    added (omitzero): time
+    memoryMax (omitempty): int64
+  }
+  Mem: string
+  Problem: string
+  Editable: bool
+  Kinds: []{
+    name: string
+    capabilities (omitempty): []string
+    workspace (omitempty): string
+    projects (omitempty): bool
+    server: {
+      command: []string
+      env (omitempty): map[string]string
+    }
+    tools (omitempty): ?{
+      allow (omitempty): []string
+      deny (omitempty): []string
+    }
+    endpoints (omitempty): map[string]{
+      server (omitempty): ?{
+        command: []string
+        env (omitempty): map[string]string
+      }
+      tools (omitempty): ?{
+        allow (omitempty): []string
+        deny (omitempty): []string
+      }
+    }
+    idleTimeout (omitempty): int64
+    callTimeout (omitempty): int64
+    stopGrace (omitempty): int64
+    maxSessions (omitempty): int
+    evictAfterIdle (omitempty): int64
+    memoryReserve (omitempty): int64
+    units (omitempty): ?{
+      discover (omitempty): []{
+        match: string
+        id: string
+        paths: []string
+      }
+      samples (omitempty): ?{
+        paths (omitempty): []string
+      }
+      claims (omitempty): []{
+        tool: string
+        arg: string
+        kind: string
+      }
+      readOnly (omitempty): []string
+      maxPerSession (omitempty): int
+      submit (omitempty): ?{
+        checks (omitempty): []{
+          tool: string
+          arguments (omitempty): raw
+        }
+      }
+    }
+    shared (omitempty): ?{
+      units: []string
+      requires (omitempty): []{
+        unit: string
+        needs: []string
+      }
+      staleness (omitempty): string
+    }
+    cache (omitempty): ?{
+      command: []string
+      env (omitempty): map[string]string
+      profile (omitempty): string
+      version: string
+      timeout (omitempty): int64
+      maxBytes (omitempty): int64
+      onUpload (omitempty): bool
+    }
+    records (omitempty): ?{
+      dir (omitempty): string
+      tools: []{
+        tool: string
+        record: string
+        addr: string
+        value: string
+        why (omitempty): string
+      }
+      import (omitempty): ?{
+        tool: string
+        arguments (omitempty): raw
+      }
+    }
+    sidecars (omitempty): map[string]{
+      command: []string
+      env (omitempty): map[string]string
+      ready (omitempty): string
+      startTimeout (omitempty): int64
+    }
+    sharedTmp (omitempty): bool
+    view (omitempty): ?{
+      type: string
+      url (omitempty): string
+      sidecar (omitempty): string
+      web (omitempty): string
+      path (omitempty): string
+      command (omitempty): []string
+      env (omitempty): map[string]string
+      version (omitempty): string
+      timeout (omitempty): int64
+      maxBytes (omitempty): int64
+    }
+    data (omitempty): bool
+    tools: int
+    live: int
+    limits (omitempty): ?{
+      cap: {
+        memoryMax (omitempty): int64
+        tasksMax (omitempty): int64
+      }
+      set: {
+        memoryMax (omitempty): int64
+        tasksMax (omitempty): int64
+      }
+    }
+    runner (omitempty): string
+  }
+  Scopes: []string
+  Used: int64
+  Quota: int64
+  Files: int
+  Key: ?{
+    publicKey (omitempty): string
+    fingerprint (omitempty): string
+    made (omitzero): time
+    check (omitempty): ?{
+      requested: time
+      done (omitzero): time
+      result: string
+      detail (omitempty): string
+      command: int64
+    }
+    rotation (omitempty): ?{
+      requested: time
+      done (omitzero): time
+      result: string
+      detail (omitempty): string
+      command: int64
+    }
+  }
+  KeysPage: string
+}
+
+## page projects
+?{
+  Projects: []{
+    id (omitempty): string
+    name: string
+    kind: string
+    repo (omitempty): string
+    baseBranch (omitempty): string
+    protected (omitempty): []string
+    maxSessions (omitempty): int
+    added (omitzero): time
+    memoryMax (omitempty): int64
+    Live: int
+    Parked: int
+    Samples: int
+    Draining: bool
+    Cache: map[string]int
+    Relay: ?{
+      fetched (omitzero): time
+      syncError (omitempty): string
+      refused (omitempty): int
+    }
+    RelayKnown: bool
+  }
+}
+
+## page render
+?{
+  Kind: string
+  Projects: []{
+    id (omitempty): string
+    name: string
+    kind: string
+    repo (omitempty): string
+    baseBranch (omitempty): string
+    protected (omitempty): []string
+    maxSessions (omitempty): int
+    added (omitzero): time
+    memoryMax (omitempty): int64
+  }
+  Project: string
+  Branches: []string
+  Branch: string
+  Commits: []{
+    Hash: string
+    Short: string
+    When: time
+    Subject: string
+  }
+  Commit: string
+  Base: string
+  Diff: bool
+  Render: {
+    commit: string
+    state: string
+    images (omitempty): []string
+    bytes (omitempty): int64
+    built (omitzero): time
+    started (omitzero): time
+    error (omitempty): string
+  }
+  BaseRender: ?{
+    commit: string
+    state: string
+    images (omitempty): []string
+    bytes (omitempty): int64
+    built (omitzero): time
+    started (omitzero): time
+    error (omitempty): string
+  }
+  Error: string
+  Session: string
+  Changed: []{
+    Path: string
+    Change: string
+  }
+  More: bool
+}
+
+## page resources
+?{
+  V: {
+    budget: int64
+    reserved: int64
+    memory: int64
+    cpu: float64
+    projects: []{
+      name: string
+      kind: string
+      sessions: int
+      maxSessions: int
+      memory: int64
+      cpu: float64
+      reserved: int64
+      cap: int64
+    }
+    sessions: []{
+      session: string
+      project: string
+      memory: int64
+      cpu: float64
+    }
+    history: map[string][]{
+      at: time
+      memory: int64
+      cpu: float64
+      sessions: int
+    }
+    marks: []{
+      ts: time
+      actor: string
+      project (omitempty): string
+      session (omitempty): string
+      action: string
+      target (omitempty): string
+      result: string
+      detail (omitempty): string
+    }
+  }
+  Chart: {
+    W: float64
+    H: float64
+    Left: float64
+    Right: float64
+    Top: float64
+    Bottom: float64
+    TickX: float64
+    TickY: float64
+    PlotH: float64
+    Lines: []{
+      Name: string
+      Class: string
+      Points: string
+      LabelX: float64
+      LabelY: float64
+    }
+    YTicks: []{
+      At: float64
+      Label: string
+    }
+    XTicks: []{
+      At: float64
+      Label: string
+    }
+    Marks: []{
+      At: float64
+      Label: string
+    }
+    Columns: []{
+      X: float64
+      W: float64
+      Title: string
+    }
+    EndLabels: bool
+  }
+  Range: string
+  Ranges: []string
+  CPU: bool
+  Evictions: []{
+    ts: time
+    actor: string
+    project (omitempty): string
+    session (omitempty): string
+    action: string
+    target (omitempty): string
+    result: string
+    detail (omitempty): string
+  }
+}
+
+## page sample
+?{
+  Project: string
+  X: {
+    name: string
+    sha256: string
+    size: int64
+    tags (omitempty): []string
+    notes (omitempty): string
+    uploadedBy (omitempty): string
+    uploaded: time
+    path (omitempty): string
+  }
+  Same: []string
+  NoDownload: bool
+  Cache: ?{
+    sample: string
+    sha256: string
+    profile: string
+    version: string
+    state: string
+    path (omitempty): string
+    files (omitempty): int
+    bytes (omitempty): int64
+    built (omitzero): time
+    started (omitzero): time
+    error (omitempty): string
+  }
+  Evidence: string
+  Download: string
+}
+
+## page samples
+?{
+  Projects: []{
+    id (omitempty): string
+    name: string
+    kind: string
+    repo (omitempty): string
+    baseBranch (omitempty): string
+    protected (omitempty): []string
+    maxSessions (omitempty): int
+    added (omitzero): time
+    memoryMax (omitempty): int64
+  }
+  Project: string
+  MaxFile: int64
+  Quota: int64
+  Samples: []{
+    name: string
+    sha256: string
+    size: int64
+    tags (omitempty): []string
+    notes (omitempty): string
+    uploadedBy (omitempty): string
+    uploaded: time
+    path (omitempty): string
+  }
+  Used: int64
+  Caches: map[string]string
+}
+
+## page session
+?{
+  S: {
+    session: string
+    project: string
+    kind: string
+    endpoint (omitempty): string
+    client: string
+    state: string
+    protocolVersion: string
+    created: time
+    lastActive: time
+    idleTimeout: string
+    sidecars (omitempty): []{
+      name: string
+      running: bool
+    }
+    capabilities (omitempty): map[string]any
+    reason (omitempty): string
+    error (omitempty): string
+    ended (omitzero): time
+    deleteAfter (omitzero): time
+    calls (omitempty): []{
+      time: time
+      tool: string
+      duration: int64
+      size: int
+      result: string
+      detail (omitempty): string
+    }
+    notices (omitempty): []string
+  }
+  Args: bool
+  Start: string
+  Compare: string
+  Work: ?{
+    commits (omitempty): []{
+      id: string
+      subject: string
+      when: time
+    }
+    changed: int
+  }
+  WorkError: string
+  View: string
+  Lead: bool
+  Units: bool
+}
+
+## page sessions
+?{
+  Rows: []{
+    session: string
+    project: string
+    kind: string
+    endpoint (omitempty): string
+    client: string
+    state: string
+    protocolVersion: string
+    created: time
+    lastActive: time
+    idleTimeout: string
+    sidecars (omitempty): []{
+      name: string
+      running: bool
+    }
+    capabilities (omitempty): map[string]any
+    reason (omitempty): string
+    error (omitempty): string
+    ended (omitzero): time
+    deleteAfter (omitzero): time
+    calls (omitempty): []{
+      time: time
+      tool: string
+      duration: int64
+      size: int
+      result: string
+      detail (omitempty): string
+    }
+    notices (omitempty): []string
+    memory: int64
+    Host: string
+    Own: bool
+    Down: bool
+    Unit: string
+    Lead: bool
+  }
+  Host: string
+  Hosts: []string
+  Total: int
+  HostCount: int
+  Project: string
+  State: string
+  States: []string
+}
+
+## page units
+?{
+  Projects: []{
+    id (omitempty): string
+    name: string
+    kind: string
+    repo (omitempty): string
+    baseBranch (omitempty): string
+    protected (omitempty): []string
+    maxSessions (omitempty): int
+    added (omitzero): time
+    memoryMax (omitempty): int64
+  }
+  Project: string
+  Units: []{
+    id: string
+    paths (omitempty): []string
+    ranges (omitempty): []string
+    sample (omitempty): string
+    requires (omitempty): []string
+    kind: string
+    state: string
+    claim (omitempty): ?{
+      unit: string
+      session: string
+      branch (omitempty): string
+      client (omitempty): string
+      since: time
+      parked (omitzero): time
+    }
+    reservedFor (omitempty): string
+    ready (omitempty): ?{
+      unit: string
+      session: string
+      client (omitempty): string
+      branch: string
+      commit: string
+      at: time
+    }
+  }
+  Lead: ?{
+    session: string
+    branch (omitempty): string
+  }
+  Conflicts: []{
+    dir: string
+    conflicts: []{
+      addr: string
+      kind: string
+      records: []{
+        id: string
+        addr: string
+        kind: string
+        value: string
+        why (omitempty): string
+        session: string
+        unit (omitempty): string
+        ts: time
+        supersedes (omitempty): string
+        lead (omitempty): bool
+      }
+    }
+  }
+}
+
+## page view
+?{
+  Kind: string
+  ViewConfig: ?{
+    type: string
+    url (omitempty): string
+    sidecar (omitempty): string
+    web (omitempty): string
+    path (omitempty): string
+    command (omitempty): []string
+    env (omitempty): map[string]string
+    version (omitempty): string
+    timeout (omitempty): int64
+    maxBytes (omitempty): int64
+  }
+  Sessions: []{
+    session: string
+    project: string
+    kind: string
+    endpoint (omitempty): string
+    client: string
+    state: string
+    protocolVersion: string
+    created: time
+    lastActive: time
+    idleTimeout: string
+    sidecars (omitempty): []{
+      name: string
+      running: bool
+    }
+    capabilities (omitempty): map[string]any
+    reason (omitempty): string
+    error (omitempty): string
+    ended (omitzero): time
+    deleteAfter (omitzero): time
+    calls (omitempty): []{
+      time: time
+      tool: string
+      duration: int64
+      size: int
+      result: string
+      detail (omitempty): string
+    }
+    notices (omitempty): []string
+  }
+  Live: []{
+    session: string
+    project: string
+    kind: string
+    endpoint (omitempty): string
+    client: string
+    state: string
+    protocolVersion: string
+    created: time
+    lastActive: time
+    idleTimeout: string
+    sidecars (omitempty): []{
+      name: string
+      running: bool
+    }
+    capabilities (omitempty): map[string]any
+    reason (omitempty): string
+    error (omitempty): string
+    ended (omitzero): time
+    deleteAfter (omitzero): time
+    calls (omitempty): []{
+      time: time
+      tool: string
+      duration: int64
+      size: int
+      result: string
+      detail (omitempty): string
+    }
+    notices (omitempty): []string
+  }
+}
+
+## page views
+?{
+  Views: []{
+    Host: string
+    Down: bool
+  }
+  All: bool
+  Hub: string
+}
+
+## scope
+{
+  scope: {
+    name: string
+    members: []{
+      host: string
+      project: string
+    }
+    profiles: []string
+    own: bool
+    created: time
+    lastUsed (omitzero): time
+    granted: []string
+    problem (omitempty): string
+  }
+  key: string
+}
+
