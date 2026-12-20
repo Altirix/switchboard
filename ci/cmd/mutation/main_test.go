@@ -267,3 +267,32 @@ func TestMergeOfNoMutantsPasses(t *testing.T) {
 		t.Errorf("merge of empty shards = %v", err)
 	}
 }
+
+func TestPlanListsOnlyTheShardsOfTheChangedFiles(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{"ci/mutation-shards.json": shards})
+	for files, want := range map[string]string{
+		"big/big.go":                 `["big"]`,
+		"lib/a/a.go libx/x.go":       `["lib","rest"]`,
+		"tool/tool.go big/b.go":      `["big","rest"]`,
+		"":                           `[]`,
+		"lib/a/a.go lib/b/deep/b.go": `["lib"]`,
+	} {
+		out, err := runIn(t, dir, append([]string{"plan"}, strings.Fields(files)...)...)
+
+		if err != nil || out != want+"\n" {
+			t.Errorf("plan %s = %q, %v; want %s", files, out, err, want)
+		}
+	}
+}
+
+func TestPartialMergeLeavesOutTheShardsThatDidNotRun(t *testing.T) {
+	t.Parallel()
+	dir := reports(t, map[string][3]int{"big": {90, 10, 0}})
+
+	out, err := runIn(t, dir, "merge", "-partial", "-o", "merged.json", "reports")
+
+	if err != nil || !strings.Contains(out, "| **All** | 90 | 10 | 0 | **90.00%** |") || strings.Contains(out, "| rest |") {
+		t.Errorf("partial merge = %v\n%s", err, out)
+	}
+}

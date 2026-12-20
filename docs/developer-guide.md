@@ -33,9 +33,10 @@ Use the fast loop while you work. CI runs the full check on each pull request. T
 | Loop | Command | Time | What it runs |
 |---|---|---|---|
 | Fast | `make fast` | Seconds | Build, vet, tests in short mode |
+| Dev tier of CI | `make fast-changed BASE=origin/main` | Seconds | Build, then the short tests of the changed packages only |
 | Pull request | `make check` | A few minutes | Format, lint, the lint suppression count, all tests with the race detector, coverage, dead code, vulnerabilities, docs, design map |
 | Pull request, compared with the base | `make diff-cover BASE=origin/main` | Seconds | Coverage of the changed lines |
-| Before a large change merges | `make mutation-changed bench-compare nix BASE=origin/main` | Minutes | Mutation testing of the changed lines, the benchmark gate and the Nix checks. CI runs the first and the last on each pull request. |
+| Before a large change merges | `make mutation-changed bench-compare nix BASE=origin/main` | Minutes | Mutation testing of the changed lines, the benchmark gate and the Nix checks. The pr tier of CI runs the first and the last. |
 | Audits | `nix develop .#audit --command make audit` | A minute | Nix lint, workflow security, secrets, known vulnerabilities of every dependency |
 | Release | `make release-check` | Hours | All of the above, then full mutation testing, benchmarks, fuzzing, stress runs, deep property tests and the Nix build |
 
@@ -120,21 +121,35 @@ A flaky test is a bug in the test or in the code. Fix it. Do not add retries.
 
 ## 8. CI
 
-`.github/workflows/ci.yml` runs on each pull request and each push to `main`.
+`.github/workflows/ci.yml` runs on each push and each pull request. It has three tiers. Each tier has a time budget.
 
-| Job | What it runs |
-|---|---|
-| `static` | `make fmt-check tidy-check lint deadcode vuln docs nolint design workflows shell` |
-| `test` | `make test floor`, and on a pull request `make diff-cover` |
-| `e2e` | `make e2e-types e2e`: the type checks and the browser checks of section 11. On a pull request it uploads the `design-compare` pictures. |
-| `audit` | `make audit` in the flake's audit shell: the audits of section 13 |
-| `quick-mutation` | `make mutation-changed BASE=HEAD^1`: mutation testing of the changed lines, with coverage of the changed packages only |
-| `quick-stress` | `make stress-changed BASE=HEAD^1 STRESS=5`: the changed packages five times |
-| `quick-fuzz` | `make fuzz-changed BASE=HEAD^1 FUZZTIME=10s`: each fuzz target of the changed packages for ten seconds |
-| `quick-load` | `make load`: the load run of section 12 for its short default time |
-| `nix` | The flake checks, then a second build that must give the same bytes. The flake checks build the package and run its tests and the VM tests of the NixOS module. It takes a few minutes. |
+| Tier | When it runs | Target time | Maximum time |
+|---|---|---|---|
+| dev | A push to a branch that is not `main` | 1 minute | 1 minute |
+| pr | A pull request into a branch that is not `main`, and a push to `main` | 5 minutes | 15 minutes |
+| release | A pull request into `main`, and the Release workflow (section 9) | 30 minutes | 1 hour |
 
-A pull request runs only the checks that take a few minutes or less. The `quick-` jobs are short runs of the slow release checks. They find plain faults early. The full runs and the benchmark gate take longer, so only the release runs them (section 9). A pull request merges when its own checks pass. It needs no release run. The `quick-` jobs do not run inside a release. Run the full checks on your machine before a large change merges.
+A draft pull request runs no job of its own. Its pushes get the dev tier. Mark it ready for review to start the pr tier.
+
+| Job | Tier | What it runs |
+|---|---|---|
+| `dev-lint` | dev | `make fmt-check tidy-check lint docs nolint design workflows shell` |
+| `dev-test` | dev | `make fast-changed`: a build, then the short tests of the packages that the push changed |
+| `static` | pr, release | `make fmt-check tidy-check lint deadcode vuln docs nolint design workflows shell` |
+| `test` | pr, release | `make test floor`, and on a pull request `make diff-cover` |
+| `e2e` | pr, release | `make e2e-types e2e`: the type checks and the browser checks of section 11. On a pull request it uploads the `design-compare` pictures. |
+| `audit` | pr, release | `make audit` in the flake's audit shell: the audits of section 13 |
+| `nix` | pr, release | `make nix-check`: the flake checks. They build the package and run its tests and the VM tests of the NixOS module. The release tier runs `make nix`, which also builds the package a second time. The two builds must give the same bytes. |
+| `quick-mutation-plan` | pr | `make mutation-plan BASE=HEAD^1`: the mutation shards that hold a changed product file |
+| `quick-mutation-shard` | pr | `make mutation-changed-shard BASE=HEAD^1` for each shard of the plan, all at the same time |
+| `quick-mutation` | pr | `make mutation-changed-merge`: adds up the shard reports and checks the thresholds of `.gremlins.yaml` |
+| `quick-stress` | pr | `make stress-changed BASE=HEAD^1 STRESS=3` in two jobs: the changed packages six times in all |
+| `quick-fuzz` | pr | `make fuzz-changed BASE=HEAD^1 FUZZTIME=10s`: each fuzz target of the changed packages for ten seconds |
+| `quick-load` | pr | `make load`: the load run of section 12 for its short default time |
+
+The release tier also runs the full slow checks of section 9. The `quick-` jobs are short runs of these slow checks. They find plain faults early. The release tier does not run the `quick-` jobs. A pull request into a release branch merges when its pr tier passes. The pull request of a release branch into `main` runs the release tier.
+
+Keep each tier in its budget. When a job grows past the budget, split it into jobs that run at the same time. Do not remove a check to get back in the budget.
 
 `.github/workflows/codeql.yml` scans the Go code and the workflows with the `security-and-quality` queries. It runs once the repository is public. Any result fails the job, also a result in code that the pull request did not change. So no alert stays open on `main`. To run the same scan locally, use the CodeQL bundle:
 
@@ -163,13 +178,13 @@ A release is a run of the Release workflow. First write its notes. Copy `docs/re
 | `version` | Checks the version format, that its tag does not exist, and that its notes file exists |
 | `codeql` | Runs `codeql.yml` on the released commit. Any result stops the release. |
 | `alerts` | Stops the release while code scanning has an open alert on `main`, from any tool. Fix the alert, or dismiss it with a reason, then run the release again. |
-| `ci` | Runs every job of the CI workflow |
-| `plan` | Lists the mutation shards and the fuzz targets for the jobs below |
+| `ci` | Runs the CI workflow in its release tier: every job of section 8, then the jobs below |
+| `release-plan` | Lists the mutation shards and the fuzz targets for the jobs below |
 | `mutation-shard` | `make mutation-shard` for each shard of `ci/mutation-shards.json`, all at the same time |
 | `mutation` | `make mutation-merge`: adds up the shard reports and checks the thresholds of `.gremlins.yaml` |
 | `lighthouse` | `make lighthouse`: Lighthouse on the main portal pages, see section 11 |
 | `fuzz` | Each fuzz target for `fuzz_time`, one job for each target |
-| `stress` | `make stress STRESS=10` in five jobs at the same time: 50 runs in all |
+| `stress` | `make stress STRESS=17` in three jobs at the same time: 51 runs in all |
 | `props` | `make props RAPID=200000` |
 | `load` | `make load LOADTIME=10m`, the load run of section 12. The report is the `load` artifact. |
 | `bench` | `make bench-compare` against the last release tag, the benchmark gate of section 12. With no earlier release, `make bench` only. |
@@ -187,7 +202,9 @@ To change the notes of a published release, edit its notes file and merge it. Th
 gh release edit v0.3.0 --repo Altirix/switchboard --notes-file notes.md
 ```
 
-The mutation shard jobs can run on your own machine. Add a self-hosted runner with a label such as `switchboard-release`. Then set the repository variable `RELEASE_RUNNER_LABELS` to `["self-hosted", "switchboard-release"]`.
+The mutation shards are the longest jobs, so they start first. The other slow jobs wait for `static` and `test`. A public repository gets 20 runner jobs at the same time, so the shards must not wait for a runner. The pull request into `main` runs the same jobs. So it shows the time of the release before the release.
+
+The mutation shard jobs of the Release workflow can run on your own machine. Add a self-hosted runner with a label such as `switchboard-release`. Then set the repository variable `RELEASE_RUNNER_LABELS` to `["self-hosted", "switchboard-release"]`.
 
 ## 10. Badges
 
