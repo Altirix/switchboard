@@ -19,7 +19,7 @@ import (
 )
 
 // This file keeps the scopes in the store. A scope holds projects, maybe of several hosts, and profiles. It has one
-// key. The hub keeps only the key's hash.
+// key, and the users that may use it with a sign-in of the edge. The hub keeps only the key's hash.
 
 // KeyPrefix starts each scope key, so that a person or a secret scanner can see what it is.
 const KeyPrefix = "sbk_"
@@ -47,16 +47,21 @@ type Scope struct {
 	// remove the member.
 	Added map[string]time.Time `json:"added,omitempty"`
 	// Hash is the hex SHA-256 of the whole key, the prefix too.
-	Hash     string    `json:"hash"`
-	Created  time.Time `json:"created"`
-	LastUsed time.Time `json:"lastUsed,omitzero"`
-	sum      [sha256.Size]byte
+	// Users may use the scope with a sign-in that the edge verified, by the subject of their token.
+	Users []string `json:"users,omitempty"`
+	// OAuthOnly refuses the key: only Users open the scope.
+	OAuthOnly bool      `json:"oauthOnly,omitempty"`
+	Hash      string    `json:"hash"`
+	Created   time.Time `json:"created"`
+	LastUsed  time.Time `json:"lastUsed,omitzero"`
+	sum       [sha256.Size]byte
 }
 
 // clone gives a copy of sc that shares no slice or map with it.
 func (sc *Scope) clone() *Scope {
 	c := *sc
 	c.Members, c.Profiles, c.Added = slices.Clone(sc.Members), slices.Clone(sc.Profiles), maps.Clone(sc.Added)
+	c.Users = slices.Clone(sc.Users)
 	return &c
 }
 
@@ -205,9 +210,32 @@ func (b *book) match(key string, now time.Time) (Scope, bool) {
 	if !ok {
 		return Scope{}, false
 	}
+	b.used(sc, now)
+	return *sc.clone(), true
+}
+
+// used marks a scope used, in memory only. It needs b.mu.
+func (b *book) used(sc *Scope, now time.Time) {
 	sc.LastUsed = now.UTC().Truncate(time.Second)
 	b.dirty = true
-	return *sc.clone(), true
+}
+
+// forUser finds the scope of a user that opens a path and marks it used. When name is not "", only that scope can
+// match. Of several, the first by name wins, so that each request of a session finds the same scope. It calls opens
+// without the lock, as opens asks the hosts.
+func (b *book) forUser(user, name string, now time.Time, opens func(Scope) bool) (Scope, bool) {
+	for _, sc := range b.all() {
+		if (name != "" && sc.Name != name) || !slices.Contains(sc.Users, user) || !opens(sc) {
+			continue
+		}
+		b.mu.Lock()
+		if cur := b.scopes[sc.Name]; cur != nil {
+			b.used(cur, now)
+		}
+		b.mu.Unlock()
+		return sc, true
+	}
+	return Scope{}, false
 }
 
 // flush writes the LastUsed times when one changed, so that a busy key does not write the store for each check.

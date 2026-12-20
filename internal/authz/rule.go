@@ -102,3 +102,27 @@ func (a *Authz) validate(members []Member, profiles []string) ([]Member, []strin
 	}
 	return members, profiles, nil
 }
+
+// maxUser is the longest user name, as the edge gives the subject of a token.
+const maxUser = 200
+
+// validUser reports whether a user name is one that the check can take from the edge: 1 to maxUser printable ASCII
+// characters, with no space, comma or quote.
+func validUser(u string) bool {
+	return u != "" && len(u) <= maxUser && !strings.ContainsFunc(u, func(c rune) bool {
+		return c <= ' ' || c >= 0x7f || c == ',' || c == '"' || c == '\\'
+	})
+}
+
+// validUsers checks the users of a scope, and gives them sorted, each once.
+func validUsers(users []string) ([]string, error) {
+	users = slices.Clone(users)
+	slices.Sort(users)
+	users = slices.Compact(users)
+	for _, u := range users {
+		if !validUser(u) {
+			return nil, invalid("user %q: use 1 to %d printable characters without a space, comma or quote", u, maxUser)
+		}
+	}
+	return users, nil
+}

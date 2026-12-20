@@ -854,3 +854,49 @@ func TestABrokenScopesFileStopsThePortal(t *testing.T) {
 		})
 	}
 }
+
+// identitySecret is the token of the edge's identity check in the identity tests.
+const identitySecret = "edge-identity-secret-0123456789"
+
+// identityEnv is newEnv with the edge's identity check on.
+func identityEnv(t *testing.T) *env {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "identity")
+	if err := os.WriteFile(file, []byte(identitySecret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return newEnvWith(t, func(c *gateway.PortalListener) { c.Identity = &gateway.PortalIdentity{TokenFile: file, Scope: "sb"} })
+}
+
+// checkUser asks the edge's check about a user that the edge verified.
+func (e *env) checkUser(secret, user, grant, path string) reply {
+	e.t.Helper()
+	saved := e.user
+	e.user = ""
+	defer func() { e.user = saved }()
+	return e.do(http.MethodGet, authz.CheckPath, nil, map[string]string{
+		authz.HeaderOriginalURI: path, authz.HeaderIdentity: secret, gateway.HeaderAgentUser: user, authz.HeaderGrant: grant,
+	})
+}
+
+func TestTheOwnerGivesAScopeItsUsersAndTheCheckOpensItForThem(t *testing.T) {
+	t.Parallel()
+	e := identityEnv(t)
+	key := e.newProject("app", "code").Scope.Key
+
+	before := e.checkUser(identitySecret, "alice", "sb", "/lab/app/mcp")
+	e.apiTo(http.StatusOK, http.MethodPatch, "/api/v1/scopes/app", `{"users":["alice"],"oauthOnly":true}`)
+	after := e.checkUser(identitySecret, "alice", "sb", "/lab/app/mcp")
+	spoofed := e.checkUser("wrong-secret-0123456789", "alice", "sb", "/lab/app/mcp")
+
+	checkIs(t, before, http.StatusForbidden)
+	checkIs(t, after, http.StatusOK)
+	checkIs(t, spoofed, http.StatusUnauthorized)
+	checkIs(t, e.check(key, "/lab/app/mcp"), http.StatusUnauthorized)
+	if after.Header.Get(gateway.HeaderScope) != "app" || after.Header.Get(gateway.HeaderAgentUser) != "alice" {
+		t.Errorf("check = %v", after.Header)
+	}
+	if audit := e.get("/api/v1/audit?action=scope.update", http.StatusOK); !strings.Contains(audit, "users alice; sign-in only") {
+		t.Errorf("audit = %s", audit)
+	}
+}

@@ -87,7 +87,16 @@ func (s *Server) overLimit(start *Session) (int, []*Session) {
 // sameClient reports whether other is a session of the same client as s, as named by the edge. A name from clientInfo
 // is the agent's choice, so it never counts: an agent could take another client's name and fill its limit.
 func (s *Session) sameClient(other *Session) bool {
-	return s.edge.named() && other.edge.named() && s.client == other.client
+	return s.edge.named() && other.edge.named() && s.limitName() == other.limitName()
+}
+
+// limitName is the name that maxSessionsPerClient counts: the user that the edge verified, with
+// sessionsPerClientBy "user", or else the client.
+func (s *Session) limitName() string {
+	if s.srv.cfg.SessionsPerClientBy == ClientByUser && s.edge.user != "" {
+		return "user:" + s.edge.user
+	}
+	return s.client
 }
 
 // holding lists the sessions that are not leaving and that keep accepts. It needs s.mu.
@@ -137,7 +146,7 @@ func (s *Server) refusal(code int, start *Session, scope []*Session) error {
 	var what string
 	switch code {
 	case CodeClientLimit:
-		what = fmt.Sprintf("client %s has its limit of %d sessions", start.client, s.cfg.MaxSessionsPerClient)
+		what = fmt.Sprintf("client %s has its limit of %d sessions", start.limitName(), s.cfg.MaxSessionsPerClient)
 	case CodeNoMemory:
 		what = fmt.Sprintf("the sessions reserve the memory budget of %d MiB", s.cfg.MemoryBudget>>20)
 	default:

@@ -233,14 +233,16 @@ func (s *Server) Live(project string) int {
 
 // AuditEntry is one line of the audit log (docs/design.md, section 12.4).
 type AuditEntry struct {
-	Time    time.Time `json:"ts"`
-	Actor   string    `json:"actor"`
-	Project string    `json:"project,omitempty"`
-	Session string    `json:"session,omitempty"`
-	Action  string    `json:"action"`
-	Target  string    `json:"target,omitempty"`
-	Result  string    `json:"result"`
-	Detail  string    `json:"detail,omitempty"`
+	Time  time.Time `json:"ts"`
+	Actor string    `json:"actor"`
+	// User is the user that the edge verified for the actor, such as the subject of an OAuth token.
+	User    string `json:"user,omitempty"`
+	Project string `json:"project,omitempty"`
+	Session string `json:"session,omitempty"`
+	Action  string `json:"action"`
+	Target  string `json:"target,omitempty"`
+	Result  string `json:"result"`
+	Detail  string `json:"detail,omitempty"`
 }
 
 // maxAudit is how many audit entries the gateway keeps in memory for the portal. The file keeps all.
@@ -260,7 +262,7 @@ func (s *Server) Audit(e AuditEntry) {
 	if e.Result == "" {
 		e.Result = "ok"
 	}
-	s.opt.Log.Info("audit", "actor", logtext.Clean(e.Actor), "project", logtext.Clean(e.Project), "session", e.Session,
+	s.opt.Log.Info("audit", "actor", logtext.Clean(e.Actor), "user", logtext.Clean(e.User), "project", logtext.Clean(e.Project), "session", e.Session,
 		"action", e.Action, "target", logtext.Clean(e.Target), "result", logtext.Clean(e.Result), "detail", logtext.Clean(e.Detail))
 	a := s.audit
 	a.mu.Lock()
