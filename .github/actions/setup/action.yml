@@ -2,6 +2,12 @@ name: Set up Go
 description: >-
   The Go toolchain of go.mod, with a module and build cache for each job. The cache key is a hash of go.sum,
   tools/go.sum and the job's name, so each job keeps the tools and packages that it builds.
+inputs:
+  cache-job:
+    description: >-
+      The job whose cache to use. A push to a new branch can read only the caches of main, and the dev tier jobs do
+      not run on main, so they use the cache of a job that does.
+    default: ''
 runs:
   using: composite
   steps:
@@ -10,7 +16,7 @@ runs:
     - name: Name the cache after the job
       shell: bash
       env:
-        JOB: ${{ github.job }}
+        JOB: ${{ inputs.cache-job || github.job }}
       run: echo "$JOB" > "$GITHUB_WORKSPACE/.go-cache-job"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
