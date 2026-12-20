@@ -21,7 +21,7 @@ var built = time.Date(2026, 12, 19, 3, 0, 0, 0, time.UTC)
 func newBuilder(t *testing.T) (*Builder, string) {
 	t.Helper()
 	state := t.TempDir()
-	b := NewBuilder(&gateway.Config{StateDir: state}, 1, nil)
+	b := NewBuilder(&gateway.Config{StateDir: state}, 1)
 	b.Now = func() time.Time { return built }
 	t.Cleanup(b.Wait)
 	return b, filepath.Join(state, "projects", "app", "out", "a")

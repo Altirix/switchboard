@@ -17,7 +17,7 @@ import (
 
 func newStore(t *testing.T) *Store {
 	t.Helper()
-	s := Open(t.TempDir())
+	s := New(t.TempDir())
 	s.now = func() time.Time { return time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC) }
 	return s
 }
@@ -27,12 +27,11 @@ func sum(s string) string {
 	return hex.EncodeToString(h[:])
 }
 
-func TestOpenIsShared(t *testing.T) {
+func TestNewHasTheDefaults(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	a, b := Open(dir), Open(dir+"/")
-	if a != b || a.MaxFile != DefaultMaxFile || a.Quota != DefaultQuota {
-		t.Errorf("Open: %p %p, %d %d", a, b, a.MaxFile, a.Quota)
+	a := New(t.TempDir() + "/")
+	if a.MaxFile != DefaultMaxFile || a.Quota != DefaultQuota || strings.HasSuffix(a.root, "/") {
+		t.Errorf("New: %d %d %q", a.MaxFile, a.Quota, a.root)
 	}
 	if DefaultMaxFile != 1<<30 || DefaultQuota != 50<<30 {
 		t.Error("the defaults are 1 GiB and 50 GiB")

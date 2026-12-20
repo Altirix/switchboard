@@ -4,8 +4,10 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -23,16 +25,16 @@ type Capability struct {
 	store *store.Store
 }
 
-// New makes the capability for a kind. Every kind shares one store, and it logs to the log of the kind made last.
-func New(env gateway.CapabilityEnv) (gateway.Capability, error) {
-	st := Open(env.Config)
-	st.Log = env.Log
-	return &Capability{store: st}, nil
+// New gives the capability's factory. Every kind shares the sample store s.
+func New(s *store.Store) gateway.Factory {
+	return func(gateway.CapabilityEnv) (gateway.Capability, error) { return &Capability{store: s}, nil }
 }
 
-// Open gives the store of a gateway config, with its limits.
-func Open(cfg *gateway.Config) *store.Store {
-	s := store.Open(cfg.StateDir)
+// NewStore makes the sample store of a gateway config, with its limits, logging to log when it is not nil. Main makes
+// one for the whole gateway.
+func NewStore(cfg *gateway.Config, log *slog.Logger) *store.Store {
+	s := store.New(cfg.StateDir)
+	s.Log = cmp.Or(log, s.Log)
 	if cfg.Samples.MaxFile > 0 {
 		s.MaxFile = cfg.Samples.MaxFile
 	}

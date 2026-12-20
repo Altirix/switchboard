@@ -14,12 +14,8 @@ import (
 	"testing"
 	"time"
 
-	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
-	recordscap "github.com/Altirix/switchboard/internal/cap/records"
-	sharedcap "github.com/Altirix/switchboard/internal/cap/shared"
-	unitscap "github.com/Altirix/switchboard/internal/cap/units"
+	"github.com/Altirix/switchboard/internal/cap/services"
 
-	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
@@ -124,11 +120,11 @@ func newEnvWith(t *testing.T, edit func(*gateway.PortalListener)) *env {
 	if edit != nil {
 		edit(cfg.Portal)
 	}
-	srv, err := gateway.New(cfg, gateway.Options{Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, storecap.Name: storecap.New, unitscap.Name: unitscap.New, cachecap.Name: cachecap.New, sharedcap.Name: sharedcap.New,
-		recordscap.Name: recordscap.New,
-		"relay":         func(gateway.CapabilityEnv) (gateway.Capability, error) { return failingRelay{}, nil },
-	}})
+	st := gatewaytest.State(t, state)
+	svc := services.New(&cfg, st, nil)
+	caps := svc.Factories()
+	caps["relay"] = func(gateway.CapabilityEnv) (gateway.Capability, error) { return failingRelay{}, nil }
+	srv, err := gateway.New(cfg, gateway.Options{State: st, Capabilities: caps})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +133,7 @@ func newEnvWith(t *testing.T, edit func(*gateway.PortalListener)) *env {
 	if err := srv.Probe(ctx); err != nil {
 		t.Fatal(err)
 	}
-	p, err := New(t.Context(), srv, cfg, storecap.Open(&cfg), Options{Heartbeat: 50 * time.Millisecond, Units: unitscap.Open(&cfg, srv.State()), Cache: cachecap.Open(&cfg, nil), Changes: sharedcap.OpenBook(&cfg, srv.State()), Records: recordscap.OpenBook(&cfg, srv.State())})
+	p, err := New(t.Context(), srv, cfg, svc.Samples, Options{Heartbeat: 50 * time.Millisecond, Units: svc.Units, Cache: svc.Cache, Changes: svc.Changes, Records: svc.Records})
 	if err != nil {
 		t.Fatal(err)
 	}

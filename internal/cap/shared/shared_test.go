@@ -13,6 +13,7 @@ import (
 
 	"github.com/Altirix/switchboard/internal/gittest"
 	"github.com/Altirix/switchboard/internal/state"
+	samplestore "github.com/Altirix/switchboard/internal/store"
 
 	recordscap "github.com/Altirix/switchboard/internal/cap/records"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
@@ -61,10 +62,13 @@ func newEnvWith(t *testing.T, caps, kind string) *env {
 		t.Fatal(err)
 	}
 	var capability *Capability
-	srv, err := gateway.New(cfg, gateway.Options{Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, unitscap.Name: unitscap.New, recordscap.Name: recordscap.New,
+	st, samples := gatewaytest.State(t, state), samplestore.New(state)
+	m := unitscap.NewManager(&cfg, st, samples)
+	records := recordscap.NewBook(&cfg, st)
+	srv, err := gateway.New(cfg, gateway.Options{State: st, Capabilities: map[string]gateway.Factory{
+		workspace.Name: workspace.New, unitscap.Name: unitscap.New(m), recordscap.Name: recordscap.New(m, records, samples),
 		Name: func(env gateway.CapabilityEnv) (gateway.Capability, error) {
-			c, err := New(env)
+			c, err := New(NewBook(&cfg, st, m), records)(env)
 			capability, _ = c.(*Capability)
 			return c, err
 		},
@@ -360,7 +364,7 @@ func TestPublishKeepsGoneFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	s := open(&gateway.Config{StateDir: dir}, db)
+	s := newStore(&gateway.Config{StateDir: dir}, db, nil)
 	if err := s.with(t.Context(), "app", func(x *State) (bool, error) { *x = *st; return true, nil }); err != nil {
 		t.Fatal(err)
 	}

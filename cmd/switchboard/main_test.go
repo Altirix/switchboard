@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/cap/services"
+
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/mcptest"
 	"github.com/Altirix/switchboard/internal/testmcp"
@@ -315,11 +317,12 @@ func TestPortalOptions(t *testing.T) {
 		"b": {Capabilities: []string{"store", "cache"}},
 		"c": {},
 	}}
-	opt := portalOptions(&cfg, nil, nil, slog.New(slog.DiscardHandler))
+	svc := services.New(&cfg, nil, nil)
+	opt := portalOptions(&cfg, svc, slog.New(slog.DiscardHandler))
 	if opt.Units == nil || opt.Cache == nil || opt.Changes == nil || opt.Records == nil {
 		t.Errorf("options = %+v", opt)
 	}
-	if opt := portalOptions(&gateway.Config{StateDir: t.TempDir()}, nil, nil, nil); opt.Units != nil || opt.Records != nil {
+	if opt := portalOptions(&gateway.Config{StateDir: t.TempDir()}, svc, nil); opt.Units != nil || opt.Records != nil {
 		t.Errorf("options without kinds = %+v", opt)
 	}
 }

@@ -1,5 +1,4 @@
-// Package kit holds what the capabilities share: the decoding of a tool's arguments, the state files of each
-// project, and one value for each state folder.
+// Package kit holds what the capabilities share: the decoding of a tool's arguments and the state of each project.
 package kit
 
 import (
@@ -41,26 +40,6 @@ func Clip(s string, n int) string {
 
 // Short gives the first twelve characters of a commit id.
 func Short(id string) string { return id[:min(12, len(id))] }
-
-// PerDir keeps one value for each state folder, so every kind of a gateway shares it.
-type PerDir[T any] struct {
-	mu sync.Mutex
-	m  map[string]*T
-}
-
-// Get gives the value of a state folder, made by create on the first call.
-func (p *PerDir[T]) Get(stateDir string, create func(dir string) *T) *T {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	dir := filepath.Clean(stateDir)
-	if p.m[dir] == nil {
-		if p.m == nil {
-			p.m = map[string]*T{}
-		}
-		p.m[dir] = create(dir)
-	}
-	return p.m[dir]
-}
 
 // States keeps one document of T for each project, in the collection Coll of the gateway's store. File is the name
 // of the JSON file in the project's folder that an older version wrote. The first use of a project in a process

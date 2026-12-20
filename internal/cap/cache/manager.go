@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/build"
-	"github.com/Altirix/switchboard/internal/cap/kit"
-	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/store"
@@ -63,14 +61,10 @@ type Manager struct {
 // maxBuilds is how many builds run at once on one gateway.
 const maxBuilds = 2
 
-var opened kit.PerDir[Manager]
-
-// Open gives the manager of a gateway config. Every caller with the same state folder gets the same Manager. run runs
-// its builds on the runner, or is nil.
-func Open(cfg *gateway.Config, run gateway.BuildRunner) *Manager {
-	return opened.Get(cfg.StateDir, func(string) *Manager {
-		return &Manager{Builder: build.NewBuilder(cfg, maxBuilds, run), cfg: cfg, store: storecap.Open(cfg)}
-	})
+// NewManager makes the cache manager of a gateway, which finds the samples in samples. Main makes one, for every
+// kind and the portal.
+func NewManager(cfg *gateway.Config, samples *store.Store) *Manager {
+	return &Manager{Builder: build.NewBuilder(cfg, maxBuilds), cfg: cfg, store: samples}
 }
 
 // key is the folder of an entry.
@@ -110,8 +104,9 @@ func entry(c *gateway.CacheConfig, s store.Sample, dir string, st build.State) E
 	return e
 }
 
-// Build starts the build of a sample's entry, unless it is ready or building. It does not wait for the build.
-func (m *Manager) Build(p gateway.Project, name string) (Entry, error) {
+// Build starts the build of a sample's entry, unless it is ready or building. It does not wait for the build. run
+// runs the build on the runner, or is nil.
+func (m *Manager) Build(p gateway.Project, name string, run gateway.BuildRunner) (Entry, error) {
 	c, s, err := m.sample(p, name)
 	if err != nil {
 		return Entry{}, err
@@ -124,7 +119,8 @@ func (m *Manager) Build(p gateway.Project, name string) (Entry, error) {
 		Manifest: func(files map[string]string, bytes int64, built time.Time) any {
 			return Manifest{Sample: s.Name, SHA256: s.SHA256, Profile: c.Profile, Version: c.Version, Built: built, Files: files, Bytes: bytes}
 		},
-		Log: []any{"project", p.Name, "sample", s.Name, "entry", dir},
+		Log:    []any{"project", p.Name, "sample", s.Name, "entry", dir},
+		Runner: run,
 	})
 	return entry(c, s, dir, st), nil
 }

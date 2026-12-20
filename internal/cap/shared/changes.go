@@ -175,16 +175,17 @@ func ResolvedNotice(ch Change) string {
 	return note
 }
 
-// Book is the change requests of every project of a gateway, for the portal: the owner may resolve any of them.
+// Book is the shared state of every project of a gateway. Main makes one, for every kind and the portal. The portal
+// reads and resolves the change requests here: the owner may resolve any of them.
 type Book struct {
 	store *store
 	// Now is the clock. Tests change it.
 	Now func() time.Time
 }
 
-// OpenBook gives the change requests of a gateway.
-func OpenBook(cfg *gateway.Config, st *state.Store) *Book {
-	return &Book{store: open(cfg, st), Now: time.Now}
+// NewBook makes the Book of a gateway config, its store and its units manager.
+func NewBook(cfg *gateway.Config, st *state.Store, m *unitscap.Manager) *Book {
+	return &Book{store: newStore(cfg, st, m), Now: time.Now}
 }
 
 // Changes gives a project's change requests, newest first.
