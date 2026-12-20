@@ -934,6 +934,41 @@ When a scope no longer holds a project, its sessions of that project end with th
 
 The API is `GET` and `POST /api/v1/scopes`, then `GET`, `PATCH` and `DELETE /api/v1/scopes/<name>`, and `POST /api/v1/scopes/<name>/rotate`. The body of `POST` is `{"name", "members": [{"host", "project"}], "profiles": []}`. `PATCH` changes only the fields that it names. It can also set `users` and `oauthOnly`. `POST /api/v1/projects` gives the new project's scope and key in `scope`. The audit records `scope.create`, `scope.update`, `scope.rotate` and `scope.remove`.
 
+### 10.5 Sign in from a command line
+
+`switchboard auth` gets an OAuth token for an agent's command-line client. It works with any OpenID Connect provider,
+not only Kanidm. The client then reaches the edge with the token, as in section 10.4.
+
+| Command | What it does |
+|---|---|
+| `auth login -issuer <url> -client-id <id>` | Reads the provider's discovery document. It signs in with the device grant (RFC 8628) when the provider has one. Else it signs in in a browser, with PKCE and a loopback redirect. |
+| `auth token` | Prints an access token that lasts at least one more minute. It refreshes the token when needed. |
+| `auth header [-json]` | Prints `Authorization: Bearer <token>`, or the same header as JSON for a client's headers helper |
+| `auth proxy -upstream <url>` | A local MCP proxy on `127.0.0.1:8770`. It adds a fresh token to each request. |
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-scope` | `openid sb` | The scopes to ask for. Add `sb:<name>` to ask for one Switchboard scope. |
+| `-profile` | `default` | The name of the sign-in. Use one profile for each provider or scope. |
+| `-browser` | `false` | Sign in in a browser, also when the provider has the device grant |
+| `-listen` | `127.0.0.1:8765` | The loopback address of the browser sign-in's redirect. Register `http://127.0.0.1:8765/callback` at the provider. |
+
+The tokens stay in `$XDG_CONFIG_HOME/switchboard/auth/<profile>.json`, or under `~/.config`. The folder has mode 0700
+and each file 0600. The provider must accept a public client: one without a secret.
+
+Use the way that the client supports:
+
+1. A client with its own OAuth sign-in for MCP needs none of this. It finds the provider through the edge.
+2. A client that runs a command for its headers uses `switchboard auth header -json`.
+3. A client that takes a static header only uses `auth proxy`, and the address `http://127.0.0.1:8770/<project>/mcp`.
+4. A script uses `auth token`.
+
+On a machine without a browser, the device grant is the simplest. Without it, forward the redirect's port first, such
+as with `ssh -L 8765:127.0.0.1:8765 <host>`. Then open the address that `login` prints on your own machine.
+
+The proxy listens on a loopback address only, because it adds your token to each request. It removes the client's own
+`Authorization`, cookies and identity headers. A refresh that the provider refuses ends in 401: run `login` again.
+
 ## 11. Units
 
 A unit is a part of a project, such as a board or a sample. One session holds a unit at a time. The `units` capability keeps the claims in the state store (section 13). A kind sets the rules in its `units` field:
