@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-// This file is the rule of scopes: a scope cannot mix web reading with anything that holds the owner's data or
-// pushes to git (docs/design.md, section 12.3).
+// This file is the rule of scopes: a scope cannot mix web reading, of a profile or of a project's kind, with
+// anything that holds the owner's data or pushes to git (docs/design.md, section 12.3).
 
 // ErrInvalid starts the error of a scope that the hub refuses: a member or a profile that it does not know, or a
 // break of the rule.
@@ -25,7 +25,7 @@ func (a *Authz) Problem(members []Member, profiles []string) string {
 	for _, name := range profiles {
 		pr := a.cfg.Profiles[name]
 		if pr.Web {
-			web = append(web, name)
+			web = append(web, "profile "+name)
 		}
 		if pr.Data {
 			risky = append(risky, "profile "+name+" reaches your data")
@@ -37,6 +37,12 @@ func (a *Authz) Problem(members []Member, profiles []string) string {
 		switch {
 		case !f.Known || !ok:
 			risky = append(risky, "project "+m.String()+" is not known to the hub")
+		case pr.Web && (pr.Pushes || pr.Data):
+			// A peer can report such a kind. It breaks the rule alone.
+			web = append(web, "project "+m.String())
+			risky = append(risky, "project "+m.String()+" also holds your data or pushes to git")
+		case pr.Web:
+			web = append(web, "project "+m.String())
 		case pr.Pushes:
 			risky = append(risky, "project "+m.String()+" pushes to git")
 		case pr.Data:
@@ -46,7 +52,7 @@ func (a *Authz) Problem(members []Member, profiles []string) string {
 	if len(web) == 0 || len(risky) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("a scope cannot mix web reading (profile %s) with your data or git: %s",
+	return fmt.Sprintf("a scope cannot mix web reading (%s) with your data or git: %s",
 		strings.Join(web, ", "), strings.Join(risky, ", "))
 }
 
@@ -61,6 +67,9 @@ func (a *Authz) Grant(sc Scope) (granted []string, problem string) {
 		} else {
 			gone = append(gone, name)
 		}
+	}
+	if why := a.Problem(sc.Members, nil); why != "" {
+		return []string{}, "The check opens nothing of this scope: " + why + "."
 	}
 	if why := a.Problem(sc.Members, granted); why != "" {
 		return []string{}, "The check opens none of its profiles: " + why + "."

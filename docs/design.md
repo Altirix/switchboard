@@ -1048,6 +1048,8 @@ scope closes that gap and keeps the setup without a deploy: scopes, keys and mem
 3. The rule: a scope cannot mix web reading with your data or with git. A `web` profile cannot sit with a `data`
    profile. It cannot sit with a project whose kind pushes through the relay, or whose kind is marked `data`. The portal
    refuses such a scope. When a config change breaks the rule, the check opens none of the scope's profiles.
+   A kind can be marked `web` too, such as a browser (0.8). Its projects count as web reading. When a config change
+   makes the projects alone break the rule, the check opens nothing of the scope.
 4. The edge's check: nginx `auth_request` asks the hub with the key and the original path. The hub answers 200 with
    `X-Switchboard-Scope`. It answers 401 for a bad key or none, and 403 for a path that the scope does not open. The edge
    caches each answer for 30 seconds, so a new key stops the old one within that time.

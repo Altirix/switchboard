@@ -169,6 +169,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `cache` | None | How to build the analysis cache of a sample. It needs the `cache` capability. See section 9.1. |
 | `view` | None | The display of the kind's servers in the portal. It needs the `view` capability. See section 10.3. |
 | `data` | `false` | The kind's projects hold the owner's private data, such as samples. A scope that holds one cannot take a `web` profile. See section 10.4. |
+| `web` | `false` | The kind's servers read untrusted content from the web, such as a browser. A scope that holds one cannot hold data or git, as with a `web` profile. A kind cannot have `web` with `data` or the `relay` capability. See section 10.4. |
 
 A size, a time or a limit that is below zero is an error, and the gateway does not start. Zero gives the default.
 
@@ -786,7 +787,8 @@ A profile has these fields:
 | `web` | The server's tools read untrusted content from the web |
 | `data` | The server's tools reach the owner's private data |
 
-The rule: a scope cannot mix web reading with anything that holds the owner's data or pushes to git.
+The rule: a scope cannot mix web reading with anything that holds the owner's data or pushes to git. A project whose
+kind has `web` set reads the web as a `web` profile does (0.8). Thus the rule covers a browser kind too.
 
 | A scope with a `web` profile cannot also hold | Because |
 |---|---|
@@ -794,7 +796,7 @@ The rule: a scope cannot mix web reading with anything that holds the owner's da
 | A project whose kind uses the `relay` capability | An agent could push untrusted web content to git |
 | A project whose kind has `data` set | An agent could send private data to the web |
 
-The portal refuses such a scope and says why. A config change can break the rule for a scope that exists. Then the check opens none of the scope's profiles, but still its projects. The scope's page and the overview show the problem. A profile that left the config is not opened either.
+The portal refuses such a scope and says why. A config change can break the rule for a scope that exists. Then the check opens none of the scope's profiles, but still its projects. When its projects alone break the rule, as after a kind becomes `web`, the check opens nothing of the scope. The scope's page and the overview show the problem. A profile that left the config is not opened either.
 
 #### The edge's check
 

@@ -80,6 +80,10 @@ func cleanPath(raw string) string {
 // opens reports whether a scope opens a path: an MCP path of one of its projects, or a path of a profile that the
 // check grants.
 func (a *Authz) opens(sc Scope, path string) bool {
+	if a.Problem(sc.Members, nil) != "" {
+		// A kind that became web breaks the rule with the projects alone. The check then opens nothing.
+		return false
+	}
 	self := a.cfg.Hosts.Self()
 	for _, m := range sc.Members {
 		f := a.cfg.Hosts.Facts(m.Host)
