@@ -1189,6 +1189,8 @@ portal for all hosts. It is the hub. The others are its peers.
 12. The hub adds and removes a peer's project as a client of the peer's API (`POST` and `DELETE /api/v1/projects`).
    It makes or drops the project's scope from the typed answer, never from a redirect. When the peer refuses a form,
    the hub shows the peer's form again with the reason.
+13. A test pins the JSON shape of each type between the hub and a peer (docs/testing.md, rule 6.4). A rename of a
+   field in `gateway` thus shows as a change of the wire in review.
 
 ### 12.8 Size limits
 
