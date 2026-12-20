@@ -260,6 +260,18 @@ let
 in
 {
   options.services.switchboard = {
+    presets = lib.mkOption {
+      type = lib.types.raw;
+      readOnly = true;
+      default = import ./presets.nix { inherit pkgs lib; };
+      defaultText = lib.literalExpression "import ./presets.nix { inherit pkgs lib; }";
+      description = ''
+        The presets of kinds (docs/design.md, section 14d). `presets.browser { server = [ ... ]; }` gives a browser
+        kind with a live view of each session: `kind` for the gateway's own runner, `gateway` and `runner` for a
+        remote runner. `presets.display` is the display helper that it uses.
+      '';
+    };
+
     package = lib.mkOption {
       type = lib.types.package;
       description = "The switchboard package.";

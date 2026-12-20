@@ -247,6 +247,51 @@ The runner opens no port. It loads the token and the CA file as systemd credenti
 
 The firewall rule needs `networking.nftables.enable`. Without it, the module gives a warning. The rule rejects each connection to the gateway's port from the users of the kinds. Thus a session's server cannot speak to the gateway in the runner's place.
 
+### 4.2 A browser kind from the preset
+
+`services.switchboard.presets.browser` makes a browser kind with a live view of each session (docs/design.md,
+section 14d). It is for a server such as Playwright's MCP server, in headed mode.
+
+| The preset sets | Value |
+|---|---|
+| Workspace | `scratch`, with projects |
+| `web` | `true`, so a scope with it cannot hold data or git (gateway.md, section 10.4) |
+| Display | The sidecar `display` runs `switchboard-display`: Xvnc on a free display, then websockify on the sidecar's socket |
+| View | `vnc` with the sidecar, and noVNC's files |
+| `sharedTmp` | `true`. The display's socket and its X cookie are in the session's own `/tmp`. |
+| Servers | Each server runs through `switchboard-display run`. It sets `DISPLAY` and `XAUTHORITY`. |
+
+Xvnc listens on no TCP port and no abstract socket. A server needs the session's X cookie to use the display.
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `server` | Required | The server of the project's own endpoint: an absolute path, then the arguments |
+| `endpoints` | None | More endpoints, by name, each with its own server command |
+| `geometry` | `1280x800` | The size of the display |
+| `env` | None | The servers' environment. The preset adds `HOME`. |
+| `extra` | None | More values of the gateway's kind, such as `maxSessions` |
+
+The result has `kind`, the whole kind for the runner of the gateway's host. It also has `gateway` and `runner`, the two
+halves for a remote runner:
+
+```nix
+{ config, pkgs, ... }:
+let
+  browser = config.services.switchboard.presets.browser {
+    server = [ "${pkgs.playwright-mcp}/bin/mcp-server-playwright" "--browser" "chromium" ];
+    endpoints.firefox = [ "${pkgs.playwright-mcp}/bin/mcp-server-playwright" "--browser" "firefox" ];
+  };
+in
+{
+  # On the gateway's host:
+  services.switchboard.gateway.settings.kinds.playwright = browser.gateway;
+  # On the runner's host:
+  services.switchboard.runner.remote.kinds.playwright = browser.runner // { memoryMax = "2G"; };
+}
+```
+
+Check the server's own arguments for headed mode.
+
 ## 5. Secrets
 
 The module writes each config to the Nix store. Every user of the host can read the Nix store, so put no secret in `settings`. The module loads each secret file as a systemd credential. The config then names the credential's path in `/run/credentials`. A secret file must not be in the Nix store: the module refuses it.
