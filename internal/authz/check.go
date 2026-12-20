@@ -197,7 +197,7 @@ func (a *Authz) serveUser(w http.ResponseWriter, r *http.Request, path string, n
 	for _, g := range strings.Fields(strings.Join(grants, "")) {
 		if g == base {
 			held = true
-		} else if name, ok := strings.CutPrefix(g, base+":"); ok {
+		} else if name, ok := strings.CutPrefix(g, base+":"); ok && name != "" {
 			named = append(named, name)
 		}
 	}

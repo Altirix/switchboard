@@ -201,6 +201,8 @@ func TestATokenOfAUserWhoseScopesMixWebAndDataMustNameOne(t *testing.T) {
 	r.users(t, "n", false, "alice")
 
 	unnamed := r.checkUser(identityToken, "alice", "sb", "/lab/browse/mcp")
+	// An empty name names no scope.
+	empty := r.checkUser(identityToken, "alice", "sb sb:", "/lab/browse/mcp")
 	namedWeb := r.checkUser(identityToken, "alice", "sb sb:b", "/lab/browse/mcp")
 	namedData := r.checkUser(identityToken, "alice", "sb sb:n", "/lab/notes/mcp")
 
@@ -209,6 +211,9 @@ func TestATokenOfAUserWhoseScopesMixWebAndDataMustNameOne(t *testing.T) {
 	want := "the scopes of this user together mix web reading with data or git: ask for one scope with sb:<name>"
 	if unnamed.Code != http.StatusForbidden || body["error"] != want || body["user"] != "alice" || unnamed.Header().Get(gateway.HeaderScope) != "" {
 		t.Errorf("a token that names no scope = %d %q %v", unnamed.Code, unnamed.Body.String(), unnamed.Header())
+	}
+	if empty.Code != http.StatusForbidden {
+		t.Errorf("a token with an empty scope name = %d", empty.Code)
 	}
 	if namedWeb.Header().Get(gateway.HeaderScope) != "b" || namedData.Header().Get(gateway.HeaderScope) != "n" {
 		t.Errorf("named = %d %v, %d %v", namedWeb.Code, namedWeb.Header(), namedData.Code, namedData.Header())
