@@ -331,7 +331,7 @@ A relay that does not call is only a warning in the body. It does not give HTTP 
 
 ## 7. The VM test
 
-`nix flake check` runs `checks.<system>.vm`, `checks.<system>.vm-runner` and `checks.<system>.vm-remote`. It also runs `checks.<system>.config-check`, with no VM. That check builds a system with a good config of each service, and one with a bad config. The bad config must fail the build, and the log must name each problem. One VM runs the gateway, the relay and a bare repository for the remote. In `vm-runner`, the runner starts each server.
+`nix flake check` runs `checks.<system>.vm`, `checks.<system>.vm-runner`, `checks.<system>.vm-remote` and `checks.<system>.vm-browser`. It also runs `checks.<system>.config-check`, with no VM. That check builds a system with a good config of each service, and one with a bad config. The bad config must fail the build, and the log must name each problem. One VM runs the gateway, the relay and a bare repository for the remote. In `vm-runner`, the runner starts each server.
 
 | Step | Check |
 |---|---|
@@ -354,5 +354,14 @@ A relay that does not call is only a warning in the body. It does not give HTTP 
 | 5 | The units' user cannot connect to the gateway's port. The runner's own user can. |
 | 6 | The end of the session stops its units and deletes its folders on `remote` |
 | 7 | The audit names the runner of the session |
+
+`vm-browser` runs a browser kind from `presets.browser`, with Playwright's MCP server and the local runner:
+
+| Step | Check |
+|---|---|
+| 1 | The portal API adds a project of the kind |
+| 2 | Through MCP, the browser opens a local page, and its snapshot holds the page's text |
+| 3 | The portal passes the session's display WebSocket on to its sidecar: HTTP 101 |
+| 4 | Xvnc has no abstract X socket and no TCP port |
 
 The test needs KVM. On a host without KVM, it is very slow.

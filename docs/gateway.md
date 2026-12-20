@@ -1450,7 +1450,7 @@ An empty field takes the cap. The gateway keeps the limits in its store. Each sp
 
 The runner tells the gateway its caps when it connects. Before then, the gateway refuses a change of the limits. Without the runner, a kind has no unit limits, and the request gives 409.
 
-The runner makes the socket folder `sock/<session>` with mode `1770`: the sticky bit keeps a unit from renaming the runner's entries. The runner binds it into each unit of the session. Thus the server, the sidecars and the gateway reach the sockets through the group.
+The runner makes the socket folder `sock/<session>` with mode `1770`: the sticky bit keeps a unit from renaming the runner's entries. The runner binds it into each unit of the session. Thus the server, the sidecars and the gateway reach the sockets through the group. The folder `sock` has mode `0710` and the same group. The gateway can go through it to a socket, but cannot list the sessions.
 
 The gateway makes a locked path read only in the server's unit and in each sidecar's unit. Thus a sidecar cannot change a unit that the session does not hold.
 
