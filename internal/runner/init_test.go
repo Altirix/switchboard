@@ -83,6 +83,16 @@ func TestInitGives127ForACommandThatDoesNotStart(t *testing.T) {
 	}
 }
 
+func TestInitWithGivesTheCommandsExitCodeInThisProcess(t *testing.T) {
+	t.Parallel()
+	if got := initWith(append([]string{"--"}, testcmd.Command(t, "exit", "3")...), io.Discard, waitPid); got != 3 {
+		t.Errorf("exit = %d, want 3", got)
+	}
+}
+
+// waitPid waits for the child pid only, so that the test reaps no child of another test.
+func waitPid(pid int, ws *syscall.WaitStatus) (int, error) { return syscall.Wait4(pid, ws, 0, nil) }
+
 // waitResult is one answer of a wait.
 type waitResult struct {
 	pid int
