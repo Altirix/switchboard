@@ -446,6 +446,23 @@ func TestSessionWhoseFoldersCannotGoToTheGroupDoesNotStart(t *testing.T) {
 	}
 }
 
+func TestSessionWhoseSocketParentCannotGoToTheGroupDoesNotStart(t *testing.T) {
+	t.Parallel()
+	r := sidecarRig(t)
+	r.agent.ChownGroup = func(d string) error {
+		if filepath.Base(d) == "sock" {
+			return errors.New("no such group")
+		}
+		return nil
+	}
+
+	_, err := r.start(sessionReq("web"))
+
+	if err == nil || !strings.Contains(err.Error(), "no such group") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestSidecarThatNeverOpensItsSocketFailsTheStart(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, func(c *Config) {
