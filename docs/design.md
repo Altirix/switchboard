@@ -1185,9 +1185,10 @@ portal for all hosts. It is the hub. The others are its peers.
    take the name of a Nix peer. When Nix later gives a peer the same name, Nix wins.
 11. The hub renders peer pages (decided for 0.7). Until 0.6, a peer made its own pages and the hub filtered their
    HTML. That filter could not stop all of it: markup without script still acted on the hub's origin. Now the hub
-   renders each page from typed data and escapes each value. Cost: the hub must be as new as its peers. Next steps
-   of 0.7: the hub adds and removes a peer's project through the peer's typed API. A typed API contract with golden
-   tests pins the format between the hub and a peer.
+   renders each page from typed data and escapes each value. Cost: the hub must be as new as its peers.
+12. The hub adds and removes a peer's project as a client of the peer's API (`POST` and `DELETE /api/v1/projects`).
+   It makes or drops the project's scope from the typed answer, never from a redirect. When the peer refuses a form,
+   the hub shows the peer's form again with the reason.
 
 ### 12.8 Size limits
 
