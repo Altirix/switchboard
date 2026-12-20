@@ -277,3 +277,19 @@ func TestSharedSessionRefusesALinkAsItsNextWorkdir(t *testing.T) {
 		t.Fatalf("err = %v, want a refusal of the link", err)
 	}
 }
+
+func TestARunningSessionIsNotStartedForAnotherProject(t *testing.T) {
+	t.Parallel()
+	r := newSharedRig(t, nil)
+	dir := sessionDir(t, r)
+	req := sessionReq("web")
+	req.Workdir = filepath.Join(dir, "work", "repo")
+	_, err := r.start(req)
+	must(t, err)
+	other := sessionReq("web")
+	other.Project = "other"
+
+	if _, err := r.start(other); err == nil || !strings.Contains(err.Error(), "session S1 runs already, for another kind, project or endpoint") {
+		t.Fatalf("err = %v", err)
+	}
+}

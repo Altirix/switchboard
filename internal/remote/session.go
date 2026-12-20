@@ -130,7 +130,8 @@ func (a *Agent) again(s *session, kind, project, endpoint, workdir string) (*ses
 	if s.kind != kind || s.project != project || s.endpoint != endpoint {
 		return nil, fmt.Errorf("session %s runs already, for another kind, project or endpoint", s.id)
 	}
-	if s.shared && workdir != "" {
+	// Only a shared runner takes a working folder: newSession refuses one on any other runner.
+	if workdir != "" {
 		if err := runner.RealDir(a.cfg.StateDir, workdir); err != nil {
 			return nil, err
 		}
