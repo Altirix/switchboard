@@ -48,6 +48,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+        with:
+          cache-job: static
       - name: Format, tidy, lint, docs, suppressions, design map, workflows and shell scripts
         run: make -k fmt-check tidy-check lint docs nolint design workflows shell
 
@@ -62,6 +64,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
       - uses: ./.github/actions/setup
+        with:
+          cache-job: static
       - name: Build and short tests of the changed packages
         env:
           BEFORE: ${{ github.event.before }}
