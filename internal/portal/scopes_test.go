@@ -519,6 +519,54 @@ func TestScopesThroughThePages(t *testing.T) {
 	contains(t, e.get("/scopes", http.StatusOK), `href="/scopes/app"`, "Add a scope")
 }
 
+func TestTheScopePageSetsTheSignInUsers(t *testing.T) {
+	t.Parallel()
+	e := scopeEnvWith(t, testProfiles)
+	e.newProject("app", "code")
+	form := func(v url.Values) reply {
+		v.Set("csrf", e.portal.token("owner"))
+		return e.do(http.MethodPost, "/scopes/app/edit", strings.NewReader(v.Encode()),
+			map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
+	}
+	contains(t, e.get("/scopes/app", http.StatusOK), "No users. Key only.", "Sign-in users", "Sign-in only: refuse the key")
+
+	e.formTo("/scopes/app?msg=scope-updated", "/scopes/app/edit", url.Values{
+		"member": {"local/app"}, "users": {"bob\r\n\r\n alice \n"}, "oauthOnly": {"1"},
+	})
+
+	sc, err := e.portal.scopes.Get("app")
+	if err != nil || !slices.Equal(sc.Users, []string{"alice", "bob"}) || !sc.OAuthOnly {
+		t.Fatalf("scope = %+v, %v; want users alice and bob, sign-in only", sc, err)
+	}
+	contains(t, e.get("/scopes/app", http.StatusOK), "alice, bob. Key refused.", ">alice\nbob</textarea>", "The check refuses it while Sign-in only is on.")
+
+	// A form without the users field keeps them.
+	e.formTo("/scopes/app?msg=scope-updated", "/scopes/app/edit", url.Values{"member": {"local/app"}})
+	if sc, _ := e.portal.scopes.Get("app"); len(sc.Users) != 2 || !sc.OAuthOnly {
+		t.Errorf("scope after an edit without users = %+v", sc)
+	}
+
+	none := form(url.Values{"member": {"local/app"}, "users": {""}, "oauthOnly": {"1"}})
+	bad := form(url.Values{"member": {"local/app"}, "users": {"al ice"}})
+	rule := form(url.Values{"member": {"local/app"}, "profile": {"web", "parts"}, "users": {"alice"}})
+
+	for name, c := range map[string]struct {
+		p         reply
+		want, not string
+	}{
+		"sign-in only without users": {none, `✖ a scope that refuses its key needs at least one user`, "The scope was not changed."},
+		"a user with a space":        {bad, `✖ user &#34;al ice&#34;`, "The scope was not changed."},
+		"a break of the rule":        {rule, "The scope was not changed.", "✖"},
+	} {
+		if c.p.StatusCode != http.StatusBadRequest || !strings.Contains(c.p.Body, c.want) || strings.Contains(c.p.Body, c.not) {
+			t.Errorf("%s = %d, want %q and not %q", name, c.p.StatusCode, c.want, c.not)
+		}
+	}
+	if !strings.Contains(none.Body, `aria-invalid="true"`) || strings.Contains(rule.Body, `aria-invalid="true"`) {
+		t.Errorf("only a users error marks the users field")
+	}
+}
+
 func TestAProjectAddedThroughTheHubGetsAScope(t *testing.T) {
 	t.Parallel()
 	token := hubToken(t, "a-hub-token-of-enough-characters")
