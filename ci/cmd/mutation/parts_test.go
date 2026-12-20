@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"maps"
 	"os"
 	"path/filepath"
@@ -178,5 +179,33 @@ func TestASplitOfAMissingPackageFails(t *testing.T) {
 
 	if err == nil {
 		t.Error("shard big-1 of a missing package gave no error")
+	}
+}
+
+func TestPlanRunsOnlyThePartThatHoldsTheChangedFile(t *testing.T) {
+	t.Parallel()
+	all := []string{"a.go", "b.go", "c.go", "d.go"}
+	dir := bigPackage(t, map[string]int{"a.go": 9, "b.go": 7, "c.go": 5, "d.go": 3})
+	for _, file := range all {
+		out, err := runIn(t, dir, "plan", "big/"+file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		if err := json.Unmarshal([]byte(out), &names); err != nil || len(names) != 1 {
+			t.Fatalf("plan big/%s = %q, %v; want one part", file, out, err)
+		}
+		if got := mutated(t, dir, names[0], all); !slices.Contains(got, file) {
+			t.Errorf("plan big/%s = %s, but that part mutates %v", file, names[0], got)
+		}
+	}
+}
+
+func TestPlanOfAMissingSplitPackageFails(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{"ci/mutation-shards.json": splitShards})
+
+	if _, err := runIn(t, dir, "plan", "rest/x.go"); err == nil {
+		t.Error("plan with a split of a missing package = nil, want an error")
 	}
 }
