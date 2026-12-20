@@ -87,6 +87,15 @@ func sessionID(s string) (string, bool) {
 	return logtext.Clean(s), true
 }
 
+// projectName gives s when it names a project, for a path or a log line. The check is here again, where the name
+// becomes a folder's name, as for sessionID.
+func projectName(s string) (string, bool) {
+	if !nameRE.MatchString(s) {
+		return "", false
+	}
+	return logtext.Clean(s), true
+}
+
 // Hello is the first line that the runner sends on a new connection, as JSON.
 type Hello struct {
 	Name     string `json:"name"`

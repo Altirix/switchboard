@@ -54,9 +54,12 @@ func (s *session) work() string {
 	if s.workdir != "" {
 		return s.workdir
 	}
-	return filepath.Join(s.dir, "work")
+	return s.ownWork()
 }
-func (s *session) home() string { return filepath.Join(s.dir, "home") }
+
+// ownWork is the work folder inside the session's folder, which a start that names no working folder uses.
+func (s *session) ownWork() string { return filepath.Join(s.dir, "work") }
+func (s *session) home() string    { return filepath.Join(s.dir, "home") }
 
 // kindOf gives the kind of the runner's config named name, with the config's own copy of the name.
 func (a *Agent) kindOf(name string) (string, Kind, bool) {
@@ -92,7 +95,10 @@ func (a *Agent) newSession(r StartRequest) (*session, error) {
 		if id, ok = sessionID(r.Session); !ok {
 			return nil, fmt.Errorf("session id %q is not valid", r.Session)
 		}
-		project, dir = r.Project, filepath.Join(a.cfg.StateDir, "sessions", id)
+		if project, ok = projectName(r.Project); !ok {
+			return nil, fmt.Errorf("project %q is not a name", r.Project)
+		}
+		dir = filepath.Join(a.cfg.StateDir, "sessions", id)
 		if shared {
 			dir = filepath.Join(a.cfg.StateDir, "projects", project, "sessions", id)
 		}
@@ -126,7 +132,8 @@ func (a *Agent) newSession(r StartRequest) (*session, error) {
 // makeFolders makes a session's folders, open to the units' group. The sticky bit of the shared /tmp keeps one unit's
 // files from the others, as on the machine's /tmp.
 func (a *Agent) makeFolders(s *session) error {
-	dirs := []string{s.dir, s.work(), s.home()}
+	// Only a shared runner takes a working folder (newSession), so the other runners make their own work folder.
+	dirs := []string{s.dir, s.ownWork(), s.home()}
 	if s.shared {
 		// The gateway makes the session's folders, where the units write. systemd resolves them by their paths later,
 		// so none may go through a link.
