@@ -220,3 +220,42 @@ func TestSharedRunnerRefusesAGatewayThatRunsAsTheUserOfAKind(t *testing.T) {
 		t.Errorf("same user: %v, other user: %v", errSame, errOther)
 	}
 }
+
+func TestProjectNameGivesOnlyAName(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]bool{"app": true, "a-1": true, "App": false, "../app": false, "": false, "-app": false} {
+		got, ok := projectName(in)
+		if ok != want || (ok && got != in) || (!ok && got != "") {
+			t.Errorf("projectName(%q) = %q, %v", in, got, ok)
+		}
+	}
+}
+
+func TestSessionOfAProjectThatIsNotANameIsRefused(t *testing.T) {
+	t.Parallel()
+	r := newSharedRig(t, nil)
+	req := sessionReq("web")
+	req.Project = "../app"
+
+	_, err := r.agent.newSession(req)
+
+	if err == nil || err.Error() != `project "../app" is not a name` {
+		t.Fatalf("err = %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(r.cfg.StateDir, "app")); !os.IsNotExist(statErr) {
+		t.Errorf("a folder outside the projects was made: %v", statErr)
+	}
+}
+
+func TestSessionOfARunnerNotSharedMakesItsOwnWorkFolder(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+
+	s, err := r.agent.newSession(sessionReq("web"))
+
+	must(t, err)
+	want := filepath.Join(r.cfg.StateDir, "sessions", "S1", "work")
+	if fi, err := os.Stat(want); err != nil || !fi.IsDir() || s.work() != want {
+		t.Errorf("work %s, stat %v: want the folder %s", s.work(), err, want)
+	}
+}
