@@ -370,7 +370,7 @@ jobs:
   mutation-shard:
     needs: release-plan
     runs-on: ${{ github.event_name == 'workflow_dispatch' && vars.RELEASE_RUNNER_LABELS && fromJSON(vars.RELEASE_RUNNER_LABELS) || 'ubuntu-24.04' }}
-    timeout-minutes: 45
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
