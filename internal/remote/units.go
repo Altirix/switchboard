@@ -14,6 +14,7 @@ import (
 
 	"github.com/Altirix/switchboard/internal/child"
 	"github.com/Altirix/switchboard/internal/guard"
+	"github.com/Altirix/switchboard/internal/logtext"
 	"github.com/Altirix/switchboard/internal/runner"
 )
 
@@ -155,7 +156,7 @@ func (a *Agent) start(w http.ResponseWriter, r *http.Request) {
 	stdout, out := io.Pipe()
 	name := serverUnit(s, req.Probe)
 	u, stdin, err := a.startUnit(a.unitSpec(s, name, limits, req.Grace, argv, env, req.Locked), true, out,
-		&lineWriter{emit: func(line string) { a.log.Info("unit stderr", "unit", name, "line", line) }})
+		&lineWriter{emit: func(line string) { a.log.Info("unit stderr", "unit", name, "line", logtext.Clean(line)) }})
 	if err != nil {
 		a.refuse(w, http.StatusConflict, err)
 		return

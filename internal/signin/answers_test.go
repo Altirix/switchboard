@@ -84,6 +84,10 @@ func TestTheDeviceGrantRefusesABadDeviceAnswer(t *testing.T) {
 		"no user code":            {func(m map[string]any) map[string]any { delete(m, "user_code"); return m }, 0, "no device_code or user_code"},
 		"a plain http address":    {func(m map[string]any) map[string]any { m["verification_uri"] = "http://idp.example/a"; return m }, 0, "verification_uri"},
 		"no verification address": {func(m map[string]any) map[string]any { delete(m, "verification_uri"); return m }, 0, "verification_uri"},
+		"a control character": {func(m map[string]any) map[string]any {
+			m["verification_uri"] = s0(m) + "/a\u009b2J"
+			return m
+		}, 0, "the verification_uri is not a plain https address"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -264,5 +268,52 @@ func TestWaitEndsWithItsContext(t *testing.T) {
 	}
 	if err := wait(ctx, time.Hour); !errors.Is(err, context.Canceled) {
 		t.Errorf("wait after cancel = %v", err)
+	}
+}
+
+// s0 gives the provider's address of a device answer.
+func s0(m map[string]any) string { return strings.TrimSuffix(m["verification_uri"].(string), "/activate") }
+
+func TestTheDevicePromptShowsOnlyPlainText(t *testing.T) {
+	t.Parallel()
+	s := &scripted{tokens: []answer{granted}}
+	cl := newScripted(t, s)
+	body := goodDevice(s.Server)
+	body["user_code"] = "AB\x1b[2JCD"
+	body["verification_uri_complete"] = "javascript:alert(1)"
+	s.device = answer{status: http.StatusOK, body: body}
+	var got DevicePrompt
+
+	_, err := cl.Device(t.Context(), func(d DevicePrompt) { got = d })
+
+	if err != nil || got.UserCode != "AB?[2JCD" || got.VerificationURIComplete != "" {
+		t.Errorf("prompt = %+v, err %v", got, err)
+	}
+}
+
+func TestTheProviderTextIsMadePrintable(t *testing.T) {
+	t.Parallel()
+	got := describe(tokenAnswer{Error: "invalid_grant", Description: "bad\x1b]0;x\x07 \u009b"}, http.StatusBadRequest)
+	if want := "invalid_grant: bad?]0;x? ?"; got != want {
+		t.Errorf("describe = %q, want %q", got, want)
+	}
+}
+
+func TestASignInFollowsNoRedirect(t *testing.T) {
+	t.Parallel()
+	reached := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
+	})
+	mux.HandleFunc("/elsewhere", func(http.ResponseWriter, *http.Request) { reached = true })
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	cl := &Client{HTTP: srv.Client(), ID: "cli", Provider: Provider{TokenEndpoint: srv.URL + "/token"}, Now: time.Now}
+
+	_, err := cl.Refresh(t.Context(), "refresh-1")
+
+	if err == nil || !strings.Contains(err.Error(), "the provider answered with a redirect") || reached {
+		t.Errorf("err = %v, reached %v", err, reached)
 	}
 }

@@ -259,3 +259,21 @@ func TestSessionOfARunnerNotSharedMakesItsOwnWorkFolder(t *testing.T) {
 		t.Errorf("work %s, stat %v: want the folder %s", s.work(), err, want)
 	}
 }
+
+func TestSharedSessionRefusesALinkAsItsNextWorkdir(t *testing.T) {
+	t.Parallel()
+	r := newSharedRig(t, nil)
+	dir := sessionDir(t, r)
+	req := sessionReq("web")
+	req.Workdir = filepath.Join(dir, "work", "repo")
+	_, err := r.start(req)
+	must(t, err)
+	// A unit of the session plants a link in the session's folder.
+	must(t, os.Symlink(t.TempDir(), filepath.Join(dir, "work", "link")))
+	again := sessionReq("web")
+	again.Workdir = filepath.Join(dir, "work", "link")
+
+	if _, err := r.start(again); err == nil || !strings.Contains(err.Error(), "goes through a symlink") {
+		t.Fatalf("err = %v, want a refusal of the link", err)
+	}
+}

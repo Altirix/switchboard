@@ -112,6 +112,13 @@ func (a *Agent) newSession(r StartRequest) (*session, error) {
 		if s.kind != kind || s.project != project || s.endpoint != endpoint {
 			return nil, fmt.Errorf("session %s runs already, for another kind, project or endpoint", id)
 		}
+		// The units of the session can write in its folder, so they could plant a link where a later working folder
+		// will be. Check the new one as a new session's.
+		if shared && r.Workdir != "" {
+			if err := runner.RealDir(a.cfg.StateDir, r.Workdir); err != nil {
+				return nil, err
+			}
+		}
 		s.mu.Lock()
 		s.workdir = r.Workdir
 		s.mu.Unlock()

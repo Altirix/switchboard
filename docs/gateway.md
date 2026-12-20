@@ -827,7 +827,9 @@ proxy_cache_path /var/cache/nginx/scope keys_zone=scope:1m max_size=10m inactive
 location /lab/ {
     auth_request /_scope;
     auth_request_set $scope $upstream_http_x_switchboard_scope;
+    auth_request_set $sb_user $upstream_http_x_switchboard_user;
     proxy_set_header X-Switchboard-Scope $scope;
+    proxy_set_header X-Switchboard-User $sb_user;
     proxy_pass http://192.0.2.10:8411/;
 }
 
@@ -845,17 +847,7 @@ location = /_scope {
 
 Set the edge's own `proxy_set_header X-Switchboard-Scope` on each MCP location, so that an agent cannot send its own.
 Do the same for `X-Switchboard-User`. The check sends it empty for a key, so the edge replaces an agent's own copy.
-
-```nginx
-location /lab/ {
-    auth_request /_scope;
-    auth_request_set $scope $upstream_http_x_switchboard_scope;
-    auth_request_set $sb_user $upstream_http_x_switchboard_user;
-    proxy_set_header X-Switchboard-Scope $scope;
-    proxy_set_header X-Switchboard-User $sb_user;
-    proxy_pass http://192.0.2.10:8411/;
-}
-```
+Without it, an agent with a key can name any user in the audit. It can also fill another user's session limit.
 
 In the `/_scope` location, also clear the identity headers. Then an agent cannot send them to the check:
 
@@ -892,6 +884,12 @@ Each request has one scope only. So the rule of scopes holds for each request, a
 agentgateway can do the check with its HTTP `extAuthz` policy. Check that your version has these fields:
 
 ```yaml
+jwtAuth:
+  mode: strict
+  issuer: https://idp.example/oauth2/openid/switchboard
+  audiences: [switchboard]
+  jwks:
+    url: https://idp.example/oauth2/openid/switchboard/public_key.jwk
 extAuthz:
   host: 192.0.2.10:8413
   protocol:
@@ -907,6 +905,8 @@ extAuthz:
       - x-switchboard-user
 ```
 
+Set `mode: strict`, the issuer and the audience of the client. The check trusts the subject that the edge sends, and
+it does not know the issuer. So a token of another client or another provider must not reach it.
 By default the HTTP protocol sends only `Authorization` to the check. Thus an agent's own identity headers do not
 reach it. The check sets `X-Switchboard-Scope` and `X-Switchboard-User` on each 200, the user also when it is empty.
 `includeResponseHeaders` then replaces an agent's own copies. Do not remove these headers with
@@ -955,6 +955,7 @@ not only Kanidm. The client then reaches the edge with the token, as in section 
 | `-browser` | `false` | Sign in in a browser, also when the provider has the device grant |
 | `-listen` | `127.0.0.1:8765` | The loopback address of the browser sign-in's redirect. Register `http://127.0.0.1:8765/callback` at the provider. |
 
+The sign-in follows no redirect of the provider, and prints the provider's text with each control character as `?`.
 The tokens stay in `$XDG_CONFIG_HOME/switchboard/auth/<profile>.json`, or under `~/.config`. The folder has mode 0700
 and each file 0600. The provider must accept a public client: one without a secret.
 
@@ -973,7 +974,8 @@ The proxy listens on a loopback address only, because it adds your token to each
 
 Other users of the machine can reach a loopback address too. So can a web page, through DNS rebinding. So the path must
 start with the profile's secret, and the `Host` must be a loopback name. Else it
-answers 404 or 421. The secret is in the profile file, which only you can read. A new `login` keeps it. Give the
+answers 404 or 421. A path with a `.` or `..` part gets 400. Thus a client cannot reach other paths of the edge
+with your token. The secret is in the profile file, which only you can read. A new `login` keeps it. Give the
 address with the secret to your client only.
 
 ## 11. Units

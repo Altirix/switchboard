@@ -51,8 +51,13 @@ func (c *Client) Device(ctx context.Context, show func(DevicePrompt)) (Token, er
 	case d.DeviceCode == "" || d.UserCode == "":
 		return Token{}, fmt.Errorf("%w: the device authorization has no device_code or user_code", ErrSignIn)
 	}
-	if err := checkURL(d.VerificationURI); err != nil {
-		return Token{}, fmt.Errorf("device authorization: verification_uri: %w", err)
+	if !safeURL(d.VerificationURI) {
+		return Token{}, fmt.Errorf("%w: the verification_uri is not a plain https address", ErrSignIn)
+	}
+	// The user types the code and opens the address, so each must be plain text and a safe address.
+	d.UserCode = printable(d.UserCode)
+	if !safeURL(d.VerificationURIComplete) {
+		d.VerificationURIComplete = ""
 	}
 	show(d.DevicePrompt)
 	interval := max(time.Duration(d.Interval)*time.Second, defaultInterval)
@@ -99,3 +104,6 @@ func wait(ctx context.Context, d time.Duration) error {
 		return nil
 	}
 }
+
+// safeURL reports whether an address of the provider is https, or http on a loopback host, with no control character.
+func safeURL(u string) bool { return checkURL(u) == nil && printable(u) == u }
