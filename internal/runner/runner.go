@@ -126,6 +126,9 @@ type UnitSpec struct {
 	Env, Command []string
 	// Build runs the unit with --wait in place of --pipe, and gives it no network but loopback.
 	Build bool
+	// Init, when set, is the switchboard binary: the unit runs Command under "<Init> init --", as PID 1 of its PID
+	// namespace, so that a command without a SIGTERM handler still stops.
+	Init string
 }
 
 // privateTmp gives a unit a /tmp of its own. A unit with a shared /tmp gets the session's folder in its place.
@@ -134,8 +137,8 @@ const privateTmp = "PrivateTmp=yes"
 // hardening is the sandbox of every unit. The units of all sessions may run as one user. ProtectProc=invisible hides
 // only the processes of other users, and a process may open /proc/<pid>/root of a process of its own user, which
 // leads into that unit's folders. So PrivatePIDs gives each unit a PID namespace and a /proc of its own. The unit's
-// command is then PID 1 of its namespace: it gets SIGTERM only when it has a handler for it, and SIGKILL after the
-// grace always.
+// first process is then PID 1 of its namespace, which gets only the signals that it has a handler for. So UnitSpec.Init
+// runs the command under Init, which passes SIGTERM on.
 var hardening = []string{
 	"NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=yes", privateTmp, "PrivateDevices=yes",
 	"ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectKernelLogs=yes", "ProtectControlGroups=yes",
@@ -186,7 +189,11 @@ func UnitArgs(u UnitSpec) []string {
 	for _, kv := range slices.Sorted(slices.Values(u.Env)) {
 		args = append(args, "--setenv="+kv)
 	}
-	return append(append(args, "--"), u.Command...)
+	args = append(args, "--")
+	if u.Init != "" {
+		args = append(args, u.Init, InitCommand, "--")
+	}
+	return append(args, u.Command...)
 }
 
 // Systemctl runs the systemctl at path, and gives its output in its error. The caller checks the unit: one that the

@@ -29,6 +29,7 @@ import (
 	"github.com/Altirix/switchboard/internal/portal"
 	"github.com/Altirix/switchboard/internal/relay"
 	"github.com/Altirix/switchboard/internal/remote"
+	"github.com/Altirix/switchboard/internal/runner"
 )
 
 // version is set at build time: -ldflags "-X main.version=0.1.0".
@@ -40,6 +41,7 @@ const usage = `usage:
   switchboard runner -config <file> [-check]          run the root runner that starts servers as systemd units
   switchboard remote-runner -config <file> [-check]   run a runner on another host, which dials the gateway
   switchboard version                                 print the version
+  switchboard init -- <command> [args...]             run a unit's command; the runner starts it as a unit's PID 1
 
 -check checks the config and exits: 0 when it is valid, 1 with each problem when not.
 It does not check the host: files, sockets and ports are checked at start.`
@@ -54,6 +56,10 @@ const (
 )
 
 func main() {
+	// The first process of a unit's PID namespace handles its own signals: it passes them on to the unit's command.
+	if len(os.Args) > 1 && os.Args[1] == runner.InitCommand {
+		os.Exit(runner.Init(os.Args[2:], os.Stderr))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
@@ -155,6 +161,11 @@ func runnerCommand(ctx context.Context, role string, args []string, stdout, stde
 		return 1
 	}
 	a.ChownGroup = func(p string) error { return chownGroup(p, cfg.Group) }
+	// Each unit runs its command under this binary's init (runner.Init).
+	if a.Init, err = os.Executable(); err != nil {
+		log.Error("cannot start", "error", err.Error())
+		return 1
+	}
 	log.Info("runner running", "gateway", cfg.Gateway, "name", cfg.Name, "version", version)
 	if err := a.Run(ctx); err != nil {
 		log.Error("runner stopped", "error", err.Error())

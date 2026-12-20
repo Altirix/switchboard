@@ -134,7 +134,8 @@ let
   );
   # The users of the local runner's units.
   localUnitUsers = lib.unique (
-    [ cfg.runner.user ] ++ lib.concatMap (k: lib.optional (k ? user) k.user) (lib.attrValues cfg.runner.kinds)
+    [ cfg.runner.user ]
+    ++ lib.concatMap (k: lib.optional (k ? user) k.user) (lib.attrValues cfg.runner.kinds)
   );
   localRule =
     users:

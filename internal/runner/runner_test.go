@@ -15,7 +15,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	testcmd.Main(testcmd.Tools, runnertest.Commands)
+	testcmd.Main(testcmd.Tools, runnertest.Commands, testcmd.Commands{InitCommand: func(args []string) int { return Init(args, os.Stderr) }})
 	os.Exit(m.Run())
 }
 

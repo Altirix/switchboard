@@ -33,6 +33,9 @@ type Agent struct {
 	ChownGroup func(path string) error
 	// CgroupRoot is the cgroup folder of the units. New sets it to runner.CgroupRoot.
 	CgroupRoot string
+	// Init is the switchboard binary, which runs each unit's command as the child of PID 1 (runner.Init). Empty runs
+	// the command as PID 1 itself.
+	Init string
 	// Connected, when set, gets each change of the connection: true once the gateway let the runner in, false when
 	// the connection has ended. A test waits on it.
 	Connected func(bool)

@@ -1311,7 +1311,7 @@ The runner then runs `systemd-run --pipe`. The server's standard input and outpu
 
 To stop a server, the gateway first closes the server's input. After the grace, it asks the runner for SIGTERM, then SIGKILL. The runner sends a signal only to a unit that it started.
 
-Each unit has a PID namespace and a `/proc` of its own (`PrivatePIDs`). So a unit cannot see or reach the processes of another unit of the same user. The unit's command is PID 1 of that namespace. So SIGTERM reaches it only when it has a handler for SIGTERM. SIGKILL always reaches it.
+Each unit has a PID namespace and a `/proc` of its own (`PrivatePIDs`). So a unit cannot see or reach the processes of another unit of the same user. PID 1 of a namespace gets only the signals that it handles. So the runner starts each command under `switchboard init`, which is PID 1. It passes SIGTERM, SIGINT, SIGHUP, SIGQUIT, SIGUSR1 and SIGUSR2 on to the command, and reaps orphans.
 
 The gateway asks the runner to make a path of a live session read only, or writable again. The runner checks that it started the unit. The path must be in the unit's work folder. The runner then runs `systemctl bind` with `--read-only` or without it. See section 11.4.
 
