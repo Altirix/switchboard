@@ -125,8 +125,11 @@ func (p *Portal) peerPage(r *http.Request, pe *peer, path string) (pageData, any
 // peerStatus gives the status to answer for an error of a call to a peer: the peer's refusal, the hub's own check,
 // or else 502.
 func peerStatus(err error) int {
-	if pe := (peerError{}); errors.As(err, &pe) && pe.status >= 400 && pe.status < 500 {
-		return pe.status
+	if pe := (peerError{}); errors.As(err, &pe) {
+		if pe.status >= 400 && pe.status < 500 {
+			return pe.status
+		}
+		return http.StatusBadGateway
 	}
 	if status := statusOf(err); status < 500 {
 		return status

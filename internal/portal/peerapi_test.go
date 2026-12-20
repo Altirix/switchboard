@@ -51,6 +51,8 @@ func TestAPeerThatFailsAnAddGivesNoScope(t *testing.T) {
 	}{
 		"a refusal":         {http.StatusConflict, `{"error":"a project with this name exists"}`, http.StatusConflict, "a project with this name exists"},
 		"a bare refusal":    {http.StatusForbidden, `no`, http.StatusForbidden, "host rea answered HTTP 403"},
+		"an empty error":    {http.StatusConflict, `{"error":""}`, http.StatusConflict, "host rea answered HTTP 409"},
+		"a bad request":     {http.StatusBadRequest, `{"error":"bad"}`, http.StatusBadRequest, "bad"},
 		"a server error":    {http.StatusInternalServerError, `{"error":"disk"}`, http.StatusBadGateway, "disk"},
 		"a bad name":        {http.StatusCreated, `{"name":"../x"}`, http.StatusBadGateway, "not valid"},
 		"an answer of junk": {http.StatusCreated, `{`, http.StatusBadGateway, "is not valid"},
@@ -106,4 +108,39 @@ func TestARemoveThroughTheHubFollowsThePeersAnswer(t *testing.T) {
 		t.Errorf("a remove goes to %q", loc)
 	}
 	hub.get("/api/v1/scopes/fw", http.StatusNotFound)
+}
+
+func TestTheHubSendsThePeerJSONOnlyWithABody(t *testing.T) {
+	t.Parallel()
+	types := map[string]string{}
+	hub := fakePeerHub(t, func(w http.ResponseWriter, r *http.Request) {
+		types[r.Method] = r.Header.Get("Content-Type")
+		w.WriteHeader(http.StatusBadRequest)
+	})
+
+	hub.api(http.MethodPost, "/rea/api/v1/projects", `{"name":"fw","kind":"code"}`)
+	hub.api(http.MethodDelete, "/rea/api/v1/projects/fw", "")
+
+	if types[http.MethodPost] != "application/json" || types[http.MethodDelete] != "" {
+		t.Errorf("content types = %v", types)
+	}
+}
+
+func TestARefusedFormOfAPeerWithoutItsFormShowsTheReason(t *testing.T) {
+	t.Parallel()
+	hub := fakePeerHub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/projects" {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":"a project with this name exists"}`))
+			return
+		}
+		hostileAnswer(pageType, `{"status":200,"name":"notfound","host":"rea","data":"gone"}`)(w, r)
+	})
+
+	page := hub.peerForm("/rea/projects", url.Values{"name": {"fw"}, "kind": {"code"}})
+
+	if page.StatusCode != http.StatusConflict {
+		t.Errorf("a refused form = %d", page.StatusCode)
+	}
+	contains(t, page.Body, "Host rea refused the project: a project with this name exists")
 }
