@@ -24,6 +24,8 @@ type HostProject struct {
 	// owner's private data.
 	Pushes bool `json:"pushes,omitempty"`
 	Data   bool `json:"data,omitempty"`
+	// Web is true when the project's kind reads the web. An older gateway sends none.
+	Web bool `json:"web,omitempty"`
 	// Live counts the project's live sessions, Parked its parked ones, and Max is its session limit. An
 	// older gateway sends none of them, so Max is 0.
 	Live   int `json:"live,omitempty"`
@@ -37,14 +39,14 @@ type HostProject struct {
 
 // localProjects gives this gateway's projects for the scope rule.
 func (p *Portal) localProjects() []HostProject {
-	pushes, data := map[string]bool{}, map[string]bool{}
+	pushes, data, web := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, k := range p.srv.Kinds() {
-		pushes[k.Name], data[k.Name] = k.Has("relay"), k.Data
+		pushes[k.Name], data[k.Name], web[k.Name] = k.Has("relay"), k.Data, k.Web
 	}
 	projects := p.srv.Projects()
 	out := make([]HostProject, 0, len(projects))
 	for _, pr := range projects {
-		out = append(out, HostProject{Name: pr.Name, Kind: pr.Kind, Pushes: pushes[pr.Kind], Data: data[pr.Kind]})
+		out = append(out, HostProject{Name: pr.Name, Kind: pr.Kind, Pushes: pushes[pr.Kind], Data: data[pr.Kind], Web: web[pr.Kind]})
 	}
 	return out
 }
@@ -101,7 +103,7 @@ func (p *Portal) facts(host string) authz.Facts {
 	byName := func(list []HostProject) map[string]authz.Project {
 		m := make(map[string]authz.Project, len(list))
 		for _, hp := range list {
-			m[hp.Name] = authz.Project{Kind: hp.Kind, Pushes: hp.Pushes, Data: hp.Data}
+			m[hp.Name] = authz.Project{Kind: hp.Kind, Pushes: hp.Pushes, Data: hp.Data, Web: hp.Web}
 		}
 		return m
 	}

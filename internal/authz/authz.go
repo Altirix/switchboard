@@ -21,6 +21,8 @@ type Project struct {
 	// Pushes is true when the project's kind pushes to git through the relay. Data is true when its kind holds the
 	// owner's private data.
 	Pushes, Data bool
+	// Web is true when the project's kind reads the web, as a web profile does.
+	Web bool
 }
 
 // Facts is what the hub knows of one host.
@@ -48,17 +50,29 @@ type Config struct {
 	Profiles map[string]gateway.Profile
 	// KeyHeader is the request header of the key at the check. The default is Authorization.
 	KeyHeader string
-	Now       func() time.Time
+	// Identity, when not nil, lets the check take a user that the edge verified (check.go).
+	Identity *Identity
+	Now      func() time.Time
+}
+
+// Identity is how the edge tells the check which user signed in.
+type Identity struct {
+	// Token is the secret that the edge sends in X-Switchboard-Identity.
+	Token []byte
+	// Scope is the OAuth scope that a token must hold, such as "sb".
+	Scope string
 }
 
 // Info is a scope as the API and the pages show it. It never holds the key or its hash.
 type Info struct {
-	Name     string    `json:"name"`
-	Members  []Member  `json:"members"`
-	Profiles []string  `json:"profiles"`
-	Own      bool      `json:"own"`
-	Created  time.Time `json:"created"`
-	LastUsed time.Time `json:"lastUsed,omitzero"`
+	Name      string    `json:"name"`
+	Members   []Member  `json:"members"`
+	Profiles  []string  `json:"profiles"`
+	Users     []string  `json:"users"`
+	OAuthOnly bool      `json:"oauthOnly"`
+	Own       bool      `json:"own"`
+	Created   time.Time `json:"created"`
+	LastUsed  time.Time `json:"lastUsed,omitzero"`
 	// Granted are the profiles that the edge's check opens now. Problem says why it opens fewer than Profiles.
 	Granted []string `json:"granted"`
 	Problem string   `json:"problem,omitempty"`
@@ -96,6 +110,7 @@ func (a *Authz) Info(sc Scope) Info {
 	granted, problem := a.Grant(sc)
 	return Info{
 		Name: sc.Name, Members: orEmpty(sc.Members), Profiles: orEmpty(sc.Profiles), Own: sc.Own != nil,
+		Users: orEmpty(sc.Users), OAuthOnly: sc.OAuthOnly,
 		Created: sc.Created, LastUsed: sc.LastUsed, Granted: granted, Problem: problem,
 	}
 }
@@ -165,30 +180,48 @@ func (a *Authz) add(ctx context.Context, sc *Scope) (string, error) {
 	})
 }
 
-// Update changes the members, the profiles or both of a scope. A nil pointer does not change its list. It gives the
-// members and the profiles that it checked, or none when the check failed.
-func (a *Authz) Update(ctx context.Context, name string, newMembers *[]Member, newProfiles *[]string) ([]Member, []string, error) {
+// Edit is a change of a scope. A nil field does not change.
+type Edit struct {
+	Members   *[]Member
+	Profiles  *[]string
+	Users     *[]string
+	OAuthOnly *bool
+}
+
+// Update changes a scope. It gives the scope as it checked it, or none when the check failed.
+func (a *Authz) Update(ctx context.Context, name string, e Edit) (Scope, error) {
 	old, err := a.book.get(name)
 	if err != nil {
-		return nil, nil, err
+		return Scope{}, err
 	}
-	members, profiles := old.Members, old.Profiles
-	if newMembers != nil {
-		members = *newMembers
+	next := *old.clone()
+	if e.Members != nil {
+		next.Members = *e.Members
 	}
-	if newProfiles != nil {
-		profiles = *newProfiles
+	if e.Profiles != nil {
+		next.Profiles = *e.Profiles
 	}
-	members, profiles, err = a.validate(members, profiles)
-	if err != nil {
-		return nil, nil, err
+	if e.Users != nil {
+		next.Users = *e.Users
 	}
-	return members, profiles, a.book.change(ctx, func(scopes map[string]*Scope) error {
+	if e.OAuthOnly != nil {
+		next.OAuthOnly = *e.OAuthOnly
+	}
+	if next.Members, next.Profiles, err = a.validate(next.Members, next.Profiles); err != nil {
+		return Scope{}, err
+	}
+	if next.Users, err = validUsers(next.Users); err != nil {
+		return Scope{}, err
+	}
+	if next.OAuthOnly && len(next.Users) == 0 {
+		return Scope{}, invalidUsers("a scope that refuses its key needs at least one user")
+	}
+	return next, a.book.change(ctx, func(scopes map[string]*Scope) error {
 		sc := scopes[name]
 		if sc == nil {
 			return ErrNoScope
 		}
-		for _, m := range members {
+		for _, m := range next.Members {
 			if !slices.Contains(sc.Members, m) {
 				if sc.Added == nil {
 					sc.Added = map[string]time.Time{}
@@ -196,7 +229,7 @@ func (a *Authz) Update(ctx context.Context, name string, newMembers *[]Member, n
 				sc.Added[m.String()] = a.stamp()
 			}
 		}
-		sc.Members, sc.Profiles = members, profiles
+		sc.Members, sc.Profiles, sc.Users, sc.OAuthOnly = next.Members, next.Profiles, next.Users, next.OAuthOnly
 		return nil
 	})
 }

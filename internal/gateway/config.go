@@ -40,6 +40,10 @@ type Config struct {
 	// MaxSessionsPerClient is the number of live sessions that one client may hold across all projects. Only a
 	// client that the edge named with X-MCP-Client counts. Zero means no limit.
 	MaxSessionsPerClient int `json:"maxSessionsPerClient,omitempty"`
+	// SessionsPerClientBy is ClientByName (the default) or ClientByUser. With ClientByUser, maxSessionsPerClient
+	// counts the sessions of a user that the edge verified, across scopes. A session without a user counts by its
+	// client name.
+	SessionsPerClientBy string `json:"sessionsPerClientBy,omitempty"`
 	// Scopes is ScopesOptional (the default) or ScopesRequired (docs/gateway.md, section 12.3).
 	Scopes string `json:"scopes,omitempty"`
 	// StateDir holds projects, sessions and the store. It must survive a reboot (docs/design.md, section 5.7).
@@ -236,6 +240,13 @@ func (c *Config) completeTop() error {
 	}
 	if c.MaxSessionsPerClient < 0 {
 		return fmt.Errorf("maxSessionsPerClient %d is below zero", c.MaxSessionsPerClient)
+	}
+	switch c.SessionsPerClientBy {
+	case "":
+		c.SessionsPerClientBy = ClientByName
+	case ClientByName, ClientByUser:
+	default:
+		return fmt.Errorf("sessionsPerClientBy %q: use %s or %s", c.SessionsPerClientBy, ClientByName, ClientByUser)
 	}
 	switch c.Scopes {
 	case "":

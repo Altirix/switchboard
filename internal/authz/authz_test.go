@@ -39,6 +39,7 @@ func hosts() fakeHosts {
 	return fakeHosts{
 		"hub": {Known: true, Prefix: "/lab", Projects: map[string]Project{
 			"app": {Kind: "code"}, "repo": {Kind: "git", Pushes: true}, "notes": {Kind: "notes", Data: true},
+			"browse": {Kind: "browser", Web: true}, "odd": {Kind: "odd", Web: true, Pushes: true},
 		}},
 		"rea": {Known: true, Prefix: "/rea", Projects: map[string]Project{"site": {Kind: "code"}}},
 	}
@@ -304,19 +305,24 @@ func TestTheRule(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, hosts())
 	repo, notes := Member{Host: "hub", Project: "repo"}, Member{Host: "hub", Project: "notes"}
+	browse := Member{Host: "hub", Project: "browse"}
 	gone := Member{Host: "nowhere", Project: "x"}
 	for name, c := range map[string]struct {
 		members  []Member
 		profiles []string
 		want     string
 	}{
-		"web alone":           {nil, []string{"web"}, ""},
-		"web and a project":   {[]Member{app}, []string{"web"}, ""},
-		"data without web":    {[]Member{notes, repo}, []string{"mail"}, ""},
-		"web and git":         {[]Member{repo}, []string{"web"}, "a scope cannot mix web reading (profile web) with your data or git: project hub/repo pushes to git"},
-		"web and data":        {[]Member{notes}, []string{"web"}, "project hub/notes holds your data"},
-		"web and mail":        {nil, []string{"mail", "web"}, "profile mail reaches your data"},
-		"web and the unknown": {[]Member{gone, {Host: "hub", Project: "x"}}, []string{"web"}, "project nowhere/x is not known to the hub, project hub/x is not known to the hub"},
+		"web alone":            {nil, []string{"web"}, ""},
+		"web and a project":    {[]Member{app}, []string{"web"}, ""},
+		"data without web":     {[]Member{notes, repo}, []string{"mail"}, ""},
+		"web and git":          {[]Member{repo}, []string{"web"}, "a scope cannot mix web reading (profile web) with your data or git: project hub/repo pushes to git"},
+		"web and data":         {[]Member{notes}, []string{"web"}, "project hub/notes holds your data"},
+		"web and mail":         {nil, []string{"mail", "web"}, "profile mail reaches your data"},
+		"web kind alone":       {[]Member{browse, app}, []string{"docs"}, ""},
+		"web kind and git":     {[]Member{browse, repo}, nil, "a scope cannot mix web reading (project hub/browse) with your data or git: project hub/repo pushes to git"},
+		"web kind and mail":    {[]Member{browse}, []string{"mail"}, "profile mail reaches your data"},
+		"web kind that pushes": {[]Member{{Host: "hub", Project: "odd"}}, nil, "project hub/odd also holds your data or pushes to git"},
+		"web and the unknown":  {[]Member{gone, {Host: "hub", Project: "x"}}, []string{"web"}, "project nowhere/x is not known to the hub, project hub/x is not known to the hub"},
 	} {
 		got := r.Problem(c.members, c.profiles)
 		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
@@ -405,7 +411,8 @@ func TestAnUpdateChangesOnlyWhatItNames(t *testing.T) {
 	site := Member{Host: "rea", Project: "site"}
 	r.now = r.now.Add(time.Hour)
 
-	members, profiles, err := r.Update(t.Context(), "s", &[]Member{site, app}, nil)
+	got, err := r.Update(t.Context(), "s", Edit{Members: &[]Member{site, app}})
+	members, profiles := got.Members, got.Profiles
 
 	sc, _ := r.Get("s")
 	if err != nil || !slices.Equal(members, []Member{app, site}) || !slices.Equal(profiles, []string{"docs"}) || !slices.Equal(sc.Members, members) ||
@@ -415,7 +422,7 @@ func TestAnUpdateChangesOnlyWhatItNames(t *testing.T) {
 	if !sc.Added[site.String()].Equal(r.stamp()) || sc.Added[app.String()].Equal(r.stamp()) {
 		t.Errorf("added = %v", sc.Added)
 	}
-	_, _, err = r.Update(t.Context(), "s", nil, &[]string{})
+	_, err = r.Update(t.Context(), "s", Edit{Profiles: &[]string{}})
 	if sc, _ = r.Get("s"); err != nil || len(sc.Profiles) != 0 || len(sc.Members) != 2 {
 		t.Errorf("an update of the profiles = %v, scope %+v", err, sc)
 	}
@@ -426,8 +433,9 @@ func TestAnUpdateKeepsTheRule(t *testing.T) {
 	r := newRig(t, hosts())
 	r.create(t, "s", []Member{{Host: "hub", Project: "repo"}})
 
-	members, profiles, err := r.Update(t.Context(), "s", nil, &[]string{"web"})
-	_, _, errNone := r.Update(t.Context(), "x", nil, nil)
+	got, err := r.Update(t.Context(), "s", Edit{Profiles: &[]string{"web"}})
+	members, profiles := got.Members, got.Profiles
+	_, errNone := r.Update(t.Context(), "x", Edit{})
 
 	if !errors.Is(err, ErrInvalid) || members != nil || profiles != nil || !errors.Is(errNone, ErrNoScope) {
 		t.Errorf("update = %v %v %v, of no scope %v", members, profiles, err, errNone)
@@ -445,7 +453,7 @@ func TestAnUpdateGivesAnOldScopeItsAddedTimes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, _, err := r.Update(t.Context(), "s", &[]Member{app, {Host: "rea", Project: "site"}}, nil)
+	_, err := r.Update(t.Context(), "s", Edit{Members: &[]Member{app, {Host: "rea", Project: "site"}}})
 
 	if sc, _ := r.Get("s"); err != nil || len(sc.Added) != 1 {
 		t.Errorf("added = %v, %v", sc.Added, err)
@@ -537,7 +545,7 @@ func TestAnOwnScopeWithAnotherMemberStays(t *testing.T) {
 	if _, err := r.CreateOwn(t.Context(), "app", app); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := r.Update(t.Context(), "app", &[]Member{app, site}, nil); err != nil {
+	if _, err := r.Update(t.Context(), "app", Edit{Members: &[]Member{app, site}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -773,5 +781,26 @@ func TestMemberString(t *testing.T) {
 	t.Parallel()
 	if s := app.String(); s != "hub/app" {
 		t.Errorf("member = %q", s)
+	}
+}
+
+func TestAScopeWhoseKindBecameWebOpensNothing(t *testing.T) {
+	t.Parallel()
+	h := hosts()
+	r := newRig(t, h)
+	browse, repo := Member{Host: "hub", Project: "app"}, Member{Host: "hub", Project: "repo"}
+	key := r.create(t, "s", []Member{browse, repo})
+	h["hub"].Projects["app"] = Project{Kind: "code", Web: true}
+
+	sc, _ := r.Get("s")
+	info := r.Info(sc)
+
+	for _, path := range []string{"/lab/app/mcp", "/lab/repo/mcp"} {
+		if w := r.check(key, path); w.Code != http.StatusForbidden {
+			t.Errorf("%s = %d, want 403", path, w.Code)
+		}
+	}
+	if !strings.Contains(info.Problem, "opens nothing") {
+		t.Errorf("problem = %q", info.Problem)
 	}
 }

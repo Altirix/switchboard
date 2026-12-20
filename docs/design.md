@@ -1048,6 +1048,8 @@ scope closes that gap and keeps the setup without a deploy: scopes, keys and mem
 3. The rule: a scope cannot mix web reading with your data or with git. A `web` profile cannot sit with a `data`
    profile. It cannot sit with a project whose kind pushes through the relay, or whose kind is marked `data`. The portal
    refuses such a scope. When a config change breaks the rule, the check opens none of the scope's profiles.
+   A kind can be marked `web` too, such as a browser (0.8). Its projects count as web reading. When a config change
+   makes the projects alone break the rule, the check opens nothing of the scope.
 4. The edge's check: nginx `auth_request` asks the hub with the key and the original path. The hub answers 200 with
    `X-Switchboard-Scope`. It answers 401 for a bad key or none, and 403 for a path that the scope does not open. The edge
    caches each answer for 30 seconds, so a new key stops the old one within that time.
@@ -1062,6 +1064,10 @@ scope closes that gap and keeps the setup without a deploy: scopes, keys and mem
    working. Set `required` when the edge does the check for every project.
 8. Code (0.7): the package `internal/authz` holds the scopes, the keys, the rule and the check. It renders no page and
    writes no audit. The portal shows and changes scopes through it, and writes the audit.
+9. Users (0.8): the edge can verify an OAuth token and send its user to the check, in place of a key. The identity
+   provider grants one coarse scope (`sb`). The portal keeps the users of each scope, so a new scope needs no deploy.
+   The check reads a user only with the edge's secret. A request has one scope, so the rule holds. The audit names the
+   user, and `maxSessionsPerClient` can count by user. A scope can refuse its key (`oauthOnly`).
 
 Decisions in this design, and why:
 
@@ -1075,6 +1081,9 @@ Decisions in this design, and why:
 | Scopes are a package of their own | The rule and the check are the security boundary. Their tests run without the portal, and the portal cannot skip the rule. |
 | A failed check is limited, a good one is not | A key has 256 bits, so guessing fails anyway. The limit bounds the work and the log of a flood. |
 | `scopes` is a gateway setting, not one for each kind | The edge checks each host as a whole. One setting is simpler to reason about during an upgrade. |
+| Scope users are in the portal, not in the identity provider (0.8) | A group for each scope would need a deploy of the identity provider for each new scope. |
+| The check reads a user only with the edge's secret (0.8) | nginx's `auth_request` passes an agent's headers on. An address check cannot tell two edge paths on one host apart. |
+| One scope for each request, also for a user (0.8) | A token with two scopes could otherwise join a web scope with a data scope, and break the rule. |
 
 ### 12.4 Audit log
 
@@ -1281,7 +1290,7 @@ In this repo (generic, no lab values), exported by its `flake.nix`:
 | Package | `nix/package.nix` (`buildGoModule`, one binary) |
 | NixOS module | `nix/module.nix`, exported as `nixosModules.default` |
 | Capabilities | `internal/cap/<name>` (`workspace`, `sidecars`, `relay`, `units`, `shared`, `store`, `cache`), one Go package each |
-| Presets | `nix/presets/<family>.nix`: `reverseEngineering`, `eda`, `browser`, `tool` (14d) |
+| Presets | `nix/presets.nix`, as `services.switchboard.presets`. Built: `browser` (0.8). Planned: `reverseEngineering`, `eda`, `tool` (14d) |
 | Adapters | Declarative in the module options. Go only for family logic that data cannot say: the records reducer, `internal/reduce/records` |
 | README | `README.md` (usage). `docs/design.md` stays the design record. |
 | Checks | `nix/checks.nix`: unit tests, a VM test with a local "GitHub" bare repo |
@@ -1460,7 +1469,7 @@ server.
 |---|---|---|---|
 | `presets.reverseEngineering` | REA and alike | `workspace = git`, `relay`, `units` per sample, `shared` with the records reducer, `store`, `cache`, evidence layout `notes/<sample>/` | Server command, how it opens a sample, its claim rules, its tool-to-record map |
 | `presets.eda` | KiCad and alike | `workspace = git`, `relay`, `units` per board or sheet, `shared` with owners and change requests (no merge), `view = render`, read-only mounts outside the claim | Server command, sidecar (the headless engine), unit discovery globs, interface file globs, render command |
-| `presets.browser` | The playwrights | Nothing beyond `transport`. Usually no gateway at all, since the server isolates sessions itself. If not: `workspace = scratch`, `view = vnc` | Server command, display |
+| `presets.browser` (built in 0.8) | The playwrights | `workspace = scratch`, projects, `web`, a `display` sidecar (Xvnc and websockify, the helper `switchboard-display`), `sharedTmp`, `view = vnc` with noVNC | Server command, more endpoints such as `firefox`, display size |
 | `presets.tool` | A single-tenant tool | `transport`, `workspace = scratch` | Server command |
 
 A kind uses one:

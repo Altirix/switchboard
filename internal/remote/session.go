@@ -143,6 +143,11 @@ func (a *Agent) makeFolders(s *session) error {
 	// The sticky bit keeps a unit from renaming the runner's entries, such as the shared /tmp, which systemd binds
 	// by its path later.
 	if len(s.k.Sidecars) > 0 {
+		// The gateway dials a sidecar's socket for the portal. So the group may pass through the parent of the
+		// sessions' socket folders, but not list it.
+		if err := a.groupDir(filepath.Dir(s.sockets), 0o710); err != nil {
+			return err
+		}
 		if err := a.groupDir(s.sockets, 0o770|os.ModeSticky); err != nil {
 			return err
 		}

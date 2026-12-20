@@ -418,10 +418,19 @@ func TestSessionFoldersGoToTheRunnersGroup(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	for _, d := range []string{filepath.Join(r.cfg.StateDir, "sessions", "S1", "work"), filepath.Join(r.cfg.StateDir, "sock", "S1")} {
+	for _, d := range []string{
+		filepath.Join(r.cfg.StateDir, "sessions", "S1", "work"), filepath.Join(r.cfg.StateDir, "sock", "S1"),
+		filepath.Join(r.cfg.StateDir, "sock"),
+	} {
 		if !slices.Contains(given, d) {
 			t.Fatalf("folders given to the group = %v, want %s", given, d)
 		}
+	}
+	// The gateway's portal passes through sock to a sidecar's socket, but cannot list the sessions.
+	fi, err := os.Stat(filepath.Join(r.cfg.StateDir, "sock"))
+	must(t, err)
+	if fi.Mode().Perm() != 0o710 {
+		t.Fatalf("sock has mode %v, want 0710", fi.Mode().Perm())
 	}
 }
 
@@ -429,6 +438,23 @@ func TestSessionWhoseFoldersCannotGoToTheGroupDoesNotStart(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, nil)
 	r.agent.ChownGroup = func(string) error { return errors.New("no such group") }
+
+	_, err := r.start(sessionReq("web"))
+
+	if err == nil || !strings.Contains(err.Error(), "no such group") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestSessionWhoseSocketParentCannotGoToTheGroupDoesNotStart(t *testing.T) {
+	t.Parallel()
+	r := sidecarRig(t)
+	r.agent.ChownGroup = func(d string) error {
+		if filepath.Base(d) == "sock" {
+			return errors.New("no such group")
+		}
+		return nil
+	}
 
 	_, err := r.start(sessionReq("web"))
 

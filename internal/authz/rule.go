@@ -7,16 +7,28 @@ import (
 	"strings"
 )
 
-// This file is the rule of scopes: a scope cannot mix web reading with anything that holds the owner's data or
-// pushes to git (docs/design.md, section 12.3).
+// This file is the rule of scopes: a scope cannot mix web reading, of a profile or of a project's kind, with
+// anything that holds the owner's data or pushes to git (docs/design.md, section 12.3).
 
 // ErrInvalid starts the error of a scope that the hub refuses: a member or a profile that it does not know, or a
 // break of the rule.
 var ErrInvalid = errors.New("invalid scope")
 
+// ErrUsers marks an invalid scope whose fault is in its users, so that a form can show the error at that field.
+var ErrUsers = errors.New("invalid users")
+
 func invalid(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, a...))
 }
+
+// usersError is an invalid scope whose fault is in its users. errors.Is finds ErrInvalid and ErrUsers in it.
+type usersError struct{ text string }
+
+func (e usersError) Error() string { return ErrInvalid.Error() + ": " + e.text }
+
+func (e usersError) Is(target error) bool { return target == ErrInvalid || target == ErrUsers }
+
+func invalidUsers(format string, a ...any) error { return usersError{text: fmt.Sprintf(format, a...)} }
 
 // Problem gives why a scope with these members and profiles breaks the rule, or "". A member that the hub does not
 // know counts as one that holds data: the hub cannot show that it does not.
@@ -25,7 +37,7 @@ func (a *Authz) Problem(members []Member, profiles []string) string {
 	for _, name := range profiles {
 		pr := a.cfg.Profiles[name]
 		if pr.Web {
-			web = append(web, name)
+			web = append(web, "profile "+name)
 		}
 		if pr.Data {
 			risky = append(risky, "profile "+name+" reaches your data")
@@ -37,6 +49,12 @@ func (a *Authz) Problem(members []Member, profiles []string) string {
 		switch {
 		case !f.Known || !ok:
 			risky = append(risky, "project "+m.String()+" is not known to the hub")
+		case pr.Web && (pr.Pushes || pr.Data):
+			// A peer can report such a kind. It breaks the rule alone.
+			web = append(web, "project "+m.String())
+			risky = append(risky, "project "+m.String()+" also holds your data or pushes to git")
+		case pr.Web:
+			web = append(web, "project "+m.String())
 		case pr.Pushes:
 			risky = append(risky, "project "+m.String()+" pushes to git")
 		case pr.Data:
@@ -46,7 +64,7 @@ func (a *Authz) Problem(members []Member, profiles []string) string {
 	if len(web) == 0 || len(risky) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("a scope cannot mix web reading (profile %s) with your data or git: %s",
+	return fmt.Sprintf("a scope cannot mix web reading (%s) with your data or git: %s",
 		strings.Join(web, ", "), strings.Join(risky, ", "))
 }
 
@@ -61,6 +79,9 @@ func (a *Authz) Grant(sc Scope) (granted []string, problem string) {
 		} else {
 			gone = append(gone, name)
 		}
+	}
+	if why := a.Problem(sc.Members, nil); why != "" {
+		return []string{}, "The check opens nothing of this scope: " + why + "."
 	}
 	if why := a.Problem(sc.Members, granted); why != "" {
 		return []string{}, "The check opens none of its profiles: " + why + "."
@@ -101,4 +122,28 @@ func (a *Authz) validate(members []Member, profiles []string) ([]Member, []strin
 		return nil, nil, invalid("%s", why)
 	}
 	return members, profiles, nil
+}
+
+// maxUser is the longest user name, as the edge gives the subject of a token.
+const maxUser = 200
+
+// validUser reports whether a user name is one that the check can take from the edge: 1 to maxUser printable ASCII
+// characters, with no space, comma or quote.
+func validUser(u string) bool {
+	return u != "" && len(u) <= maxUser && !strings.ContainsFunc(u, func(c rune) bool {
+		return c <= ' ' || c >= 0x7f || c == ',' || c == '"' || c == '\\'
+	})
+}
+
+// validUsers checks the users of a scope, and gives them sorted, each once.
+func validUsers(users []string) ([]string, error) {
+	users = slices.Clone(users)
+	slices.Sort(users)
+	users = slices.Compact(users)
+	for _, u := range users {
+		if !validUser(u) {
+			return nil, invalidUsers("user %q: use 1 to %d printable characters without a space, comma or quote", u, maxUser)
+		}
+	}
+	return users, nil
 }

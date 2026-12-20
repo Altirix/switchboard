@@ -53,6 +53,10 @@ let
     (lib.optionalAttrs (portalSettings ? hub) {
       portal.hub.tokenFile = credential gatewayUnit "hub-token";
     })
+    # The secret of the edge's token check, on the hub (docs/gateway.md, section 10.4).
+    (lib.optionalAttrs (cfg.gateway.identityTokenFile != null) {
+      portal.identity.tokenFile = credential gatewayUnit "identity-token";
+    })
     # The hub reads the token files of the hosts that the owner adds in the portal from this folder.
     (lib.optionalAttrs (portalSettings != { }) {
       portal.hostTokenDir = cfg.gateway.hostTokenDir;
@@ -256,6 +260,18 @@ let
 in
 {
   options.services.switchboard = {
+    presets = lib.mkOption {
+      type = lib.types.raw;
+      readOnly = true;
+      default = import ./presets.nix { inherit pkgs lib; };
+      defaultText = lib.literalExpression "import ./presets.nix { inherit pkgs lib; }";
+      description = ''
+        The presets of kinds (docs/design.md, section 14d). `presets.browser { server = [ ... ]; }` gives a browser
+        kind with a live view of each session: `kind` for the gateway's own runner, `gateway` and `runner` for a
+        remote runner. `presets.display` is the display helper that it uses.
+      '';
+    };
+
     package = lib.mkOption {
       type = lib.types.package;
       description = "The switchboard package.";
@@ -288,6 +304,17 @@ in
         example = "/run/secrets/switchboard-relay";
         description = ''
           A file outside the Nix store with the relay's shared secret. Set it when `settings.relay.listen` is set.
+        '';
+      };
+
+      identityTokenFile = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "/run/secrets/switchboard-identity";
+        description = ''
+          On the hub: a file outside the Nix store with the secret that the edge's token check sends in
+          `X-Switchboard-Identity`. With it, the scope check takes a user that the edge verified in place of a key
+          (docs/gateway.md, section 10.4). `settings.portal.identity.scope` sets the OAuth scope, `sb` by default.
         '';
       };
 
@@ -635,6 +662,12 @@ in
           message = "services.switchboard.gateway.relaySecretFile must not be in the Nix store.";
         }
         {
+          assertion =
+            cfg.gateway.identityTokenFile == null
+            || !lib.hasPrefix builtins.storeDir cfg.gateway.identityTokenFile;
+          message = "services.switchboard.gateway.identityTokenFile must not be in the Nix store.";
+        }
+        {
           assertion = (portalSettings ? hub) == (cfg.gateway.hubTokenFile != null);
           message = "services.switchboard.gateway: set hubTokenFile when, and only when, settings.portal.hub is set.";
         }
@@ -731,6 +764,9 @@ in
             RuntimeDirectoryMode = "0700";
             LoadCredential =
               lib.optional (cfg.gateway.relaySecretFile != null) "relay-secret:${cfg.gateway.relaySecretFile}"
+              ++ lib.optional (
+                cfg.gateway.identityTokenFile != null
+              ) "identity-token:${cfg.gateway.identityTokenFile}"
               ++ lib.optional cfg.runner.enable "runner-local-token:${runnerTokenFile}"
               ++ lib.mapAttrsToList (name: file: "${name}:${file}") (
                 hubTokens // peerTokens // runnerTokens // runnersCert

@@ -1,0 +1,94 @@
+# The script of the browser smoke test (nix/tests/vm-browser.nix). `machine` and `start_all` come from the NixOS test
+# driver.
+import json
+import shlex
+
+GATEWAY = "http://127.0.0.1:8411"
+PORTAL = "http://127.0.0.1:8413"
+HEADERS = "-H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream'"
+
+
+def portal(method, path, body=None):
+    data = "" if body is None else " -d " + shlex.quote(json.dumps(body))
+    return machine.succeed(
+        f"curl -sf -X {method} -H 'X-Forwarded-User: owner' -H 'X-Portal-Request: 1' "
+        f"-H 'Content-Type: application/json'{data} {PORTAL}{path}"
+    )
+
+
+def mcp_json(out):
+    # The gateway may answer in an event stream: take the data of its last event.
+    out = out.strip()
+    if out.startswith("{"):
+        return json.loads(out)
+    data = [line[5:].strip() for line in out.splitlines() if line.startswith("data:")]
+    return json.loads(data[-1])
+
+
+def open_session(mcp):
+    body = {
+        "jsonrpc": "2.0",
+        "id": 0,
+        "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "vm-test", "version": "1"}},
+    }
+    # The gateway probes the kind, and its display sidecar, when the runner connects. Until then, initialize gets 503.
+    out = machine.wait_until_succeeds(
+        f"curl -sf -D - -o /dev/null {HEADERS} -d {shlex.quote(json.dumps(body))} '{mcp}'", timeout=120
+    )
+    for line in out.splitlines():
+        if line.lower().startswith("mcp-session-id:"):
+            sid = line.split(":", 1)[1].strip()
+            note = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+            machine.succeed(f"curl -sf {HEADERS} -H 'Mcp-Session-Id: {sid}' -d {shlex.quote(json.dumps(note))} '{mcp}'")
+            return sid
+    raise Exception("no session id in: " + out)
+
+
+def call(mcp, sid, tool, args):
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}
+    reply = mcp_json(
+        machine.succeed(
+            f"curl -sf --max-time 120 {HEADERS} -H 'Mcp-Session-Id: {sid}' -d {shlex.quote(json.dumps(body))} '{mcp}'"
+        )
+    )
+    assert "result" in reply and not reply["result"].get("isError"), reply
+    return "\n".join(c.get("text", "") for c in reply["result"]["content"])
+
+
+start_all()
+
+with subtest("the gateway and the page start"):
+    machine.wait_for_unit("switchboard-gateway.service")
+    machine.wait_for_unit("switchboard-runner.service")
+    machine.wait_for_unit("smoke-page.service")
+    machine.wait_for_open_port(8411)
+    machine.wait_for_open_port(8413)
+    machine.wait_for_open_port(8099)
+    portal("POST", "/api/v1/projects", {"name": "web", "kind": "playwright"})
+
+mcp = f"{GATEWAY}/web/mcp"
+
+with subtest("the browser opens a page through MCP, on the session's display"):
+    sid = open_session(mcp)
+    text = call(mcp, sid, "browser_navigate", {"url": "http://127.0.0.1:8099/"})
+    assert "Switchboard smoke" in text, text
+    snap = call(mcp, sid, "browser_snapshot", {})
+    assert "Hello from the smoke page" in snap, snap
+
+with subtest("the portal passes the session's display WebSocket on"):
+    handle = sid.split(".")[0]
+    out = machine.succeed(
+        # A fresh random handshake key, as a real client sends.
+        "curl -s --http1.1 --max-time 5 -o /dev/null -w '%{http_code}' "
+        "-H 'X-Forwarded-User: owner' -H 'Origin: http://127.0.0.1:8413' "
+        "-H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' "
+        "-H \"Sec-WebSocket-Key: $(head -c 16 /dev/urandom | base64)\" -H 'Sec-WebSocket-Protocol: binary' "
+        f"{PORTAL}/local/views/playwright/{handle}/display/websockify || true"
+    )
+    assert out.strip() == "101", out
+
+with subtest("the display takes no client without the session's cookie"):
+    # Xvnc has no TCP port and no abstract socket.
+    machine.fail("ss -lx | grep -q '@/tmp/.X11-unix'")
+    machine.fail("ss -ltn | grep -q ':60[0-9][0-9] '")

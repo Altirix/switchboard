@@ -164,7 +164,7 @@ Lab pages have no host in the path. Host pages start with the host: `/<host>`. T
 | `/` | Overview (all hosts) |
 | `/hosts` | Hosts, with the forms to add, change and remove a host |
 | `/scopes` | Scopes, with the form to add a scope. Only on the hub. |
-| `/scopes/<name>` | Scope details, with its key, its form, "New key" and "Remove" |
+| `/scopes/<name>` | Scope details, with its key, its form, its sign-in users, "New key" and "Remove" |
 | `/sessions` | Sessions on all hosts |
 | `/<host>/sessions` | Sessions on one host |
 | `/<host>/sessions/<id>` | Session details |

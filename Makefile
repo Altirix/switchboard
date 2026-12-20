@@ -37,12 +37,15 @@ E2E      := cd ci/e2e &&
 ARGS     ?=
 # Set to --offline to skip the zizmor audits that ask GitHub, such as impostor commits and known bad actions.
 ZIZMOR_FLAGS ?=
+# The agentgateway release of make extauthz, and the SHA-256 of its linux-amd64 binary.
+AGENTGATEWAY_VERSION ?= 1.8.1
+AGENTGATEWAY_SHA256  ?= 69ed119d794b772eaeab84e7384043a8557c3b336c7a1988284ad682549bb191
 NIX_FILES := flake.nix $(wildcard nix/*.nix nix/*/*.nix)
 
 .DEFAULT_GOAL := fast
 .PHONY: help fast fmt fmt-check tidy-check lint nolint test floor cover deadcode vuln docs design workflows shell check \
 	fast-changed nix-check diff-cover mutation-changed mutation-plan mutation-changed-shard mutation-changed-merge mutation mutation-shard mutation-merge bench bench-compare load badges screenshots design-review e2e-deps e2e-types e2e lighthouse fuzz fuzz-changed stress stress-changed props nix \
-	audit nix-lint audit-workflows secrets osv release-check
+	audit nix-lint audit-workflows secrets osv release-check extauthz
 
 help: ## List the targets.
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -184,6 +187,9 @@ lighthouse: ## Lighthouse on the main portal pages. Set CHROME_PATH to a Chrome 
 badges: ## The README badge files from the last test and mutation runs, in coverage/badges.
 	@$(GO) run ./ci/cmd/badges coverage/badges -coverage $(COVER) -mutation coverage/mutation.json \
 		-lighthouse ci/e2e/reports/lighthouse/manifest.json
+
+extauthz: ## The hub's scope check behind the pinned agentgateway, with a signed token (docs/gateway.md, section 10.4).
+	GO="$(GO)" AGENTGATEWAY_VERSION=$(AGENTGATEWAY_VERSION) AGENTGATEWAY_SHA256=$(AGENTGATEWAY_SHA256) ci/extauthz.sh
 
 fuzz: ## Every fuzz target, or FUZZ_TARGET only, for FUZZTIME.
 	GO="$(GO)" FUZZTIME=$(FUZZTIME) FUZZ_TARGET="$(FUZZ_TARGET)" ci/fuzz.sh

@@ -31,6 +31,7 @@
     kind: string
     pushes (omitempty): bool
     data (omitempty): bool
+    web (omitempty): bool
     live (omitempty): int
     parked (omitempty): int
     max (omitempty): int
@@ -187,6 +188,7 @@
       maxBytes (omitempty): int64
     }
     data (omitempty): bool
+    web (omitempty): bool
     tools: int
     live: int
     limits (omitempty): ?{
@@ -232,6 +234,8 @@
         project: string
       }
       profiles: []string
+      users: []string
+      oauthOnly: bool
       own: bool
       created: time
       lastUsed (omitzero): time
@@ -284,6 +288,7 @@ map[string]string
   Entries: []{
     ts: time
     actor: string
+    user (omitempty): string
     project (omitempty): string
     session (omitempty): string
     action: string
@@ -676,6 +681,7 @@ map[string]string
       maxBytes (omitempty): int64
     }
     data (omitempty): bool
+    web (omitempty): bool
     tools: int
     live: int
     limits (omitempty): ?{
@@ -797,6 +803,7 @@ map[string]string
       maxBytes (omitempty): int64
     }
     data (omitempty): bool
+    web (omitempty): bool
     tools: int
     live: int
     limits (omitempty): ?{
@@ -917,6 +924,7 @@ map[string]string
       maxBytes (omitempty): int64
     }
     data (omitempty): bool
+    web (omitempty): bool
     tools: int
     live: int
     limits (omitempty): ?{
@@ -1039,6 +1047,7 @@ map[string]string
       maxBytes (omitempty): int64
     }
     data (omitempty): bool
+    web (omitempty): bool
     tools: int
     live: int
     limits (omitempty): ?{
@@ -1188,6 +1197,7 @@ map[string]string
       maxBytes (omitempty): int64
     }
     data (omitempty): bool
+    web (omitempty): bool
     tools: int
     live: int
     limits (omitempty): ?{
@@ -1237,6 +1247,7 @@ map[string]string
   Recent: []{
     ts: time
     actor: string
+    user (omitempty): string
     project (omitempty): string
     session (omitempty): string
     action: string
@@ -1362,6 +1373,7 @@ map[string]string
       maxBytes (omitempty): int64
     }
     data (omitempty): bool
+    web (omitempty): bool
     tools: int
     live: int
     limits (omitempty): ?{
@@ -1513,6 +1525,7 @@ map[string]string
     marks: []{
       ts: time
       actor: string
+      user (omitempty): string
       project (omitempty): string
       session (omitempty): string
       action: string
@@ -1563,6 +1576,7 @@ map[string]string
   Evictions: []{
     ts: time
     actor: string
+    user (omitempty): string
     project (omitempty): string
     session (omitempty): string
     action: string
@@ -1891,6 +1905,8 @@ map[string]string
       project: string
     }
     profiles: []string
+    users: []string
+    oauthOnly: bool
     own: bool
     created: time
     lastUsed (omitzero): time

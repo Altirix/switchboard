@@ -45,6 +45,9 @@ type PortalListener struct {
 	// KeyHeader, on the hub, is the header of the edge's check request that carries the scope's key. The default
 	// is Authorization.
 	KeyHeader string `json:"keyHeader,omitempty"`
+	// Identity, on the hub, lets the edge's check take a user that the edge verified, such as the subject of an
+	// OAuth token, in place of a scope's key (docs/design.md, section 12.3). Without it, the check takes keys only.
+	Identity *PortalIdentity `json:"identity,omitempty"`
 	// ViewWeb, on the hub, holds noVNC's files for the displays of the peers' sessions. The hub serves them itself,
 	// so a peer runs no script on the portal's origin. Without it, the hub uses the view.web of its first kind.
 	ViewWeb string `json:"viewWeb,omitempty"`
@@ -60,6 +63,16 @@ type Profile struct {
 	Web bool `json:"web,omitempty"`
 	// Data marks a server whose tools reach the owner's private data.
 	Data bool `json:"data,omitempty"`
+}
+
+// PortalIdentity is how the edge tells the check which user signed in.
+type PortalIdentity struct {
+	// TokenFile holds a secret that the edge's token check sends in X-Switchboard-Identity. The check takes
+	// X-Switchboard-User and X-Switchboard-Grant only from a request with this secret. It is not in the Nix store.
+	TokenFile string `json:"tokenFile"`
+	// Scope is the OAuth scope that a token must hold to reach Switchboard. The default is "sb". A token may also
+	// hold one "<scope>:<name>" to ask for the Switchboard scope of that name.
+	Scope string `json:"scope,omitempty"`
 }
 
 // PortalHub is the hub that may call a peer's portal for the owner.
@@ -159,6 +172,9 @@ func (p *PortalListener) complete(stateDir string) error {
 	if err := p.checkProfiles(); err != nil {
 		return err
 	}
+	if err := p.checkIdentity(); err != nil {
+		return err
+	}
 	return p.checkHub()
 }
 
@@ -182,6 +198,24 @@ func (p *PortalListener) checkProfiles() error {
 	}
 	if strings.ContainsFunc(p.KeyHeader, func(c rune) bool { return c <= ' ' || c >= 0x7f || strings.ContainsRune("()<>@,;:\\\"/[]?={}", c) }) {
 		return fmt.Errorf("portal: keyHeader %q is not a header name", p.KeyHeader)
+	}
+	return nil
+}
+
+// checkIdentity checks the identity part, and sets its default scope.
+func (p *PortalListener) checkIdentity() error {
+	id := p.Identity
+	if id == nil {
+		return nil
+	}
+	if !filepath.IsAbs(id.TokenFile) || strings.HasPrefix(filepath.Clean(id.TokenFile), "/nix/store/") {
+		return fmt.Errorf("portal: identity.tokenFile %q must be an absolute path outside the Nix store", id.TokenFile)
+	}
+	if id.Scope == "" {
+		id.Scope = "sb"
+	}
+	if strings.ContainsFunc(id.Scope, func(c rune) bool { return c <= ' ' || c >= 0x7f || c == '"' || c == '\\' || c == ':' }) {
+		return fmt.Errorf("portal: identity.scope %q is not an OAuth scope without a colon", id.Scope)
 	}
 	return nil
 }

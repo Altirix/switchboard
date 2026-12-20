@@ -64,6 +64,9 @@ type Kind struct {
 	// Data marks a kind whose projects hold the owner's private data, such as samples. A scope that holds such a
 	// project cannot open a profile that reads the web (docs/design.md, section 12.3).
 	Data bool `json:"data,omitempty"`
+	// Web marks a kind whose servers read untrusted content from the web, such as a browser. A scope that holds
+	// such a project cannot hold data or git, as with a web profile (docs/design.md, section 12.3).
+	Web bool `json:"web,omitempty"`
 	// runner is the remote runner that runs the kind, from RunnersConfig, or "" for the gateway's own host.
 	runner string
 	// runs is the runner that starts the kind's units: runner, or LocalRunner on the gateway's own host. "" starts
@@ -309,6 +312,8 @@ func (c *Config) completeKind(name string, k *Kind) error {
 		return errors.New("capability relay needs the relay listener")
 	}
 	switch {
+	case k.Web && (k.Data || k.Has("relay")):
+		return errors.New("web cannot go with data or the relay capability: the kind would mix web reading with your data or git")
 	case k.SharedTmp && len(k.Sidecars) == 0:
 		return errors.New("sharedTmp needs sidecars: it shares /tmp between the server and its sidecars")
 	case k.SharedTmp && c.Runner == nil:

@@ -519,6 +519,54 @@ func TestScopesThroughThePages(t *testing.T) {
 	contains(t, e.get("/scopes", http.StatusOK), `href="/scopes/app"`, "Add a scope")
 }
 
+func TestTheScopePageSetsTheSignInUsers(t *testing.T) {
+	t.Parallel()
+	e := scopeEnvWith(t, testProfiles)
+	e.newProject("app", "code")
+	form := func(v url.Values) reply {
+		v.Set("csrf", e.portal.token("owner"))
+		return e.do(http.MethodPost, "/scopes/app/edit", strings.NewReader(v.Encode()),
+			map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
+	}
+	contains(t, e.get("/scopes/app", http.StatusOK), "No users. Key only.", "Sign-in users", "Sign-in only: refuse the key")
+
+	e.formTo("/scopes/app?msg=scope-updated", "/scopes/app/edit", url.Values{
+		"member": {"local/app"}, "users": {"bob\r\n\r\n alice \n"}, "oauthOnly": {"1"},
+	})
+
+	sc, err := e.portal.scopes.Get("app")
+	if err != nil || !slices.Equal(sc.Users, []string{"alice", "bob"}) || !sc.OAuthOnly {
+		t.Fatalf("scope = %+v, %v; want users alice and bob, sign-in only", sc, err)
+	}
+	contains(t, e.get("/scopes/app", http.StatusOK), "alice, bob. Key refused.", ">alice\nbob</textarea>", "The check refuses it while Sign-in only is on.")
+
+	// A form without the users field keeps them.
+	e.formTo("/scopes/app?msg=scope-updated", "/scopes/app/edit", url.Values{"member": {"local/app"}})
+	if sc, _ := e.portal.scopes.Get("app"); len(sc.Users) != 2 || !sc.OAuthOnly {
+		t.Errorf("scope after an edit without users = %+v", sc)
+	}
+
+	none := form(url.Values{"member": {"local/app"}, "users": {""}, "oauthOnly": {"1"}})
+	bad := form(url.Values{"member": {"local/app"}, "users": {"al ice"}})
+	rule := form(url.Values{"member": {"local/app"}, "profile": {"web", "parts"}, "users": {"alice"}})
+
+	for name, c := range map[string]struct {
+		p         reply
+		want, not string
+	}{
+		"sign-in only without users": {none, `✖ a scope that refuses its key needs at least one user`, "The scope was not changed."},
+		"a user with a space":        {bad, `✖ user &#34;al ice&#34;`, "The scope was not changed."},
+		"a break of the rule":        {rule, "The scope was not changed.", "✖"},
+	} {
+		if c.p.StatusCode != http.StatusBadRequest || !strings.Contains(c.p.Body, c.want) || strings.Contains(c.p.Body, c.not) {
+			t.Errorf("%s = %d, want %q and not %q", name, c.p.StatusCode, c.want, c.not)
+		}
+	}
+	if !strings.Contains(none.Body, `aria-invalid="true"`) || strings.Contains(rule.Body, `aria-invalid="true"`) {
+		t.Errorf("only a users error marks the users field")
+	}
+}
+
 func TestAProjectAddedThroughTheHubGetsAScope(t *testing.T) {
 	t.Parallel()
 	token := hubToken(t, "a-hub-token-of-enough-characters")
@@ -852,5 +900,51 @@ func TestABrokenScopesFileStopsThePortal(t *testing.T) {
 				t.Errorf("New = %v", err)
 			}
 		})
+	}
+}
+
+// identitySecret is the token of the edge's identity check in the identity tests.
+const identitySecret = "edge-identity-secret-0123456789"
+
+// identityEnv is newEnv with the edge's identity check on.
+func identityEnv(t *testing.T) *env {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "identity")
+	if err := os.WriteFile(file, []byte(identitySecret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return newEnvWith(t, func(c *gateway.PortalListener) { c.Identity = &gateway.PortalIdentity{TokenFile: file, Scope: "sb"} })
+}
+
+// checkUser asks the edge's check about a user that the edge verified.
+func (e *env) checkUser(secret, user, grant, path string) reply {
+	e.t.Helper()
+	saved := e.user
+	e.user = ""
+	defer func() { e.user = saved }()
+	return e.do(http.MethodGet, authz.CheckPath, nil, map[string]string{
+		authz.HeaderOriginalURI: path, authz.HeaderIdentity: secret, gateway.HeaderAgentUser: user, authz.HeaderGrant: grant,
+	})
+}
+
+func TestTheOwnerGivesAScopeItsUsersAndTheCheckOpensItForThem(t *testing.T) {
+	t.Parallel()
+	e := identityEnv(t)
+	key := e.newProject("app", "code").Scope.Key
+
+	before := e.checkUser(identitySecret, "alice", "sb", "/lab/app/mcp")
+	e.apiTo(http.StatusOK, http.MethodPatch, "/api/v1/scopes/app", `{"users":["alice"],"oauthOnly":true}`)
+	after := e.checkUser(identitySecret, "alice", "sb", "/lab/app/mcp")
+	spoofed := e.checkUser("wrong-secret-0123456789", "alice", "sb", "/lab/app/mcp")
+
+	checkIs(t, before, http.StatusForbidden)
+	checkIs(t, after, http.StatusOK)
+	checkIs(t, spoofed, http.StatusUnauthorized)
+	checkIs(t, e.check(key, "/lab/app/mcp"), http.StatusUnauthorized)
+	if after.Header.Get(gateway.HeaderScope) != "app" || after.Header.Get(gateway.HeaderAgentUser) != "alice" {
+		t.Errorf("check = %v", after.Header)
+	}
+	if audit := e.get("/api/v1/audit?action=scope.update", http.StatusOK); !strings.Contains(audit, "users alice; sign-in only") {
+		t.Errorf("audit = %s", audit)
 	}
 }
