@@ -57,7 +57,7 @@ const (
 
 func main() {
 	// The first process of a unit's PID namespace handles its own signals: it passes them on to the unit's command.
-	if len(os.Args) > 1 && os.Args[1] == runner.InitCommand {
+	if isInit(os.Args[1:]) {
 		os.Exit(runner.Init(os.Args[2:], os.Stderr))
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -65,6 +65,9 @@ func main() {
 	stop()
 	os.Exit(code)
 }
+
+// isInit reports whether the arguments run the first process of a unit (runner.Init).
+func isInit(args []string) bool { return len(args) > 0 && args[0] == runner.InitCommand }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {

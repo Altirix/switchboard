@@ -70,11 +70,56 @@ func TestInitPassesSIGTERMOnToTheCommand(t *testing.T) {
 func TestInitRefusesACallWithoutACommand(t *testing.T) {
 	t.Parallel()
 	for _, args := range [][]string{nil, {"--"}, {"x", "y"}} {
-		argv := testcmd.Command(t, InitCommand, args...)
-		got := exitOf(t, guard.Command(t.Context(), nil, argv[0], argv[1:]...).Run())
-		if got != 2 {
+		if got := Init(args, io.Discard); got != 2 {
 			t.Errorf("init %v: exit = %d, want 2", args, got)
 		}
+	}
+}
+
+func TestInitGives127ForACommandThatDoesNotStart(t *testing.T) {
+	t.Parallel()
+	if got := Init([]string{"--", "/nonexistent/switchboard-test-command"}, io.Discard); got != 127 {
+		t.Errorf("exit = %d, want 127", got)
+	}
+}
+
+// waitResult is one answer of a wait.
+type waitResult struct {
+	pid int
+	ws  syscall.WaitStatus
+	err error
+}
+
+// waits gives a wait function that answers with each of results in turn.
+func waits(results ...waitResult) func(*syscall.WaitStatus) (int, error) {
+	i := 0
+	return func(ws *syscall.WaitStatus) (int, error) {
+		r := results[i]
+		i++
+		*ws = r.ws
+		return r.pid, r.err
+	}
+}
+
+func TestReapWaitsForTheCommandPastOrphansAndInterrupts(t *testing.T) {
+	t.Parallel()
+	const exited3, killedByTerm = syscall.WaitStatus(3 << 8), syscall.WaitStatus(syscall.SIGTERM)
+	for name, tc := range map[string]struct {
+		results []waitResult
+		want    int
+	}{
+		"its exit code":           {[]waitResult{{pid: 7, ws: exited3}}, 3},
+		"past an interrupt":       {[]waitResult{{err: syscall.EINTR}, {pid: 7, ws: exited3}}, 3},
+		"past an orphan":          {[]waitResult{{pid: 9, ws: killedByTerm}, {pid: 7, ws: exited3}}, 3},
+		"128 and its signal":      {[]waitResult{{pid: 7, ws: killedByTerm}}, 128 + int(syscall.SIGTERM)},
+		"1 when no child is left": {[]waitResult{{err: syscall.ECHILD}}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := reap(7, waits(tc.results...)); got != tc.want {
+				t.Errorf("reap = %d, want %d", got, tc.want)
+			}
+		})
 	}
 }
 

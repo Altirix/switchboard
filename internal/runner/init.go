@@ -30,8 +30,6 @@ func Init(args []string, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "usage: switchboard init -- <command> [args...]")
 		return 2
 	}
-	sigs := make(chan os.Signal, len(initSignals))
-	signal.Notify(sigs, initSignals...)
 	// The command is the unit's own, from the runner's config. It outlives no call: Init waits for it.
 	cmd := guard.Detached(os.Environ(), args[1], args[2:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -39,19 +37,22 @@ func Init(args []string, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "switchboard init:", err)
 		return 127
 	}
+	// A signal before this line is lost, as it would be for PID 1 without a handler. SIGKILL follows the grace.
+	sigs := make(chan os.Signal, len(initSignals))
+	signal.Notify(sigs, initSignals...)
 	go func() {
 		for s := range sigs {
 			_ = cmd.Process.Signal(s)
 		}
 	}()
-	return reap(cmd.Process.Pid)
+	return reap(cmd.Process.Pid, func(ws *syscall.WaitStatus) (int, error) { return syscall.Wait4(-1, ws, 0, nil) })
 }
 
-// reap waits for every child of this process until the child pid ends, and gives that child's exit code.
-func reap(pid int) int {
+// reap waits for every child of this process with wait until the child pid ends, and gives that child's exit code.
+func reap(pid int, wait func(*syscall.WaitStatus) (int, error)) int {
 	for {
 		var ws syscall.WaitStatus
-		got, err := syscall.Wait4(-1, &ws, 0, nil)
+		got, err := wait(&ws)
 		switch {
 		case errors.Is(err, syscall.EINTR):
 			continue
