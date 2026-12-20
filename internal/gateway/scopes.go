@@ -155,8 +155,12 @@ func (s *Server) callerOf(r *http.Request) (caller, error) {
 }
 
 // admits reports whether the caller's scope lets it reach the project, or nil for no project: a scope must hold the
-// project, and a request without one passes only when scopes are optional.
-func (s *Server) admits(ctx context.Context, c caller, p *project) bool {
+// project, and a request without one passes only when scopes are optional. With trustedProxies, a request that does
+// not come from the edge never passes: the edge's check of the key is the only way in, also with optional scopes.
+func (s *Server) admits(ctx context.Context, r *http.Request, c caller, p *project) bool {
+	if len(s.edge) > 0 && !FromPrefixes(r, s.edge) {
+		return false
+	}
 	if c.scope == "" {
 		return s.cfg.Scopes != ScopesRequired
 	}

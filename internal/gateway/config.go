@@ -142,8 +142,11 @@ func LoadConfig(path string) (Config, error) {
 // Warnings are the weak parts of a valid config, as text for the log and for -check. The gateway starts with them.
 func (c *Config) Warnings() []string {
 	switch {
-	case len(c.TrustedProxies) > 0:
+	case len(c.TrustedProxies) > 0 && c.Scopes == ScopesRequired:
 		return nil
+	case len(c.TrustedProxies) > 0:
+		return []string{"scopes is optional: a request from the edge with no scope reaches every project. " +
+			"Set scopes to required once each agent has a scope's key"}
 	case c.Scopes == ScopesRequired:
 		// The gateway reads a scope only from trustedProxies, so it refuses every request.
 		return []string{"scopes is required, but trustedProxies is empty: every request is refused. " +

@@ -120,6 +120,27 @@ let
     }
     // lib.optionalAttrs (k ? cache) { cache = commandOf k.cache; }
     // lib.optionalAttrs ((k.view.type or "") == "render") { view = commandOf k.view; };
+  # The ports of the gateway's listeners. The local runner's units must not reach them (runner.firewall).
+  portOf = listen: lib.last (lib.splitString ":" listen);
+  gatewayPorts = lib.unique (
+    map portOf (
+      lib.filter (l: l != null) [
+        (cfg.gateway.settings.listen or null)
+        (portalSettings.listen or null)
+        ((cfg.gateway.settings.relay or { }).listen or null)
+        (runnersSettings.listen or null)
+      ]
+    )
+  );
+  # The users of the local runner's units.
+  localUnitUsers = lib.unique (
+    [ cfg.runner.user ]
+    ++ lib.concatMap (k: lib.optional (k ? user) k.user) (lib.attrValues cfg.runner.kinds)
+  );
+  localRule =
+    users:
+    "meta skuid { ${lib.concatStringsSep ", " users} } tcp dport { ${lib.concatStringsSep ", " gatewayPorts} } reject";
+  localFirewall = cfg.runner.enable && cfg.runner.firewall;
   # The kinds that a remote runner runs. The local runner does not start them.
   remoteKinds = lib.concatMap (r: r.kinds or [ ]) (lib.attrValues (runnersSettings.remote or { }));
   # The runner's config (docs/nixos.md, section 4): a shared runner that dials the gateway's socket, and each kind of
@@ -472,6 +493,18 @@ in
         };
       };
 
+      firewall = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = ''
+          Refuse each TCP connection of the units' users to the gateway's ports on this host: `listen`, and
+          `portal.listen`, `relay.listen` and `runners.listen` when they are set. The gateway trusts the edge by its
+          address, often 127.0.0.1, so a session's server must not reach these ports. With nftables the module adds a
+          table of its own; else it adds iptables rules to the NixOS firewall. With neither, the build fails until
+          you set this to false.
+        '';
+      };
+
       remote = {
         enable = lib.mkEnableOption ''
           a remote runner on this host. It dials the gateway of another host and runs the kinds of its own config
@@ -722,9 +755,60 @@ in
           );
           message = "services.switchboard.runner: no kind may run as root or as the gateway's user switchboard.";
         }
+        {
+          assertion =
+            !cfg.runner.firewall || config.networking.nftables.enable || config.networking.firewall.enable;
+          message = ''
+            services.switchboard.runner.firewall needs networking.nftables.enable or networking.firewall.enable:
+            without it, a session's server can reach the gateway's ports and act as the edge. Set
+            runner.firewall = false only when another firewall refuses the units' users these ports.
+          '';
+        }
       ];
 
       system.checks = lib.optional cfg.checkConfig (checkConfig "runner" runnerConfig);
+
+      # The gateway trusts the edge by its address, often 127.0.0.1. A session's server runs on this host in the
+      # host's network, so it must not reach the gateway's ports: it could send the edge's headers and act as the
+      # owner in the portal, or name any scope (docs/nixos.md, section 4).
+      networking.nftables = lib.mkIf (localFirewall && config.networking.nftables.enable) {
+        tables.switchboard-units = {
+          family = "inet";
+          content = ''
+            chain output {
+              type filter hook output priority 0; policy accept;
+              ${localRule localUnitUsers}
+            }
+          '';
+        };
+        # nft finds each user by its name when it checks the rules at build time. The build sandbox has no such users,
+        # so the check sees the user nobody in their place. The host loads the rule with the real users.
+        preCheckRuleset = ''
+          sed -i 's|${localRule localUnitUsers}|${localRule [ "nobody" ]}|' ruleset.conf
+        '';
+      };
+      networking.firewall =
+        lib.mkIf (localFirewall && !config.networking.nftables.enable && config.networking.firewall.enable)
+          {
+            extraCommands = ''
+              ip46tables -D OUTPUT -j switchboard-units 2>/dev/null || true
+              ip46tables -F switchboard-units 2>/dev/null || true
+              ip46tables -X switchboard-units 2>/dev/null || true
+              ip46tables -N switchboard-units
+              ${lib.concatMapStrings (
+                u:
+                lib.concatMapStrings (port: ''
+                  ip46tables -A switchboard-units -p tcp --dport ${port} -m owner --uid-owner ${u} -j REJECT
+                '') gatewayPorts
+              ) localUnitUsers}
+              ip46tables -A OUTPUT -j switchboard-units
+            '';
+            extraStopCommands = ''
+              ip46tables -D OUTPUT -j switchboard-units 2>/dev/null || true
+              ip46tables -F switchboard-units 2>/dev/null || true
+              ip46tables -X switchboard-units 2>/dev/null || true
+            '';
+          };
 
       users.users.${cfg.runner.user} = {
         isSystemUser = true;

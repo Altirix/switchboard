@@ -131,6 +131,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `portal.hub.tokenFile` | None | On a peer: an absolute path. The file holds the hub's token, at least 16 characters. |
 | `portal.peers.<host>.url` | None | On the hub: the address of a peer's portal, such as `http://192.0.2.14:8102`. The name is the peer's `portal.host`. |
 | `portal.peers.<host>.tokenFile` | None | On the hub: an absolute path. The file holds the token that the peer expects. |
+| `portal.peers.<host>.prefix` | `/<host>` | On the hub: the path of the peer's MCP addresses at the edge, such as `/lab`. The scope check uses it, not the peer's `mcpBase`. |
 | `portal.hostTokenDir` | `<stateDir>/host-tokens` | On the hub: an absolute path outside the Nix store. It holds a token file for each host that the Hosts page adds. See section 10.1. |
 | `portal.profiles.<name>` | None | On the hub: a server outside Switchboard that a scope's key may also open. It has `description`, `paths`, `web` and `data`. See section 10.4. |
 | `portal.keyHeader` | `Authorization` | On the hub: the header of the edge's check that carries the scope key. With `Authorization`, the value is `Bearer <key>`. |
@@ -809,7 +810,7 @@ For each agent request, the edge asks the hub with a subrequest. It sends the ke
 | 403 | A good key on a path that its scope does not open. A path with a `.` or `..` part, `//`, a backslash, a NUL or a bad escape is refused too. |
 | 429 | More than 200 failed checks at once, then more than 20 each second. A good key is never limited. |
 
-The prefix of a host is the path of its `portal.mcpBase`. A peer reports its own in `GET /api/v1/host`. Without `mcpBase`, the prefix is `/<host>`, as the portal shows. The hub does not trust a peer's report alone. Some paths are held by another host's project, or by the fixed start of a profile's path. A peer's project does not open such a path, and a path that holds one. The hub's own projects and profiles win. The check finds the scope by a map read of the key's SHA-256. It starts no session and writes no file.
+The prefix of the hub's own host is the path of its `portal.mcpBase`, or `/<host>` without one. The prefix of a peer comes from the hub's config: `portal.peers.<host>.prefix`, or `/<host>`. A host added on the Hosts page has `/<host>`. The hub does not use the `mcpBase` that a peer reports. A peer runs hostile samples, and could claim any path behind the edge. The hub also does not trust a peer's project names alone. Some paths are held by another host's project, or by the fixed start of a profile's path. A peer's project does not open such a path, and a path that holds one. The hub's own projects and profiles win. The check finds the scope by a map read of the key's SHA-256. It starts no session and writes no file.
 
 The check is on the portal listener. The edge can already reach it, and the scopes are on the hub. MCP traffic still goes to each host's own gateway.
 
@@ -847,9 +848,10 @@ Each gateway checks again, in case the edge is wrong. The hub sends each gateway
 |---|---|
 | `X-Switchboard-Scope` from `trustedProxies`, for a scope that holds the project | The session's client is `scope:<name>`. It counts for `maxSessionsPerClient`, and the audit names the actor `scope:<name>`. |
 | `X-Switchboard-Scope` from `trustedProxies`, for a scope without the project, at its address or an endpoint | HTTP 403 with code -32010 |
-| No `X-Switchboard-Scope`, with `scopes` `optional` | As without scopes |
+| No `X-Switchboard-Scope` from `trustedProxies`, with `scopes` `optional` | As without scopes |
+| Any request from another address, when `trustedProxies` is set | HTTP 403 with code -32010, also with `scopes` `optional` |
 | No `X-Switchboard-Scope`, with `scopes` `required` | HTTP 403 with code -32010 |
-| `X-Switchboard-Scope` from another address | Ignored, as `X-MCP-Client` is |
+| `X-Switchboard-Scope` from another address, when `trustedProxies` is empty | Ignored, as `X-MCP-Client` is |
 | A request for a session with another scope, or with none | HTTP 403 with code -32010 |
 
 When a scope no longer holds a project, its sessions of that project end with the reason `scope changed`. A removed project leaves its scopes on its gateway at once.
@@ -1303,11 +1305,13 @@ The runner then runs `systemd-run --pipe`. The server's standard input and outpu
 | `BindPaths` | The session folder, and the session's socket folder when the kind has sidecars. With `sharedTmp`, the session's `tmp` folder at `/tmp` and `/var/tmp`, in place of `PrivateTmp`. |
 | `BindReadOnlyPaths` | The project's samples and cache, when the folders are there |
 | `ReadOnlyPaths` | The locked paths of the session, such as the units that it does not hold |
-| Hardening | `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `ProtectProc=invisible`, no capabilities, and more |
+| Hardening | `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `ProtectProc=invisible`, `PrivatePIDs`, no capabilities, and more |
 | `UMask` | `0007`. The gateway reads and changes the files through the group. |
 | `TimeoutStopSec` | The kind's stop grace |
 
 To stop a server, the gateway first closes the server's input. After the grace, it asks the runner for SIGTERM, then SIGKILL. The runner sends a signal only to a unit that it started.
+
+Each unit has a PID namespace and a `/proc` of its own (`PrivatePIDs`). So a unit cannot see or reach the processes of another unit of the same user. PID 1 of a namespace gets only the signals that it handles. So the runner starts each command under `switchboard init`, which is PID 1. It passes SIGTERM, SIGINT, SIGHUP, SIGQUIT, SIGUSR1 and SIGUSR2 on to the command, and reaps orphans.
 
 The gateway asks the runner to make a path of a live session read only, or writable again. The runner checks that it started the unit. The path must be in the unit's work folder. The runner then runs `systemctl bind` with `--read-only` or without it. See section 11.4.
 

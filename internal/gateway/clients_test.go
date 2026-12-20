@@ -56,15 +56,15 @@ func TestTheEdgeNamesTheClient(t *testing.T) {
 	}
 }
 
+// With trustedProxies, only the edge reaches the gateway: a request from another address cannot name a client, and
+// cannot open a session at all.
 func TestOnlyTheEdgeCanNameTheClient(t *testing.T) {
 	t.Parallel()
 	e := clientLimit(t, notTheEdge, 0)
 
-	sid := e.openAs("ci-bot")
+	r := e.do(http.MethodPost, "", initBody, HeaderClient, "ci-bot")
 
-	if got := e.srv.session(sid).Client(); got != "tester" {
-		t.Errorf("client = %q, want the clientInfo name tester", got)
-	}
+	scopeRefused(t, r)
 }
 
 func TestAClientAtItsLimitIsRefused(t *testing.T) {

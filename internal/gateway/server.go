@@ -232,7 +232,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// The scope comes first, so that a caller whose scope does not admit it cannot tell which projects exist.
 	p, ep := s.route(r.URL.Path)
-	if !s.admits(r.Context(), c, p) {
+	if !s.admits(r.Context(), r, c, p) {
 		refuseScope(w)
 		return
 	}

@@ -36,6 +36,7 @@ func (a *Agent) startUnit(spec runner.UnitSpec, withStdin bool, stdout, stderr i
 	}
 	// The arguments come from the runner's own config. The unit outlives the request, so no context ends it.
 	// systemd-run gets the agent's environment.
+	spec.Init = a.Init
 	cmd := guard.Detached(os.Environ(), a.cfg.SystemdRun, runner.UnitArgs(spec)...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	var stdin io.WriteCloser

@@ -156,16 +156,20 @@ The runner starts each session's server in a transient systemd unit of its own. 
 | `runner.slice.tasksMax` | None | The `TasksMax` of `switchboard.slice` |
 | `runner.slice.cpuWeight` | None | The `CPUWeight` of `switchboard.slice`, against the other slices |
 | `runner.slice.cpuQuota` | None | The `CPUQuota` of `switchboard.slice`, such as `400%` for four CPUs |
+| `runner.firewall` | `true` | The units' users cannot connect to the gateway's ports on this host. It needs nftables or the NixOS firewall. |
 
 The gateway listens on `/run/switchboard-gateway/runner.sock`. Only the user `switchboard` and root may enter that folder. The runner dials the socket as root, so root listens on no socket. The unit `switchboard-runner-token` makes a new token for the runner at each boot. The gateway and the runner each get it as a credential. The runner starts after the gateway, and stops after it. The runner checks each request against its config. The config comes from the module, not from the gateway. The runner then starts the unit `switchboard-<session>.service`:
 
 - The server runs as the user of its kind, not as the user `switchboard`.
 - The state directory is an empty tmpfs. The server sees only its own session folder and the samples, read only.
-- The unit has the usual systemd hardening, and no capabilities.
+- The unit has the usual systemd hardening, and no capabilities. It has its own PID namespace, so it cannot see the processes of other units.
+- The unit cannot connect to the gateway's ports (`runner.firewall`).
 - The gateway can stop the unit through the runner. The runner stops only the units that it started.
 - The unit is in `switchboard.slice`. The module makes this slice with the limits of `runner.slice`.
 
 Thus a server cannot read the relay's secret, other sessions, or the audit log. It cannot send signals to the gateway.
+
+The gateway trusts the edge by its address, such as `127.0.0.1`. The servers run on the same host, in the host's network. Without `runner.firewall`, a server could connect to the portal as the edge and act as the owner. With nftables, the module adds the table `switchboard-units`. Else it adds the iptables chain `switchboard-units` to the NixOS firewall. Each refuses the units' users the ports of `listen`, `portal.listen`, `relay.listen` and `runners.listen`.
 
 The module copies the commands of each kind from `gateway.settings.kinds` into the runner's config. These are the server, the servers of the endpoints, the sidecars, the cache's builder and a render view's builder. The runner starts only these commands, with only their `env` and the gateway's `SWITCHBOARD_` variables. You write each command once, in the gateway's settings. A kind of a remote runner is not in the local runner's config.
 

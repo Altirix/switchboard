@@ -114,5 +114,6 @@ func (p *Portal) facts(host string) authz.Facts {
 	}
 	pe.mu.Lock()
 	defer pe.mu.Unlock()
-	return authz.Facts{Known: !pe.contact.IsZero(), Projects: byName(pe.info.Projects), Prefix: mcpPrefix(pe.info.MCPBase, host)}
+	// The prefix is the hub's own, not the mcpBase that the peer reports.
+	return authz.Facts{Known: !pe.contact.IsZero(), Projects: byName(pe.info.Projects), Prefix: pe.prefix}
 }

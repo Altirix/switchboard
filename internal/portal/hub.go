@@ -110,6 +110,10 @@ type peer struct {
 	proxy     *httputil.ReverseProxy
 	// nix is true for a peer of portal.peers in the Nix config. The others were added in the portal.
 	nix bool
+	// prefix is the path of the peer's MCP addresses at the edge: portal.peers.<name>.prefix, or "/<name>". The hub
+	// takes it from its own config, never from the mcpBase that the peer reports: a peer runs hostile samples, and
+	// could else claim any path behind the edge for the scopes that hold its projects.
+	prefix string
 
 	mu      sync.Mutex
 	info    HostInfo
@@ -142,6 +146,9 @@ func (p *Portal) hubOf(ctx context.Context, cfg *gateway.PortalListener) error {
 			return err
 		}
 		peers[name] = p.newPeer(name, c.URL, "", token)
+		if c.Prefix != "" {
+			peers[name].prefix = c.Prefix
+		}
 	}
 	p.hosts = hostBook{tokens: tokenFolder{dir: cfg.HostTokenDir, uid: p.opt.UID()}, wake: make(chan struct{}, 1)}
 	// A peer shows only itself, unless Nix gives it peers too.
@@ -159,7 +166,7 @@ func (p *Portal) hubOf(ctx context.Context, cfg *gateway.PortalListener) error {
 // The caller has checked the address with gateway.CheckPeerURL, so it parses.
 func (p *Portal) newPeer(name, rawURL, tokenFile string, token []byte) *peer {
 	base, _ := url.Parse(rawURL)
-	pe := &peer{name: name, base: base, token: token, tokenFile: tokenFile, nix: tokenFile == ""}
+	pe := &peer{name: name, base: base, token: token, tokenFile: tokenFile, nix: tokenFile == "", prefix: "/" + name}
 	pe.proxy = &httputil.ReverseProxy{
 		// The proxy sends each write of the event stream to the browser at once, as it does for any stream.
 		Rewrite:        func(r *httputil.ProxyRequest) { p.toPeer(pe, r) },

@@ -326,3 +326,12 @@ func TestPortalOptions(t *testing.T) {
 		t.Errorf("options without kinds = %+v", opt)
 	}
 }
+
+func TestOnlyTheInitArgumentRunsTheUnitsFirstProcess(t *testing.T) {
+	t.Parallel()
+	for args, want := range map[string]bool{"init --": true, "gateway": false, "": false} {
+		if got := isInit(strings.Fields(args)); got != want {
+			t.Errorf("isInit(%q) = %v, want %v", args, got, want)
+		}
+	}
+}

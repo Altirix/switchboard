@@ -564,7 +564,7 @@ func TestAPeerCannotOpenAProfilesPath(t *testing.T) {
 		c.Hub = &gateway.PortalHub{Address: "127.0.0.1", TokenFile: token}
 	})
 	hub := newEnvWith(t, func(c *gateway.PortalListener) {
-		c.Peers = map[string]gateway.PortalPeer{"rea": {URL: rea.web.URL, TokenFile: token}}
+		c.Peers = map[string]gateway.PortalPeer{"rea": {URL: rea.web.URL, TokenFile: token, Prefix: "/lab"}}
 		c.Profiles = map[string]gateway.Profile{"grafana": {Paths: []string{"/lab/x/*"}}}
 	})
 	hub.portal.PollPeers(t.Context())
@@ -579,6 +579,33 @@ func TestAPeerCannotOpenAProfilesPath(t *testing.T) {
 
 	// Assert
 	checkIs(t, got, http.StatusForbidden)
+}
+
+func TestThePeersEdgePathComesFromTheHubsConfig(t *testing.T) {
+	t.Parallel()
+	// Arrange: the peer reports an mcpBase under /lab, but the hub's config gives it no prefix, so its path is /rea.
+	token := hubToken(t, "a-hub-token-of-enough-characters")
+	rea := newEnvWith(t, func(c *gateway.PortalListener) {
+		c.Host = "rea"
+		c.Hub = &gateway.PortalHub{Address: "127.0.0.1", TokenFile: token}
+	})
+	hub := newEnvWith(t, func(c *gateway.PortalListener) {
+		c.Peers = map[string]gateway.PortalPeer{"rea": {URL: rea.web.URL, TokenFile: token}}
+	})
+	hub.portal.PollPeers(t.Context())
+	status, body := hub.api(http.MethodPost, "/rea/api/v1/projects", `{"name":"grafana","kind":"code"}`)
+	var created ProjectCreated
+	if status != http.StatusCreated || json.Unmarshal([]byte(body), &created) != nil || created.Scope == nil {
+		t.Fatalf("add through the hub = %d %s", status, body)
+	}
+
+	// Act
+	reported := hub.check(created.Scope.Key, "/lab/grafana/mcp")
+	own := hub.check(created.Scope.Key, "/rea/grafana/mcp")
+
+	// Assert
+	checkIs(t, reported, http.StatusForbidden)
+	checkIs(t, own, http.StatusOK)
 }
 
 func TestAProjectAddedThroughTheHubsFormShowsItsKey(t *testing.T) {
