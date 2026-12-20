@@ -115,6 +115,7 @@ func TestParseConfigErrors(t *testing.T) {
 		"peer, a user":             `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://u:p@a","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
 		"peer, a query":            `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://a?t=1","tokenFile":"/t"}}},"kinds":{"k":{` + cmd + `}}}`,
 		"peer, relative token":     `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://a","tokenFile":"t"}}},"kinds":{"k":{` + cmd + `}}}`,
+		"peer, bad prefix":         `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"peers":{"a":{"url":"http://a","tokenFile":"/t","prefix":"lab/"}}},"kinds":{"k":{` + cmd + `}}}`,
 		"host tokens, relative":    `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"hostTokenDir":"tokens"},"kinds":{"k":{` + cmd + `}}}`,
 		"host tokens, Nix store":   `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"hostTokenDir":"/nix/store/abc-tokens"},"kinds":{"k":{` + cmd + `}}}`,
 		"view web, relative":       `{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["::1"],"viewWeb":"novnc"},"kinds":{"k":{` + cmd + `}}}`,
@@ -350,7 +351,7 @@ func TestPortalAcceptsAHubAndPeersOverHTTPAndHTTPS(t *testing.T) {
 
 	c, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s",
 		"portal":{"listen":"z","trustedProxies":["::1"],"hub":{"address":"192.0.2.1","tokenFile":"/t"},
-			"peers":{"a":{"url":"http://192.0.2.14:8102","tokenFile":"/t"},"b":{"url":"https://b.example/","tokenFile":"/t"}}},
+			"peers":{"a":{"url":"http://192.0.2.14:8102","tokenFile":"/t","prefix":"/lab"},"b":{"url":"https://b.example/","tokenFile":"/t"}}},
 		"kinds":{"k":{"server":{"command":["/x"]}}}}`))
 
 	must(t, err)

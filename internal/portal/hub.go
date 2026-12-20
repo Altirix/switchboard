@@ -347,11 +347,6 @@ func (p *Portal) poll(ctx context.Context, pe *peer) {
 		return
 	}
 	pe.mu.Lock()
-	reported := mcpPrefix(info.MCPBase, pe.name)
-	if info.MCPBase != "" && reported != pe.prefix && mcpPrefix(pe.info.MCPBase, pe.name) != reported {
-		p.opt.Log.Warn("portal hub: a peer reports another edge path than the hub's config; the hub keeps its own",
-			"host", logtext.Clean(pe.name), "reported", logtext.Clean(reported), "kept", pe.prefix)
-	}
 	pe.info, pe.contact, pe.err, pe.badToken, pe.wait, pe.next = info, p.opt.Now(), "", false, 0, time.Time{}
 	pe.mu.Unlock()
 	if p.scopes != nil && info.Projects != nil {
