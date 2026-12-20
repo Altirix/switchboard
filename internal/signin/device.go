@@ -41,18 +41,9 @@ func (c *Client) Device(ctx context.Context, show func(DevicePrompt)) (Token, er
 	if c.Provider.DeviceEndpoint == "" {
 		return Token{}, fmt.Errorf("%w: the provider has no device authorization grant", ErrSignIn)
 	}
-	var d deviceAnswer
-	status, err := postForm(ctx, c.HTTP, c.Provider.DeviceEndpoint, url.Values{"client_id": {c.ID}, "scope": {c.Scope}}, &d)
-	switch {
-	case err != nil:
-		return Token{}, fmt.Errorf("device authorization: %w", err)
-	case status != http.StatusOK || d.Error != "":
-		return Token{}, fmt.Errorf("%w: the provider refused the device authorization: %s", ErrSignIn, describe(tokenAnswer{Error: d.Error}, status))
-	case d.DeviceCode == "" || d.UserCode == "":
-		return Token{}, fmt.Errorf("%w: the device authorization has no device_code or user_code", ErrSignIn)
-	}
-	if err := checkURL(d.VerificationURI); err != nil {
-		return Token{}, fmt.Errorf("device authorization: verification_uri: %w", err)
+	d, err := c.authorize(ctx)
+	if err != nil {
+		return Token{}, err
 	}
 	show(d.DevicePrompt)
 	interval := max(time.Duration(d.Interval)*time.Second, defaultInterval)
@@ -98,4 +89,29 @@ func wait(ctx context.Context, d time.Duration) error {
 	case <-t.C:
 		return nil
 	}
+}
+
+// safeURL reports whether an address of the provider is https, or http on a loopback host, with no control character.
+func safeURL(u string) bool { return checkURL(u) == nil && printable(u) == u }
+
+// authorize asks the device authorization endpoint for a code, and checks the answer. The user types the code and
+// opens the address, so each is made plain text and a safe address.
+func (c *Client) authorize(ctx context.Context) (deviceAnswer, error) {
+	var d deviceAnswer
+	status, err := postForm(ctx, c.HTTP, c.Provider.DeviceEndpoint, url.Values{"client_id": {c.ID}, "scope": {c.Scope}}, &d)
+	switch {
+	case err != nil:
+		return d, fmt.Errorf("device authorization: %w", err)
+	case status != http.StatusOK || d.Error != "":
+		return d, fmt.Errorf("%w: the provider refused the device authorization: %s", ErrSignIn, describe(tokenAnswer{Error: d.Error}, status))
+	case d.DeviceCode == "" || d.UserCode == "":
+		return d, fmt.Errorf("%w: the device authorization has no device_code or user_code", ErrSignIn)
+	case !safeURL(d.VerificationURI):
+		return d, fmt.Errorf("%w: the verification_uri is not a plain https address", ErrSignIn)
+	}
+	d.UserCode = printable(d.UserCode)
+	if !safeURL(d.VerificationURIComplete) {
+		d.VerificationURIComplete = ""
+	}
+	return d, nil
 }
