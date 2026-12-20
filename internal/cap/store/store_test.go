@@ -17,6 +17,7 @@ import (
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
 	"github.com/Altirix/switchboard/internal/mcptest"
+	storelib "github.com/Altirix/switchboard/internal/store"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
@@ -31,6 +32,7 @@ type env struct {
 	srv   *gateway.Server
 	mcp   *mcptest.Client
 	state string
+	st    *storelib.Store
 }
 
 func newEnv(t *testing.T) *env {
@@ -48,8 +50,9 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := gateway.New(cfg, gateway.Options{Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, store.Name: store.New, "relay": func(gateway.CapabilityEnv) (gateway.Capability, error) { return relayStub{}, nil },
+	st := store.NewStore(&cfg, nil)
+	srv, err := gateway.New(cfg, gateway.Options{State: gatewaytest.State(t, state), Capabilities: map[string]gateway.Factory{
+		workspace.Name: workspace.New, store.Name: store.New(st), "relay": func(gateway.CapabilityEnv) (gateway.Capability, error) { return relayStub{}, nil },
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +68,6 @@ func newEnv(t *testing.T) *env {
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	t.Cleanup(srv.Shutdown)
-	st := store.Open(&cfg)
 	for name, content := range map[string]string{"fw.bin": "firmware", "boot.bin": "boot"} {
 		if _, _, err := st.Put("app", name, "owner", strings.NewReader(content)); err != nil {
 			t.Fatal(err)
@@ -74,7 +76,7 @@ func newEnv(t *testing.T) *env {
 	if _, err := st.Update("app", "fw.bin", []string{"firmware"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	return &env{cfg: cfg, srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: gatewaytest.Client(ts.Client())}, state: state}
+	return &env{cfg: cfg, srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: gatewaytest.Client(ts.Client())}, state: state, st: st}
 }
 
 func (e *env) samples() string { return filepath.Join(e.state, "projects", "app", "samples") }
@@ -93,7 +95,7 @@ func (relayStub) Name() string { return "relay" }
 func TestLimitsFromTheConfig(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	if st := store.Open(&e.cfg); st.MaxFile != 100 || st.Quota != 1000 {
+	if st := e.st; st.MaxFile != 100 || st.Quota != 1000 {
 		t.Errorf("limits = %d, %d", st.MaxFile, st.Quota)
 	}
 }
@@ -160,7 +162,7 @@ func TestThePolicyHasTheHashes(t *testing.T) {
 func TestNoLimitsKeepTheDefaults(t *testing.T) {
 	t.Parallel()
 	cfg := gateway.Config{StateDir: t.TempDir()}
-	st := store.Open(&cfg)
+	st := store.NewStore(&cfg, nil)
 	if st.MaxFile != 1<<30 || st.Quota != 50<<30 {
 		t.Errorf("limits = %d, %d", st.MaxFile, st.Quota)
 	}

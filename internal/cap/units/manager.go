@@ -73,21 +73,14 @@ type discovered struct {
 	planErr error
 }
 
-var opened kit.PerDir[Manager]
-
-// Open gives the manager of a gateway config and its store. Every caller with the same state folder gets the same
-// Manager.
-func Open(cfg *gateway.Config, st *state.Store) *Manager {
-	return opened.Get(cfg.StateDir, func(string) *Manager { return newManager(cfg, st) })
-}
-
 // claimTables is the collection of the claim tables, by project.
 const claimTables state.Coll[claimsFile] = state.ProjectScope + "claims"
 
-// newManager makes a manager that no other caller shares.
-func newManager(cfg *gateway.Config, st *state.Store) *Manager {
+// NewManager makes the manager of a gateway, its store and its sample store. Main makes one, for every kind and the
+// portal.
+func NewManager(cfg *gateway.Config, st *state.Store, samples *store.Store) *Manager {
 	return &Manager{
-		cfg: cfg, git: gitx.Git{Path: cfg.Git}, store: store.Open(cfg.StateDir), Now: time.Now,
+		cfg: cfg, git: gitx.Git{Path: cfg.Git}, store: samples, Now: time.Now,
 		found: map[string]discovered{}, checks: map[string]map[string]SubmitCheck{},
 		tables: &kit.States[claimsFile]{
 			Store: st, Dir: cfg.StateDir, Coll: claimTables, File: "claims.json",

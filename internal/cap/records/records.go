@@ -14,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -48,17 +47,19 @@ type Capability struct {
 	Now func() time.Time
 }
 
-// New makes the capability for a kind.
-func New(env gateway.CapabilityEnv) (gateway.Capability, error) {
-	if env.Kind.Records == nil {
-		return nil, errors.New("the records capability needs records.tools")
+// New gives the capability's factory. Every kind shares the units manager, the book and the sample store.
+func New(m *unitscap.Manager, book *Book, samples *store.Store) gateway.Factory {
+	return func(env gateway.CapabilityEnv) (gateway.Capability, error) {
+		if env.Kind.Records == nil {
+			return nil, errors.New("the records capability needs records.tools")
+		}
+		c := &Capability{cfg: *env.Kind.Records, units: m, book: book, Now: time.Now}
+		if _, templated := gateway.RecordsBase(c.cfg.Dir); templated {
+			c.store = samples
+		}
+		c.units.AddSubmitCheck(env.KindName, Name, c.submitted)
+		return c, nil
 	}
-	c := &Capability{cfg: *env.Kind.Records, units: unitscap.Open(env.Config, env.State), book: OpenBook(env.Config, env.State), Now: time.Now}
-	if _, templated := gateway.RecordsBase(c.cfg.Dir); templated {
-		c.store = storecap.Open(env.Config)
-	}
-	c.units.AddSubmitCheck(env.KindName, Name, c.submitted)
-	return c, nil
 }
 
 // Name gives the capability's name.

@@ -141,17 +141,3 @@ func writeFile(t *testing.T, path, body string) {
 		t.Fatal(err)
 	}
 }
-
-func TestPerDirGivesOneValueForAFolder(t *testing.T) {
-	t.Parallel()
-	var p kit.PerDir[int]
-	dir := t.TempDir()
-	made := 0
-	create := func(string) *int { made++; return &made }
-
-	a, b := p.Get(dir, create), p.Get(dir+"/", create)
-
-	if a != b || made != 1 {
-		t.Errorf("two Gets of one folder gave %p and %p, %d made", a, b, made)
-	}
-}

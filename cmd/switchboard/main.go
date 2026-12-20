@@ -19,32 +19,17 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/cap/services"
+
 	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
 	recordscap "github.com/Altirix/switchboard/internal/cap/records"
-	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 	sharedcap "github.com/Altirix/switchboard/internal/cap/shared"
-	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
-	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/portal"
 	"github.com/Altirix/switchboard/internal/relay"
 	"github.com/Altirix/switchboard/internal/remote"
-	"github.com/Altirix/switchboard/internal/state"
 )
-
-// capabilities are the capabilities that this build knows (docs/design.md, section 3).
-func capabilities() map[string]gateway.Factory {
-	return map[string]gateway.Factory{
-		workspace.Name:  workspace.New,
-		relaycap.Name:   relaycap.New,
-		storecap.Name:   storecap.New,
-		unitscap.Name:   unitscap.New,
-		sharedcap.Name:  sharedcap.New,
-		cachecap.Name:   cachecap.New,
-		recordscap.Name: recordscap.New,
-	}
-}
 
 // version is set at build time: -ldflags "-X main.version=0.1.0".
 var version = "dev"
@@ -286,30 +271,34 @@ func (l listeners) close() {
 	}
 }
 
-// portalOptions gives the portal the state of each capability that some kind has. run runs the cache's builds on
-// the runner, or is nil.
-func portalOptions(cfg *gateway.Config, st *state.Store, run gateway.BuildRunner, log *slog.Logger) portal.Options {
+// portalOptions gives the portal the services of each capability that some kind has.
+func portalOptions(cfg *gateway.Config, svc *services.Services, log *slog.Logger) portal.Options {
 	opt := portal.Options{Log: log, Version: version}
 	for _, k := range cfg.Kinds {
 		if k.Has(unitscap.Name) {
-			opt.Units = unitscap.Open(cfg, st)
+			opt.Units = svc.Units
 		}
 		if k.Has(cachecap.Name) {
-			opt.Cache = cachecap.Open(cfg, run)
+			opt.Cache = svc.Cache
 		}
 		if k.Has(sharedcap.Name) {
-			opt.Changes = sharedcap.OpenBook(cfg, st)
+			opt.Changes = svc.Changes
 		}
 		if k.Has(recordscap.Name) {
-			opt.Records = recordscap.OpenBook(cfg, st)
+			opt.Records = svc.Records
 		}
 	}
 	return opt
 }
 
-// prepare makes the gateway and the handlers of the side listeners, then probes the gateway.
+// prepare makes the gateway, its services and the handlers of the side listeners, then probes the gateway.
 func prepare(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Logger) (*gateway.Server, map[net.Listener]http.Handler, error) {
-	srv, err := gateway.New(cfg, gateway.Options{Log: log, Capabilities: capabilities()})
+	st, err := gateway.OpenState(cfg.StateDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	svc := services.New(&cfg, st, log)
+	srv, err := gateway.New(cfg, gateway.Options{Log: log, State: st, Capabilities: svc.Factories()})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -322,7 +311,7 @@ func prepare(ctx context.Context, cfg gateway.Config, l listeners, log *slog.Log
 		side[l.relay] = api
 	}
 	if l.portal != nil {
-		pt, err := portal.New(ctx, srv, cfg, storecap.Open(&cfg), portalOptions(&cfg, srv.State(), srv.BuildRunner(), log))
+		pt, err := portal.New(ctx, srv, cfg, svc.Samples, portalOptions(&cfg, svc, log))
 		if err != nil {
 			return nil, nil, err
 		}

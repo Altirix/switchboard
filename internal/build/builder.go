@@ -58,6 +58,8 @@ type Job struct {
 	Manifest func(files map[string]string, bytes int64, built time.Time) any
 	// Log names the output in the log, as key and value pairs.
 	Log []any
+	// Runner runs the build on the runner, or is nil: the build then runs as the gateway's child process.
+	Runner gateway.BuildRunner
 }
 
 // job is a build that runs or failed, by output folder.
@@ -72,8 +74,6 @@ type job struct {
 // until a new start.
 type Builder struct {
 	cfg *gateway.Config
-	// runner runs a build on the runner, or is nil: the builds then run as the gateway's child processes.
-	runner gateway.BuildRunner
 	// Log gets the start and end of each build.
 	Log *slog.Logger
 	// Now is the clock. Tests change it.
@@ -87,10 +87,10 @@ type Builder struct {
 	wg    sync.WaitGroup
 }
 
-// NewBuilder makes a builder that runs at most slots builds at once, through run when it is not nil.
-func NewBuilder(cfg *gateway.Config, slots int, run gateway.BuildRunner) *Builder {
+// NewBuilder makes a builder that runs at most slots builds at once.
+func NewBuilder(cfg *gateway.Config, slots int) *Builder {
 	return &Builder{
-		cfg: cfg, runner: run, Log: slog.New(slog.DiscardHandler), Now: time.Now, ctx: context.Background(),
+		cfg: cfg, Log: slog.New(slog.DiscardHandler), Now: time.Now, ctx: context.Background(),
 		slots: make(chan struct{}, slots), jobs: map[string]*job{},
 	}
 }
@@ -189,7 +189,7 @@ func (b *Builder) run(dir string, j Job) error {
 			return err
 		}
 	}
-	if err := Exec(ctx, b.runner, &j, id, work); err != nil {
+	if err := Exec(ctx, j.Runner, &j, id, work); err != nil {
 		return err
 	}
 	files, total, err := Files(out, j.MaxBytes)

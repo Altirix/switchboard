@@ -141,6 +141,8 @@ Rules for the modules:
 4. A new user of the gateway needs no Go change if the declarative adapter is enough. Example: a stdio MCP server that
    holds global state gets `transport` and `workspace = scratch`, and nothing else.
 5. The portal shows only the pages of the capabilities a project uses.
+6. Main makes the state that the capabilities share, once for each gateway, in package `internal/cap/services`. It
+   gives that state to each capability's factory and to the portal. No capability keeps a global value.
 
 Where it can be reused in this lab (candidates, none planned yet):
 

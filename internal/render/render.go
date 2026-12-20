@@ -80,12 +80,13 @@ type Manager struct {
 	*build.Builder
 	cfg *gateway.Config
 	git gitx.Git
+	run gateway.BuildRunner
 }
 
 // New gives the manager of a gateway config. git reads the projects' caches. run runs the renders on the runner, or
 // is nil.
 func New(cfg *gateway.Config, git gitx.Git, run gateway.BuildRunner) *Manager {
-	return &Manager{Builder: build.NewBuilder(cfg, maxRenders, run), cfg: cfg, git: git}
+	return &Manager{Builder: build.NewBuilder(cfg, maxRenders), cfg: cfg, git: git, run: run}
 }
 
 // View gives the render view of a project's kind.
@@ -160,7 +161,8 @@ func (m *Manager) Start(ctx context.Context, p gateway.Project, commit string) (
 		Manifest: func(files map[string]string, bytes int64, built time.Time) any {
 			return Manifest{Commit: commit, Version: v.Version, Built: built, Files: files, Bytes: bytes}
 		},
-		Log: []any{"project", p.Name, "commit", logtext.Clean(commit)},
+		Log:    []any{"project", p.Name, "commit", logtext.Clean(commit)},
+		Runner: m.run,
 	})
 	return render(commit, st), nil
 }

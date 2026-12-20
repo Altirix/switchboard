@@ -41,18 +41,14 @@ var ErrNoConflict = errors.New("no conflict of the last merge holds this record"
 // recordStates is the collection of the records state, by project.
 const recordStates state.Coll[State] = state.ProjectScope + "records"
 
-// Book keeps the State of each project in the gateway's store. One Book serves a state folder.
+// Book keeps the State of each project in the gateway's store. One Book serves a gateway.
 type Book struct {
 	states kit.States[State]
 }
 
-var books kit.PerDir[Book]
-
-// OpenBook gives the Book of a gateway config and its store.
-func OpenBook(cfg *gateway.Config, st *state.Store) *Book {
-	return books.Get(cfg.StateDir, func(dir string) *Book {
-		return &Book{states: kit.States[State]{Store: st, Dir: dir, Coll: recordStates, File: "records.json"}}
-	})
+// NewBook makes the Book of a gateway config and its store. Main makes one, for every kind and the portal.
+func NewBook(cfg *gateway.Config, st *state.Store) *Book {
+	return &Book{states: kit.States[State]{Store: st, Dir: cfg.StateDir, Coll: recordStates, File: "records.json"}}
 }
 
 // State gives a project's state.

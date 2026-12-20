@@ -312,7 +312,7 @@ func TestAScopeCannotTakeWebForAProjectOfADataKind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := New(t.Context(), srv, cfg, storecap.Open(&cfg), Options{})
+	p, err := New(t.Context(), srv, cfg, storecap.NewStore(&cfg, nil), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func (e *env) restarted(profiles map[string]gateway.Profile) *env {
 	listener := *cfg.Portal
 	listener.Profiles = profiles
 	cfg.Portal = &listener
-	p, err := New(e.t.Context(), e.srv, cfg, storecap.Open(&cfg), Options{})
+	p, err := New(e.t.Context(), e.srv, cfg, e.portal.store, Options{})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -758,7 +758,7 @@ func TestAScopesFileWithABadHashStopsTheStart(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			_, err = New(t.Context(), e.srv, e.cfg, storecap.Open(&e.cfg), Options{})
+			_, err = New(t.Context(), e.srv, e.cfg, e.portal.store, Options{})
 
 			if err == nil || !strings.Contains(err.Error(), "bad hash") {
 				t.Errorf("start = %v, want a bad hash error", err)

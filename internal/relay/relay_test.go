@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	unitscap "github.com/Altirix/switchboard/internal/cap/units"
+	"github.com/Altirix/switchboard/internal/cap/services"
+
 	"github.com/Altirix/switchboard/internal/wire/relayapi"
 
 	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
-	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
@@ -61,9 +61,11 @@ func (s *switchable) set(h http.Handler) { s.h.Store(&h) }
 
 // world is a gateway with its relay API, a relay, and a bare repository as the remote.
 type world struct {
-	t      *testing.T
-	srv    *gateway.Server
-	gwCfg  gateway.Config
+	t     *testing.T
+	srv   *gateway.Server
+	gwCfg gateway.Config
+	// svc is the services of the gateway that runs now.
+	svc    *services.Services
 	mcpH   switchable
 	apiH   switchable
 	mcp    *mcptest.Client
@@ -122,9 +124,9 @@ func (w *world) startGateway() {
 // sets it.
 func (w *world) newGateway() http.Handler {
 	w.t.Helper()
-	srv, err := gateway.New(w.gwCfg, gateway.Options{Log: slog.New(slog.NewTextHandler(w.log, nil)), Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, relaycap.Name: relaycap.New, storecap.Name: storecap.New, unitscap.Name: unitscap.New,
-	}})
+	st := gatewaytest.State(w.t, w.state)
+	w.svc = services.New(&w.gwCfg, st, nil)
+	srv, err := gateway.New(w.gwCfg, gateway.Options{Log: slog.New(slog.NewTextHandler(w.log, nil)), State: st, Capabilities: w.svc.Factories()})
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -478,7 +480,7 @@ func TestAWrongSecret(t *testing.T) {
 func TestASampleIsNotPushed(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	if _, _, err := storecap.Open(&w.gwCfg).Put("app", "fw.bin", "owner", strings.NewReader("secret firmware")); err != nil {
+	if _, _, err := w.svc.Samples.Put("app", "fw.bin", "owner", strings.NewReader("secret firmware")); err != nil {
 		t.Fatal(err)
 	}
 	w.startRelay()
@@ -492,7 +494,7 @@ func TestASampleIsNotPushed(t *testing.T) {
 func TestAnotherBranchsUnitIsNotPushed(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	if _, _, err := storecap.Open(&w.gwCfg).Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
+	if _, _, err := w.svc.Samples.Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
 		t.Fatal(err)
 	}
 	w.startRelay()
@@ -515,7 +517,7 @@ func TestAnotherBranchsUnitIsNotPushed(t *testing.T) {
 func TestAnUndoneChangeToAnotherBranchsUnitIsNotPushed(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	if _, _, err := storecap.Open(&w.gwCfg).Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
+	if _, _, err := w.svc.Samples.Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
 		t.Fatal(err)
 	}
 	w.startRelay()

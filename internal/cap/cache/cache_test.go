@@ -58,6 +58,8 @@ type env struct {
 	cfg *gateway.Config
 	m   *cache.Manager
 	p   gateway.Project
+	// samples is the sample store of m.
+	samples *store.Store
 }
 
 // newEnv makes a gateway config whose builder is command, with one sample, fw.bin.
@@ -74,15 +76,16 @@ func newEnv(t *testing.T, command []string, extra string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := storecap.Open(&cfg).Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
+	samples := storecap.NewStore(&cfg, nil)
+	if _, _, err := samples.Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
 		t.Fatal(err)
 	}
-	return &env{cfg: &cfg, m: cache.Open(&cfg, nil), p: gateway.Project{Name: "app", Kind: "re"}}
+	return &env{cfg: &cfg, m: cache.NewManager(&cfg, samples), samples: samples, p: gateway.Project{Name: "app", Kind: "re"}}
 }
 
 func (e *env) build(t *testing.T) cache.Entry {
 	t.Helper()
-	if _, err := e.m.Build(e.p, "fw.bin"); err != nil {
+	if _, err := e.m.Build(e.p, "fw.bin", nil); err != nil {
 		t.Fatal(err)
 	}
 	e.m.Wait()
@@ -125,7 +128,7 @@ func TestBuildMakesAReadyEntry(t *testing.T) {
 		t.Errorf("manifest = %s, %v", b, err)
 	}
 	// A ready entry is not built again, and the build folder is gone.
-	if again, err := e.m.Build(e.p, "fw.bin"); err != nil || again.State != cache.StateReady {
+	if again, err := e.m.Build(e.p, "fw.bin", nil); err != nil || again.State != cache.StateReady {
 		t.Errorf("again = %+v, %v", again, err)
 	}
 	if left, _ := os.ReadDir(filepath.Join(e.cfg.StateDir, "projects", "app", "cache", ".build")); len(left) != 0 {
@@ -171,10 +174,10 @@ func TestPurgeWaitsForTheBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := newEnv(t, testcmd.Command(t, "release", fifo, "{out}"), "")
-	if got, err := e.m.Build(e.p, "fw.bin"); err != nil || got.State != cache.StateBuilding || got.Started.IsZero() {
+	if got, err := e.m.Build(e.p, "fw.bin", nil); err != nil || got.State != cache.StateBuilding || got.Started.IsZero() {
 		t.Fatalf("build = %+v, %v", got, err)
 	}
-	if got, _ := e.m.Build(e.p, "fw.bin"); got.State != cache.StateBuilding {
+	if got, _ := e.m.Build(e.p, "fw.bin", nil); got.State != cache.StateBuilding {
 		t.Errorf("second build = %+v", got)
 	}
 	if err := e.m.Purge(e.p, "fw.bin"); !errors.Is(err, cache.ErrBuilding) {
@@ -196,7 +199,7 @@ func TestRefusals(t *testing.T) {
 	e := newEnv(t, good(t), "")
 	for _, f := range []func() error{
 		func() error { _, err := e.m.Entry(e.p, "none.bin"); return err },
-		func() error { _, err := e.m.Build(e.p, "none.bin"); return err },
+		func() error { _, err := e.m.Build(e.p, "none.bin", nil); return err },
 		func() error { return e.m.Purge(e.p, "none.bin") },
 	} {
 		if err := f(); !errors.Is(err, store.ErrNotFound) {
@@ -207,7 +210,7 @@ func TestRefusals(t *testing.T) {
 	if _, err := e.m.Entry(other, "fw.bin"); err == nil || !strings.Contains(err.Error(), "has no cache") {
 		t.Errorf("no cache: %v", err)
 	}
-	if _, err := cache.New(gateway.CapabilityEnv{Config: e.cfg, Kind: gateway.Kind{}}); err == nil {
+	if _, err := cache.New(e.m)(gateway.CapabilityEnv{Config: e.cfg, Kind: gateway.Kind{}}); err == nil {
 		t.Error("New without cache config")
 	}
 }

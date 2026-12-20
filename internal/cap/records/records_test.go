@@ -24,6 +24,7 @@ import (
 	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
 	"github.com/Altirix/switchboard/internal/mcptest"
 	"github.com/Altirix/switchboard/internal/reduce/records"
+	"github.com/Altirix/switchboard/internal/store"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
@@ -39,6 +40,8 @@ type env struct {
 	srv *gateway.Server
 	mcp *mcptest.Client
 	log *mcptest.LogBuffer
+	// samples is the sample store of the gateway.
+	samples *store.Store
 }
 
 // remote makes the project's "GitHub" with files, by path.
@@ -57,8 +60,8 @@ func newEnv(t *testing.T) *env {
 
 func newEnvWith(t *testing.T, caps, kind string, files map[string]string) *env {
 	t.Helper()
-	dir := t.TempDir()
-	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + filepath.Join(dir, "state") + `",
+	state := filepath.Join(t.TempDir(), "state")
+	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + state + `",
 		"kinds":{"rea":{"capabilities":[` + caps + `],"workspace":"git","projects":true,` + kind + `,
 			"server":{"command":["` + os.Args[0] + `"],"env":{"` + testmcp.EnvVar + `":"serve"}},"stopGrace":"5s"}}}`))
 	if err != nil {
@@ -66,10 +69,12 @@ func newEnvWith(t *testing.T, caps, kind string, files map[string]string) *env {
 	}
 	var capability *Capability
 	log := &mcptest.LogBuffer{}
-	srv, err := gateway.New(cfg, gateway.Options{Log: slog.New(slog.NewTextHandler(log, nil)), Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, unitscap.Name: unitscap.New, storecap.Name: storecap.New,
+	st, samples := gatewaytest.State(t, state), storecap.NewStore(&cfg, nil)
+	m, book := unitscap.NewManager(&cfg, st, samples), NewBook(&cfg, st)
+	srv, err := gateway.New(cfg, gateway.Options{Log: slog.New(slog.NewTextHandler(log, nil)), State: st, Capabilities: map[string]gateway.Factory{
+		workspace.Name: workspace.New, unitscap.Name: unitscap.New(m), storecap.Name: storecap.New(samples),
 		Name: func(env gateway.CapabilityEnv) (gateway.Capability, error) {
-			c, err := New(env)
+			c, err := New(m, book, samples)(env)
 			capability, _ = c.(*Capability)
 			return c, err
 		},
@@ -88,7 +93,7 @@ func newEnvWith(t *testing.T, caps, kind string, files map[string]string) *env {
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	t.Cleanup(srv.Shutdown)
-	return &env{cap: capability, srv: srv, cfg: &cfg, log: log, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: gatewaytest.Client(ts.Client())}}
+	return &env{cap: capability, srv: srv, cfg: &cfg, samples: samples, log: log, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: gatewaytest.Client(ts.Client())}}
 }
 
 // open starts a session and gives its id and work dir.
@@ -261,7 +266,7 @@ func TestAFolderForEachSample(t *testing.T) {
 		dir + MergedFile:       "",
 		dir + "FAIL":           "",
 	})
-	if _, _, err := storecap.Open(e.cfg).Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
+	if _, _, err := e.samples.Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
 		t.Fatal(err)
 	}
 	// The first call loads the merged file of each folder. The fake's check fails, so the agent gets a notice.

@@ -52,22 +52,24 @@ type Capability struct {
 	Now func() time.Time
 }
 
-// New makes the capability for a kind.
-func New(env gateway.CapabilityEnv) (gateway.Capability, error) {
-	if env.Kind.Shared == nil {
-		return nil, errors.New("the shared capability needs shared.units")
+// New gives the capability's factory. Every kind shares the book. records is the records reducer's book, for a kind
+// that has the records capability.
+func New(book *Book, records *recordscap.Book) gateway.Factory {
+	return func(env gateway.CapabilityEnv) (gateway.Capability, error) {
+		if env.Kind.Shared == nil {
+			return nil, errors.New("the shared capability needs shared.units")
+		}
+		c := &Capability{
+			cfg: *env.Kind.Shared, units: book.store.units, store: book.store, git: gitx.Git{Path: env.Config.Git}, Now: time.Now,
+		}
+		if env.Kind.Records != nil {
+			c.records = records
+		}
+		if c.cfg.Staleness != gateway.StaleNotice {
+			c.units.AddSubmitCheck(env.KindName, Name, c.fresh)
+		}
+		return c, nil
 	}
-	c := &Capability{
-		cfg: *env.Kind.Shared, units: unitscap.Open(env.Config, env.State), store: open(env.Config, env.State),
-		git: gitx.Git{Path: env.Config.Git}, Now: time.Now,
-	}
-	if env.Kind.Records != nil {
-		c.records = recordscap.OpenBook(env.Config, env.State)
-	}
-	if c.cfg.Staleness != gateway.StaleNotice {
-		c.units.AddSubmitCheck(env.KindName, Name, c.fresh)
-	}
-	return c, nil
 }
 
 // fresh refuses the submit of a stale unit (docs/design.md, section 9.3).

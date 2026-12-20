@@ -92,10 +92,12 @@ func newEnvWith(t *testing.T, relay, withRunner bool) *env {
 		t.Fatal(err)
 	}
 	var capability *Capability
-	srv, err := gateway.New(cfg, gateway.Options{Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, storecap.Name: storecap.New, relaycap.Name: relaycap.New,
+	st, samples := gatewaytest.State(t, state), storecap.NewStore(&cfg, nil)
+	m := NewManager(&cfg, st, samples)
+	srv, err := gateway.New(cfg, gateway.Options{State: st, Capabilities: map[string]gateway.Factory{
+		workspace.Name: workspace.New, storecap.Name: storecap.New(samples), relaycap.Name: relaycap.New,
 		Name: func(env gateway.CapabilityEnv) (gateway.Capability, error) {
-			c, err := New(env)
+			c, err := New(m)(env)
 			capability, _ = c.(*Capability)
 			return c, err
 		},
@@ -120,7 +122,7 @@ func newEnvWith(t *testing.T, relay, withRunner bool) *env {
 	if err := srv.Probe(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := storecap.Open(&cfg).Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
+	if _, _, err := samples.Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(srv)
@@ -405,9 +407,6 @@ func TestBreak(t *testing.T) {
 func TestNoCacheYet(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	if Open(&e.cfg, e.srv.State()) != e.cap.m {
-		t.Error("a second Open of the same state folder must give the same manager")
-	}
 	list, err := e.cap.m.Units(t.Context(), gateway.Project{Name: "app", Kind: "eda", BaseBranch: "main"})
 	if err != nil || len(list) != 1 || list[0].ID != "sample:fw.bin" {
 		t.Errorf("units before any session = %+v, %v", list, err)
@@ -423,7 +422,7 @@ func TestNoCacheYet(t *testing.T) {
 
 // manager makes a Manager of its own for a state folder, as after a gateway start.
 func manager(e *env, now time.Time) *Manager {
-	m := newManager(&e.cfg, e.srv.State())
+	m := NewManager(&e.cfg, e.srv.State(), e.cap.m.store)
 	m.Now = func() time.Time { return now }
 	return m
 }

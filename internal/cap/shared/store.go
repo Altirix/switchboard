@@ -112,22 +112,19 @@ type store struct {
 	units  *unitscap.Manager
 }
 
-var opened kit.PerDir[store]
-
-// open gives the store of a gateway config and its store. Every kind of a gateway shares it.
-func open(cfg *gateway.Config, st *state.Store) *store {
-	return opened.Get(cfg.StateDir, func(dir string) *store {
-		return &store{units: unitscap.Open(cfg, st), states: kit.States[State]{
-			Store: st, Dir: dir, Coll: sharedStates, File: "shared.json",
-			New: func() *State { return &State{Format: 1, Next: 1} },
-			Check: func(st *State) error {
-				if st.Format != 1 {
-					return fmt.Errorf("format %d is not known", st.Format)
-				}
-				return nil
-			},
-		}}
-	})
+// newStore makes the store of a gateway config, its store and its units manager. The Book holds it, and every kind
+// of a gateway shares the Book.
+func newStore(cfg *gateway.Config, st *state.Store, m *unitscap.Manager) *store {
+	return &store{units: m, states: kit.States[State]{
+		Store: st, Dir: cfg.StateDir, Coll: sharedStates, File: "shared.json",
+		New: func() *State { return &State{Format: 1, Next: 1} },
+		Check: func(st *State) error {
+			if st.Format != 1 {
+				return fmt.Errorf("format %d is not known", st.Format)
+			}
+			return nil
+		},
+	}}
 }
 
 // with runs f on a project's state in one transaction. When f reports a change, with saves the state. When f fails,

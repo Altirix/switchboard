@@ -37,13 +37,15 @@ type Capability struct {
 	relay bool
 }
 
-// New makes the capability for a kind.
-func New(env gateway.CapabilityEnv) (gateway.Capability, error) {
-	c := &Capability{m: Open(env.Config, env.State), relay: env.Kind.Has(relaycap.Name)}
-	if env.Kind.Units != nil {
-		c.cfg = *env.Kind.Units
+// New gives the capability's factory. Every kind shares the manager m.
+func New(m *Manager) gateway.Factory {
+	return func(env gateway.CapabilityEnv) (gateway.Capability, error) {
+		c := &Capability{m: m, relay: env.Kind.Has(relaycap.Name)}
+		if env.Kind.Units != nil {
+			c.cfg = *env.Kind.Units
+		}
+		return c, nil
 	}
-	return c, nil
 }
 
 // Name gives the capability's name.
