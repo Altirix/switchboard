@@ -46,8 +46,10 @@ func (c *Client) Device(ctx context.Context, show func(DevicePrompt)) (Token, er
 	switch {
 	case err != nil:
 		return Token{}, fmt.Errorf("device authorization: %w", err)
-	case status != http.StatusOK || d.Error != "" || d.DeviceCode == "" || d.UserCode == "":
+	case status != http.StatusOK || d.Error != "":
 		return Token{}, fmt.Errorf("%w: the provider refused the device authorization: %s", ErrSignIn, describe(tokenAnswer{Error: d.Error}, status))
+	case d.DeviceCode == "" || d.UserCode == "":
+		return Token{}, fmt.Errorf("%w: the device authorization has no device_code or user_code", ErrSignIn)
 	}
 	if err := checkURL(d.VerificationURI); err != nil {
 		return Token{}, fmt.Errorf("device authorization: verification_uri: %w", err)

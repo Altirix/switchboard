@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -32,6 +33,11 @@ func deviceProvider(t *testing.T) *httptest.Server {
 			"verification_uri_complete": srv.URL + "/activate?code=WXYZ", "expires_in": 60,
 		})
 	})
+	mux.HandleFunc("GET /authorize", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		w.Header().Set("Location", q.Get("redirect_uri")+"?code=c&state="+url.QueryEscape(q.Get("state")))
+		w.WriteHeader(http.StatusFound)
+	})
 	mux.HandleFunc("POST /token", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok-1", "refresh_token": "r", "expires_in": 3600})
 	})
@@ -55,7 +61,7 @@ func TestAuthLoginThenTokenAndHeader(t *testing.T) {
 	a, out, errs := testAuth(t, idp.Client())
 
 	code := a.login(t.Context(), []string{"-issuer", idp.URL, "-client-id", "cli", "-profile", "lab"})
-	if code != 0 || !strings.Contains(errs.String(), "enter the code WXYZ") {
+	if code != 0 || !strings.Contains(errs.String(), "enter the code WXYZ") || !strings.Contains(errs.String(), "Or open "+idp.URL+"/activate?code=WXYZ") {
 		t.Fatalf("login = %d, %s", code, errs)
 	}
 	for _, c := range []struct {
@@ -76,25 +82,86 @@ func TestAuthLoginThenTokenAndHeader(t *testing.T) {
 
 func TestAuthRefusesBadUse(t *testing.T) {
 	t.Parallel()
-	a, _, _ := testAuth(t, http.DefaultClient)
-	for name, code := range map[string]int{
-		"login without issuer": a.login(t.Context(), []string{"-client-id", "x"}),
-		"login on a public address": a.login(t.Context(), []string{
-			"-issuer", "https://idp.example", "-client-id", "x",
-			"-listen", "0.0.0.0:8765",
-		}),
-		"token of no profile":     a.print(t.Context(), "token", []string{"-profile", "none"}),
-		"proxy to plain http":     a.proxy(t.Context(), []string{"-upstream", "http://edge.example/sb"}),
-		"proxy on a public port":  a.proxy(t.Context(), []string{"-upstream", "https://edge.example/sb", "-listen", "0.0.0.0:1"}),
-		"proxy without a sign-in": a.proxy(t.Context(), []string{"-upstream", "https://edge.example/sb", "-listen", "127.0.0.1:0"}),
+	const usage = "usage:"
+	issuer := []string{"-issuer", "https://idp.example", "-client-id", "x"}
+	edge := []string{"-upstream", "https://edge.example/sb"}
+	for _, c := range []struct {
+		name string
+		run  func(authEnv) int
+		code int
+		want string
+	}{
+		{"login without issuer", func(a authEnv) int { return a.login(t.Context(), []string{"-client-id", "x"}) }, 2, usage},
+		{"login without client", func(a authEnv) int { return a.login(t.Context(), []string{"-issuer", "https://idp.example"}) }, 2, usage},
+		{"login with an argument", func(a authEnv) int { return a.login(t.Context(), append(issuer, "extra")) }, 2, usage},
+		{"login with a bad flag", func(a authEnv) int { return a.login(t.Context(), append(issuer, "-nope")) }, 2, usage},
+		{"login on a public address", func(a authEnv) int { return a.login(t.Context(), append(issuer, "-listen", "0.0.0.0:8765")) }, 1, "must be a loopback address"},
+		{"login without a port", func(a authEnv) int { return a.login(t.Context(), append(issuer, "-listen", "127.0.0.1")) }, 1, "must be a loopback address"},
+		{"token of no profile", func(a authEnv) int { return a.print(t.Context(), "token", []string{"-profile", "none"}) }, 1, "switchboard auth:"},
+		{"token with an argument", func(a authEnv) int { return a.print(t.Context(), "token", []string{"extra"}) }, 2, usage},
+		{"token with a bad flag", func(a authEnv) int { return a.print(t.Context(), "token", []string{"-json"}) }, 2, usage},
+		{"proxy without upstream", func(a authEnv) int { return a.proxy(t.Context(), nil) }, 2, usage},
+		{"proxy with an argument", func(a authEnv) int { return a.proxy(t.Context(), append(edge, "extra")) }, 2, usage},
+		{"proxy with a bad flag", func(a authEnv) int { return a.proxy(t.Context(), append(edge, "-nope")) }, 2, usage},
+		{"proxy to plain http", func(a authEnv) int { return a.proxy(t.Context(), []string{"-upstream", "http://edge.example/sb"}) }, 1, "must be an https address"},
+		{"proxy to no host", func(a authEnv) int { return a.proxy(t.Context(), []string{"-upstream", "https:///sb"}) }, 1, "must be an https address"},
+		{"proxy to a bad address", func(a authEnv) int { return a.proxy(t.Context(), []string{"-upstream", "https://edge.example/%zz"}) }, 1, "must be an https address"},
+		{"proxy on a public port", func(a authEnv) int { return a.proxy(t.Context(), append(edge, "-listen", "0.0.0.0:1")) }, 1, "must be a loopback address"},
+		{"proxy without a port", func(a authEnv) int { return a.proxy(t.Context(), append(edge, "-listen", "127.0.0.1")) }, 1, "must be a loopback address"},
+		{"proxy without a sign-in", func(a authEnv) int { return a.proxy(t.Context(), append(edge, "-listen", "127.0.0.1:0")) }, 1, "switchboard auth:"},
 	} {
-		if code == 0 {
-			t.Errorf("%s = 0", name)
+		a, _, errs := testAuth(t, http.DefaultClient)
+		if code := c.run(a); code != c.code || !strings.Contains(errs.String(), c.want) {
+			t.Errorf("%s = %d %q, want %d %q", c.name, code, errs, c.code, c.want)
 		}
 	}
 	var stderr bytes.Buffer
 	if code := run(t.Context(), []string{"auth", "nothing"}, &bytes.Buffer{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "auth login") {
 		t.Errorf("auth nothing = %d %s", code, stderr.String())
+	}
+	stderr.Reset()
+	if code := run(t.Context(), []string{"auth"}, &bytes.Buffer{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "auth login") {
+		t.Errorf("auth = %d %s", code, stderr.String())
+	}
+}
+
+// opener is a stderr that opens the sign-in address of the browser sign-in, as the user's browser would.
+type opener struct {
+	t    *testing.T
+	hc   *http.Client
+	text strings.Builder
+}
+
+func (o *opener) Write(p []byte) (int, error) {
+	o.text.Write(p)
+	for line := range strings.Lines(string(p)) {
+		if u := strings.TrimSpace(line); strings.HasPrefix(u, "http") {
+			go func() {
+				req, _ := http.NewRequestWithContext(o.t.Context(), http.MethodGet, u, nil)
+				if resp, err := o.hc.Do(req); err == nil {
+					_ = resp.Body.Close()
+				}
+			}()
+		}
+	}
+	return len(p), nil
+}
+
+func TestAuthLoginWithBrowserSkipsTheDeviceGrant(t *testing.T) {
+	t.Parallel()
+	idp := deviceProvider(t)
+	a, out, _ := testAuth(t, idp.Client())
+	o := &opener{t: t, hc: http.DefaultClient}
+	a.stderr = o
+
+	code := a.login(t.Context(), []string{"-issuer", idp.URL, "-client-id", "cli", "-browser", "-listen", "127.0.0.1:0"})
+
+	if code != 0 || strings.Contains(o.text.String(), "enter the code") || !strings.Contains(o.text.String(), "ssh -L 0:127.0.0.1:0") {
+		t.Fatalf("login = %d, %s", code, o.text.String())
+	}
+	out.Reset()
+	if code := a.print(t.Context(), "token", nil); code != 0 || out.String() != "tok-1\n" {
+		t.Errorf("token = %d %q", code, out)
 	}
 }
 
