@@ -183,7 +183,15 @@ func TestAuthProxyRunsUntilTheContextEnds(t *testing.T) {
 
 	code := a.proxy(ctx, []string{"-upstream", "https://edge.example/sb", "-listen", addr})
 
-	if code != 0 {
-		t.Errorf("proxy = %d %s", code, errs)
+	secret, err := a.store.ProxySecret("default")
+	if code != 0 || err != nil || !strings.Contains(errs.String(), "Proxy on http://"+addr+"/"+secret+", to https://edge.example/sb") {
+		t.Errorf("proxy = %d %s %v", code, errs, err)
+	}
+	// A new sign-in keeps the secret, so the client's address stays the same.
+	if code := a.login(t.Context(), []string{"-issuer", idp.URL, "-client-id", "cli"}); code != 0 {
+		t.Fatalf("login again = %d %s", code, errs)
+	}
+	if again, _ := a.store.ProxySecret("default"); again != secret {
+		t.Errorf("the secret changed at a new sign-in: %q, was %q", again, secret)
 	}
 }

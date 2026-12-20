@@ -24,6 +24,9 @@ type Profile struct {
 	ClientID string   `json:"clientId"`
 	Scope    string   `json:"scope"`
 	Token    Token    `json:"token"`
+	// ProxySecret is the first part of each path that the local proxy takes for this profile (Proxy). A new
+	// sign-in keeps it, so that a client's proxy address stays the same.
+	ProxySecret string `json:"proxySecret,omitempty"`
 }
 
 // Store is the folder of the profiles.
@@ -123,4 +126,14 @@ func (s Store) Fresh(ctx context.Context, c *Client, name string) (string, error
 	}
 	p.Token = t
 	return t.AccessToken, s.Save(name, p)
+}
+
+// ProxySecret gives the proxy secret of a profile. It makes one, and saves it, when the profile has none.
+func (s Store) ProxySecret(name string) (string, error) {
+	p, err := s.Load(name)
+	if err != nil || p.ProxySecret != "" {
+		return p.ProxySecret, err
+	}
+	p.ProxySecret = random()
+	return p.ProxySecret, s.Save(name, p)
 }

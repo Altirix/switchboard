@@ -962,7 +962,7 @@ Use the way that the client supports:
 
 1. A client with its own OAuth sign-in for MCP needs none of this. It finds the provider through the edge.
 2. A client that runs a command for its headers uses `switchboard auth header -json`.
-3. A client that takes a static header only uses `auth proxy`, and the address `http://127.0.0.1:8770/<project>/mcp`.
+3. A client that takes a static header only uses `auth proxy`, and the address `http://127.0.0.1:8770/<secret>/<project>/mcp`. The proxy prints the address with the secret when it starts.
 4. A script uses `auth token`.
 
 On a machine without a browser, the device grant is the simplest. Without it, forward the redirect's port first, such
@@ -970,6 +970,11 @@ as with `ssh -L 8765:127.0.0.1:8765 <host>`. Then open the address that `login` 
 
 The proxy listens on a loopback address only, because it adds your token to each request. It removes the client's own
 `Authorization`, cookies and identity headers. A refresh that the provider refuses ends in 401: run `login` again.
+
+Other users of the machine can reach a loopback address too. So can a web page, through DNS rebinding. So the path must
+start with the profile's secret, and the `Host` must be a loopback name. Else it
+answers 404 or 421. The secret is in the profile file, which only you can read. A new `login` keeps it. Give the
+address with the secret to your client only.
 
 ## 11. Units
 

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -300,8 +301,9 @@ func TestTheProxyAddsTheTokenAndDropsTheClientsCredentials(t *testing.T) {
 	}))
 	t.Cleanup(edge.Close)
 	up, _ := url.Parse(edge.URL + "/sb/")
-	h := Proxy(up, func(context.Context) (string, error) { return "tok", nil })
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/app/mcp", strings.NewReader("{}"))
+	h := Proxy(up, "s3cret", func(context.Context) (string, error) { return "tok", nil })
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/s3cret/app/mcp", strings.NewReader("{}"))
+	req.Host = "127.0.0.1:8770"
 	req.Header.Set("Authorization", "Bearer agent-own")
 	req.Header.Set("X-Switchboard-User", "mallory")
 	req.Header.Set("Cookie", "a=b")
@@ -318,13 +320,81 @@ func TestTheProxyAddsTheTokenAndDropsTheClientsCredentials(t *testing.T) {
 func TestTheProxyAnswers401WithoutAToken(t *testing.T) {
 	t.Parallel()
 	up, _ := url.Parse("http://127.0.0.1:1/")
-	h := Proxy(up, func(context.Context) (string, error) { return "", ErrNoProfile })
+	h := Proxy(up, "s3cret", func(context.Context) (string, error) { return "", ErrNoProfile })
 	w := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/s3cret/x", nil)
+	req.Host = "localhost:8770"
 
-	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/x", nil))
+	h.ServeHTTP(w, req)
 
 	if w.Code != http.StatusUnauthorized {
 		t.Errorf("code = %d", w.Code)
+	}
+}
+
+// TestTheProxyTakesOnlyItsSecretAndALoopbackHost: another user of the machine does not know the secret, and a web
+// page that reaches the proxy through DNS rebinding sends its own host name.
+func TestTheProxyTakesOnlyItsSecretAndALoopbackHost(t *testing.T) {
+	t.Parallel()
+	var paths []string
+	edge := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { paths = append(paths, r.URL.Path) }))
+	t.Cleanup(edge.Close)
+	up, _ := url.Parse(edge.URL + "/sb")
+	calls := 0
+	h := Proxy(up, "s3cret", func(context.Context) (string, error) { calls++; return "tok", nil })
+	for _, c := range []struct {
+		host, path string
+		want       int
+	}{
+		{"127.0.0.1:8770", "/s3cret/app/mcp", http.StatusOK},
+		{"localhost:8770", "/s3cret", http.StatusOK},
+		{"[::1]:8770", "/s3cret/", http.StatusOK},
+		{"localhost", "/s3cret/app/mcp", http.StatusOK},
+		{"127.0.0.1:8770", "/app/mcp", http.StatusNotFound},
+		{"127.0.0.1:8770", "/s3cre/app/mcp", http.StatusNotFound},
+		{"127.0.0.1:8770", "/s3cretx/app/mcp", http.StatusNotFound},
+		{"127.0.0.1:8770", "/", http.StatusNotFound},
+		{"attacker.example:8770", "/s3cret/app/mcp", http.StatusMisdirectedRequest},
+		{"127.0.0.1.attacker.example", "/s3cret/app/mcp", http.StatusMisdirectedRequest},
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, c.path, nil)
+		req.Host = c.host
+		w := httptest.NewRecorder()
+
+		h.ServeHTTP(w, req)
+
+		if w.Code != c.want {
+			t.Errorf("%s %s = %d, want %d", c.host, c.path, w.Code, c.want)
+		}
+	}
+	if want := []string{"/sb/app/mcp", "/sb/", "/sb/", "/sb/app/mcp"}; calls != 4 || !slices.Equal(paths, want) {
+		t.Errorf("the edge got %v after %d tokens, want %v", paths, calls, want)
+	}
+	open := Proxy(up, "", func(context.Context) (string, error) { return "tok", nil })
+	w := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "//app/mcp", nil)
+	req.Host = "127.0.0.1"
+	open.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Errorf("a proxy with no secret took a request: %d", w.Code)
+	}
+}
+
+func TestTheProxySecretIsMadeOnceAndKept(t *testing.T) {
+	t.Parallel()
+	s := Store{Dir: filepath.Join(t.TempDir(), "auth")}
+	if _, err := s.ProxySecret("lab"); !errors.Is(err, ErrNoProfile) {
+		t.Fatalf("secret of no profile: %v", err)
+	}
+	if err := s.Save("lab", Profile{ClientID: "cli"}); err != nil {
+		t.Fatal(err)
+	}
+
+	first, err1 := s.ProxySecret("lab")
+	again, err2 := s.ProxySecret("lab")
+
+	if err1 != nil || err2 != nil || len(first) < 40 || again != first {
+		t.Errorf("secrets %q %q, %v %v; want one long secret, kept", first, again, err1, err2)
 	}
 }
 

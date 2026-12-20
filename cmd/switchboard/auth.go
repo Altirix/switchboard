@@ -24,7 +24,8 @@ const authUsage = `usage:
   switchboard auth token [-profile default]                      print a fresh access token
   switchboard auth header [-profile default] [-json]             print the Authorization header
   switchboard auth proxy -upstream <url> [-listen 127.0.0.1:8770] [-profile default]
-                                                                 a local MCP proxy that adds the token
+                                                                 a local MCP proxy that adds the token, on
+                                                                 http://<listen>/<the profile's secret>
 
 login uses the provider's device grant when it has one, else a browser sign-in on a loopback address.
 The tokens are in $XDG_CONFIG_HOME/switchboard/auth (or ~/.config/switchboard/auth), mode 0600.`
@@ -141,7 +142,11 @@ func (a authEnv) login(ctx context.Context, args []string) int {
 	if err != nil {
 		return a.fail(err)
 	}
-	if err := a.store.Save(*profile, signin.Profile{Issuer: *issuer, Provider: p, ClientID: *clientID, Scope: *scope, Token: tok}); err != nil {
+	saved := signin.Profile{Issuer: *issuer, Provider: p, ClientID: *clientID, Scope: *scope, Token: tok}
+	if old, err := a.store.Load(*profile); err == nil {
+		saved.ProxySecret = old.ProxySecret
+	}
+	if err := a.store.Save(*profile, saved); err != nil {
 		return a.fail(err)
 	}
 	_, _ = fmt.Fprintf(a.stderr, "Signed in. Profile %s is saved.\n", *profile)
@@ -196,20 +201,22 @@ func (a authEnv) proxy(ctx context.Context, args []string) int {
 	if host, _, err := net.SplitHostPort(*listen); err != nil || !net.ParseIP(host).IsLoopback() {
 		return a.fail(fmt.Errorf("-listen %q must be a loopback address with a port: the proxy adds your token", *listen))
 	}
-	if _, err := a.store.Load(*profile); err != nil {
+	secret, err := a.store.ProxySecret(*profile)
+	if err != nil {
 		return a.fail(err)
 	}
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", *listen)
 	if err != nil {
 		return a.fail(err)
 	}
-	h := signin.Proxy(up, func(ctx context.Context) (string, error) { return a.store.Fresh(ctx, a.client(), *profile) })
+	h := signin.Proxy(up, secret, func(ctx context.Context) (string, error) { return a.store.Fresh(ctx, a.client(), *profile) })
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: authTimeout}
 	go func() {
 		<-ctx.Done()
 		_ = srv.Close()
 	}()
-	_, _ = fmt.Fprintf(a.stderr, "Proxy on http://%s, to %s\n", ln.Addr(), up)
+	// The address holds the secret: give it to the client as its MCP address, and to no one else.
+	_, _ = fmt.Fprintf(a.stderr, "Proxy on http://%s/%s, to %s\n", ln.Addr(), secret, up)
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return a.fail(err)
 	}
