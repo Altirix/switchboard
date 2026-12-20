@@ -418,6 +418,16 @@ func TestTheIdentityScopeIsSbByDefault(t *testing.T) {
 	}
 }
 
+func TestAWebKindCannotHoldData(t *testing.T) {
+	t.Parallel()
+
+	_, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","kinds":{"p":{"web":true,"data":true,"server":{"command":["/bin/x"]}}}}`))
+
+	if err == nil || !strings.Contains(err.Error(), "web cannot go with data") {
+		t.Errorf("err = %v, want a refusal of a web kind with data", err)
+	}
+}
+
 func TestAnUnknownScopesModeIsRefused(t *testing.T) {
 	t.Parallel()
 

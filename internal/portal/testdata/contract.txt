@@ -31,6 +31,7 @@
     kind: string
     pushes (omitempty): bool
     data (omitempty): bool
+    web (omitempty): bool
     live (omitempty): int
     parked (omitempty): int
     max (omitempty): int
@@ -187,6 +188,7 @@
       maxBytes (omitempty): int64
     }
     data (omitempty): bool
+    web (omitempty): bool
     tools: int
     live: int
     limits (omitempty): ?{
@@ -679,6 +681,7 @@ map[string]string
       maxBytes (omitempty): int64
     }
     data (omitempty): bool
+    web (omitempty): bool
     tools: int
     live: int
     limits (omitempty): ?{
@@ -800,6 +803,7 @@ map[string]string
       maxBytes (omitempty): int64
     }
     data (omitempty): bool
+    web (omitempty): bool
     tools: int
     live: int
     limits (omitempty): ?{
@@ -920,6 +924,7 @@ map[string]string
       maxBytes (omitempty): int64
     }
     data (omitempty): bool
+    web (omitempty): bool
     tools: int
     live: int
     limits (omitempty): ?{
@@ -1042,6 +1047,7 @@ map[string]string
       maxBytes (omitempty): int64
     }
     data (omitempty): bool
+    web (omitempty): bool
     tools: int
     live: int
     limits (omitempty): ?{
@@ -1191,6 +1197,7 @@ map[string]string
       maxBytes (omitempty): int64
     }
     data (omitempty): bool
+    web (omitempty): bool
     tools: int
     live: int
     limits (omitempty): ?{
@@ -1366,6 +1373,7 @@ map[string]string
       maxBytes (omitempty): int64
     }
     data (omitempty): bool
+    web (omitempty): bool
     tools: int
     live: int
     limits (omitempty): ?{

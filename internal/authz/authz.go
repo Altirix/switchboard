@@ -21,6 +21,8 @@ type Project struct {
 	// Pushes is true when the project's kind pushes to git through the relay. Data is true when its kind holds the
 	// owner's private data.
 	Pushes, Data bool
+	// Web is true when the project's kind reads the web, as a web profile does.
+	Web bool
 }
 
 // Facts is what the hub knows of one host.
