@@ -344,6 +344,20 @@ jobs:
       - name: Short load run
         run: make load | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # The hub's scope check behind a real agentgateway with its extAuthz policy and a signed token, as in
+  # docs/gateway.md, section 10.4. It fails when a scope or a user is wrong, or a forged header gets through.
+  extauthz:
+    if: ${{ (github.event_name != 'push' || github.ref == 'refs/heads/main') && !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: The scope check behind agentgateway
+        run: make extauthz
+
   # ---- release tier: the full slow checks ------------------------------------------------------------------------
   # The mutation shards are the longest jobs, so they start first. The other slow jobs wait for static and test, so
   # they do not take the runners that the shards need.
