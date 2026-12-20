@@ -1,33 +1,24 @@
 package cache
 
 import (
-	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"log/slog"
-	"os"
 	"path/filepath"
-	"strings"
-	"sync"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/build"
-	"github.com/Altirix/switchboard/internal/cap/kit"
-	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/store"
 )
 
 // The states of an entry.
 const (
-	StateNone     = "none"
-	StateBuilding = "building"
-	StateReady    = "ready"
-	StateFailed   = "failed"
+	StateNone     = build.StateNone
+	StateBuilding = build.StateBuilding
+	StateReady    = build.StateReady
+	StateFailed   = build.StateFailed
 )
 
 // Entry is the cache of one sample for one profile and version.
@@ -58,58 +49,28 @@ type Manifest struct {
 }
 
 // ManifestFile is the name of an entry's manifest.
-const ManifestFile = "manifest.json"
-
-// job is a build that runs or failed, by entry folder.
-type job struct {
-	started time.Time
-	done    bool
-	err     error
-}
+const ManifestFile = build.ManifestFile
 
 // Manager builds and finds the cache entries of every project of a gateway.
 type Manager struct {
+	*build.Builder
 	cfg   *gateway.Config
 	store *store.Store
-	// Log gets the start and end of each build.
-	Log *slog.Logger
-	// Now is the clock. Tests change it.
-	Now func() time.Time
-
-	// ctx outlives the request that starts a build: a build ends by its timeout, not with its request.
-	ctx   context.Context //nolint:containedctx // A build runs after its request ends.
-	slots chan struct{}
-	mu    sync.Mutex
-	jobs  map[string]*job
-	wg    sync.WaitGroup
 }
 
 // maxBuilds is how many builds run at once on one gateway.
 const maxBuilds = 2
 
-var opened kit.PerDir[Manager]
-
-// Open gives the manager of a gateway config. Every caller with the same state folder gets the same Manager.
-func Open(cfg *gateway.Config) *Manager {
-	return opened.Get(cfg.StateDir, func(string) *Manager {
-		return &Manager{
-			cfg: cfg, store: storecap.Open(cfg), Log: slog.New(slog.DiscardHandler), Now: time.Now, ctx: context.Background(),
-			slots: make(chan struct{}, maxBuilds), jobs: map[string]*job{},
-		}
-	})
-}
-
-// Wait returns when no build runs.
-func (m *Manager) Wait() { m.wg.Wait() }
-
-func (m *Manager) projectDir(project string) string {
-	return filepath.Join(m.cfg.StateDir, "projects", project)
+// NewManager makes the cache manager of a gateway, which finds the samples in samples. Main makes one, for every
+// kind and the portal.
+func NewManager(cfg *gateway.Config, samples *store.Store) *Manager {
+	return &Manager{Builder: build.NewBuilder(cfg, maxBuilds), cfg: cfg, store: samples}
 }
 
 // key is the folder of an entry.
 func (m *Manager) key(p gateway.Project, c *gateway.CacheConfig, sum string) string {
 	v := sha256.Sum256([]byte(c.Version))
-	return filepath.Join(m.projectDir(p.Name), "cache", sum, c.Profile+"-"+hex.EncodeToString(v[:6]))
+	return filepath.Join(gateway.ProjectDir(m.cfg.StateDir, p.Name), "cache", sum, c.Profile+"-"+hex.EncodeToString(v[:6]))
 }
 
 // sample gives the cache config of a project's kind and one of its samples.
@@ -128,71 +89,44 @@ func (m *Manager) Entry(p gateway.Project, name string) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
-	return m.entry(p, c, s), nil
+	dir := m.key(p, c, s.SHA256)
+	return entry(c, s, dir, m.State(dir)), nil
 }
 
-func (m *Manager) entry(p gateway.Project, c *gateway.CacheConfig, s store.Sample) Entry {
-	dir := m.key(p, c, s.SHA256)
-	e := Entry{Sample: s.Name, SHA256: s.SHA256, Profile: c.Profile, Version: c.Version, State: StateNone}
-	if b, err := os.ReadFile(filepath.Join(dir, ManifestFile)); err == nil { //nolint:gosec // G304: the path is in the state folder.
-		var man Manifest
-		if json.Unmarshal(b, &man) == nil {
-			e.State, e.Path, e.Files, e.Bytes, e.Built = StateReady, dir, len(man.Files), man.Bytes, man.Built
-			return e
-		}
+func entry(c *gateway.CacheConfig, s store.Sample, dir string, st build.State) Entry {
+	e := Entry{
+		Sample: s.Name, SHA256: s.SHA256, Profile: c.Profile, Version: c.Version, State: st.State,
+		Files: len(st.Files), Bytes: st.Bytes, Built: st.Built, Started: st.Started, Error: st.Error,
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if j := m.jobs[dir]; j != nil {
-		e.Started = j.started
-		switch {
-		case !j.done:
-			e.State = StateBuilding
-		case j.err != nil:
-			e.State, e.Error = StateFailed, j.err.Error()
-		}
+	if st.State == StateReady {
+		e.Path = dir
 	}
 	return e
 }
 
-// Build starts the build of a sample's entry, unless it is ready or building. It does not wait for the build.
-func (m *Manager) Build(p gateway.Project, name string) (Entry, error) {
+// Build starts the build of a sample's entry, unless it is ready or building. It does not wait for the build. run
+// runs the build on the runner, or is nil.
+func (m *Manager) Build(p gateway.Project, name string, run gateway.BuildRunner) (Entry, error) {
 	c, s, err := m.sample(p, name)
 	if err != nil {
 		return Entry{}, err
 	}
-	e := m.entry(p, c, s)
-	if e.State == StateReady || e.State == StateBuilding {
-		return e, nil
-	}
 	dir := m.key(p, c, s.SHA256)
-	j := &job{started: m.Now().UTC()}
-	m.mu.Lock()
-	if old := m.jobs[dir]; old != nil && !old.done {
-		m.mu.Unlock()
-		return m.entry(p, c, s), nil
-	}
-	m.jobs[dir] = j
-	m.mu.Unlock()
-	m.wg.Go(func() {
-		err := m.run(p, c, s, dir)
-		if err != nil {
-			m.Log.Error("cache build failed", "project", p.Name, "sample", s.Name, "error", err.Error())
-		} else {
-			m.Log.Info("cache build done", "project", p.Name, "sample", s.Name, "entry", dir)
-		}
-		m.mu.Lock()
-		j.done, j.err = true, err
-		if err == nil {
-			delete(m.jobs, dir)
-		}
-		m.mu.Unlock()
+	st := m.Start(dir, build.Job{
+		Project: p, Timeout: time.Duration(c.Timeout), MaxBytes: c.MaxBytes,
+		Builder: runner.BuilderCache, Command: c.Command, Env: c.Env,
+		Vars: map[string]string{runner.VarSample: s.Path, runner.VarName: s.Name, runner.VarSHA256: s.SHA256},
+		Manifest: func(files map[string]string, bytes int64, built time.Time) any {
+			return Manifest{Sample: s.Name, SHA256: s.SHA256, Profile: c.Profile, Version: c.Version, Built: built, Files: files, Bytes: bytes}
+		},
+		Log:    []any{"project", p.Name, "sample", s.Name, "entry", dir},
+		Runner: run,
 	})
-	return m.entry(p, c, s), nil
+	return entry(c, s, dir, st), nil
 }
 
 // ErrBuilding refuses to purge an entry while it builds.
-var ErrBuilding = errors.New("the cache of this sample is building: wait for the build to end")
+var ErrBuilding = build.ErrBuilding
 
 // Purge deletes a sample's entry, so the next build makes it again.
 func (m *Manager) Purge(p gateway.Project, name string) error {
@@ -200,62 +134,5 @@ func (m *Manager) Purge(p gateway.Project, name string) error {
 	if err != nil {
 		return err
 	}
-	dir := m.key(p, c, s.SHA256)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if j := m.jobs[dir]; j != nil && !j.done {
-		return ErrBuilding
-	}
-	delete(m.jobs, dir)
-	return os.RemoveAll(dir)
-}
-
-// run builds one entry: it waits for a slot, runs the builder, checks its output and renames it into place. It does
-// not use the context of the request that started the build: a client that goes away must not stop it.
-//
-//nolint:contextcheck,nolintlint // contextcheck reads this to stop at the detached build; nolintlint sees no issue here.
-func (m *Manager) run(p gateway.Project, c *gateway.CacheConfig, s store.Sample, dir string) error {
-	m.slots <- struct{}{}
-	defer func() { <-m.slots }()
-	id := strings.ToUpper(rand.Text())
-	work := build.Dir(m.projectDir(p.Name), id)
-	out := filepath.Join(work, "out")
-	if err := os.MkdirAll(out, 0o770); err != nil { //nolint:gosec // G301: the build's user writes it through the group.
-		return err
-	}
-	defer func() { _ = os.RemoveAll(work) }()
-	ctx, cancel := context.WithTimeout(m.ctx, time.Duration(c.Timeout))
-	defer cancel()
-	repl := strings.NewReplacer("{sample}", s.Path, "{out}", out, "{name}", s.Name, "{sha256}", s.SHA256)
-	cmd := make([]string, len(c.Command))
-	for i, a := range c.Command {
-		cmd[i] = repl.Replace(a)
-	}
-	env := make([]string, 0, len(c.Env))
-	for k, v := range c.Env {
-		env = append(env, k+"="+repl.Replace(v))
-	}
-	if err := build.Exec(ctx, m.cfg, p, id, work, cmd, env); err != nil {
-		return err
-	}
-	files, total, err := build.Files(out, c.MaxBytes)
-	if err != nil {
-		return err
-	}
-	man := Manifest{Files: files, Bytes: total}
-	man.Sample, man.SHA256, man.Profile, man.Version, man.Built = s.Name, s.SHA256, c.Profile, c.Version, m.Now().UTC()
-	b, err := json.MarshalIndent(man, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(out, ManifestFile), append(b, '\n'), 0o640); err != nil { //nolint:gosec // G306: sessions read it through the group.
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(dir), 0o750); err != nil {
-		return err
-	}
-	if err := os.RemoveAll(dir); err != nil {
-		return err
-	}
-	return os.Rename(out, dir)
+	return m.Builder.Purge(m.key(p, c, s.SHA256))
 }

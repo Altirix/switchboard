@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"context"
 	"net/http"
 
 	recordscap "github.com/Altirix/switchboard/internal/cap/records"
@@ -27,17 +28,17 @@ func (p *Portal) recordsProject(name string) (string, error) {
 }
 
 // conflictsOf gives the conflicts of the lead's last merge of records.
-func (p *Portal) conflictsOf(name string) ([]recordscap.FolderConflicts, error) {
+func (p *Portal) conflictsOf(ctx context.Context, name string) ([]recordscap.FolderConflicts, error) {
 	project, err := p.recordsProject(name)
 	if err != nil {
 		return nil, err
 	}
-	st, err := p.opt.Records.State(project)
+	st, err := p.opt.Records.State(ctx, project)
 	return st.Conflicts, err
 }
 
 func (p *Portal) apiConflicts(w http.ResponseWriter, r *http.Request) {
-	list, err := p.conflictsOf(r.PathValue("project"))
+	list, err := p.conflictsOf(r.Context(), r.PathValue("project"))
 	answer(w, http.StatusOK, list, err)
 }
 
@@ -47,11 +48,11 @@ func (p *Portal) pickRecord(r *http.Request, name, id string) error {
 	if err != nil {
 		return err
 	}
-	err = p.opt.Records.Pick(project, id, "owner:"+user(r.Context()), p.opt.Now())
+	err = p.opt.Records.Pick(r.Context(), project, id, "owner:"+user(r.Context()), p.opt.Now())
 	if err = p.record(r, gateway.AuditEntry{Project: project, Action: "record.pick", Target: id}, "refused", err); err != nil {
 		return err
 	}
-	if lead, err := p.opt.Units.LeadOf(project); err == nil && lead != nil {
+	if lead, err := p.opt.Units.LeadOf(r.Context(), project); err == nil && lead != nil {
 		p.srv.NotifySession(project, lead.Session, "the owner picked record "+id+" to win its conflict. Call reduce_records to apply it, then save.")
 	}
 	return nil

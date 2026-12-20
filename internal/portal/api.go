@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Altirix/switchboard/internal/authz"
 	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
 	recordscap "github.com/Altirix/switchboard/internal/cap/records"
 	sharedcap "github.com/Altirix/switchboard/internal/cap/shared"
@@ -53,7 +54,7 @@ func (p *Portal) routes() {
 		p.viewRoutes(m, h)
 	}
 	m.HandleFunc("/", p.notFound)
-	p.mux = m
+	p.mux, p.peerMux = m, p.peerRoutes()
 }
 
 // coreRoutes are the projects, the sessions, the kinds, the audit and the overview.
@@ -155,17 +156,17 @@ func statusOf(err error) int {
 	switch {
 	case errors.Is(err, gateway.ErrNoSession), errors.Is(err, store.ErrNotFound), errors.Is(err, errNoProject),
 		errors.Is(err, unitscap.ErrNotHeld), errors.Is(err, sharedcap.ErrNoChange), errors.Is(err, recordscap.ErrNoConflict), errors.Is(err, render.ErrNotFound),
-		errors.Is(err, gateway.ErrNoKind), errors.Is(err, errNoHost), errors.Is(err, errNoScope):
+		errors.Is(err, gateway.ErrNoKind), errors.Is(err, errNoHost), errors.Is(err, authz.ErrNoScope):
 		return http.StatusNotFound
 	case errors.Is(err, gateway.ErrProjectExists), errors.Is(err, gateway.ErrProjectBusy), errors.Is(err, gateway.ErrProjectChanged),
-		errors.Is(err, store.ErrExists), errors.Is(err, errHostExists), errors.Is(err, errHostNix), errors.Is(err, errScopeExists),
+		errors.Is(err, store.ErrExists), errors.Is(err, errHostExists), errors.Is(err, errHostNix), errors.Is(err, authz.ErrExists),
 		errors.Is(err, cachecap.ErrBuilding), errors.Is(err, gateway.ErrNoRunner):
 		return http.StatusConflict
 	case errors.Is(err, store.ErrTooLarge), errors.Is(err, store.ErrQuota), errors.As(err, &mbe):
 		return http.StatusRequestEntityTooLarge
 	case errors.Is(err, errNoDownload):
 		return http.StatusForbidden
-	case errors.Is(err, store.ErrName), errors.Is(err, store.ErrBadTags), errors.Is(err, store.ErrNotesSize), errors.Is(err, errBadRequest), errors.Is(err, errScopeName):
+	case errors.Is(err, store.ErrName), errors.Is(err, store.ErrBadTags), errors.Is(err, store.ErrNotesSize), errors.Is(err, errBadRequest), errors.Is(err, authz.ErrName), errors.Is(err, authz.ErrInvalid):
 		return http.StatusBadRequest
 	}
 	return http.StatusInternalServerError
@@ -181,9 +182,10 @@ func badRequest(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", errBadRequest, fmt.Sprintf(format, a...))
 }
 
-// problemText is an error's text for a page, without its "bad request" start.
+// problemText is an error's text for a page, without its "bad request" or "invalid scope" start.
 func problemText(err error) string {
-	return strings.TrimPrefix(err.Error(), errBadRequest.Error()+": ")
+	text := strings.TrimPrefix(err.Error(), errBadRequest.Error()+": ")
+	return strings.TrimPrefix(text, authz.ErrInvalid.Error()+": ")
 }
 
 // ProjectInfo is a project as the API gives it.
@@ -227,7 +229,7 @@ func badRequestUnless(err error, keep ...error) error {
 }
 
 func (p *Portal) addProject(r *http.Request, pr gateway.Project) (gateway.Project, error) {
-	added, err := p.srv.AddProject(pr)
+	added, err := p.srv.AddProject(r.Context(), pr)
 	err = p.record(r, gateway.AuditEntry{Project: pr.Name, Action: "project.create", Target: pr.Kind}, "refused", err)
 	return added, badRequestUnless(err, gateway.ErrProjectExists)
 }
@@ -261,7 +263,7 @@ func (p *Portal) updateProject(r *http.Request, name string, edit projectEdit) (
 	if (edit.Name != nil && *edit.Name != pr.Name) || (edit.Kind != nil && *edit.Kind != pr.Kind) {
 		err = errors.New("the name and the kind of a project cannot change: remove the project and add it again")
 	} else {
-		updated, changed, err = p.srv.UpdateProject(pr.Name, edit.ProjectChange)
+		updated, changed, err = p.srv.UpdateProject(r.Context(), pr.Name, edit.ProjectChange)
 	}
 	entry := gateway.AuditEntry{Project: pr.Name, Action: "project.update", Detail: cmp.Or(strings.Join(changed, ", "), "no change")}
 	err = p.record(r, entry, "refused", err)
@@ -275,7 +277,7 @@ func (p *Portal) apiUpdateProject(r *http.Request, edit projectEdit) (any, error
 
 // removeProjectNamed removes a project, then its samples, so that a new project with the same name starts empty.
 func (p *Portal) removeProjectNamed(r *http.Request, name string) error {
-	err := p.srv.RemoveProject(name)
+	err := p.srv.RemoveProject(r.Context(), name)
 	if err == nil {
 		p.projectGone(r, p.cfg.Host, name)
 		err = p.store.RemoveProject(name)
@@ -315,7 +317,7 @@ func (p *Portal) sessionDo(r *http.Request, id, action string) error {
 		}
 		err = p.srv.DiscardParked(id)
 	case "lead", "unlead":
-		err = p.setLead(s, action == "lead")
+		err = p.setLead(r.Context(), s, action == "lead")
 	default:
 		return badRequest("no action %q", action)
 	}

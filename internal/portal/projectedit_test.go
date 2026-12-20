@@ -17,7 +17,7 @@ func TestAProjectChangesThroughTheAPI(t *testing.T) {
 	t.Parallel()
 	// Arrange
 	e := newEnv(t)
-	if _, err := e.srv.AddProject(gateway.Project{Name: "app", Kind: "code", Repo: "git@example.com:o/old.git"}); err != nil {
+	if _, err := e.srv.AddProject(t.Context(), gateway.Project{Name: "app", Kind: "code", Repo: "git@example.com:o/old.git"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -99,7 +99,7 @@ func TestAnEmptySessionFieldGivesTheKindsLimit(t *testing.T) {
 	t.Parallel()
 	// Arrange: the kind code allows 2 sessions.
 	e := newEnv(t)
-	if _, err := e.srv.AddProject(gateway.Project{Name: "app", Kind: "code", MaxSessions: 1}); err != nil {
+	if _, err := e.srv.AddProject(t.Context(), gateway.Project{Name: "app", Kind: "code", MaxSessions: 1}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -167,7 +167,7 @@ func TestOnlyAProjectOfAKindWithProjectsHasTheEditForm(t *testing.T) {
 func relayEnv(t *testing.T) (*env, *httptest.Server) {
 	t.Helper()
 	e := newEnv(t)
-	if _, err := e.srv.AddProject(gateway.Project{Name: "fw", Kind: "flaky", Repo: "git@github.com:owner/fw.git"}); err != nil {
+	if _, err := e.srv.AddProject(t.Context(), gateway.Project{Name: "fw", Kind: "flaky", Repo: "git@github.com:owner/fw.git"}); err != nil {
 		t.Fatal(err)
 	}
 	relayAPI, err := e.srv.NewRelayAPI()
@@ -230,14 +230,14 @@ func TestTheProjectPageTellsTheOwnerToReplaceTheNewKey(t *testing.T) {
 	e, api := relayEnv(t)
 	e.formTo("/local/projects/fw?msg=key-rotation", "/local/projects/fw/deploy-key/rotate", url.Values{"confirm": {"fw"}})
 	contains(t, e.get("/local/projects/fw", http.StatusOK), "Waiting for the relay")
-	k, err := e.srv.DeployKey("fw")
+	k, err := e.deployKey("fw")
 	if err != nil {
 		t.Fatal(err)
 	}
 	pub := publicKey(t)
 
 	// Act
-	e.relayReport(api, `{"type":"deploy_key","project":"fw","detail":"`+pub+`","answers":`+strconv.FormatInt(k.Rotation.Seq, 10)+`}`)
+	e.relayReport(api, `{"type":"deploy_key","project":"fw","detail":"`+pub+`","command":`+strconv.FormatInt(k.Rotation.Command, 10)+`}`)
 
 	// Assert
 	contains(t, e.get("/local/projects/fw", http.StatusOK), htmlText(pub), "Replace it on the git host", "The relay deleted the old key")
@@ -247,13 +247,13 @@ func TestTheProjectPageGivesTheReasonOfAFailedRotation(t *testing.T) {
 	t.Parallel()
 	// Arrange
 	e, api := relayEnv(t)
-	k, err := e.srv.RequestKeyRotation("fw")
+	k, err := e.portal.opt.Relay.RequestKeyRotation(t.Context(), e.mustProject("fw"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// Act
-	e.relayReport(api, `{"type":"key_rotation_failed","project":"fw","detail":"deployKeys is off","answers":`+strconv.FormatInt(k.Rotation.Seq, 10)+`}`)
+	e.relayReport(api, `{"type":"key_rotation_failed","project":"fw","detail":"deployKeys is off","command":`+strconv.FormatInt(k.Rotation.Command, 10)+`}`)
 
 	// Assert
 	contains(t, e.get("/local/projects/fw", http.StatusOK), "Failed", "deployKeys is off")
@@ -268,7 +268,7 @@ func TestANewKeyNeedsTheProjectNameTyped(t *testing.T) {
 	e.formTo("/local/projects/fw?msg=name-mismatch", "/local/projects/fw/deploy-key/rotate", url.Values{"confirm": {"wrong"}})
 
 	// Assert
-	if k, _ := e.srv.DeployKey("fw"); k.Rotation != nil {
+	if k, _ := e.deployKey("fw"); k.Rotation != nil {
 		t.Errorf("rotation = %+v", k.Rotation)
 	}
 }

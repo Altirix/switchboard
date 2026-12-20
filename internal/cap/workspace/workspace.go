@@ -355,14 +355,15 @@ func (f *flight) finish() *syncCall {
 	return f.running
 }
 
-// run emits each request and waits up to SyncWait for its answer, until no request is queued.
+// run asks the relay for each sync and waits up to SyncWait for its answer, until no request is queued. A sync that
+// failed is an answer too: the session starts from the cache as it is.
 func (f *flight) run(base context.Context, call *syncCall) {
 	for call != nil {
-		req := call.s.Emit(gateway.Event{Type: gateway.EventSyncRequested})
 		ctx, cancel := context.WithTimeout(base, SyncWait)
-		_, err := call.s.WaitEvent(ctx, req.Seq-1, func(e gateway.Event) bool {
-			return e.Type == gateway.EventSynced && e.Answers == req.Seq
-		})
+		_, err := call.s.RequestSync(ctx)
+		if ctx.Err() == nil {
+			err = nil
+		}
 		cancel()
 		call.answered = err == nil
 		call = f.finish()

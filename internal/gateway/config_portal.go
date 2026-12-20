@@ -6,9 +6,12 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/Altirix/switchboard/internal/names"
 )
 
 // This file is the portal part of the config (docs/gateway.md, section 10).
@@ -73,6 +76,18 @@ type PortalPeer struct {
 	URL string `json:"url"`
 	// TokenFile holds the token that the peer expects from the hub. It is not in the Nix store.
 	TokenFile string `json:"tokenFile"`
+	// Prefix is the path of the peer's MCP addresses at the edge, such as "/lab". The default is "/<name>". The
+	// edge's check opens the paths of the peer's projects only under it, whatever mcpBase the peer reports.
+	Prefix string `json:"prefix,omitempty"`
+}
+
+// CheckPrefix checks the edge path of a peer: "/" and a clean path, with no "/" at the end.
+func CheckPrefix(prefix string) error {
+	if !strings.HasPrefix(prefix, "/") || len(prefix) < 2 || path.Clean(prefix) != prefix ||
+		strings.ContainsAny(prefix, "*?#%\\ \t\n") {
+		return errors.New("prefix must be a clean path that starts with / and does not end with /, such as /lab")
+	}
+	return nil
 }
 
 // ReadSecret reads a secret file, such as a token. It trims white space and needs at least 16 characters.
@@ -122,7 +137,7 @@ func (p *PortalListener) complete(stateDir string) error {
 	if p.Host == "" {
 		p.Host = "local"
 	}
-	if !ValidName(p.Host) || slices.Contains(reservedHosts, p.Host) {
+	if !names.Valid(p.Host) || slices.Contains(reservedHosts, p.Host) {
 		return fmt.Errorf("portal: host %q: use 1 to 63 of a-z, 0-9 and -, but not %s", p.Host, strings.Join(reservedHosts, " or "))
 	}
 	p.MCPBase = strings.TrimSuffix(p.MCPBase, "/")
@@ -150,7 +165,7 @@ func (p *PortalListener) complete(stateDir string) error {
 // checkProfiles checks the profiles and the key header.
 func (p *PortalListener) checkProfiles() error {
 	for name, pr := range p.Profiles {
-		if !ValidName(name) {
+		if !names.Valid(name) {
 			return fmt.Errorf("portal: profile %q: use 1 to 63 of a-z, 0-9 and -", name)
 		}
 		if len(pr.Paths) == 0 {
@@ -188,6 +203,11 @@ func (p *PortalListener) checkHub() error {
 		if !filepath.IsAbs(peer.TokenFile) {
 			return fmt.Errorf("portal: peer %s: an absolute tokenFile is required", name)
 		}
+		if peer.Prefix != "" {
+			if err := CheckPrefix(peer.Prefix); err != nil {
+				return fmt.Errorf("portal: peer %s: %w", name, err)
+			}
+		}
 	}
 	return nil
 }
@@ -195,7 +215,7 @@ func (p *PortalListener) checkHub() error {
 // CheckPeerName checks the name of a peer on the hub whose own host is self. The name is a path's first part, so it
 // is a valid name, not the hub's own and not a path of the portal.
 func CheckPeerName(name, self string) error {
-	if !ValidName(name) || slices.Contains(reservedHosts, name) || name == self {
+	if !names.Valid(name) || slices.Contains(reservedHosts, name) || name == self {
 		return fmt.Errorf("use a host name of 1 to 63 of a-z, 0-9 and -, not this host's own, and not %s", strings.Join(reservedHosts, " or "))
 	}
 	return nil

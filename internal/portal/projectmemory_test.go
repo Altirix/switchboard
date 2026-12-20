@@ -10,7 +10,7 @@ import (
 func TestANewProjectTakesItsMemoryPerSession(t *testing.T) {
 	t.Parallel()
 	// Arrange
-	e := newBareEnvWith(t, limitedRunner, limitedKinds)
+	e := newLimitedEnv(t)
 
 	// Act
 	status, _ := e.form("/local/projects", url.Values{"name": {"app"}, "kind": {"notes"}, "memoryMax": {"512M"}})
@@ -28,7 +28,7 @@ func TestANewProjectTakesItsMemoryPerSession(t *testing.T) {
 func TestTheProjectFormsSayTheKindsLimits(t *testing.T) {
 	t.Parallel()
 	// Arrange
-	e := newBareEnvWith(t, limitedRunner, limitedKinds)
+	e := newLimitedEnv(t)
 	e.addProject("app", "notes")
 
 	// Act
@@ -66,7 +66,7 @@ func TestAProjectFormRefusesABadMemory(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			// Arrange
-			e := newBareEnvWith(t, limitedRunner, limitedKinds)
+			e := newLimitedEnv(t)
 			e.addProject("app", "notes")
 			form := func(path string, v url.Values) reply {
 				v.Set("csrf", e.portal.token(e.user))

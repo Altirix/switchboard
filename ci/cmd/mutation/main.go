@@ -3,14 +3,17 @@
 // .gremlins.yaml.
 //
 //	mutation names [-config ci/mutation-shards.json]
+//	mutation plan [-config ci/mutation-shards.json] <changed Go file>...
 //	mutation shard [-config ci/mutation-shards.json] <name> <package pattern>...
-//	mutation merge [-config ci/mutation-shards.json] [-thresholds .gremlins.yaml] -o <out.json> <dir>
+//	mutation merge [-config ci/mutation-shards.json] [-thresholds .gremlins.yaml] [-partial] -o <out.json> <dir>
 //
-// names prints the shard names as a JSON list, for a workflow matrix. shard prints the gremlins arguments of one
+// names prints the shard names as a JSON list, for a workflow matrix. plan prints, in the same form, only the shards
+// that take one of the given files, as paths from the module root. A pull request runs only those. shard prints the gremlins arguments of one
 // shard: an -E for each file that another part takes, then its packages. The shard without paths takes every package
 // of the patterns that no other shard takes. A shard with "parts": N splits its one package into N shards, <name>-1
 // to <name>-N, by the number of mutants in its files. merge reads the report mutation-<name>.json of each shard from
-// dir, writes their sum, and fails when the sum is under a threshold.
+// dir, writes their sum, and fails when the sum is under a threshold. With -partial, a shard without a report is left
+// out, because plan did not run it.
 package main
 
 import (
@@ -26,6 +29,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -65,6 +69,7 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 	configPath := f.String("config", "ci/mutation-shards.json", "the shards")
 	thresholds := f.String("thresholds", ".gremlins.yaml", "the gremlins config with the thresholds")
 	outPath := f.String("o", "", "the merged report")
+	partial := f.Bool("partial", false, "leave out a shard that has no report")
 	if err := f.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -82,12 +87,13 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		for i, s := range jobs {
 			names[i] = s.Name
 		}
-		b, err := json.Marshal(names)
+		return printList(out, names)
+	case "plan":
+		names, err := cfg.plan(dir, f.Args())
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintln(out, string(b))
-		return err
+		return printList(out, names)
 	case "shard":
 		if f.NArg() < 2 {
 			return errors.New("usage: mutation shard <name> <package patterns>")
@@ -106,9 +112,19 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		if *outPath == "" || f.NArg() != 1 {
 			return errors.New("usage: mutation merge -o <out.json> <dir>")
 		}
-		return merge(cfg, filepath.Join(dir, f.Arg(0)), filepath.Join(dir, *thresholds), filepath.Join(dir, *outPath), out)
+		return merge(cfg, filepath.Join(dir, f.Arg(0)), filepath.Join(dir, *thresholds), filepath.Join(dir, *outPath), *partial, out)
 	}
-	return fmt.Errorf("unknown command %q: want names, shard or merge", args[0])
+	return fmt.Errorf("unknown command %q: want names, plan, shard or merge", args[0])
+}
+
+// printList prints shard names as a JSON list on one line, for a workflow matrix.
+func printList(out io.Writer, names []string) error {
+	b, err := json.Marshal(names)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, string(b))
+	return err
 }
 
 // check refuses a config with no shards, a name twice, not exactly one shard without paths, or parts that do not
@@ -183,6 +199,40 @@ func (c shardsConfig) paths(name string, list func() ([]string, error)) ([]strin
 		return nil, fmt.Errorf("shard %q has no packages", name)
 	}
 	return out, nil
+}
+
+// plan gives the names of the shards, as they run, that take one of the files. A part takes only the files that its
+// split gives it. The list is never nil, so that it prints as [] for a workflow matrix.
+func (c shardsConfig) plan(dir string, files []string) ([]string, error) {
+	names := []string{}
+	for _, s := range c.jobs() {
+		var part []string
+		if s.part > 0 {
+			parts, err := split(filepath.Join(dir, s.Paths[0]), s.Parts)
+			if err != nil {
+				return nil, err
+			}
+			part = parts[s.part-1]
+		}
+		if slices.ContainsFunc(files, func(file string) bool { return c.takes(s, part, file) }) {
+			names = append(names, s.Name)
+		}
+	}
+	return names, nil
+}
+
+// takes reports whether a shard takes a file. part is the file list of a part, or nil for a shard that is not split.
+func (c shardsConfig) takes(s shard, part []string, file string) bool {
+	file = filepath.ToSlash(filepath.Clean(file))
+	pkg := "./" + path.Dir(file)
+	inPaths := func(s shard) bool { return slices.ContainsFunc(s.Paths, func(p string) bool { return covers(p, pkg) }) }
+	switch {
+	case len(s.Paths) == 0:
+		return !slices.ContainsFunc(c.Shards, inPaths)
+	case part != nil:
+		return inPaths(s) && slices.Contains(part, path.Base(file))
+	}
+	return inPaths(s)
 }
 
 // excludes gives the gremlins -E arguments of a part: one for each file of its package that another part takes.
@@ -338,7 +388,7 @@ func percent(n, of int) float64 {
 	return float64(n) * 100 / float64(of)
 }
 
-func merge(cfg shardsConfig, dir, thresholdsPath, outPath string, out io.Writer) error {
+func merge(cfg shardsConfig, dir, thresholdsPath, outPath string, partial bool, out io.Writer) error {
 	efficacy, coverage, err := readThresholds(thresholdsPath)
 	if err != nil {
 		return err
@@ -347,7 +397,11 @@ func merge(cfg shardsConfig, dir, thresholdsPath, outPath string, out io.Writer)
 	fmt.Fprintln(out, "| Shard | Killed | Lived | Not covered | Efficacy |\n|---|---:|---:|---:|---:|")
 	for _, s := range cfg.jobs() {
 		var r report
-		if err := cliutil.ReadJSON(filepath.Join(dir, "mutation-"+s.Name+".json"), &r); err != nil {
+		err := cliutil.ReadJSON(filepath.Join(dir, "mutation-"+s.Name+".json"), &r)
+		if partial && errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
 			return fmt.Errorf("shard %s: %w", s.Name, err)
 		}
 		fmt.Fprintf(out, "| %s | %d | %d | %d | %.2f%% |\n", s.Name, r.Killed, r.Lived, r.NotCovered, r.TestEfficacy)

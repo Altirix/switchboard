@@ -10,7 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/gate"
+	"github.com/Altirix/switchboard/internal/names"
 	"github.com/Altirix/switchboard/internal/units"
 )
 
@@ -119,7 +121,7 @@ type CacheConfig struct {
 	// Version names the builder's tool versions. A new version makes new entries.
 	Version string `json:"version"`
 	// Timeout ends a build that takes longer. The default is 30m.
-	Timeout Duration `json:"timeout,omitempty"`
+	Timeout conf.Duration `json:"timeout,omitempty"`
 	// MaxBytes is the largest entry. The default is 4 GiB.
 	MaxBytes int64 `json:"maxBytes,omitempty"`
 	// OnUpload builds the cache of each sample when it is uploaded.
@@ -138,11 +140,11 @@ func (c *CacheConfig) complete() error {
 	if c.Profile == "" {
 		c.Profile = "default"
 	}
-	if !ValidName(c.Profile) {
+	if !names.Valid(c.Profile) {
 		return fmt.Errorf("cache.profile %q: use 1 to 63 of a-z, 0-9 and -", c.Profile)
 	}
 	if c.Timeout == 0 {
-		c.Timeout = Duration(30 * time.Minute)
+		c.Timeout = conf.Duration(30 * time.Minute)
 	}
 	if c.MaxBytes == 0 {
 		c.MaxBytes = 4 << 30
@@ -220,7 +222,7 @@ func (r *RecordsConfig) complete(hasStore bool) error {
 		return errors.New("records.tools is empty")
 	}
 	for _, t := range r.Tools {
-		if t.Tool == "" || t.Addr == "" || t.Value == "" || !ValidName(t.Record) {
+		if t.Tool == "" || t.Addr == "" || t.Value == "" || !names.Valid(t.Record) {
 			return fmt.Errorf("records.tools: %+v needs a tool, an addr, a value, and a record of a-z, 0-9 and -", t)
 		}
 	}

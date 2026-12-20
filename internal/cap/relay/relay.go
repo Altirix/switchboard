@@ -1,6 +1,3 @@
-// Package relay is the gateway side of the relay capability (docs/design.md, section 8.4). The relay itself runs
-// elsewhere, as "switchboard relay": it pulls session branches from the gateway and pushes them to the remote. This
-// capability makes the end path wait until the relay has pushed the session's last commit, or refused it.
 package relay
 
 import (
@@ -13,92 +10,79 @@ import (
 	"github.com/Altirix/switchboard/internal/gateway"
 )
 
-// Name is the capability's name.
+// Name is the capability's name in a kind's capability list.
 const Name = "relay"
 
-// PushWait is how long the end path waits for the relay's report on the last commit. When it does not come, the
-// session is parked and keeps its clone.
+// PushWait is how long the end path waits for the relay's report on the last commit.
 var PushWait = 5 * time.Minute
 
-// Capability waits for pushes.
-type Capability struct{}
+// Capability is the relay capability of one kind. The book holds the relay's reports.
+type Capability struct {
+	book *Book
+}
 
-// New makes the capability for a kind.
-func New(gateway.CapabilityEnv) (gateway.Capability, error) { return Capability{}, nil }
+// New gives the capability's factory. Every kind shares the book.
+func New(book *Book) gateway.Factory {
+	return func(gateway.CapabilityEnv) (gateway.Capability, error) { return Capability{book: book}, nil }
+}
 
 // Name gives the capability's name.
 func (Capability) Name() string { return Name }
 
-// End waits for the relay's report on the commit that the workspace published last.
-func (Capability) End(ctx context.Context, s *gateway.Session, _ string) error {
-	return WaitPushed(ctx, s)
+// End waits for the relay's report on the last published commit. A refusal or no report parks the session, so its
+// work stays.
+func (c Capability) End(ctx context.Context, s *gateway.Session, _ string) error {
+	return c.book.WaitPushed(ctx, s)
 }
 
-// WaitPushed waits up to PushWait for the relay's report on the commit that the session published last. It gives an
-// error when no report comes or the relay refused the commit, and nil when the session published nothing.
-func WaitPushed(ctx context.Context, s *gateway.Session) error {
-	branch, commit, seq, ok := workspace.Published(s)
+// WaitPushed waits until the relay pushed the session's last published commit, for at most PushWait. A session that
+// published nothing waits for nothing.
+func (b *Book) WaitPushed(ctx context.Context, s *gateway.Session) error {
+	branch, commit, _, ok := workspace.Published(s)
 	if !ok {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, PushWait)
 	defer cancel()
-	e, err := s.WaitEvent(ctx, seq, func(e gateway.Event) bool { return answers(e, branch, commit) })
-	if err != nil {
+	p, err := b.WaitPush(ctx, s.Project().Name, branch, func(p Push) bool { return answers(p, commit) })
+	switch {
+	case err != nil:
 		return fmt.Errorf("no report from the relay on %s of branch %s: %w", kit.Short(commit), branch, err)
-	}
-	if e.Type == gateway.EventPushRefused {
-		return fmt.Errorf("the relay refused %s of branch %s: %s", kit.Short(commit), branch, e.Detail)
+	case !p.Pushed:
+		return fmt.Errorf("the relay refused %s of branch %s: %s", kit.Short(commit), branch, p.Detail)
 	}
 	return nil
 }
 
-// Status gives the relay's last report on the session's branch.
-func (Capability) Status(s *gateway.Session) any {
+// Status adds the push state of the last published commit to workspace_status.
+func (c Capability) Status(s *gateway.Session) any {
 	branch, commit, _, ok := workspace.Published(s)
 	if !ok {
 		return map[string]any{"push": "nothing published yet"}
 	}
-	return map[string]any{"push": pushState(s, branch, commit)}
-}
-
-// answers reports whether e is the relay's report on commit of branch. A refusal with no commit refuses the branch
-// name itself, so it answers every commit of the branch.
-func answers(e gateway.Event, branch, commit string) bool {
-	switch e.Type {
-	case gateway.EventBranchPushed:
-		return e.Branch == branch && e.Commit == commit
-	case gateway.EventPushRefused:
-		return e.Branch == branch && (e.Commit == commit || e.Commit == "")
-	}
-	return false
-}
-
-func pushState(s *gateway.Session, branch, commit string) string {
-	// The newest report wins. A zero wait reads what the log holds now.
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	state := "waiting for the relay"
-	seq := int64(0)
-	for {
-		e, err := s.WaitEvent(ctx, seq, func(e gateway.Event) bool {
-			return (e.Type == gateway.EventBranchPushed || e.Type == gateway.EventPushRefused) && e.Branch == branch
-		})
-		if err != nil {
-			return state
-		}
-		seq = e.Seq
-		state = describe(e, commit)
-	}
-}
-
-func describe(e gateway.Event, commit string) string {
+	p, found, err := c.book.LastPush(context.Background(), s.Project().Name, branch)
 	switch {
-	case e.Type == gateway.EventPushRefused && (e.Commit == commit || e.Commit == ""):
-		return "refused: " + e.Detail
-	case e.Type == gateway.EventPushRefused:
+	case err != nil:
+		return map[string]any{"push": "cannot read the relay's report: " + err.Error()}
+	case !found:
+		return map[string]any{"push": "waiting for the relay"}
+	}
+	return map[string]any{"push": describe(p, commit)}
+}
+
+// answers reports whether a report is the answer on commit: its push, or a refusal of it. A refusal with no commit
+// is of the branch as a whole, so it answers too.
+func answers(p Push, commit string) bool {
+	return p.Commit == commit || !p.Pushed && p.Commit == ""
+}
+
+func describe(p Push, commit string) string {
+	switch {
+	case !p.Pushed && answers(p, commit):
+		return "refused: " + p.Detail
+	case !p.Pushed:
 		return "an older commit was refused; waiting for the relay"
-	case e.Commit == commit:
+	case p.Commit == commit:
 		return "pushed"
 	default:
 		return "an older commit was pushed; waiting for the relay"

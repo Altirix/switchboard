@@ -56,9 +56,9 @@ func TestAPeerSetsNoCookieThroughTheHub(t *testing.T) {
 func TestTheKeyPageOfAPeerProjectHasThePortalsSecurityHeaders(t *testing.T) {
 	t.Parallel()
 	token := hubToken(t, "a-hub-token-of-enough-characters")
-	hub, rea := hubAndPeer(t, token, token)
+	hub, _ := hubAndPeer(t, token, token)
 
-	page := hub.peerForm(rea, "/rea/projects", url.Values{"name": {"fw"}, "kind": {"code"}})
+	page := hub.peerForm("/rea/projects", url.Values{"name": {"fw"}, "kind": {"code"}})
 
 	if !strings.Contains(page.Body, "Copy the key now.") {
 		t.Fatalf("add through the hub's form = %d, want the key page", page.StatusCode)
@@ -117,7 +117,7 @@ func TestAPeerAnswerOverItsLimitMakesNoScope(t *testing.T) {
 	hub := fakePeerHub(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"name":"fw","pad":"` + strings.Repeat("x", maxRecorded) + `"}`))
+		_, _ = w.Write([]byte(`{"name":"fw","pad":"` + strings.Repeat("x", maxPeerAnswer) + `"}`))
 	})
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, hub.web.URL+"/rea/api/v1/projects",
 		strings.NewReader(`{"name":"fw","kind":"code"}`))
@@ -132,10 +132,10 @@ func TestAPeerAnswerOverItsLimitMakesNoScope(t *testing.T) {
 	if err == nil {
 		_ = resp.Body.Close()
 		if resp.StatusCode == http.StatusCreated {
-			t.Errorf("the hub passed on an answer over %d bytes", maxRecorded)
+			t.Errorf("the hub passed on an answer over %d bytes", maxPeerAnswer)
 		}
 	}
-	if _, err := hub.portal.scopes.get("fw"); err == nil {
+	if _, err := hub.portal.scopes.Get("fw"); err == nil {
 		t.Error("the hub made a scope from an answer over its limit")
 	}
 }

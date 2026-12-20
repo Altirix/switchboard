@@ -1,12 +1,11 @@
 package gateway
 
 import (
+	"context"
 	"errors"
-	"maps"
-	"path/filepath"
-	"sync"
 
 	"github.com/Altirix/switchboard/internal/runner"
+	"github.com/Altirix/switchboard/internal/state"
 )
 
 // This file is the limits of each kind's units, which the owner sets in the portal below the cap that Nix sets
@@ -18,13 +17,6 @@ var (
 	// ErrNoRunner refuses limits on a gateway without the runner: only a runner unit has limits.
 	ErrNoRunner = errors.New("the gateway has no runner: only a runner unit has limits")
 )
-
-// RunnerCap is the cap of a kind's units, as systemd writes it, such as "2G" and "512". The runner holds the same
-// cap and refuses a spawn above it, so the gateway's copy is for checks and pages only.
-type RunnerCap struct {
-	MemoryMax string `json:"memoryMax,omitempty"`
-	TasksMax  string `json:"tasksMax,omitempty"`
-}
 
 // KindLimits are the limits of a kind's units: the cap from Nix, and the lower limits that the owner set.
 type KindLimits struct {
@@ -51,44 +43,35 @@ func (k KindLimits) allowed() runner.Limits {
 }
 
 // limitBook holds the limits that the owner set, by kind.
-type limitBook struct {
-	path string
-	mu   sync.Mutex
-	set  map[string]runner.Limits
+// kindLimits holds the owner's limits of each kind, by kind name.
+var kindLimits state.Coll[runner.Limits] = "kind-limits"
+
+// loadLimits moves an old limits.json into the store.
+func loadLimits(ctx context.Context, st *state.Store, stateDir string) error {
+	return st.Import(ctx, stateDir, "limits.json", func(tx *state.Tx, b []byte) error {
+		var f struct {
+			Kinds map[string]runner.Limits `json:"kinds"`
+		}
+		if err := decodeV1(b, "limits", &f); err != nil {
+			return err
+		}
+		for kind, l := range f.Kinds {
+			if err := kindLimits.Put(tx, kind, l); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
-type limitsFile struct {
-	Version int                      `json:"version"`
-	Kinds   map[string]runner.Limits `json:"kinds"`
-}
-
-// loadLimits reads limits.json. A missing file means no limits. A kind that the config no longer has is kept, so
-// its limits come back with it.
-func loadLimits(stateDir string) (*limitBook, error) {
-	path := filepath.Join(stateDir, "limits.json")
-	var f limitsFile
-	if err := readStateFile(path, "limits", &f); err != nil {
-		return nil, err
-	}
-	if f.Kinds == nil {
-		f.Kinds = map[string]runner.Limits{}
-	}
-	return &limitBook{path: path, set: f.Kinds}, nil
-}
-
-// capOf gives the cap of a kind's units: from the runner's part of the config, or from what the kind's remote runner
-// said when it last connected. It reports false when no runner runs the kind.
+// capOf gives the cap of a kind's units, as the kind's runner said when it last connected. It reports false when no
+// runner runs the kind.
 func (s *Server) capOf(kind string) (runner.Limits, bool) {
 	k := s.kinds[kind]
-	switch {
-	case k == nil:
-		return runner.Limits{}, false
-	case k.runner != "":
-		return s.runners.capOf(k.runner, kind), true
-	case s.cfg.Runner == nil:
+	if k == nil || k.runs == "" {
 		return runner.Limits{}, false
 	}
-	return s.cfg.Runner.caps[kind], true
+	return s.runners.capOf(k.runs, kind), true
 }
 
 // KindLimits gives the limits of a kind's units, or false when no runner runs the kind, or there is no such kind.
@@ -97,13 +80,15 @@ func (s *Server) KindLimits(kind string) (KindLimits, bool) {
 	if !ok {
 		return KindLimits{}, false
 	}
-	s.limits.mu.Lock()
-	defer s.limits.mu.Unlock()
-	return KindLimits{Cap: limitCap, Set: s.limits.set[kind]}, true
+	set, _, err := kindLimits.Read(s.base, s.opt.State, kind)
+	if err != nil {
+		s.opt.Log.Error("cannot read the limits", "kind", kind, "error", err.Error())
+	}
+	return KindLimits{Cap: limitCap, Set: set}, true
 }
 
 // SetKindLimits sets the limits of a kind's units. A field of 0 takes the cap. Only units that start later get them.
-func (s *Server) SetKindLimits(kind string, l runner.Limits) (KindLimits, error) {
+func (s *Server) SetKindLimits(ctx context.Context, kind string, l runner.Limits) (KindLimits, error) {
 	limitCap, ok := s.capOf(kind)
 	switch {
 	case s.kinds[kind] == nil:
@@ -114,17 +99,15 @@ func (s *Server) SetKindLimits(kind string, l runner.Limits) (KindLimits, error)
 	if err := limitCap.Allows(l); err != nil {
 		return KindLimits{}, err
 	}
-	s.limits.mu.Lock()
-	defer s.limits.mu.Unlock()
-	set := maps.Clone(s.limits.set)
-	set[kind] = l
-	if l == (runner.Limits{}) {
-		delete(set, kind)
-	}
-	if err := writeJSONFile(s.limits.path, limitsFile{Version: 1, Kinds: set}); err != nil {
+	err := s.opt.State.Update(ctx, func(tx *state.Tx) error {
+		if l == (runner.Limits{}) {
+			return kindLimits.Delete(tx, kind)
+		}
+		return kindLimits.Put(tx, kind, l)
+	})
+	if err != nil {
 		return KindLimits{}, err
 	}
-	s.limits.set = set
 	return KindLimits{Cap: limitCap, Set: l}, nil
 }
 

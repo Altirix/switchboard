@@ -1,11 +1,14 @@
 package portal
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
+
+	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/sshkey"
@@ -35,7 +38,7 @@ func htmlText(s string) string { return strings.ReplaceAll(s, "+", "&#43;") }
 func TestDeployKeyPanel(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	if _, err := e.srv.AddProject(gateway.Project{Name: "fw", Kind: "flaky", Repo: "git@github.com:owner/fw.git"}); err != nil {
+	if _, err := e.srv.AddProject(t.Context(), gateway.Project{Name: "fw", Kind: "flaky", Repo: "git@github.com:owner/fw.git"}); err != nil {
 		t.Fatal(err)
 	}
 	relayAPI, err := e.srv.NewRelayAPI()
@@ -57,11 +60,11 @@ func TestDeployKeyPanel(t *testing.T) {
 	e.formTo("/local/projects/fw?msg=access-check", "/local/projects/fw/access-check", nil)
 	contains(t, e.get("/local/projects/fw", http.StatusOK), "Waiting for the relay")
 	contains(t, e.get("/local/audit", http.StatusOK), "project.access_check")
-	k, err := e.srv.DeployKey("fw")
+	k, err := e.deployKey("fw")
 	if err != nil || k.Check == nil {
 		t.Fatalf("key = %+v, %v", k, err)
 	}
-	e.relayReport(api, `{"type":"access_checked","project":"fw","detail":"read_only: marked as read only","answers":`+strconv.FormatInt(k.Check.Seq, 10)+`}`)
+	e.relayReport(api, `{"type":"access_checked","project":"fw","detail":"read_only: marked as read only","command":`+strconv.FormatInt(k.Check.Command, 10)+`}`)
 	contains(t, e.get("/local/projects/fw", http.StatusOK), "Read only", "marked as read only")
 
 	status, body := e.api(http.MethodGet, "/api/v1/projects/fw/deploy-key", "")
@@ -95,4 +98,23 @@ func TestGithubPath(t *testing.T) {
 			t.Errorf("%s = %q, want %q", repo, got, want)
 		}
 	}
+}
+
+// deployKey gives a project's deploy key from the relay's book.
+func (e *env) deployKey(name string) (relaycap.DeployKey, error) {
+	p, err := e.srv.RelayProject(name)
+	if err != nil {
+		return relaycap.DeployKey{}, err
+	}
+	return e.portal.opt.Relay.DeployKey(context.Background(), p)
+}
+
+// mustProject gives a stored project.
+func (e *env) mustProject(name string) gateway.Project {
+	e.t.Helper()
+	p, err := e.srv.RelayProject(name)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return p
 }

@@ -52,28 +52,30 @@ type Capability struct {
 	Now func() time.Time
 }
 
-// New makes the capability for a kind.
-func New(env gateway.CapabilityEnv) (gateway.Capability, error) {
-	if env.Kind.Shared == nil {
-		return nil, errors.New("the shared capability needs shared.units")
+// New gives the capability's factory. Every kind shares the book. records is the records reducer's book, for a kind
+// that has the records capability.
+func New(book *Book, records *recordscap.Book) gateway.Factory {
+	return func(env gateway.CapabilityEnv) (gateway.Capability, error) {
+		if env.Kind.Shared == nil {
+			return nil, errors.New("the shared capability needs shared.units")
+		}
+		c := &Capability{
+			cfg: *env.Kind.Shared, units: book.store.units, store: book.store, git: gitx.Git{Path: env.Config.Git}, Now: time.Now,
+		}
+		if env.Kind.Records != nil {
+			c.records = records
+		}
+		if c.cfg.Staleness != gateway.StaleNotice {
+			c.units.AddSubmitCheck(env.KindName, Name, c.fresh)
+		}
+		return c, nil
 	}
-	c := &Capability{
-		cfg: *env.Kind.Shared, units: unitscap.Open(env.Config), store: open(env.Config.StateDir),
-		git: gitx.Git{Path: env.Config.Git}, Now: time.Now,
-	}
-	if env.Kind.Records != nil {
-		c.records = recordscap.OpenBook(env.Config)
-	}
-	if c.cfg.Staleness != gateway.StaleNotice {
-		c.units.AddSubmitCheck(env.KindName, Name, c.fresh)
-	}
-	return c, nil
 }
 
 // fresh refuses the submit of a stale unit (docs/design.md, section 9.3).
-func (c *Capability) fresh(_ context.Context, s *gateway.Session, u units.Unit) error {
+func (c *Capability) fresh(ctx context.Context, s *gateway.Session, u units.Unit) error {
 	var marks []Stale
-	err := c.store.read(s.Project().Name, func(st *State) { marks = slices.Clone(st.Stale[u.ID]) })
+	err := c.store.read(ctx, s.Project().Name, func(st *State) { marks = slices.Clone(st.Stale[u.ID]) })
 	if err != nil || len(marks) == 0 {
 		return err
 	}
@@ -138,11 +140,9 @@ func (c *Capability) lookup(ctx context.Context, p gateway.Project) ([]units.Uni
 	if err != nil {
 		return nil, nil, err
 	}
-	claims, err := c.units.Claims(p.Name)
+	claims, err := c.units.Claims(ctx, p.Name)
 	return list, claims, err
 }
-
-func isLead(l *unitscap.Lead, session string) bool { return l != nil && l.Session == session }
 
 func holder(claims []unitscap.Claim, unit string) (unitscap.Claim, bool) {
 	i := slices.IndexFunc(claims, func(c unitscap.Claim) bool { return c.Unit == unit && c.Parked.IsZero() })
@@ -168,14 +168,15 @@ func (c *Capability) sharedUnit(list []units.Unit, id string) (units.Unit, error
 
 // Status gives the stale marks of the session's units and the open change requests that it should know of.
 func (c *Capability) Status(s *gateway.Session) any {
-	claims, err := c.units.Claims(s.Project().Name)
+	ctx := s.Context()
+	claims, err := c.units.Claims(ctx, s.Project().Name)
 	if err != nil {
 		return map[string]any{"error": err.Error()}
 	}
 	held := heldBy(claims, s.ID())
 	stale := map[string][]Stale{}
 	var toYou, fromYou []string
-	err = c.store.read(s.Project().Name, func(st *State) {
+	err = c.store.read(ctx, s.Project().Name, func(st *State) {
 		for _, u := range held {
 			if m := st.Stale[u]; len(m) > 0 {
 				stale[u] = slices.Clone(m)

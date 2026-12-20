@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/Altirix/switchboard/internal/logtext"
+	"github.com/Altirix/switchboard/internal/state"
 )
 
 // This file is what the portal reads and does (docs/portal.md). It holds no HTTP.
@@ -175,7 +176,7 @@ func (s *Server) DiscardParked(id string) error {
 	if !ok {
 		return ErrNoSession
 	}
-	return removeSessionDirs(filepath.Join(s.cfg.StateDir, "projects", p.Project), id)
+	return s.removeSession(filepath.Join(s.cfg.StateDir, "projects", p.Project), id)
 }
 
 func (s *Server) park(sess *Session, reason string, err error) {
@@ -183,7 +184,7 @@ func (s *Server) park(sess *Session, reason string, err error) {
 	info.State = StateParked
 	info.Reason, info.Error, info.Ended = reason, err.Error(), s.opt.Now().UTC()
 	s.keepParked(sess.id, info)
-	if err := writeJSONFile(filepath.Join(sess.PrivateDir(), parkedFile), info); err != nil {
+	if err := s.opt.State.Update(s.base, func(tx *state.Tx) error { return parkedSessions.Put(tx, sess.id, info) }); err != nil {
 		s.opt.Log.Error("cannot save the parked session", "session", sess.id, "error", err.Error())
 	}
 }

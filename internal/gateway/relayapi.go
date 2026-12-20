@@ -18,16 +18,12 @@ import (
 	"github.com/Altirix/switchboard/internal/gitx"
 
 	"github.com/Altirix/switchboard/internal/logtext"
+	"github.com/Altirix/switchboard/internal/state"
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 )
 
-// RelayAPI is the HTTP API that the relay pulls from (docs/design.md, section 8.4). It is served on its own listener,
-// and every request needs the shared secret as a bearer token.
-//
-//	GET  /v1/events?since=N         long-poll of the events after N
-//	GET  /v1/projects               the projects whose kind uses the relay
-//	GET  /v1/policy?project=&branch= the gate policy of one branch
-//	POST /v1/reports                the relay's report on a sync or a push
-//	     /v1/git/<project>/cache.git git smart HTTP for the project's cache
+// RelayAPI is the HTTP API that the relay pulls from (docs/design.md, section 8.4, and package relayapi). It is served
+// on its own listener, and every request needs the shared secret as a bearer token.
 type RelayAPI struct {
 	srv    *Server
 	secret []byte
@@ -53,39 +49,6 @@ func (s *Server) NewRelayAPI() (*RelayAPI, error) {
 	return &RelayAPI{srv: s, secret: secret, gitPath: git, Poll: 25 * time.Second}, nil
 }
 
-// Events is the reply to GET /v1/events.
-type Events struct {
-	// Epoch names this run of the gateway. When it changes, the reader starts again from 0.
-	Epoch  string  `json:"epoch"`
-	Events []Event `json:"events"`
-	// Last is the number of the newest event in Events. With no events, it is the number of the newest event at
-	// or before since. The next request asks for the events after it.
-	Last int64 `json:"last"`
-}
-
-// RelayProject is a project as the relay sees it.
-type RelayProject struct {
-	Name       string   `json:"name"`
-	Repo       string   `json:"repo"`
-	BaseBranch string   `json:"baseBranch"`
-	Protected  []string `json:"protected"`
-}
-
-// Report is what the relay posts to /v1/reports.
-type Report struct {
-	// Type is EventSynced, EventBranchPushed, EventPushRefused, EventDeployKey, EventAccessChecked or
-	// EventKeyRotationFailed.
-	Type    string `json:"type"`
-	Project string `json:"project"`
-	Branch  string `json:"branch,omitempty"`
-	Commit  string `json:"commit,omitempty"`
-	Detail  string `json:"detail,omitempty"`
-	// Answers is the seq of the sync_requested event that a synced report answers, or of the
-	// access_check_requested event that an access_checked report answers, or of the key_rotation_requested event that
-	// a deploy_key or key_rotation_failed report answers. A sync that no session asked for has 0.
-	Answers int64 `json:"answers,omitempty"`
-}
-
 func (a *RelayAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || subtle.ConstantTimeCompare([]byte(token), a.secret) != 1 {
@@ -95,8 +58,8 @@ func (a *RelayAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer a.srv.relayCall()()
 	switch {
-	case r.URL.Path == "/v1/events" && r.Method == http.MethodGet:
-		a.events(w, r)
+	case r.URL.Path == "/v1/commands" && r.Method == http.MethodGet:
+		a.commands(w, r)
 	case r.URL.Path == "/v1/projects" && r.Method == http.MethodGet:
 		writeJSON(w, http.StatusOK, a.projects())
 	case r.URL.Path == "/v1/policy" && r.Method == http.MethodGet:
@@ -115,23 +78,24 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	writeBody(w, status, append(b, '\n'), err)
 }
 
-func (a *RelayAPI) events(w http.ResponseWriter, r *http.Request) {
-	since, err := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
-	if err != nil || since < 0 {
-		http.Error(w, "since must be a number of 0 or more", http.StatusBadRequest)
+func (a *RelayAPI) commands(w http.ResponseWriter, r *http.Request) {
+	after, err := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	if err != nil || after < 0 {
+		http.Error(w, "after must be a number of 0 or more", http.StatusBadRequest)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), a.Poll)
 	defer cancel()
-	events := a.srv.EventsSince(ctx, since)
-	// Last must not pass an event that the reply leaves out: one may arrive after EventsSince gives its list.
-	last := min(since, a.srv.LastEvent())
-	if n := len(events); n > 0 {
-		last = events[n-1].Seq
-	} else {
-		events = []Event{}
+	cmds, err := a.srv.opt.State.WaitOutbox(ctx, after)
+	if err != nil {
+		http.Error(w, "outbox: "+err.Error(), http.StatusInternalServerError)
+		return
 	}
-	writeJSON(w, http.StatusOK, Events{Epoch: a.srv.Epoch(), Events: events, Last: last})
+	out := relayapi.Commands{Commands: make([]relayapi.Command, len(cmds))}
+	for i, c := range cmds {
+		out.Commands[i] = relayapi.Command(c)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // relayed gives the project when its kind uses the relay.
@@ -143,11 +107,11 @@ func (a *RelayAPI) relayed(name string) (*project, bool) {
 	return p, true
 }
 
-func (a *RelayAPI) projects() []RelayProject {
-	out := []RelayProject{}
+func (a *RelayAPI) projects() []relayapi.Project {
+	out := []relayapi.Project{}
 	for _, p := range a.srv.Projects() {
 		if rp, ok := a.relayed(p.Name); ok {
-			out = append(out, RelayProject{Name: p.Name, Repo: p.Repo, BaseBranch: p.BaseBranch, Protected: rp.ProtectedBranches()})
+			out = append(out, relayapi.Project{ID: p.ID, Name: p.Name, Repo: p.Repo, BaseBranch: p.BaseBranch, Protected: rp.ProtectedBranches()})
 		}
 	}
 	return out
@@ -167,55 +131,106 @@ func (a *RelayAPI) policy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("no session may push %q", branch), http.StatusForbidden)
 		return
 	}
-	for _, pp := range hooks[PolicyProvider](p.kind.caps) {
-		if err := pp.Policy(p.Project, branch, &pol); err != nil {
-			http.Error(w, "policy: "+err.Error(), http.StatusInternalServerError)
-			return
-		}
+	if err := p.policy(r.Context(), branch, &pol); err != nil {
+		http.Error(w, "policy: "+err.Error(), http.StatusInternalServerError)
+		return
 	}
 	writeJSON(w, http.StatusOK, pol)
 }
 
+// policy lets each capability of the project's kind add to the gate policy of a branch.
+func (p *project) policy(ctx context.Context, branch string, pol *gate.Policy) error {
+	for _, pp := range hooks[PolicyProvider](p.kind.caps) {
+		if err := pp.Policy(ctx, p.Project, branch, pol); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (a *RelayAPI) report(w http.ResponseWriter, r *http.Request) {
-	var rep Report
+	var rep relayapi.Report
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&rep); err != nil {
 		http.Error(w, "report: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	pr, ok := a.relayed(rep.Project)
-	if !ok {
+	switch err := a.srv.Report(r.Context(), rep); {
+	case errors.Is(err, ErrNoRelay):
 		http.NotFound(w, r)
-		return
-	}
-	project := pr.Name // The stored name, so that no request value builds a path.
-	rep.Project = project
-	rep.Detail = rep.Detail[:min(len(rep.Detail), 4000)]
-	var err error
-	switch rep.Type {
-	case EventSynced, EventBranchPushed, EventPushRefused:
-	case EventDeployKey:
-		err = a.srv.setDeployKey(project, rep.Detail)
-	case EventAccessChecked:
-		err = a.srv.setAccessCheck(project, rep.Answers, rep.Detail)
-	case EventKeyRotationFailed:
-		err = a.srv.setRotationFailed(project, rep.Answers, rep.Detail)
-	default:
-		err = errors.New("unknown type")
-	}
-	if err != nil {
+	case err != nil:
 		http.Error(w, "report: "+err.Error(), http.StatusBadRequest)
-		return
+	default:
+		w.WriteHeader(http.StatusNoContent)
 	}
-	a.srv.relays.note(rep, a.srv.opt.Now().UTC())
-	e := a.srv.Emit(Event{
-		Type: rep.Type, Project: rep.Project, Branch: rep.Branch, Commit: rep.Commit, Detail: rep.Detail,
-		Answers: rep.Answers,
+}
+
+// Report takes a report of the relay: it keeps what the report changes and removes the command that it answers from
+// the outbox, in one transaction, then emits it as an event. A project whose kind does not use the relay is
+// ErrNoRelay.
+func (s *Server) Report(ctx context.Context, rep relayapi.Report) error {
+	pr, err := s.RelayProject(rep.Project)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrNoRelay, err)
+	}
+	rep.Project = pr.Name // The stored name, so that no request value builds a path.
+	rep.Detail = rep.Detail[:min(len(rep.Detail), 4000)]
+	err = s.opt.State.Update(ctx, func(tx *state.Tx) error {
+		if err := s.applyReport(tx, rep); err != nil {
+			return err
+		}
+		if rep.Command == 0 {
+			return nil
+		}
+		_, err := tx.Ack(rep.Command)
+		return err
 	})
-	a.srv.opt.Log.Info("relay report", "type", logtext.Clean(e.Type), "project", logtext.Clean(e.Project),
+	if err != nil {
+		return err
+	}
+	e := s.Emit(Event{
+		Type: rep.Type, Project: rep.Project, Branch: rep.Branch, Commit: rep.Commit, Detail: rep.Detail,
+		Answers: rep.Command,
+	})
+	s.opt.Log.Info("relay report", "type", logtext.Clean(e.Type), "project", logtext.Clean(e.Project),
 		"branch", logtext.Clean(e.Branch), "commit", logtext.Clean(e.Commit), "detail", logtext.Clean(e.Detail))
-	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// applyReport keeps what a report of the relay changes, through the relay book.
+func (s *Server) applyReport(tx *state.Tx, rep relayapi.Report) error {
+	switch {
+	case rep.Type == relayapi.ReportDone:
+		return nil
+	case s.opt.Relay == nil:
+		return errors.New("the gateway keeps no relay reports")
+	}
+	return s.opt.Relay.Apply(tx, rep, s.opt.Now().UTC())
+}
+
+// ErrNoRelay says that the project's kind does not use the relay, so it has no relay state and no deploy key.
+var ErrNoRelay = errors.New("the project's kind does not use the relay")
+
+// RelayProject gives the project of a kind that uses the relay.
+func (s *Server) RelayProject(name string) (Project, error) {
+	p := s.project(name)
+	if p == nil {
+		return Project{}, fmt.Errorf("project %s: not found", name)
+	}
+	if !p.kind.Has("relay") {
+		return Project{}, fmt.Errorf("project %s: %w", name, ErrNoRelay)
+	}
+	return p.Project, nil
+}
+
+// enqueue puts a command for the relay in the outbox when the project's kind uses the relay.
+func (s *Server) enqueue(tx *state.Tx, p Project, command, branch string) error {
+	if k := s.kinds[p.Kind]; k == nil || !k.Has("relay") {
+		return nil
+	}
+	_, err := tx.Enqueue(state.Command{Type: command, Project: p.Name, Branch: branch})
+	return err
 }
 
 // git serves git smart HTTP for one project's cache with git http-backend. The relay fetches session branches and
@@ -229,7 +244,7 @@ func (a *RelayAPI) git(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := pr.Name // The stored name, so that no request value builds the path.
-	if receivePack(r, tail) && r.Header.Get(HeaderRemote) != RemoteID(pr.Repo) {
+	if receivePack(r, tail) && r.Header.Get(relayapi.HeaderRemote) != relayapi.RemoteID(pr.Repo) {
 		// A sync that read the old remote must not fill the new cache.
 		http.Error(w, "the project's repo changed: sync from the new repo", http.StatusConflict)
 		return

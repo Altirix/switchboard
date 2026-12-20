@@ -9,11 +9,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/Altirix/switchboard/internal/child"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
-	"github.com/Altirix/switchboard/internal/runner"
+	"github.com/Altirix/switchboard/internal/state"
 )
 
 // This file is a session's server process: its start on the first call that needs it, its messages, and a restart.
@@ -88,7 +87,7 @@ func (s *Session) prepare(ctx context.Context) error {
 	s.prepared = true
 	rec := sessionRecord{ID: s.id, Project: s.project.Name, Endpoint: s.endpoint.name, Client: s.client, Version: s.version, Created: s.created.UTC(), Workdir: s.workdir}
 	s.mu.Unlock()
-	return writeJSONFile(filepath.Join(s.PrivateDir(), recordFile), rec)
+	return s.srv.opt.State.Update(ctx, func(tx *state.Tx) error { return sessionRecords.Put(tx, s.id, rec) })
 }
 
 // start runs the server process in the session's work directory and replays the client's initialize to it.
@@ -127,27 +126,15 @@ func (s *Session) start(ctx context.Context) (*child.Process, error) {
 // spawn starts the session's sidecars and server, on the gateway's host or on the kind's remote runner. spec has the
 // handlers of the server's messages.
 func (s *Session) spawn(ctx context.Context, spec child.Spec) (*child.Process, error) {
-	if s.project.kind.runner != "" {
+	if s.project.kind.runs != "" {
 		return s.startRemote(ctx, spec)
 	}
 	expand := templates(s.id, s.project.Name, s.Workdir(), s.Home(), s.project.kind.sockets(SocketDir(s.srv.cfg.StateDir, s.id)))
 	if err := s.startSidecars(ctx, expand); err != nil {
 		return nil, err
 	}
-	req := runner.Request{Kind: s.project.Kind, Project: s.project.Name, Session: s.id, Locked: s.locked(ctx), Limits: s.srv.spawnLimits(s.project.Project)}
 	spec.Path, spec.Args, spec.Dir, spec.Env = s.endpoint.server.Command[0], expandAll(expand, s.endpoint.server.Command[1:]), s.Workdir(), s.env(expand)
-	return s.srv.startServer(ctx, req, spec, s.grace())
-}
-
-// startServer starts a server as a child process, or through the runner when the config has one. req names the
-// kind and the session, or the probe; startServer adds the command, env, folder and grace of spec.
-func (s *Server) startServer(ctx context.Context, req runner.Request, spec child.Spec, grace time.Duration) (*child.Process, error) {
-	if s.cfg.Runner == nil {
-		return child.Start(spec)
-	}
-	req.Command = append([]string{spec.Path}, spec.Args...)
-	req.Env, req.Dir, req.Grace = spec.Env, spec.Dir, grace
-	return runner.Start(ctx, s.cfg.Runner.Socket, req, spec)
+	return child.Start(spec)
 }
 
 // replayParams are the client's initialize params with the version that the gateway agreed with the client.

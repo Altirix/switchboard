@@ -206,6 +206,15 @@ func IsExit(err error, code int) bool {
 	return errors.As(err, &ee) && ee.ExitCode() == code
 }
 
+// IsAncestor reports whether commit a is an ancestor of commit b, or the same commit.
+func (g Git) IsAncestor(ctx context.Context, dir, a, b string) (bool, error) {
+	_, err := g.Run(ctx, dir, "merge-base", "--is-ancestor", "--end-of-options", a, b)
+	if IsExit(err, 1) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // RevParse gives the commit id of a revision, or "" when it does not exist.
 func (g Git) RevParse(ctx context.Context, dir, rev string) (string, error) {
 	out, err := g.Run(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", rev+"^{commit}")

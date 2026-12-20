@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 )
 
 // These tests hold what a hostile agent sends or leaves in its work tree.
@@ -94,7 +95,9 @@ func TestTheBranchOfAParkedHolderIsRefused(t *testing.T) {
 	e.mcp.OK("app", a, "claim_unit", `{"unit":"board:main"}`)
 	e.mcp.OK("app", a, "write", `{"path":"boards/main/a.txt","content":"x"}`)
 	e.mcp.OK("app", a, "workspace_save", `{"message":"a"}`)
-	e.srv.Emit(gateway.Event{Type: gateway.EventPushRefused, Project: "app", Branch: "agent/holder", Detail: "no"})
+	if err := e.srv.Report(t.Context(), relayapi.Report{Type: relayapi.ReportRefused, Project: "app", Branch: "agent/holder", Detail: "no"}); err != nil {
+		t.Error(err)
+	}
 	seq := e.srv.LastEvent()
 	e.mcp.End("app", a)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -117,12 +120,12 @@ func TestTheOwnerSeesTheReservationsOfTheLead(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	lead := e.open()
-	if err := e.cap.m.SetLead("app", lead, e.branch(lead)); err != nil {
+	if err := e.cap.m.SetLead(t.Context(), "app", lead, e.branch(lead)); err != nil {
 		t.Fatal(err)
 	}
 	e.mcp.OK("app", lead, "plan_units", `{"action":"assign","unit":"board:io","to":"someone"}`)
 
-	got, err := e.cap.m.Reservations("app")
+	got, err := e.cap.m.Reservations(t.Context(), "app")
 
 	if err != nil || !slices.Equal(got, []Reservation{{Unit: "board:io", For: "someone"}}) {
 		t.Errorf("reservations = %+v, %v", got, err)
@@ -133,15 +136,15 @@ func TestClearingTheLeadEndsItsRights(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	lead := e.open()
-	if err := e.cap.m.SetLead("app", lead, e.branch(lead)); err != nil {
+	if err := e.cap.m.SetLead(t.Context(), "app", lead, e.branch(lead)); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := e.cap.m.SetLead("app", "", ""); err != nil {
+	if err := e.cap.m.SetLead(t.Context(), "app", "", ""); err != nil {
 		t.Fatal(err)
 	}
 
-	if l, err := e.cap.m.LeadOf("app"); err != nil || l != nil {
+	if l, err := e.cap.m.LeadOf(t.Context(), "app"); err != nil || l != nil {
 		t.Errorf("lead = %+v, %v", l, err)
 	}
 	e.refused(lead, "plan_units", `{"action":"assign","unit":"board:io","to":"x"}`, "only the lead")

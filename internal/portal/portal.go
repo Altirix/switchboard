@@ -11,15 +11,19 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
-	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
+	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
+
+	"github.com/Altirix/switchboard/internal/authz"
 	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
 	recordscap "github.com/Altirix/switchboard/internal/cap/records"
 	sharedcap "github.com/Altirix/switchboard/internal/cap/shared"
@@ -49,6 +53,9 @@ type Options struct {
 	Changes *sharedcap.Book
 	// Records is the state of the records reducer, or nil when no kind has the records capability. It needs Units.
 	Records *recordscap.Book
+	// Relay is what the relay reports, or nil when no kind has the relay capability. Without it the portal shows no
+	// relay state and no deploy keys.
+	Relay *relaycap.Book
 	// Heartbeat is the time between two keep-alive comments on the event stream.
 	Heartbeat time.Duration
 	// Version is the gateway's version, for GET /api/v1/version and the Hosts page.
@@ -68,6 +75,8 @@ type Portal struct {
 	trusted []netip.Prefix
 	key     []byte
 	mux     *http.ServeMux
+	// peerMux holds the requests under a peer that the hub answers as the peer's client.
+	peerMux *http.ServeMux
 	pages   *pages
 	// stateDir and git read the projects' caches, for the branches and the evidence.
 	stateDir string
@@ -98,11 +107,7 @@ type Portal struct {
 	// endpointsCache keeps the last read of the metrics store.
 	endpointsCache endpointsCache
 	// scopes are, on the hub, the scopes and their keys. A peer has none.
-	scopes *scopeBook
-	// checks limits the failed checks of the edge.
-	checks failLimiter
-	// profilePaths are the regexps of each profile's paths.
-	profilePaths map[string][]*regexp.Regexp
+	scopes *authz.Authz
 }
 
 // fill sets each option that the caller left empty to its default.
@@ -126,7 +131,7 @@ func (opt *Options) fill() {
 }
 
 // New makes the portal of a gateway. cfg.Portal must be set.
-func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) (*Portal, error) {
+func New(ctx context.Context, srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) (*Portal, error) {
 	if cfg.Portal == nil {
 		return nil, errors.New("portal: no portal in the config")
 	}
@@ -156,7 +161,7 @@ func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) 
 		if k.Has("store") {
 			p.stores[name] = true
 		}
-		if k.Has("relay") {
+		if k.Has("relay") && opt.Relay != nil {
 			p.relayKinds[name] = true
 		}
 		if k.Has("cache") {
@@ -166,13 +171,13 @@ func New(srv *gateway.Server, cfg gateway.Config, st *store.Store, opt Options) 
 			p.views = true
 		}
 		if k.View != nil && k.View.Type == gateway.ViewRender && p.renders == nil {
-			p.renders = render.New(&cfg, p.git)
+			p.renders = render.New(&cfg, p.git, srv.BuildRunner())
 			p.renders.Log, p.renders.Now = opt.Log, opt.Now
 		}
 	}
 	p.frames = strings.Fields(frameSources(cfg))
 	p.csp = pageCSP(p.frames)
-	if err := p.initScopes(cfg); err != nil {
+	if err := p.initScopes(ctx, cfg); err != nil {
 		return nil, err
 	}
 	p.routes()
@@ -205,8 +210,8 @@ func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The portal answers only the edge. Open it through the edge's address.", http.StatusForbidden)
 		return
 	}
-	if r.URL.Path == CheckPath && p.scopes != nil && !viaHub {
-		p.scopeCheck(w, r)
+	if r.URL.Path == authz.CheckPath && p.scopes != nil && !viaHub {
+		p.scopes.ServeHTTP(w, r)
 		return
 	}
 	u := strings.TrimSpace(r.Header.Get(HeaderUser))
@@ -218,12 +223,7 @@ func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx = context.WithValue(ctx, viaHubKey{}, viaHub)
 	r = r.WithContext(ctx)
 	if pe := p.peerOf(r.URL.Path); pe != nil {
-		// The peer checks the change itself, with its own form token.
-		if c, ok := projectChangeOf(r, pe.name); ok {
-			p.passProjectChange(w, r, pe, c)
-			return
-		}
-		p.passToPeer(w, r, pe)
+		p.servePeer(w, r, u, pe)
 		return
 	}
 	// Each page names the API under its host, so that the hub can pass it on to the right peer.
@@ -300,10 +300,46 @@ func (p *Portal) checkChange(w http.ResponseWriter, r *http.Request, u string) (
 		}
 		tok = cmp.Or(tok, r.PostFormValue("csrf"))
 	}
-	if !hmac.Equal([]byte(tok), []byte(p.token(u))) {
+	// A change through the hub was checked by the hub, with its own form token.
+	if !viaHub(r.Context()) && !hmac.Equal([]byte(tok), []byte(p.token(u))) {
 		return http.StatusForbidden, errors.New("the form is old or from another site. Reload the page and try again")
 	}
 	return 0, nil
+}
+
+// servePeer passes a request under a peer on to it. The hub's page made a change, so the hub checks the change
+// with its own form token. The peer trusts the hub.
+func (p *Portal) servePeer(w http.ResponseWriter, r *http.Request, u string, pe *peer) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		if status, err := p.checkPeerChange(w, r, u, pe); err != nil {
+			http.Error(w, "Refused: "+err.Error(), status)
+			return
+		}
+	}
+	if _, pattern := p.peerMux.Handler(r); pattern != "" {
+		p.secure(w.Header())
+		p.peerMux.ServeHTTP(w, r)
+		return
+	}
+	p.passToPeer(w, r, pe)
+}
+
+// checkPeerChange is checkChange for a change of a peer's page or API through the hub. It checks the request as if
+// it were for this portal's own path, then gives the peer the form that it read.
+func (p *Portal) checkPeerChange(w http.ResponseWriter, r *http.Request, u string, pe *peer) (int, error) {
+	rest := strings.TrimPrefix(r.URL.Path, "/"+pe.name)
+	own := r.Clone(r.Context())
+	own.URL.Path, own.URL.RawPath = "/"+p.cfg.Host+rest, ""
+	if after, ok := strings.CutPrefix(rest, "/api/"); ok {
+		own.URL.Path = "/api/" + after
+	}
+	status, err := p.checkChange(w, own, u)
+	if err == nil && own.PostForm != nil {
+		body := own.PostForm.Encode()
+		r.Body, r.ContentLength = io.NopCloser(strings.NewReader(body)), int64(len(body))
+		r.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	}
+	return status, err
 }
 
 // uploadPattern is the route of the page's upload of a sample, whose body is a file.

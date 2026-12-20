@@ -116,9 +116,20 @@ func (p *Portal) resourcesPage(w http.ResponseWriter, r *http.Request) {
 	evictions := p.srv.AuditTail(maxMarks, func(e gateway.AuditEntry) bool {
 		return isEviction(e) && !e.Time.Before(now.Add(-evictionWindow))
 	})
-	p.render(w, r, http.StatusOK, "resources", "Resources", "resources", map[string]any{
-		"V": v, "Chart": c, "Range": name, "Ranges": []string{"1h", "6h", "24h"}, "CPU": cpu, "Evictions": evictions,
+	p.render(w, r, http.StatusOK, "resources", "Resources", "resources", resourcesPage{
+		V: v, Chart: c, Range: name, Ranges: []string{"1h", "6h", "24h"}, CPU: cpu, Evictions: evictions,
 	})
+}
+
+// resourcesPage is the data of the Resources page: the use, its chart over the range, the ranges, whether the
+// chart shows CPU, and the recent evictions.
+type resourcesPage struct {
+	V         resourceView
+	Chart     chart
+	Range     string
+	Ranges    []string
+	CPU       bool
+	Evictions []gateway.AuditEntry
 }
 
 // evictionWindow is how far back the Evictions tile counts.

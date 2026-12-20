@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -21,11 +22,11 @@ type kindRow struct {
 
 // labHosts gives the hosts that a lab page lists, and whether they are all the hosts of the lab. On the hub, they
 // are all its hosts. A peer knows only itself.
-func (p *Portal) labHosts() ([]hostRow, bool) {
+func (p *Portal) labHosts(ctx context.Context) ([]hostRow, bool) {
 	if p.hosts.open {
-		return p.hostRows(), true
+		return p.hostRows(ctx), true
 	}
-	return []hostRow{{Name: p.cfg.Host, Info: p.hostInfo(), Self: true, Known: true}}, false
+	return []hostRow{{Name: p.cfg.Host, Info: p.hostInfo(ctx), Self: true, Known: true}}, false
 }
 
 // kindRows gives the kinds of each host, the hub's own first.
@@ -39,9 +40,19 @@ func kindRows(hosts []hostRow) []kindRow {
 	return rows
 }
 
+// kindsPage is the data of the Kinds page: the rows of the hosts that it lists, whether they are all the lab's
+// hosts, the row that it details, this gateway's kinds, and the hub.
+type kindsPage struct {
+	Rows   []kindRow
+	All    bool
+	Picked *kindRow
+	Kinds  []gateway.KindInfo
+	Hub    string
+}
+
 // kindsPage lists the kinds, and the details of the one that the query names by host and kind, or else the first.
 func (p *Portal) kindsPage(w http.ResponseWriter, r *http.Request) {
-	hosts, all := p.labHosts()
+	hosts, all := p.labHosts(r.Context())
 	rows := kindRows(hosts)
 	q := r.URL.Query()
 	var picked *kindRow
@@ -54,8 +65,8 @@ func (p *Portal) kindsPage(w http.ResponseWriter, r *http.Request) {
 		// The list is never empty: the config refuses a gateway without kinds, and the page lists its own.
 		picked = &rows[0]
 	}
-	p.render(w, r, http.StatusOK, "kinds", "Kinds", "kinds", map[string]any{
-		"Rows": rows, "All": all, "Picked": picked, "Kinds": p.srv.Kinds(), "Hub": hubOfContext(r.Context()).Hub,
+	p.render(w, r, http.StatusOK, "kinds", "Kinds", "kinds", kindsPage{
+		Rows: rows, All: all, Picked: picked, Kinds: p.srv.Kinds(), Hub: hubOfContext(r.Context()).Hub,
 	})
 }
 

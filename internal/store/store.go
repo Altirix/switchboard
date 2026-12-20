@@ -59,7 +59,8 @@ type Sample struct {
 	Path string `json:"path,omitempty"`
 }
 
-// Store is the sample store under one state folder. One Store serves the whole gateway: use Open.
+// Store is the sample store under one state folder. One Store serves the whole gateway: main makes it, and the
+// portal and the capabilities share it, so its lock covers them all.
 type Store struct {
 	root    string
 	MaxFile int64
@@ -70,23 +71,9 @@ type Store struct {
 	now func() time.Time
 }
 
-var (
-	openMu sync.Mutex
-	opened = map[string]*Store{}
-)
-
-// Open gives the store of a state folder. Every caller with the same folder gets the same Store, so its lock covers
-// the portal and the capabilities.
-func Open(stateDir string) *Store {
-	openMu.Lock()
-	defer openMu.Unlock()
-	root := filepath.Clean(stateDir)
-	if s, ok := opened[root]; ok {
-		return s
-	}
-	s := &Store{root: root, MaxFile: DefaultMaxFile, Quota: DefaultQuota, Log: slog.New(slog.DiscardHandler), now: time.Now}
-	opened[root] = s
-	return s
+// New makes the store of a state folder, with the default limits.
+func New(stateDir string) *Store {
+	return &Store{root: filepath.Clean(stateDir), MaxFile: DefaultMaxFile, Quota: DefaultQuota, Log: slog.New(slog.DiscardHandler), now: time.Now}
 }
 
 // ValidName reports whether name may name a sample: one plain file name that is safe in a path and in a header.

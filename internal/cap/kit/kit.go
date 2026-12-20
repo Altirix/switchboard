@@ -1,19 +1,16 @@
-// Package kit holds what the capabilities share: the decoding of a tool's arguments, the state files of each
-// project, and one value for each state folder.
+// Package kit holds what the capabilities share: the decoding of a tool's arguments and the state of each project.
 package kit
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"sync"
 	"unicode/utf8"
 
-	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/state"
 )
 
 // Args reads a tool's arguments. The agent is not trusted: a key that T does not have is refused, so a typo is not
@@ -44,85 +41,88 @@ func Clip(s string, n int) string {
 // Short gives the first twelve characters of a commit id.
 func Short(id string) string { return id[:min(12, len(id))] }
 
-// PerDir keeps one value for each state folder, so every kind of a gateway shares it.
-type PerDir[T any] struct {
-	mu sync.Mutex
-	m  map[string]*T
-}
-
-// Get gives the value of a state folder, made by create on the first call.
-func (p *PerDir[T]) Get(stateDir string, create func(dir string) *T) *T {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	dir := filepath.Clean(stateDir)
-	if p.m[dir] == nil {
-		if p.m == nil {
-			p.m = map[string]*T{}
-		}
-		p.m[dir] = create(dir)
-	}
-	return p.m[dir]
-}
-
-// States keeps the JSON state file of each project in memory after its first load. One lock covers every file.
+// States keeps one document of T for each project, in the collection Coll of the gateway's store. File is the name
+// of the JSON file in the project's folder that an older version wrote. The first use of a project in a process
+// moves that file into the store, once.
 type States[T any] struct {
-	// New gives the state of a file that does not exist, or nil for a zero T. Check refuses a file that is not valid,
-	// or is nil.
+	Store *state.Store
+	// Dir is the state folder.
+	Dir  string
+	Coll state.Coll[T]
+	File string
+	// New gives the state of a project that has none, or nil for a zero T. Check refuses an old file that is not
+	// valid, or is nil.
 	New   func() *T
 	Check func(*T) error
 
-	mu sync.Mutex
-	m  map[string]*T
+	seen sync.Map
 }
 
-// With runs f on the state of a file under the lock. loaded is true when this call read the file. When f reports a
-// change, With saves the state.
-func (s *States[T]) With(path string, f func(st *T, loaded bool) (bool, error)) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, ok := s.m[path]
-	if !ok {
-		var err error
-		if st, err = s.load(path); err != nil {
-			return err
-		}
-		if s.m == nil {
-			s.m = map[string]*T{}
-		}
-		s.m[path] = st
-	}
-	changed, err := f(st, !ok)
-	if !changed {
+// With runs f on the state of a project in one transaction. loaded is true for the first use of the project in this
+// process. When f reports a change, With saves the state. When f gives an error, nothing is saved.
+func (s *States[T]) With(ctx context.Context, project string, f func(st *T, loaded bool) (bool, error)) error {
+	loaded, err := s.Prepare(ctx, project)
+	if err != nil {
 		return err
 	}
-	b, merr := json.MarshalIndent(st, "", "  ")
-	if merr == nil {
-		merr = os.MkdirAll(filepath.Dir(path), 0o750)
+	err = s.Store.Update(ctx, func(tx *state.Tx) error {
+		return s.In(tx, project, func(st *T) (bool, error) { return f(st, loaded) })
+	})
+	if err != nil && loaded {
+		s.seen.Delete(project) // The next use loads it again.
 	}
-	if merr == nil {
-		merr = gateway.WriteFileAtomic(path, append(b, '\n'))
-	}
-	return errors.Join(err, merr)
+	return err
 }
 
-func (s *States[T]) load(path string) (*T, error) {
-	b, err := os.ReadFile(path) //nolint:gosec // G304: the path is in the config's state folder.
+// Prepare moves the old file of a project into the store on its first use in this process, and reports whether
+// this call was that first use. Call it before a transaction that reads the state with Get.
+func (s *States[T]) Prepare(ctx context.Context, project string) (bool, error) {
+	if _, ok := s.seen.Load(project); ok {
+		return false, nil
+	}
+	err := s.Store.Import(ctx, s.Dir, filepath.Join("projects", project, s.File), func(tx *state.Tx, b []byte) error {
+		st := new(T)
+		if err := decode(b, st); err != nil {
+			return err
+		}
+		if s.Check != nil {
+			if err := s.Check(st); err != nil {
+				return err
+			}
+		}
+		return s.Coll.Put(tx, project, *st)
+	})
+	if err != nil {
+		return false, err
+	}
+	_, again := s.seen.LoadOrStore(project, struct{}{})
+	return !again, nil
+}
+
+// In runs f on the state of a project in a transaction that the caller runs, so that one change can span the state
+// of more than one capability. When f reports a change, In puts the state back. Call Prepare before the transaction.
+func (s *States[T]) In(tx *state.Tx, project string, f func(st *T) (bool, error)) error {
+	st, err := s.Get(tx, project)
+	if err != nil {
+		return err
+	}
+	changed, err := f(st)
+	if err != nil || !changed {
+		return err
+	}
+	return s.Coll.Put(tx, project, *st)
+}
+
+// Get reads the state of a project in a transaction. A project with no state gets New.
+func (s *States[T]) Get(tx *state.Tx, project string) (*T, error) {
+	st, found, err := s.Coll.Get(tx, project)
 	switch {
-	case errors.Is(err, fs.ErrNotExist) && s.New != nil:
-		return s.New(), nil
-	case errors.Is(err, fs.ErrNotExist):
-		return new(T), nil
 	case err != nil:
 		return nil, err
+	case found:
+		return &st, nil
+	case s.New != nil:
+		return s.New(), nil
 	}
-	st := new(T)
-	if err := decode(b, st); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if s.Check != nil {
-		if err := s.Check(st); err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-	}
-	return st, nil
+	return new(T), nil
 }

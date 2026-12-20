@@ -60,6 +60,11 @@ type Policy struct {
 	// DeniedPaths lists paths of units that this branch does not hold, in the form of AllowedPaths. It applies
 	// with AllPaths too.
 	DeniedPaths []string `json:"deniedPaths,omitempty"`
+	// HeldPaths lists the paths of the units that this branch holds. A path is denied when the longest entry of
+	// DeniedPaths that covers it is at least as long as the longest entry of HeldPaths that does. So a unit that the
+	// branch holds inside a unit that it does not hold, such as a sheet in a board folder, stays open to it. This is
+	// the rule of units.Owner.
+	HeldPaths []string `json:"heldPaths,omitempty"`
 	// MaxBlobSize is the largest blob in bytes. Zero or less means DefaultMaxBlobSize.
 	MaxBlobSize int64 `json:"maxBlobSize,omitempty"`
 	// SampleHashes lists the sha256 sums, in hex, of the registered samples. A blob with one of these sums is refused.
@@ -145,9 +150,9 @@ func (p Policy) Validate() error {
 	if slices.Contains(p.Protected, p.AllowedBranch) {
 		return fmt.Errorf("allowed branch %q is protected", p.AllowedBranch)
 	}
-	for i, entries := range [][]string{p.AllowedPaths, p.DeniedPaths} {
+	for i, entries := range [][]string{p.AllowedPaths, p.DeniedPaths, p.HeldPaths} {
 		if j := slices.IndexFunc(entries, func(e string) bool { return !ValidEntry(e) }); j >= 0 {
-			return fmt.Errorf("%s path %q is not a clean relative path", []string{"allowed", "denied"}[i], entries[j])
+			return fmt.Errorf("%s path %q is not a clean relative path", []string{"allowed", "denied", "held"}[i], entries[j])
 		}
 	}
 	return nil
@@ -223,7 +228,7 @@ func checkPaths(p Policy, u Change) *Refusal {
 		if id, ok := p.Shared[changed]; ok && id != "" && strings.EqualFold(id, u.IDs[changed]) {
 			continue
 		}
-		if Covered(p.DeniedPaths, changed) {
+		if p.denies(changed) {
 			return &Refusal{PathNotAllowed, fmt.Sprintf("%q is in a unit that this branch does not hold", changed)}
 		}
 		if !p.AllPaths && !Covered(p.AllowedPaths, changed) {
@@ -231,6 +236,23 @@ func checkPaths(p Policy, u Change) *Refusal {
 		}
 	}
 	return nil
+}
+
+// denies reports whether DeniedPaths decides a path, by the rule of HeldPaths.
+func (p Policy) denies(path string) bool {
+	d := Longest(p.DeniedPaths, path)
+	return d >= 0 && d >= Longest(p.HeldPaths, path)
+}
+
+// Longest gives the length of the longest entry that covers a path, or -1 when none does.
+func Longest(entries []string, path string) int {
+	n := -1
+	for _, e := range entries {
+		if len(e) > n && Covered([]string{e}, path) {
+			n = len(e)
+		}
+	}
+	return n
 }
 
 // checkSymlinks refuses a link whose target is absolute or has a ".." part. A clone with core.symlinks could then

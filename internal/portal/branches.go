@@ -138,13 +138,24 @@ var branchFilters = map[string]func(branchRow) bool{
 	"old":    func(b branchRow) bool { return b.Old },
 }
 
+// branchesPage is the data of the Branches page: the projects with git, the one it shows, the filter and its chips,
+// the branches that pass it, and the project's base branch.
+type branchesPage struct {
+	Projects []gateway.Project
+	Project  string
+	Filter   string
+	Branches []branchRow
+	Filters  []branchFilter
+	Base     string
+}
+
 func (p *Portal) branchesPage(w http.ResponseWriter, r *http.Request) {
 	projects, project := p.pickProject(r, func(kind string) bool { return p.gitKinds[kind] })
 	filter := r.URL.Query().Get("filter")
 	if branchFilters[filter] == nil {
 		filter = ""
 	}
-	data := map[string]any{"Projects": projects, "Project": project, "Filter": filter}
+	data := branchesPage{Projects: projects, Project: project, Filter: filter}
 	if project != "" {
 		rows, err := p.branchesOf(r.Context(), project)
 		if err != nil {
@@ -163,9 +174,9 @@ func (p *Portal) branchesPage(w http.ResponseWriter, r *http.Request) {
 		if keep := branchFilters[filter]; keep != nil {
 			rows = slices.DeleteFunc(rows, func(b branchRow) bool { return !keep(b) })
 		}
-		data["Branches"], data["Filters"] = rows, chips
+		data.Branches, data.Filters = rows, chips
 		if pr, err := p.project(project); err == nil {
-			data["Base"] = cmp.Or(pr.BaseBranch, "main")
+			data.Base = cmp.Or(pr.BaseBranch, "main")
 		}
 	}
 	p.render(w, r, http.StatusOK, "branches", "Branches", "branches", data)

@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/Altirix/switchboard/internal/state"
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 )
 
 func ptr[T any](v T) *T { return &v }
@@ -28,16 +30,19 @@ func writeFileIn(t *testing.T, path, body string) {
 	writeFile(t, path, body)
 }
 
-// eventsOf gives the events of a type that the gateway's log holds now.
-func eventsOf(e *env, typ string) []Event {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	var out []Event
-	for _, ev := range e.srv.EventsSince(ctx, 0) {
-		if ev.Type == typ {
-			out = append(out, ev)
+// commandsOf gives the commands of a type that the outbox holds now.
+func commandsOf(t *testing.T, e *env, typ string) []state.Command {
+	t.Helper()
+	var out []state.Command
+	must(t, e.srv.State().View(t.Context(), func(tx *state.Tx) error {
+		all, err := tx.Outbox(0)
+		for _, c := range all {
+			if c.Type == typ {
+				out = append(out, c)
+			}
 		}
-	}
+		return err
+	}))
 	return out
 }
 
@@ -48,7 +53,7 @@ func TestAnEditedProjectKeepsItsChangeOverARestart(t *testing.T) {
 	e.addProject(Project{Name: "app", Kind: "code", Repo: "git@example.com:o/old.git"})
 
 	// Act
-	_, _, err := e.srv.UpdateProject("app", ProjectChange{Repo: ptr("git@example.com:o/new.git"), BaseBranch: ptr("develop")})
+	_, _, err := e.srv.UpdateProject(t.Context(), "app", ProjectChange{Repo: ptr("git@example.com:o/new.git"), BaseBranch: ptr("develop")})
 
 	// Assert
 	must(t, err)
@@ -65,7 +70,7 @@ func TestAnEditKeepsTheFieldsThatItDoesNotName(t *testing.T) {
 	e.addProject(Project{Name: "app", Kind: "code", Repo: "git@example.com:o/app.git", BaseBranch: "develop", Protected: []string{"release"}, MaxSessions: 2})
 
 	// Act
-	got, changed, err := e.srv.UpdateProject("app", ProjectChange{MaxSessions: ptr(1)})
+	got, changed, err := e.srv.UpdateProject(t.Context(), "app", ProjectChange{MaxSessions: ptr(1)})
 
 	// Assert
 	want := Project{Name: "app", Kind: "code", Repo: "git@example.com:o/app.git", BaseBranch: "develop", Protected: []string{"release"}, MaxSessions: 1}
@@ -92,7 +97,7 @@ func TestAnEditFillsInTheDefaultsAsAnAddDoes(t *testing.T) {
 			e.addProject(Project{Name: "app", Kind: "code", BaseBranch: "develop", MaxSessions: 1})
 
 			// Act
-			got, _, err := e.srv.UpdateProject("app", c.change)
+			got, _, err := e.srv.UpdateProject(t.Context(), "app", c.change)
 
 			// Assert
 			if err != nil || !c.check(got) {
@@ -116,7 +121,7 @@ func TestAnEditThatBreaksARuleIsRefusedAndChangesNothing(t *testing.T) {
 			e.addProject(Project{Name: "app", Kind: "code", Repo: "git@example.com:o/app.git"})
 
 			// Act
-			_, _, err := e.srv.UpdateProject("app", change)
+			_, _, err := e.srv.UpdateProject(t.Context(), "app", change)
 
 			// Assert
 			if got := e.srv.project("app"); err == nil || got.Repo != "git@example.com:o/app.git" || got.BaseBranch != "main" || got.Protected != nil {
@@ -135,7 +140,7 @@ func TestOnlyAProjectOfAKindWithProjectsCanBeEdited(t *testing.T) {
 			e := projectEnv(t)
 
 			// Act
-			_, _, err := e.srv.UpdateProject(name, ProjectChange{Repo: ptr("git@example.com:o/x.git")})
+			_, _, err := e.srv.UpdateProject(t.Context(), name, ProjectChange{Repo: ptr("git@example.com:o/x.git")})
 
 			// Assert
 			if !errors.Is(err, ErrNoProjectToEdit) {
@@ -145,37 +150,36 @@ func TestOnlyAProjectOfAKindWithProjectsCanBeEdited(t *testing.T) {
 	}
 }
 
-func TestAnEditTellsTheRelayWhatChanged(t *testing.T) {
+func TestAnEditAsksTheRelayForASync(t *testing.T) {
 	t.Parallel()
-	// Arrange
-	e := projectEnv(t)
-	e.addProject(Project{Name: "app", Kind: "code"})
+	// Arrange: adding the project asked for the first sync.
+	e, _ := relayEnv(t)
+	before := len(commandsOf(t, e, relayapi.CommandSync))
 
 	// Act
-	_, _, err := e.srv.UpdateProject("app", ProjectChange{Repo: ptr("git@example.com:o/app.git"), Protected: &[]string{"release"}})
+	_, changed, err := e.srv.UpdateProject(t.Context(), "app", ProjectChange{Repo: ptr("git@example.com:o/app2.git"), Protected: &[]string{"release"}})
 
 	// Assert
-	got := eventsOf(e, EventProjectUpdated)
-	if err != nil || len(got) != 1 || got[0].Project != "app" || got[0].Detail != "repo,protected" {
-		t.Errorf("events = %+v, %v", got, err)
+	got := commandsOf(t, e, relayapi.CommandSync)
+	if err != nil || len(got) != before+1 || got[len(got)-1].Project != "app" || !slices.Equal(changed, []string{"repo"}) {
+		t.Errorf("commands = %+v, changed %v, %v", got, changed, err)
 	}
 }
 
 func TestAnEditThatChangesNothingSavesNothingAndTellsNoOne(t *testing.T) {
 	t.Parallel()
 	// Arrange
-	e := projectEnv(t)
-	e.addProject(Project{Name: "app", Kind: "code", Protected: []string{"release"}})
-	before, err := os.Stat(projectsPath(e.cfg.StateDir))
+	e, _ := relayEnv(t)
+	_, _, err := e.srv.UpdateProject(t.Context(), "app", ProjectChange{Protected: &[]string{"release"}})
 	must(t, err)
+	before := len(commandsOf(t, e, relayapi.CommandSync))
 
 	// Act: the same values, with the base branch named again in the protected list.
-	_, changed, err := e.srv.UpdateProject("app", ProjectChange{BaseBranch: ptr("main"), Protected: &[]string{"main", "release"}})
+	_, changed, err := e.srv.UpdateProject(t.Context(), "app", ProjectChange{BaseBranch: ptr("main"), Protected: &[]string{"main", "release"}})
 
 	// Assert
-	after, _ := os.Stat(projectsPath(e.cfg.StateDir))
-	if err != nil || changed != nil || len(eventsOf(e, EventProjectUpdated)) != 0 || !os.SameFile(before, after) {
-		t.Errorf("changed %v, %v, events %v", changed, err, eventsOf(e, EventProjectUpdated))
+	if got := len(commandsOf(t, e, relayapi.CommandSync)); err != nil || changed != nil || got != before {
+		t.Errorf("changed %v, %v, %d sync commands; want %d", changed, err, got, before)
 	}
 }
 
@@ -193,7 +197,7 @@ func TestANewRepoOrBaseBranchWaitsForTheLiveSessionsToEnd(t *testing.T) {
 			e.inApp().open()
 
 			// Act
-			_, _, err := e.srv.UpdateProject("app", change)
+			_, _, err := e.srv.UpdateProject(t.Context(), "app", change)
 
 			// Assert
 			if got := e.srv.project("app"); !errors.Is(err, ErrProjectBusy) || got.Repo != "git@example.com:o/old.git" || got.BaseBranch != "main" {
@@ -218,7 +222,7 @@ func TestANewRepoWaitsForTheParkedSessionsToGo(t *testing.T) {
 	e.srv.session(sid).end("test")
 
 	// Act
-	_, _, err := e.srv.UpdateProject("app", ProjectChange{Repo: ptr("git@example.com:o/new.git")})
+	_, _, err := e.srv.UpdateProject(t.Context(), "app", ProjectChange{Repo: ptr("git@example.com:o/new.git")})
 
 	// Assert
 	if !errors.Is(err, ErrProjectBusy) {
@@ -233,7 +237,7 @@ func TestNewProtectedBranchesApplyWhileASessionIsLive(t *testing.T) {
 	e.inApp().open()
 
 	// Act
-	_, _, err := e.srv.UpdateProject("app", ProjectChange{Protected: &[]string{"agent/keep"}})
+	_, _, err := e.srv.UpdateProject(t.Context(), "app", ProjectChange{Protected: &[]string{"agent/keep"}})
 
 	// Assert: the gate's policy for the next push protects the new branch.
 	status, body := relayDo(t, ts, http.MethodGet, "/v1/policy?project=app&branch=agent/keep", "", testSecret)
@@ -249,7 +253,7 @@ func TestALiveSessionStaysReachableAfterAnEditOfItsProject(t *testing.T) {
 	e.addProject(Project{Name: "app", Kind: "code", MaxSessions: 2})
 	app := e.inApp()
 	sid := app.open()
-	_, _, err := e.srv.UpdateProject("app", ProjectChange{MaxSessions: ptr(3)})
+	_, _, err := e.srv.UpdateProject(t.Context(), "app", ProjectChange{MaxSessions: ptr(3)})
 	must(t, err)
 
 	// Act
@@ -267,7 +271,7 @@ func TestALowerSessionLimitAppliesToTheNextSession(t *testing.T) {
 	e := projectEnv(t)
 	e.addProject(Project{Name: "app", Kind: "code", MaxSessions: 2})
 	e.inApp().open()
-	_, _, err := e.srv.UpdateProject("app", ProjectChange{MaxSessions: ptr(1)})
+	_, _, err := e.srv.UpdateProject(t.Context(), "app", ProjectChange{MaxSessions: ptr(1)})
 	must(t, err)
 
 	// Act
@@ -285,11 +289,11 @@ func TestAProjectEditedDuringASessionStillCannotBeRemoved(t *testing.T) {
 	e := projectEnv(t)
 	e.addProject(Project{Name: "app", Kind: "code"})
 	e.inApp().open()
-	_, _, err := e.srv.UpdateProject("app", ProjectChange{Protected: &[]string{"release"}})
+	_, _, err := e.srv.UpdateProject(t.Context(), "app", ProjectChange{Protected: &[]string{"release"}})
 	must(t, err)
 
 	// Act
-	err = e.srv.RemoveProject("app")
+	err = e.srv.RemoveProject(t.Context(), "app")
 
 	// Assert
 	if !errors.Is(err, ErrProjectBusy) {
@@ -305,7 +309,7 @@ func TestANewRepoMovesTheOldCacheAside(t *testing.T) {
 	writeFileIn(t, filepath.Join(ProjectDir(e.cfg.StateDir, "app"), "cache.git", "refs", "heads", "main"), "old\n")
 
 	// Act
-	_, _, err := e.srv.UpdateProject("app", ProjectChange{Repo: ptr("git@example.com:o/new.git")})
+	_, _, err := e.srv.UpdateProject(t.Context(), "app", ProjectChange{Repo: ptr("git@example.com:o/new.git")})
 
 	// Assert: no cache is in place, and the old one is kept beside it.
 	must(t, err)
@@ -327,7 +331,7 @@ func TestANewBaseBranchKeepsTheCache(t *testing.T) {
 	writeFileIn(t, head, "old\n")
 
 	// Act
-	_, _, err := e.srv.UpdateProject("app", ProjectChange{BaseBranch: ptr("develop")})
+	_, _, err := e.srv.UpdateProject(t.Context(), "app", ProjectChange{BaseBranch: ptr("develop")})
 
 	// Assert
 	if _, statErr := os.Stat(head); err != nil || statErr != nil {
@@ -343,7 +347,7 @@ func TestANewRepoIsRefusedWhenTheCacheCannotMove(t *testing.T) {
 	writeFileIn(t, ProjectDir(e.cfg.StateDir, "app"), "")
 
 	// Act
-	_, _, err := e.srv.UpdateProject("app", ProjectChange{Repo: ptr("git@example.com:o/new.git")})
+	_, _, err := e.srv.UpdateProject(t.Context(), "app", ProjectChange{Repo: ptr("git@example.com:o/new.git")})
 
 	// Assert
 	if got := e.srv.project("app"); err == nil || !strings.Contains(err.Error(), "cache") || got.Repo != "git@example.com:o/old.git" {
@@ -353,18 +357,16 @@ func TestANewRepoIsRefusedWhenTheCacheCannotMove(t *testing.T) {
 
 func TestAnEditThatCannotBeSavedChangesNothing(t *testing.T) {
 	t.Parallel()
-	// Arrange: a folder is in the place of projects.json.
+	// Arrange
 	e := projectEnv(t)
 	e.addProject(Project{Name: "app", Kind: "code"})
-	path := projectsPath(e.cfg.StateDir)
-	must(t, os.Remove(path))
-	writeFileIn(t, filepath.Join(path, "x"), "")
+	brokenStore(t, e)
 
 	// Act
-	_, _, err := e.srv.UpdateProject("app", ProjectChange{Protected: &[]string{"release"}})
+	_, _, err := e.srv.UpdateProject(t.Context(), "app", ProjectChange{Protected: &[]string{"release"}})
 
 	// Assert
-	if got := e.srv.project("app"); err == nil || got.Protected != nil || len(eventsOf(e, EventProjectUpdated)) != 0 {
+	if got := e.srv.project("app"); err == nil || got.Protected != nil {
 		t.Errorf("err %v, project = %+v", err, got.Project)
 	}
 }
@@ -375,8 +377,8 @@ func TestTheCacheTakesNoPushFromTheOldRemote(t *testing.T) {
 		remote string
 		want   int
 	}{
-		"the project's remote": {RemoteID("git@example.com:o/app.git"), http.StatusOK},
-		"another remote":       {RemoteID("git@example.com:o/old.git"), http.StatusConflict},
+		"the project's remote": {relayapi.RemoteID("git@example.com:o/app.git"), http.StatusOK},
+		"another remote":       {relayapi.RemoteID("git@example.com:o/old.git"), http.StatusConflict},
 		"no remote named":      {"", http.StatusConflict},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -387,7 +389,7 @@ func TestTheCacheTakesNoPushFromTheOldRemote(t *testing.T) {
 			must(t, err)
 			req.Header.Set("Authorization", "Bearer "+testSecret)
 			if c.remote != "" {
-				req.Header.Set(HeaderRemote, c.remote)
+				req.Header.Set(relayapi.HeaderRemote, c.remote)
 			}
 
 			// Act
@@ -403,122 +405,19 @@ func TestTheCacheTakesNoPushFromTheOldRemote(t *testing.T) {
 	}
 }
 
-// waitDeployKey waits until the project app's key passes done.
-func waitDeployKey(t *testing.T, e *env, done func(DeployKey) bool) DeployKey {
-	t.Helper()
-	var k DeployKey
-	waitFor(t, "the deploy key", func() bool { k, _ = e.srv.DeployKey("app"); return done(k) })
-	return k
-}
-
-func TestAKeyRotationWaitsForTheRelay(t *testing.T) {
+func TestAnAddedProjectHasItsAddTime(t *testing.T) {
 	t.Parallel()
 	// Arrange
-	e, _ := relayEnv(t)
-	reportKey(t, e, newKey(t))
+	e := projectEnv(t)
 
 	// Act
-	k, err := e.srv.RequestKeyRotation("app")
+	got := e.addProject(Project{Name: "app", Kind: "code"})
 
 	// Assert
-	got := eventsOf(e, EventKeyRotationRequested)
-	if err != nil || k.Rotation == nil || k.Rotation.Result != RotationWaiting || len(got) != 1 || got[0].Seq != k.Rotation.Seq {
-		t.Errorf("rotation = %+v, %v, events %+v", k.Rotation, err, got)
+	if !got.Added.Equal(e.clock.Now()) {
+		t.Errorf("Added = %s, want %s", got.Added, e.clock.Now())
+	}
+	if after := mustNew(t, e.cfg, Options{}).project("app"); !after.Added.Equal(e.clock.Now()) {
+		t.Errorf("after a restart Added = %s", after.Added)
 	}
 }
-
-func TestANewKeyAnswersTheRotation(t *testing.T) {
-	t.Parallel()
-	// Arrange
-	e, ts := relayEnv(t)
-	reportKey(t, e, newKey(t))
-	k, err := e.srv.RequestKeyRotation("app")
-	must(t, err)
-	pub := newKey(t)
-
-	// Act
-	status, _ := relayDo(t, ts, http.MethodPost, "/v1/reports", `{"type":"deploy_key","project":"app","detail":"`+pub+`","answers":`+itoa(k.Rotation.Seq)+`}`, testSecret)
-
-	// Assert
-	got := waitDeployKey(t, e, func(k DeployKey) bool { return k.PublicKey == pub })
-	if status != http.StatusNoContent || got.Rotation == nil || got.Rotation.Result != RotationDone || got.Rotation.Done.IsZero() {
-		t.Errorf("status %d, rotation = %+v", status, got.Rotation)
-	}
-}
-
-func TestANewKeyWithNoRotationWaitingSaysNothingOfARotation(t *testing.T) {
-	t.Parallel()
-	// Arrange: a rotation that was answered, then a later new key.
-	e, _ := relayEnv(t)
-	reportKey(t, e, newKey(t))
-	_, err := e.srv.RequestKeyRotation("app")
-	must(t, err)
-	reportKey(t, e, newKey(t))
-	pub := newKey(t)
-
-	// Act
-	reportKey(t, e, pub)
-
-	// Assert
-	if k, _ := e.srv.DeployKey("app"); k.PublicKey != pub || k.Rotation != nil {
-		t.Errorf("key = %+v", k)
-	}
-}
-
-func TestTheRelaysRefusalOfTheRotationGivesItsReason(t *testing.T) {
-	t.Parallel()
-	// Arrange
-	e, ts := relayEnv(t)
-	pub := newKey(t)
-	reportKey(t, e, pub)
-	k, err := e.srv.RequestKeyRotation("app")
-	must(t, err)
-
-	// Act
-	status, _ := relayDo(t, ts, http.MethodPost, "/v1/reports", `{"type":"key_rotation_failed","project":"app","detail":"deployKeys is off","answers":`+itoa(k.Rotation.Seq)+`}`, testSecret)
-
-	// Assert
-	k, _ = e.srv.DeployKey("app")
-	if status != http.StatusNoContent || k.PublicKey != pub || k.Rotation.Result != RotationFailed || k.Rotation.Detail != "deployKeys is off" {
-		t.Errorf("status %d, key = %+v, rotation %+v", status, k, k.Rotation)
-	}
-}
-
-func TestARefusalOfAnotherRotationChangesNothing(t *testing.T) {
-	t.Parallel()
-	// Arrange
-	e, ts := relayEnv(t)
-	reportKey(t, e, newKey(t))
-	k, err := e.srv.RequestKeyRotation("app")
-	must(t, err)
-
-	// Act
-	status, _ := relayDo(t, ts, http.MethodPost, "/v1/reports", `{"type":"key_rotation_failed","project":"app","detail":"old","answers":`+itoa(k.Rotation.Seq-1)+`}`, testSecret)
-
-	// Assert
-	k, _ = e.srv.DeployKey("app")
-	if status != http.StatusNoContent || k.Rotation.Result != RotationWaiting {
-		t.Errorf("status %d, rotation %+v", status, k.Rotation)
-	}
-}
-
-func TestOnlyAProjectWithTheRelayHasAKeyToRotate(t *testing.T) {
-	t.Parallel()
-	for _, name := range []string{"p", "nothing"} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			// Arrange: p is a project whose kind does not use the relay.
-			e, _ := relayEnv(t)
-
-			// Act
-			_, err := e.srv.RequestKeyRotation(name)
-
-			// Assert
-			if err == nil || len(eventsOf(e, EventKeyRotationRequested)) != 0 {
-				t.Errorf("err = %v", err)
-			}
-		})
-	}
-}
-
-func itoa(n int64) string { return strconv.FormatInt(n, 10) }

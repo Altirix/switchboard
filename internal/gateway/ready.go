@@ -11,8 +11,6 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
-
-	"github.com/Altirix/switchboard/internal/runner"
 )
 
 // This file is the readiness probe (docs/gateway.md, section 12.3). It tests what a new session needs, so that an
@@ -112,9 +110,6 @@ func (s *Server) newReadyBook() *readyBook {
 		{name: CheckState, run: s.checkState},
 		{name: CheckSpace, run: s.checkSpace},
 	}}
-	if s.cfg.Runner != nil {
-		b.checks = append(b.checks, &slowCheck{name: CheckRunner, run: s.checkRunner})
-	}
 	return b
 }
 
@@ -134,7 +129,7 @@ func (s *Server) Ready() Readiness {
 	}
 	checks = append(checks, d)
 	if s.runners != nil {
-		checks = append(checks, s.runners.readiness())
+		checks = append(checks, s.runners.readiness()...)
 	}
 	return Readiness{Ready: len(failed(checks)) == 0, Checks: checks, Warnings: warnings}
 }
@@ -247,14 +242,6 @@ func (s *Server) checkSpace(context.Context) (string, error) {
 	free := st.Bavail * uint64(st.Bsize) //nolint:gosec // G115: a block size is never below zero.
 	if free < uint64(s.cfg.MinFreeSpace) {
 		return "the state folder has less free space than minFreeSpace", fmt.Errorf("%d bytes free, below %d", free, s.cfg.MinFreeSpace)
-	}
-	return "", nil
-}
-
-// checkRunner asks the runner to answer.
-func (s *Server) checkRunner(ctx context.Context) (string, error) {
-	if err := runner.Ping(ctx, s.cfg.Runner.Socket); err != nil {
-		return "the runner does not answer", err
 	}
 	return "", nil
 }

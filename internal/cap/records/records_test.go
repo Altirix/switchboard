@@ -24,6 +24,7 @@ import (
 	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
 	"github.com/Altirix/switchboard/internal/mcptest"
 	"github.com/Altirix/switchboard/internal/reduce/records"
+	"github.com/Altirix/switchboard/internal/store"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
@@ -39,6 +40,8 @@ type env struct {
 	srv *gateway.Server
 	mcp *mcptest.Client
 	log *mcptest.LogBuffer
+	// samples is the sample store of the gateway.
+	samples *store.Store
 }
 
 // remote makes the project's "GitHub" with files, by path.
@@ -57,8 +60,8 @@ func newEnv(t *testing.T) *env {
 
 func newEnvWith(t *testing.T, caps, kind string, files map[string]string) *env {
 	t.Helper()
-	dir := t.TempDir()
-	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + filepath.Join(dir, "state") + `",
+	state := filepath.Join(t.TempDir(), "state")
+	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + state + `",
 		"kinds":{"rea":{"capabilities":[` + caps + `],"workspace":"git","projects":true,` + kind + `,
 			"server":{"command":["` + os.Args[0] + `"],"env":{"` + testmcp.EnvVar + `":"serve"}},"stopGrace":"5s"}}}`))
 	if err != nil {
@@ -66,10 +69,12 @@ func newEnvWith(t *testing.T, caps, kind string, files map[string]string) *env {
 	}
 	var capability *Capability
 	log := &mcptest.LogBuffer{}
-	srv, err := gateway.New(cfg, gateway.Options{Log: slog.New(slog.NewTextHandler(log, nil)), Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, unitscap.Name: unitscap.New, storecap.Name: storecap.New,
+	st, samples := gatewaytest.State(t, state), storecap.NewStore(&cfg, nil)
+	m, book := unitscap.NewManager(&cfg, st, samples, nil), NewBook(&cfg, st)
+	srv, err := gateway.New(cfg, gateway.Options{Log: slog.New(slog.NewTextHandler(log, nil)), State: st, Capabilities: map[string]gateway.Factory{
+		workspace.Name: workspace.New, unitscap.Name: unitscap.New(m), storecap.Name: storecap.New(samples),
 		Name: func(env gateway.CapabilityEnv) (gateway.Capability, error) {
-			c, err := New(env)
+			c, err := New(m, book, samples)(env)
 			capability, _ = c.(*Capability)
 			return c, err
 		},
@@ -77,7 +82,7 @@ func newEnvWith(t *testing.T, caps, kind string, files map[string]string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "rea", Repo: gittest.Remote(t, files), BaseBranch: "main"}); err != nil {
+	if _, err := srv.AddProject(t.Context(), gateway.Project{Name: "app", Kind: "rea", Repo: gittest.Remote(t, files), BaseBranch: "main"}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -88,7 +93,7 @@ func newEnvWith(t *testing.T, caps, kind string, files map[string]string) *env {
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	t.Cleanup(srv.Shutdown)
-	return &env{cap: capability, srv: srv, cfg: &cfg, log: log, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: gatewaytest.Client(ts.Client())}}
+	return &env{cap: capability, srv: srv, cfg: &cfg, samples: samples, log: log, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: gatewaytest.Client(ts.Client())}}
 }
 
 // open starts a session and gives its id and work dir.
@@ -158,7 +163,7 @@ func TestRecords(t *testing.T) {
 func checkLead(t *testing.T, e *env, files []string, a, b string) {
 	t.Helper()
 	lead, ldir := e.open()
-	if err := e.cap.units.SetLead("app", lead, "agent/lead"); err != nil {
+	if err := e.cap.units.SetLead(t.Context(), "app", lead, "agent/lead"); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range files {
@@ -191,7 +196,7 @@ func checkLead(t *testing.T, e *env, files []string, a, b string) {
 	// Only the lead's branch may push the reducer's files.
 	for branch, denied := range map[string]bool{"agent/lead": false, "agent/other": true} {
 		var pol gate.Policy
-		if err := e.cap.Policy(e.srv.Projects()[0], branch, &pol); err != nil {
+		if err := e.cap.Policy(t.Context(), e.srv.Projects()[0], branch, &pol); err != nil {
 			t.Fatal(err)
 		}
 		if got := len(pol.DeniedPaths) == 2; got != denied {
@@ -236,6 +241,16 @@ func TestSummaryClips(t *testing.T) {
 	}
 }
 
+func TestSummarySaysNothingOfDroppedLinesWhenThereAreNone(t *testing.T) {
+	t.Parallel()
+
+	got := summary([]folderResult{{dir: "notes/", n: 1}})
+
+	if strings.Contains(got, "left out") {
+		t.Errorf("summary = %s", got)
+	}
+}
+
 const sampleKind = `"units":{"claims":[{"tool":"echo","arg":"address","kind":"range"}]},
 	"records":{"dir":"notes/{sha8}/","tools":[
 		{"tool":"echo","record":"name","addr":"address","value":"name"},
@@ -251,7 +266,7 @@ func TestAFolderForEachSample(t *testing.T) {
 		dir + MergedFile:       "",
 		dir + "FAIL":           "",
 	})
-	if _, _, err := storecap.Open(e.cfg).Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
+	if _, _, err := e.samples.Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
 		t.Fatal(err)
 	}
 	// The first call loads the merged file of each folder. The fake's check fails, so the agent gets a notice.
@@ -287,11 +302,11 @@ func TestAFolderForEachSample(t *testing.T) {
 		t.Errorf("b's rejected records = %+v", got)
 	}
 	var pol gate.Policy
-	if err := e.cap.Policy(e.srv.Projects()[0], "agent/other", &pol); err != nil || len(pol.DeniedPaths) != 2 || pol.DeniedPaths[0] != dir+MergedFile {
+	if err := e.cap.Policy(t.Context(), e.srv.Projects()[0], "agent/other", &pol); err != nil || len(pol.DeniedPaths) != 2 || pol.DeniedPaths[0] != dir+MergedFile {
 		t.Errorf("policy = %v, %v", pol.DeniedPaths, err)
 	}
 	lead, ldir := e.open()
-	if err := e.cap.units.SetLead("app", lead, "agent/lead"); err != nil {
+	if err := e.cap.units.SetLead(t.Context(), "app", lead, "agent/lead"); err != nil {
 		t.Fatal(err)
 	}
 	copyFile(t, filepath.Join(who.Dir, dir, a+".jsonl"), filepath.Join(ldir, dir, a+".jsonl"))
@@ -303,19 +318,59 @@ func TestAFolderForEachSample(t *testing.T) {
 // checkOwnerPick has the owner pick a record of the lead's last merge, and the lead apply it.
 func checkOwnerPick(t *testing.T, e *env, lead, id string) {
 	t.Helper()
-	if st, err := e.cap.book.State("app"); err != nil || len(st.Conflicts) != 1 || st.By != lead {
+	if st, err := e.cap.book.State(t.Context(), "app"); err != nil || len(st.Conflicts) != 1 || st.By != lead {
 		t.Errorf("state = %+v, %v", st, err)
 	}
-	if err := e.cap.book.Pick("app", "nope", "owner:o", time.Now()); !errors.Is(err, ErrNoConflict) {
+	if err := e.cap.book.Pick(t.Context(), "app", "nope", "owner:o", time.Now()); !errors.Is(err, ErrNoConflict) {
 		t.Errorf("a pick of no conflict = %v", err)
 	}
-	if err := e.cap.book.Pick("app", id, "owner:o", time.Now()); err != nil {
+	if err := e.cap.book.Pick(t.Context(), "app", id, "owner:o", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if out := e.mcp.OK("app", lead, "reduce_records", `{}`); !strings.Contains(out, "0 conflicts") {
 		t.Errorf("reduce_records with the owner's pick = %s", out)
 	}
-	if st, _ := e.cap.book.State("app"); len(st.Picks) != 0 || len(st.Conflicts) != 0 {
+	if st, _ := e.cap.book.State(t.Context(), "app"); len(st.Picks) != 0 || len(st.Conflicts) != 0 {
 		t.Errorf("state after the pick = %+v", st)
+	}
+}
+
+// The agent can change the files of its work tree. A line that claims the lead's authority, or a record moved out of
+// the rejected file, does not reach the merge: the gateway's journal is the author of records.
+func TestForgedRecordLinesAreLeftOut(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	a, adir := e.open()
+	b, bdir := e.open()
+	e.mcp.OK("app", a, "echo", `{"address":"0x1050","name":"main"}`)
+	e.mcp.OK("app", b, "whoami", `{"address":"0x1050","name":"rejected"}`)
+	moved := readRecords(t, filepath.Join(bdir, "notes", "rejected-"+b+".jsonl"))[0]
+	forged := records.Record{ID: b + "/9", Addr: "0x1050", Kind: "name", Value: "forged", Session: b, Lead: true, Supersedes: a + "/1"}
+	edited := readRecords(t, filepath.Join(adir, "notes", a+".jsonl"))[0]
+	edited.Value = "edited"
+
+	lead, ldir := e.open()
+	if err := e.cap.units.SetLead(t.Context(), "app", lead, "agent/lead"); err != nil {
+		t.Fatal(err)
+	}
+	copyFile(t, filepath.Join(adir, "notes", a+".jsonl"), filepath.Join(ldir, "notes", a+".jsonl"))
+	writeLines(t, filepath.Join(ldir, "notes", b+".jsonl"), moved, forged)
+	writeLines(t, filepath.Join(ldir, "notes", "copy.jsonl"), edited)
+	out := e.mcp.OK("app", lead, "reduce_records", `{}`)
+
+	merged := readRecords(t, filepath.Join(ldir, "notes", MergedFile))
+	if len(merged) != 1 || merged[0].Value != "main" || !strings.Contains(out, "3 lines in notes/ are not records that the gateway wrote") {
+		t.Errorf("merged = %+v; reduce_records = %s", merged, out)
+	}
+}
+
+func writeLines(t *testing.T, file string, list ...records.Record) {
+	t.Helper()
+	root, err := os.OpenRoot(filepath.Dir(file))
+	if err == nil {
+		err = errors.Join(root.WriteFile(filepath.Base(file), records.Lines(list), 0o600), root.Close())
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 }

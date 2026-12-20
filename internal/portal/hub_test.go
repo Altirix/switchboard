@@ -34,7 +34,8 @@ func hubAndPeer(t *testing.T, hubToken, peerToken string) (hub, rea *env) {
 		c.Hub = &gateway.PortalHub{Address: "127.0.0.1", TokenFile: peerToken}
 	})
 	hub = newEnvWith(t, func(c *gateway.PortalListener) {
-		c.Peers = map[string]gateway.PortalPeer{"rea": {URL: rea.web.URL, TokenFile: hubToken}}
+		// The peer's mcpBase, from newEnvWith, is under /lab at the edge. The hub takes the path from its own config.
+		c.Peers = map[string]gateway.PortalPeer{"rea": {URL: rea.web.URL, TokenFile: hubToken, Prefix: "/lab"}}
 	})
 	hub.portal.PollPeers(t.Context())
 	return hub, rea
@@ -57,8 +58,8 @@ func TestHub(t *testing.T) {
 	contains(t, hub.get("/local/api/v1/version", http.StatusOK), `"host":"local"`)
 	contains(t, hub.get("/rea/api/v1/host", http.StatusOK), `"host":"rea"`, `"kinds":[`)
 
-	// A form through the hub reaches the peer with the peer's own token, and the peer audits the owner.
-	values := url.Values{"confirm": {"rea"}, "csrf": {rea.portal.token(hub.user)}}
+	// A form through the hub carries the hub's own token, and the peer audits the owner.
+	values := url.Values{"confirm": {"rea"}, "csrf": {hub.portal.token(hub.user)}}
 	resp := hub.do(http.MethodPost, "/rea/drain", strings.NewReader(values.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Origin": hub.web.URL})
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/rea/drain?msg=draining" {
 		t.Fatalf("drain through the hub = %d %s", resp.StatusCode, resp.Header.Get("Location"))
@@ -157,7 +158,7 @@ func TestHubConfigErrors(t *testing.T) {
 		pl := *cfg.Portal
 		edit(&pl)
 		cfg.Portal = &pl
-		if _, err := New(e.srv, cfg, nil, Options{}); err == nil {
+		if _, err := New(t.Context(), e.srv, cfg, nil, Options{}); err == nil {
 			t.Errorf("%s: no error", name)
 		}
 	}

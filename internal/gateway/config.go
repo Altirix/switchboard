@@ -9,11 +9,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"time"
 
-	"github.com/Altirix/switchboard/internal/runner"
+	"github.com/Altirix/switchboard/internal/conf"
+	"github.com/Altirix/switchboard/internal/remote"
 )
 
 // Defaults of the config (docs/design.md, sections 5.4 and 12.8).
@@ -72,7 +72,7 @@ type Config struct {
 	Samples SampleLimits `json:"samples,omitzero"`
 	// ParkedRetention is how long a parked session keeps its work before the gateway deletes it. Unset means
 	// DefaultParkedRetention. Zero keeps each parked session until the owner discards it.
-	ParkedRetention *Duration `json:"parkedRetention,omitempty"`
+	ParkedRetention *conf.Duration `json:"parkedRetention,omitempty"`
 }
 
 // DefaultParkedRetention is the default Config.ParkedRetention: a week (docs/design.md, section 17, question 20).
@@ -102,44 +102,27 @@ type RelayListener struct {
 	SecretFile string `json:"secretFile"`
 }
 
-// RunnerClient is where the gateway reaches the runner.
+// RunnerClient is where the runner of the gateway's host reaches the gateway. That runner is a shared remote runner
+// (docs/design.md, section 6.5): it dials the gateway's unix socket, and runs every kind that no remote runner runs.
 type RunnerClient struct {
-	// Socket is the runner's unix socket.
+	// Socket is the unix socket that the gateway listens on for the runner. It is in a folder that only the gateway
+	// and root may enter.
 	Socket string `json:"socket"`
-	// Caps are the caps of each kind's units, as the runner's config has them. The owner sets limits below them.
-	Caps map[string]RunnerCap `json:"caps,omitempty"`
-	caps map[string]runner.Limits
+	// TokenFile holds the runner's token. The runner has the same token in its config.
+	TokenFile string `json:"tokenFile"`
 }
 
-// Duration is a time.Duration that reads and writes as a Go duration string, such as "30m".
-type Duration time.Duration
+// LocalRunner is the name of the runner of the gateway's host. No remote runner may have it.
+const LocalRunner = remote.SharedName
 
-// UnmarshalJSON reads a duration string.
-func (d *Duration) UnmarshalJSON(b []byte) error {
-	var s string
-	if err := json.Unmarshal(b, &s); err != nil {
-		return fmt.Errorf("duration: %w", err)
+// runsOf gives the runner that starts a kind's units: its remote runner, or LocalRunner when the config has the
+// runner of the gateway's host, or "" for the gateway's child processes.
+func (c *Config) runsOf(k Kind) string {
+	if k.runner == "" && c.Runner != nil {
+		return LocalRunner
 	}
-	v, err := time.ParseDuration(s)
-	if err != nil {
-		return fmt.Errorf("duration: %w", err)
-	}
-	*d = Duration(v)
-	return nil
+	return k.runner
 }
-
-// MarshalJSON writes a duration string.
-func (d Duration) MarshalJSON() ([]byte, error) {
-	return json.Marshal(time.Duration(d).String())
-}
-
-// String writes the duration as Go does, such as "30m0s".
-func (d Duration) String() string { return time.Duration(d).String() }
-
-var nameRule = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-
-// ValidName reports whether s may name a kind or a project: 1 to 63 of a-z, 0-9 and -, not starting with -.
-func ValidName(s string) bool { return nameRule.MatchString(s) }
 
 // httpURL reports whether s is an http or https address with a host.
 func httpURL(s string) bool {
@@ -159,8 +142,11 @@ func LoadConfig(path string) (Config, error) {
 // Warnings are the weak parts of a valid config, as text for the log and for -check. The gateway starts with them.
 func (c *Config) Warnings() []string {
 	switch {
-	case len(c.TrustedProxies) > 0:
+	case len(c.TrustedProxies) > 0 && c.Scopes == ScopesRequired:
 		return nil
+	case len(c.TrustedProxies) > 0:
+		return []string{"scopes is optional: a request from the edge with no scope reaches every project. " +
+			"Set scopes to required once each agent has a scope's key"}
 	case c.Scopes == ScopesRequired:
 		// The gateway reads a scope only from trustedProxies, so it refuses every request.
 		return []string{"scopes is required, but trustedProxies is empty: every request is refused. " +
@@ -212,6 +198,7 @@ func (c *Config) completeAll() []error {
 	for _, name := range c.KindNames() {
 		k := c.Kinds[name]
 		k.runner = remoteOf[name]
+		k.runs = c.runsOf(k)
 		if err := c.completeKind(name, &k); err != nil {
 			add(fmt.Errorf("kind %s: %w", name, err))
 			continue
@@ -292,16 +279,8 @@ func (c *Config) KindNames() []string {
 }
 
 func (r *RunnerClient) complete() error {
-	if !filepath.IsAbs(r.Socket) {
-		return errors.New("runner: an absolute socket is required")
-	}
-	r.caps = make(map[string]runner.Limits, len(r.Caps))
-	for kind, c := range r.Caps {
-		l, err := runner.ParseLimits(c.MemoryMax, c.TasksMax)
-		if err != nil {
-			return fmt.Errorf("runner: caps: %s: %w", kind, err)
-		}
-		r.caps[kind] = l
+	if !filepath.IsAbs(r.Socket) || !filepath.IsAbs(r.TokenFile) {
+		return errors.New("runner: an absolute socket and tokenFile are required")
 	}
 	return nil
 }

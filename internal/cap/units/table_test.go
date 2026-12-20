@@ -3,9 +3,11 @@ package units
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/units"
 )
 
@@ -112,10 +114,31 @@ func TestDenied(t *testing.T) {
 	if !tb.SetBranch("A", "agent/a") || tb.SetBranch("A", "agent/a") {
 		t.Error("set branch changes once")
 	}
-	if got := tb.Denied(list, "agent/a"); !reflect.DeepEqual(got, []string{"boards/io/", "lib/"}) {
-		t.Errorf("denied for the holder = %v", got)
+	if got, held := tb.Denied(list, "agent/a"); !reflect.DeepEqual(got, []string{"boards/io/", "lib/"}) ||
+		!reflect.DeepEqual(held, []string{"boards/main/", "shared.txt"}) {
+		t.Errorf("denied for the holder = %v, held %v", got, held)
 	}
-	if got := tb.Denied(list, "agent/b"); !reflect.DeepEqual(got, []string{"boards/main/", "shared.txt", "boards/io/", "lib/"}) {
-		t.Errorf("denied for another branch = %v", got)
+	if got, held := tb.Denied(list, "agent/b"); !reflect.DeepEqual(got, []string{"boards/main/", "shared.txt", "boards/io/", "lib/"}) || held != nil {
+		t.Errorf("denied for another branch = %v, held %v", got, held)
+	}
+}
+
+// A sheet unit inside a board folder: its holder may push the sheet, and nothing else of the board.
+func TestTheGateLetsTheHolderOfASubUnitPushIt(t *testing.T) {
+	t.Parallel()
+	list := []units.Unit{
+		{ID: "board:main", Paths: []string{"boards/main/"}},
+		{ID: "sheet:power", Paths: []string{"boards/main/power.kicad_sch"}},
+	}
+	var tb Table
+	_ = tb.Take(Claim{Unit: "sheet:power", Session: "A", Branch: "agent/a"}, 1)
+	denied, held := tb.Denied(list, "agent/a")
+	pol := gate.Policy{AllowedBranch: "agent/a", AllPaths: true, DeniedPaths: denied, HeldPaths: held}
+
+	for path, want := range map[string]bool{"boards/main/power.kicad_sch": true, "boards/main/main.kicad_pcb": false} {
+		u := gate.Update{Ref: "refs/heads/agent/a", Old: strings.Repeat("0", 40), New: strings.Repeat("1", 40), Change: gate.Change{Paths: []string{path}}}
+		if r := gate.Check(pol, u); (r == nil) != want {
+			t.Errorf("%s: refusal %v; want pass %v", path, r, want)
+		}
 	}
 }

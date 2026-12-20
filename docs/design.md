@@ -35,7 +35,9 @@ Examples use `example.com` and `192.0.2.0/24`. Lab wiring belongs in the repo th
 - No CI, no merge bot and no code review. Pull requests are merged by the owner on GitHub.
 - No multi-tenant hosting. One owner, a few clients, one lab.
 - No Git LFS. Large files are samples or assets and stay outside git.
-- No replacement for the edge token check. The gateway trusts only what the edge and the router let in.
+- No new edge. The edge still enforces each path, and the hub only answers its key check (section 12.3). A scope
+  profile can open a path of a server outside Switchboard through that check. The gateway trusts only what the edge
+  and the router let in.
 
 ## 2. What exists today
 
@@ -139,6 +141,10 @@ Rules for the modules:
 4. A new user of the gateway needs no Go change if the declarative adapter is enough. Example: a stdio MCP server that
    holds global state gets `transport` and `workspace = scratch`, and nothing else.
 5. The portal shows only the pages of the capabilities a project uses.
+6. Main makes the state that the capabilities share, once for each gateway, in package `internal/cap/services`. It
+   gives that state to each capability's factory and to the portal. No capability keeps a global value.
+7. The core carries the relay's reports, and the relay capability keeps what they say (`gateway.RelayBook`). The core
+   keeps only the relay API, the outbox and the policy hooks.
 
 Where it can be reused in this lab (candidates, none planned yet):
 
@@ -306,9 +312,9 @@ Idle means no JSON-RPC request and no running call. An open GET stream does not 
 
 ### 5.6 Crash recovery
 
-State for each session is a small `session.json` plus the SQLite row. Both live on the persistent volume.
-`session.json`, `workspace.json` and `parked.json` are in the private directory, `<state>/projects/<p>/private/<id>`.
-The session cannot write there. Recovery reads only that directory, and it checks the saved branch with the rules of
+The session record and the parked record of each session are in the state store, `<state>/state.db`. The file
+`workspace.json` is in the private directory, `<state>/projects/<p>/private/<id>`. Both are on the persistent volume.
+The session cannot write to either. Recovery reads only these, and it checks the saved branch with the rules of
 `workspace_checkout`. A saved branch that is protected or outside `agent/` parks the session.
 
 1. Gateway restart: the manager scans the session directories. A session without a live unit is `orphaned`.
@@ -429,10 +435,13 @@ root. So a second tiny process does that:
 
 The runner:
 
-1. Listens on a unix socket owned by the gateway user. No network.
+1. Dials the gateway's unix socket, as a remote runner dials the gateway's TCP port (6.6). It is the same agent and
+   protocol, in shared mode. Root thus listens on no socket. Only the gateway's user may enter the socket's folder.
+   The runner refuses a gateway that runs as the user of a kind.
 2. Accepts only `spawn(project, session-id, claim-paths)`. Project settings (user, slice, memory, binaries, allowed
-   mount roots) come from its own NixOS-generated config, never from the request. The request's command and env
-   must be one of the kind's commands in that config. Each template must have a value that the runner checks itself.
+   mount roots) come from its own NixOS-generated config, never from the request. The request names the kind and
+   the endpoint. A build names its builder. The runner takes the command and its env from that config. It fills in
+   each template with a value that it makes or checks itself.
 3. Validates each path: absolute, inside the session directory, no symlink, no `..`. systemd resolves a path again
    later. A unit of the session must not be able to swap in a link before. Locked paths are `ReadOnlyPaths`, which
    systemd resolves in the unit's view. A live bind happens while the slice is frozen.
@@ -571,12 +580,12 @@ Cost: a long-poll per project and one extra local listener on the KiCad VM. The 
 
 Pull relay details:
 
-1. The REA gateway serves git smart HTTP for the cache on an internal port, and a long-poll event stream
-   (`GET /v1/events?since=N`).
-2. The relay long-polls events. On `branch_updated` it fetches `refs/heads/agent/*` into a quarantine repo on its own VM.
+1. The REA gateway serves git smart HTTP for the cache on an internal port. It also serves a long-poll of commands
+   (`GET /v1/commands?after=N`). The commands come from an outbox in the state store.
+2. The relay long-polls commands. On `push` it fetches `refs/heads/agent/*` into a quarantine repo on its own VM.
 3. It runs `git fsck`, the blob policy of 8.3, and a path check against the claim data from the API. The path
    check applies to the branch and to each new commit.
-4. It pushes through the gate to GitHub. It acks the commit id to the gateway.
+4. It pushes through the gate to GitHub. Its report acks the command and gives the commit id to the gateway.
 5. It also pushes the project's default branch from GitHub into the REA cache, so new sessions start from current main.
 
 Router impact: one new inbound rule from the key-holding VM to the REA VM on one port. The current rule "REA opens
@@ -995,7 +1004,7 @@ JSON over HTTP under `/api/v1/`. The UI uses the same API. No other client is re
 | `GET /resources` | Memory and CPU. |
 | `POST /projects/{p}/drain` | Stop new sessions and end live ones with push. |
 | `GET /events` | Server-sent events for the UI. |
-| `GET /v1/events?since=N` (relay listener only) | Event stream for the pull relay. |
+| `GET /v1/commands?after=N` (relay listener only) | Command outbox for the pull relay. See relay.md, section 4. |
 | `GET /readyz` (MCP listener only, no token) | Readiness for the edge: 200 or 503, with the name and state of each check. See gateway.md, section 12.3. |
 
 ### 12.3 Authentication
@@ -1051,6 +1060,8 @@ scope closes that gap and keeps the setup without a deploy: scopes, keys and mem
    for each check.
 7. Upgrade: `scopes` is `optional` by default. A request with no scope works as before, so a running lab keeps
    working. Set `required` when the edge does the check for every project.
+8. Code (0.7): the package `internal/authz` holds the scopes, the keys, the rule and the check. It renders no page and
+   writes no audit. The portal shows and changes scopes through it, and writes the audit.
 
 Decisions in this design, and why:
 
@@ -1061,6 +1072,7 @@ Decisions in this design, and why:
 | The check is on the hub's portal listener | The edge reaches it already. The scopes and their keys stay on one host, and a peer never holds a key. |
 | The key header of the check is `portal.keyHeader` | An edge may use `Authorization` for its own token. This is the small part of a configurable client header. |
 | The gateway does not see the key | The edge checks the key. The gateway checks only the scope's name, from the edge's address. A peer thus holds no secret of a scope. |
+| Scopes are a package of their own | The rule and the check are the security boundary. Their tests run without the portal, and the portal cannot skip the rule. |
 | A failed check is limited, a good one is not | A key has 256 bits, so guessing fails anyway. The limit bounds the work and the log of a flood. |
 | `scopes` is a gateway setting, not one for each kind | The edge checks each host as a whole. One setting is simpler to reason about during an upgrade. |
 
@@ -1131,8 +1143,9 @@ portal for all hosts. It is the hub. The others are its peers.
 1. The hub is a role. Its peers come from Nix, `portal.peers = { rea = { url = "http://192.0.2.14:8102"; tokenFile = ...; }; ... }`,
    or from the Hosts page. A gateway that is not a peer is a hub of its own host, until the owner adds a peer.
 2. The hub reads each peer's host API (`GET /api/v1/host`) for the Hosts page. It passes each request under
-   `/<peer>/` on to that peer: the pages, their API under `/<peer>/api/v1/` and the event stream. So the peer makes its
-   own pages, and the hub copies none of them. It writes nothing of its own about a peer: a peer's data stays on the peer.
+   `/<peer>/` on to that peer: the pages, their API under `/<peer>/api/v1/` and the event stream. For a page, the hub
+   asks for the page as data (`X-Switchboard-Page: data`). It renders the page with its own templates (0.7). It
+   writes nothing of its own about a peer: a peer's data stays on the peer.
 3. A peer runs no script on the portal's site. A peer may run hostile samples or web pages. Its own script on the
    hub's site would have the owner's sign-in. It could call the hub's API, read other hosts' pages, and add scopes or
    keys. All hosts run the same binary, so the pages need only the hub's own files. The hub thus does these things:
@@ -1141,7 +1154,11 @@ portal for all hosts. It is the hub. The others are its peers.
    - It sets its own security headers on each answer, with `nosniff`. A page gets the hub's Content-Security-Policy:
      script, style and fonts from the portal's site only, no inline script, no eval, no worker and no plugin. A peer's
      page frames only the hub's views, the peer's sidecar displays and the plain origins of its view addresses.
-   - It passes on only a page, JSON, the event stream, plain text, an image and a download. Each one that is not a
+   - A peer's HTML never reaches the portal's origin. The hub refuses a page as HTML and a page that it does not
+     know. It also refuses page data that does not fit the page's type. Its templates escape each value.
+   - The hub checks each change through a peer's page or API with its own form token and Origin test. The peer
+     trusts a change that comes with the hub's token, and audits it as the owner's.
+   - It passes on only page data, JSON, the event stream, plain text, an image and a download. Each one that is not a
      page gets a `sandbox` policy that runs no script. A download has `Content-Disposition: attachment`. The hub
      refuses any other type, such as a script or a style sheet, with "Bad Gateway". It refuses a redirect to another
      site too.
@@ -1156,19 +1173,28 @@ portal for all hosts. It is the hub. The others are its peers.
    called it.
 6. A peer that does not answer: the hub keeps its last answer with a time, shows it as last known, and turns that peer's
    actions off. It retries with backoff. Sessions on the peer go on running; only the view is lost.
-7. Versions: each peer reports its version and capabilities (`GET /api/v1/version`). A peer makes its own pages, so it
-   shows only the pages it has. Hosts with an older gateway are flagged on the Hosts page.
+7. Versions: each peer reports its version and capabilities (`GET /api/v1/version`). The hub renders a peer's pages,
+   so the hub must be at least as new as its peers. All hosts run the same binary, so a NixOS switch of each host
+   keeps them equal. Hosts with an older gateway are flagged on the Hosts page.
 8. Placement: the hub must be able to reach its peers, and it holds a token for each. In the lab it runs on `kicad`: `rea`
    has no egress, and `tools` runs untrusted web pages. The edge routes the portal site to the hub only.
 9. MCP traffic does not go through the hub. Each project keeps its own MCP address on its own host.
 10. Hosts added on the Hosts page are user data, as projects are (section 14a). The hub keeps them in
-   `<stateDir>/hosts.json`: the name, the address and the name of a token file. The tokens are not user data. Each one
+   state store, `<stateDir>/state.db`: the name, the address and the name of a token file. The tokens are not user data. Each one
    is a file in `portal.hostTokenDir`, outside the portal's data. The owner or a secrets tool writes it. The hub reads
    the file each time it calls the host. The file may be a link, as a secrets tool makes. The hub refuses a file that
    the group or other users may use. It also refuses a folder that they may write to. No token goes in the Nix store, a
    page, an API answer, a log line, an event or the audit. A change is live at once: the hub reads the new host, and a
    removed host leaves every page. The peers of `portal.peers` stay read-only in the portal. A host on the page may not
    take the name of a Nix peer. When Nix later gives a peer the same name, Nix wins.
+11. The hub renders peer pages (decided for 0.7). Until 0.6, a peer made its own pages and the hub filtered their
+   HTML. That filter could not stop all of it: markup without script still acted on the hub's origin. Now the hub
+   renders each page from typed data and escapes each value. Cost: the hub must be as new as its peers.
+12. The hub adds and removes a peer's project as a client of the peer's API (`POST` and `DELETE /api/v1/projects`).
+   It makes or drops the project's scope from the typed answer, never from a redirect. When the peer refuses a form,
+   the hub shows the peer's form again with the reason.
+13. A test pins the JSON shape of each type between the hub and a peer (docs/testing.md, rule 6.4). A rename of a
+   field in `gateway` thus shows as a change of the wire in review.
 
 ### 12.8 Size limits
 
@@ -1192,7 +1218,7 @@ owner to check "I reviewed all N files" before Accept, and the audit records it.
 | Boundary | Mechanism |
 |----------|-----------|
 | Project from project | One Unix user per project (as `rea-<project>` today). `TemporaryFileSystem` plus `BindPaths` show only the project's directory. |
-| Session from session (same project) | New: one transient unit per session. Each sees only its own `sessions/<id>`, the shared read-only mounts, and nothing else. Per-session socket for git. Own `PrivateTmp`. Same user is acceptable because the mounts hide the others. Per-session `DynamicUser` is an option if `ProtectProc=invisible` and hidden directories are not enough. |
+| Session from session (same project) | New: one transient unit per session. Each sees only its own `sessions/<id>`, the shared read-only mounts, and nothing else. Per-session socket for git. Own `PrivateTmp`. Same user is acceptable because the mounts hide the others and each unit has its own PID namespace (`PrivatePIDs`). Without it, a process could open `/proc/<pid>/root` of another unit of the same user. Per-session `DynamicUser` is an option if this is not enough. |
 | Session from gateway state | The store, `db`, `audit` and other sessions are not in the session's mount namespace. Nor is the session's own private directory, with its git directory and recovery records. |
 | Session from the key | Deploy keys are on the key VM, behind the sync user. Neither the session nor the gateway reads them. |
 | Gateway from root | Gateway is unprivileged. The runner (root) takes only validated, small requests. |

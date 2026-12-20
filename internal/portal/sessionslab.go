@@ -104,7 +104,7 @@ func (p *Portal) listSessions(r *http.Request, hosts []hostRow, v *sessionsView)
 // allSessionsPage lists the sessions of all hosts: this gateway's now, and each peer's as the hub last read them.
 func (p *Portal) allSessionsPage(w http.ResponseWriter, r *http.Request) {
 	v := sessionsView{Hosts: p.hostsOf()}
-	p.listSessions(r, p.hostRows(), &v)
+	p.listSessions(r, p.hostRows(r.Context()), &v)
 	p.render(w, r, http.StatusOK, "sessions", "Sessions", "sessions", v)
 }
 

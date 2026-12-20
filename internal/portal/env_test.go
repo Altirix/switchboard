@@ -14,12 +14,8 @@ import (
 	"testing"
 	"time"
 
-	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
-	recordscap "github.com/Altirix/switchboard/internal/cap/records"
-	sharedcap "github.com/Altirix/switchboard/internal/cap/shared"
-	unitscap "github.com/Altirix/switchboard/internal/cap/units"
+	"github.com/Altirix/switchboard/internal/cap/services"
 
-	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
@@ -124,11 +120,11 @@ func newEnvWith(t *testing.T, edit func(*gateway.PortalListener)) *env {
 	if edit != nil {
 		edit(cfg.Portal)
 	}
-	srv, err := gateway.New(cfg, gateway.Options{Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, storecap.Name: storecap.New, unitscap.Name: unitscap.New, cachecap.Name: cachecap.New, sharedcap.Name: sharedcap.New,
-		recordscap.Name: recordscap.New,
-		"relay":         func(gateway.CapabilityEnv) (gateway.Capability, error) { return failingRelay{}, nil },
-	}})
+	st := gatewaytest.State(t, state)
+	svc := services.New(&cfg, st, nil)
+	opt := svc.Options(gateway.Options{State: st})
+	opt.Capabilities["relay"] = func(gateway.CapabilityEnv) (gateway.Capability, error) { return failingRelay{}, nil }
+	srv, err := gateway.New(cfg, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +133,7 @@ func newEnvWith(t *testing.T, edit func(*gateway.PortalListener)) *env {
 	if err := srv.Probe(ctx); err != nil {
 		t.Fatal(err)
 	}
-	p, err := New(srv, cfg, storecap.Open(&cfg), Options{Heartbeat: 50 * time.Millisecond, Units: unitscap.Open(&cfg), Cache: cachecap.Open(&cfg), Changes: sharedcap.OpenBook(&cfg), Records: recordscap.OpenBook(&cfg)})
+	p, err := New(t.Context(), srv, cfg, svc.Samples, Options{Heartbeat: 50 * time.Millisecond, Units: svc.Units, Cache: svc.Cache, Changes: svc.Changes, Records: svc.Records, Relay: svc.Relay})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +161,12 @@ func newBareEnv(t *testing.T, kindsJSON string) *env {
 // newBareEnvWith is newBareEnv with more of the gateway's config, such as `"runner":{...},`.
 func newBareEnvWith(t *testing.T, more, kindsJSON string) *env {
 	t.Helper()
-	state := t.TempDir()
+	return newBareEnvIn(t, t.TempDir(), more, kindsJSON)
+}
+
+// newBareEnvIn is newBareEnvWith in the state folder state.
+func newBareEnvIn(t *testing.T, state, more, kindsJSON string) *env {
+	t.Helper()
 	cfg, err := gateway.ParseConfig([]byte(`{"listen":"x","stateDir":"` + state + `",` + more + `
 		"portal":{"listen":"z","trustedProxies":["127.0.0.1","::1/128"]},"kinds":` + kindsJSON + `}`))
 	if err != nil {
@@ -175,7 +176,7 @@ func newBareEnvWith(t *testing.T, more, kindsJSON string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := New(srv, cfg, nil, Options{})
+	p, err := New(t.Context(), srv, cfg, nil, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +271,7 @@ func (e *env) formTo(want, path string, values url.Values) {
 
 func (e *env) addProject(name, kind string) {
 	e.t.Helper()
-	if _, err := e.srv.AddProject(gateway.Project{Name: name, Kind: kind}); err != nil {
+	if _, err := e.srv.AddProject(e.t.Context(), gateway.Project{Name: name, Kind: kind}); err != nil {
 		e.t.Fatal(err)
 	}
 }

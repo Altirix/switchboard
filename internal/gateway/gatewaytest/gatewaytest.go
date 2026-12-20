@@ -5,8 +5,13 @@ package gatewaytest
 import (
 	"cmp"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"testing"
+
+	"github.com/Altirix/switchboard/internal/state"
 )
 
 const header = "Mcp-Session-Id"
@@ -45,4 +50,19 @@ func (t *transport) RoundTrip(r *http.Request) (*http.Response, error) {
 		resp.Header.Set(header, handle)
 	}
 	return resp, nil
+}
+
+// State opens the store of a test gateway's state folder, as gateway.OpenState does, and closes it at the end of
+// the test. A test gives it to the capabilities' services and to gateway.Options.State.
+func State(t *testing.T, stateDir string) *state.Store {
+	t.Helper()
+	if err := os.MkdirAll(stateDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	st, err := state.Open(filepath.Join(stateDir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return st
 }

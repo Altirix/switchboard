@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/gittest"
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 
 	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
@@ -23,6 +23,8 @@ import (
 	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
 	"github.com/Altirix/switchboard/internal/gitx"
 	"github.com/Altirix/switchboard/internal/mcptest"
+	"github.com/Altirix/switchboard/internal/remote"
+	"github.com/Altirix/switchboard/internal/remote/remotetest"
 	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/runnertest"
 	"github.com/Altirix/switchboard/internal/testcmd"
@@ -68,10 +70,13 @@ func newEnvWith(t *testing.T, relay, withRunner bool) *env {
 	dir := t.TempDir()
 	state := filepath.Join(dir, "state")
 	caps, listener, fake := `"workspace","store","units"`, "", ""
+	var shared *remotetest.Shared
 	if withRunner {
-		var socket string
-		socket, fake = startRunner(t, state)
-		listener = `"runner":{"socket":"` + socket + `"},`
+		shared = remotetest.New(t, state, map[string]remote.Kind{"eda": {User: "switchboard-server", Server: runner.Command{
+			Command: []string{os.Args[0]}, Env: map[string]string{testmcp.EnvVar: "serve"},
+		}}})
+		fake = shared.Fake
+		listener = `"runner":{"socket":"` + shared.Socket + `","tokenFile":"` + shared.TokenFile + `"},`
 	}
 	if relay {
 		secret := filepath.Join(dir, "secret")
@@ -87,10 +92,13 @@ func newEnvWith(t *testing.T, relay, withRunner bool) *env {
 		t.Fatal(err)
 	}
 	var capability *Capability
-	srv, err := gateway.New(cfg, gateway.Options{Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, storecap.Name: storecap.New, relaycap.Name: relaycap.New,
+	st, samples := gatewaytest.State(t, state), storecap.NewStore(&cfg, nil)
+	book := relaycap.NewBook(st)
+	m := NewManager(&cfg, st, samples, book)
+	srv, err := gateway.New(cfg, gateway.Options{State: st, Relay: book, Capabilities: map[string]gateway.Factory{
+		workspace.Name: workspace.New, storecap.Name: storecap.New(samples), relaycap.Name: relaycap.New(book),
 		Name: func(env gateway.CapabilityEnv) (gateway.Capability, error) {
-			c, err := New(env)
+			c, err := New(m)(env)
 			capability, _ = c.(*Capability)
 			return c, err
 		},
@@ -99,7 +107,7 @@ func newEnvWith(t *testing.T, relay, withRunner bool) *env {
 		t.Fatal(err)
 	}
 	repo := gittest.Remote(t, gittest.Files("README", "boards/main/main.kicad_pcb", "boards/io/io.kicad_pcb"))
-	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "eda", Repo: repo}); err != nil {
+	if _, err := srv.AddProject(t.Context(), gateway.Project{Name: "app", Kind: "eda", Repo: repo}); err != nil {
 		t.Fatal(err)
 	}
 	if relay {
@@ -115,43 +123,17 @@ func newEnvWith(t *testing.T, relay, withRunner bool) *env {
 	if err := srv.Probe(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := storecap.Open(&cfg).Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
+	if _, _, err := samples.Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	t.Cleanup(srv.Shutdown)
+	if shared != nil {
+		shared.Start(t, srv.ServeLocalRunner)
+		remotetest.Wait(t, "the runner's probe of the kind", func() bool { return srv.Kinds()[0].Tools > 0 })
+	}
 	return &env{cfg: cfg, srv: srv, mcp: &mcptest.Client{T: t, Base: ts.URL, HTTP: gatewaytest.Client(ts.Client())}, cap: capability, fake: fake}
-}
-
-// startRunner starts a runner with the fakes of systemd-run and systemctl. It gives the socket and the folder of
-// the fakes' records.
-func startRunner(t *testing.T, state string) (string, string) {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "rn") //nolint:usetesting // t.TempDir holds the test's name: too long for a socket path.
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	fake := filepath.Join(dir, "fake")
-	if err := os.MkdirAll(fake, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	run := runnertest.Link(t, fake, "systemd-run")
-	ctl := runnertest.Link(t, fake, "systemctl")
-	rc := runner.Config{
-		Socket: filepath.Join(dir, "r.sock"), StateDir: state, Group: "switchboard", SystemdRun: run, Systemctl: ctl,
-		Kinds: map[string]runner.Kind{"eda": {User: "switchboard-server", Server: runner.Command{
-			Command: []string{os.Args[0]}, Env: map[string]string{testmcp.EnvVar: "serve"},
-		}}},
-	}
-	l, err := runner.Listen(context.Background(), rc, os.Getuid(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
-	go func() { _ = runner.NewServer(rc, slog.New(slog.DiscardHandler)).Serve(l) }()
-	return rc.Socket, fake
 }
 
 // open starts a bound session.
@@ -321,14 +303,14 @@ func TestPolicyDeniesOtherUnits(t *testing.T) {
 	branch := e.mcp.Status("app", a, "workspace")["branch"].(string)
 	p := gateway.Project{Name: "app", Kind: "eda", BaseBranch: "main"}
 	pol := gate.Policy{AllPaths: true}
-	if err := e.cap.Policy(p, branch, &pol); err != nil {
+	if err := e.cap.Policy(t.Context(), p, branch, &pol); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(pol.DeniedPaths, []string{"boards/io/", "notes/c3bf47ea/", units.PlanFile}) {
 		t.Errorf("denied for the holder = %v", pol.DeniedPaths)
 	}
 	pol = gate.Policy{}
-	if err := e.cap.Policy(p, "agent/other", &pol); err != nil || len(pol.DeniedPaths) != 4 {
+	if err := e.cap.Policy(t.Context(), p, "agent/other", &pol); err != nil || len(pol.DeniedPaths) != 4 {
 		t.Errorf("denied for another branch = %v, %v", pol.DeniedPaths, err)
 	}
 }
@@ -336,7 +318,7 @@ func TestPolicyDeniesOtherUnits(t *testing.T) {
 // denied gives the paths that the gate policy of branch denies.
 func (e *env) denied(branch string) []string {
 	pol := gate.Policy{AllPaths: true}
-	if err := e.cap.Policy(gateway.Project{Name: "app", Kind: "eda", BaseBranch: "main"}, branch, &pol); err != nil {
+	if err := e.cap.Policy(e.mcp.T.Context(), gateway.Project{Name: "app", Kind: "eda", BaseBranch: "main"}, branch, &pol); err != nil {
 		e.mcp.T.Error(err)
 	}
 	return pol.DeniedPaths
@@ -380,17 +362,19 @@ func TestReleaseWaitsForThePush(t *testing.T) {
 		if denied := e.denied("agent/holder"); slices.Contains(denied, "boards/main/") { //nolint:contextcheck // Policy is a hook of the relay API, with no context.
 			t.Errorf("policy during the push denies %v", denied)
 		}
-		e.srv.Emit(gateway.Event{Type: typ, Project: "app", Branch: "agent/holder", Commit: ev.Commit, Detail: "too big"})
+		if err := e.srv.Report(ctx, relayapi.Report{Type: typ, Project: "app", Branch: "agent/holder", Commit: ev.Commit, Detail: "too big"}); err != nil {
+			t.Error(err)
+		}
 		return <-done
 	}
-	if r := report(gateway.EventPushRefused); !r.isErr || !strings.Contains(r.out, "you still hold board:main") || !strings.Contains(r.out, "too big") {
+	if r := report(relayapi.ReportRefused); !r.isErr || !strings.Contains(r.out, "you still hold board:main") || !strings.Contains(r.out, "too big") {
 		t.Errorf("release after a refusal = %v", r)
 	}
 	if got := e.list(sid)["board:main"]["state"]; got != "yours" {
 		t.Errorf("after a refused push the unit is %v", got)
 	}
 	e.mcp.OK("app", sid, "write", `{"path":"boards/main/b.txt","content":"y"}`)
-	if r := report(gateway.EventBranchPushed); r.isErr || !strings.HasPrefix(r.out, "Saved ") || !strings.HasSuffix(r.out, ". Pushed. Released board:main.") {
+	if r := report(relayapi.ReportPushed); r.isErr || !strings.HasPrefix(r.out, "Saved ") || !strings.HasSuffix(r.out, ". Pushed. Released board:main.") {
 		t.Errorf("release after the push = %v", r)
 	}
 }
@@ -400,10 +384,13 @@ func TestBreak(t *testing.T) {
 	e := newEnv(t)
 	a, b := e.open(), e.open()
 	e.mcp.OK("app", a, "claim_unit", `{"unit":"board:main"}`)
-	if _, err := e.cap.m.Break("app", "board:io"); !errors.Is(err, ErrNotHeld) {
+	if _, err := e.cap.m.Break(t.Context(), "app", "board:io", a); !errors.Is(err, ErrNotHeld) {
 		t.Errorf("break of a free unit = %v", err)
 	}
-	c, err := e.cap.m.Break("app", "board:main")
+	if _, err := e.cap.m.Break(t.Context(), "app", "board:main", b); !errors.Is(err, ErrHolderChanged) {
+		t.Errorf("break with the wrong holder = %v", err)
+	}
+	c, err := e.cap.m.Break(t.Context(), "app", "board:main", a)
 	if err != nil || c.Session != a {
 		t.Fatalf("break = %+v, %v", c, err)
 	}
@@ -412,7 +399,7 @@ func TestBreak(t *testing.T) {
 	}
 	e.refused(a, "write", `{"path":"boards/main/x"}`, "the owner took board:main from this session")
 	e.mcp.OK("app", b, "claim_unit", `{"unit":"board:main"}`)
-	claims, err := e.cap.m.Claims("app")
+	claims, err := e.cap.m.Claims(t.Context(), "app")
 	if err != nil || len(claims) != 1 || claims[0].Session != b {
 		t.Errorf("claims = %+v, %v", claims, err)
 	}
@@ -421,9 +408,6 @@ func TestBreak(t *testing.T) {
 func TestNoCacheYet(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	if Open(&e.cfg) != e.cap.m {
-		t.Error("a second Open of the same state folder must give the same manager")
-	}
 	list, err := e.cap.m.Units(t.Context(), gateway.Project{Name: "app", Kind: "eda", BaseBranch: "main"})
 	if err != nil || len(list) != 1 || list[0].ID != "sample:fw.bin" {
 		t.Errorf("units before any session = %+v, %v", list, err)
@@ -439,7 +423,7 @@ func TestNoCacheYet(t *testing.T) {
 
 // manager makes a Manager of its own for a state folder, as after a gateway start.
 func manager(e *env, now time.Time) *Manager {
-	m := newManager(&e.cfg)
+	m := NewManager(&e.cfg, e.srv.State(), e.cap.m.store, e.cap.m.relay)
 	m.Now = func() time.Time { return now }
 	return m
 }
@@ -450,11 +434,11 @@ func TestAStartParksTheClaims(t *testing.T) {
 	a := e.open()
 	e.mcp.OK("app", a, "claim_unit", `{"unit":"board:main"}`)
 	start := time.Now().Add(time.Hour)
-	claims, err := manager(e, start).Claims("app")
+	claims, err := manager(e, start).Claims(t.Context(), "app")
 	if err != nil || len(claims) != 1 || !claims[0].Parked.Equal(start.UTC()) {
 		t.Fatalf("claims after a start = %+v, %v", claims, err)
 	}
-	claims, err = manager(e, start.Add(ParkedFor)).Claims("app")
+	claims, err = manager(e, start.Add(ParkedFor)).Claims(t.Context(), "app")
 	if err != nil || len(claims) != 0 {
 		t.Errorf("claims a day later = %+v, %v", claims, err)
 	}
@@ -463,15 +447,17 @@ func TestAStartParksTheClaims(t *testing.T) {
 func TestABrokenClaimsFile(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	m := manager(e, time.Now())
-	path := m.claimsPath("app")
+	path := filepath.Join(e.cfg.StateDir, "projects", "app", "claims.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	for body, want := range map[string]string{
 		"{": "unexpected EOF", `{"version":2,"claims":[]}`: "version 2 is not known", `{"version":1,"x":1}`: "unknown field",
 	} {
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := manager(e, time.Now()).Claims("app"); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := manager(e, time.Now()).Claims(t.Context(), "app"); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s = %v", body, err)
 		}
 	}
@@ -481,7 +467,7 @@ func TestABrokenClaimsFile(t *testing.T) {
 	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := manager(e, time.Now()).Claims("app"); err == nil {
+	if _, err := manager(e, time.Now()).Claims(t.Context(), "app"); err == nil {
 		t.Error("a folder is no claims file")
 	}
 }

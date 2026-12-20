@@ -17,7 +17,7 @@ func scopeEnv(t *testing.T, mode string, perClient int) *env {
 		c.MaxSessionsPerClient = perClient
 		editKind(c, func(k *Kind) { k.MaxSessions = 10 })
 	})
-	must(t, e.srv.SetHeldScopes(map[string][]string{"p": {"board"}}))
+	must(t, e.srv.SetHeldScopes(t.Context(), map[string][]string{"p": {"board"}}))
 	return e
 }
 
@@ -59,14 +59,20 @@ func TestAScopeThatDoesNotHoldTheProjectIsRefused(t *testing.T) {
 	scopeRefused(t, r)
 }
 
-func TestAScopeFromOutsideTheEdgeIsIgnored(t *testing.T) {
+// A process on the edge's host, such as a session's server, that calls the gateway past the edge gets nothing, also
+// with optional scopes and with or without a scope header.
+func TestARequestFromOutsideTheEdgeIsRefused(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, func(c *Config, _ *Options) { c.TrustedProxies = []string{notTheEdge} })
+	for name, headers := range map[string][]string{"no scope": nil, "a scope": {HeaderScope, "board"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, func(c *Config, _ *Options) { c.TrustedProxies = []string{notTheEdge} })
+			must(t, e.srv.SetHeldScopes(t.Context(), map[string][]string{"p": {"board"}}))
 
-	r := e.initAs("firmware")
+			r := e.do(http.MethodPost, "", initBody, headers...)
 
-	if sess := e.srv.session(r.header.Get(HeaderSession)); sess == nil || sess.Client() != "tester" {
-		t.Errorf("initialize = %d %s, want a session of the clientInfo name", r.status, r.body)
+			scopeRefused(t, r)
+		})
 	}
 }
 
@@ -118,7 +124,7 @@ func TestASessionNeedsTheScopeThatOpenedIt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e := scopeEnv(t, ScopesOptional, 0)
-			must(t, e.srv.SetHeldScopes(map[string][]string{"p": {"board", "lab"}}))
+			must(t, e.srv.SetHeldScopes(t.Context(), map[string][]string{"p": {"board", "lab"}}))
 			sid := e.initAs("board").header.Get(HeaderSession)
 
 			r := e.do(http.MethodPost, sid, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, headers...)
@@ -145,7 +151,7 @@ func TestAScopeThatLosesTheProjectEndsItsSessions(t *testing.T) {
 	e := scopeEnv(t, ScopesOptional, 0)
 	sid := e.initAs("board").header.Get(HeaderSession)
 
-	must(t, e.srv.SetHeldScopes(map[string][]string{"p": {"lab"}}))
+	must(t, e.srv.SetHeldScopes(t.Context(), map[string][]string{"p": {"lab"}}))
 
 	if got := e.waitEnd(sid); got != "ended: scope changed" {
 		t.Errorf("end = %q", got)
@@ -167,9 +173,9 @@ func TestARemovedProjectLeavesItsScopes(t *testing.T) {
 	t.Parallel()
 	e := projectEnv(t)
 	e.addProject(Project{Name: "app", Kind: "code"})
-	must(t, e.srv.SetHeldScopes(map[string][]string{"app": {"board"}, "p": {"board"}}))
+	must(t, e.srv.SetHeldScopes(t.Context(), map[string][]string{"app": {"board"}, "p": {"board"}}))
 
-	must(t, e.srv.RemoveProject("app"))
+	must(t, e.srv.RemoveProject(t.Context(), "app"))
 
 	if got := e.srv.HeldScopes(); len(got) != 1 || got["app"] != nil {
 		t.Errorf("held = %v, want only p", got)
@@ -186,7 +192,7 @@ func TestABadHeldScopeIsRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			err := e.srv.SetHeldScopes(held)
+			err := e.srv.SetHeldScopes(t.Context(), held)
 
 			if err == nil {
 				t.Errorf("held %v was taken", held)
@@ -200,7 +206,7 @@ func TestASessionWithoutAScopeStaysWhenTheScopesChange(t *testing.T) {
 	e := scopeEnv(t, ScopesOptional, 0)
 	sid := e.open()
 
-	must(t, e.srv.SetHeldScopes(map[string][]string{"p": {"lab"}}))
+	must(t, e.srv.SetHeldScopes(t.Context(), map[string][]string{"p": {"lab"}}))
 
 	if r := e.do(http.MethodPost, sid, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); r.status != http.StatusOK {
 		t.Errorf("the session without a scope = %d %s, want it to go on", r.status, r.body)
@@ -211,7 +217,7 @@ func TestAProjectThatNoScopeHoldsIsLeftOut(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, nil)
 
-	must(t, e.srv.SetHeldScopes(map[string][]string{"p": {}}))
+	must(t, e.srv.SetHeldScopes(t.Context(), map[string][]string{"p": {}}))
 
 	if got := e.srv.HeldScopes(); len(got) != 0 {
 		t.Errorf("held = %v, want none", got)
@@ -224,7 +230,7 @@ func TestAScopeOpensTheEndpointsOfItsProjectOnly(t *testing.T) {
 		withEndpoint(EndpointConfig{Server: ownServer(testmcp.ModeServe)})(c, o)
 		c.TrustedProxies = []string{asEdge}
 	})
-	must(t, e.srv.SetHeldScopes(map[string][]string{"p": {"board"}}))
+	must(t, e.srv.SetHeldScopes(t.Context(), map[string][]string{"p": {"board"}}))
 	cli := e.at("cli")
 
 	held := cli.initAs("board")

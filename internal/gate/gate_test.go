@@ -72,6 +72,35 @@ func TestCheck(t *testing.T) {
 		{name: "a sibling folder with the same prefix is refused", update: func(u *Update) { u.Paths = []string{"boards/main2/x"} }, want: PathNotAllowed},
 		{name: "a file entry does not allow a folder below it", update: func(u *Update) { u.Paths = []string{".gitattributes/x"} }, want: PathNotAllowed},
 		{
+			name: "a held unit inside a denied folder passes",
+			policy: func(p *Policy) {
+				p.AllPaths = true
+				p.DeniedPaths = []string{"boards/"}
+				p.HeldPaths = []string{"boards/main/"}
+			},
+			update: func(u *Update) { u.Paths = []string{"boards/main/x"} },
+		},
+		{
+			name: "a denied entry inside a held unit wins",
+			policy: func(p *Policy) {
+				p.AllPaths = true
+				p.DeniedPaths = []string{"boards/main/x"}
+				p.HeldPaths = []string{"boards/main/"}
+			},
+			update: func(u *Update) { u.Paths = []string{"boards/main/x"} },
+			want:   PathNotAllowed,
+		},
+		{
+			name: "a held entry that is also denied is denied",
+			policy: func(p *Policy) {
+				p.AllPaths = true
+				p.DeniedPaths = []string{"boards/main/"}
+				p.HeldPaths = []string{"boards/main/"}
+			},
+			update: func(u *Update) { u.Paths = []string{"boards/main/x"} },
+			want:   PathNotAllowed,
+		},
+		{
 			name:   "a denied path is refused with all paths allowed",
 			policy: func(p *Policy) { p.AllPaths = true; p.DeniedPaths = []string{"boards/power/"} },
 			update: func(u *Update) { u.Paths = []string{"x", "boards/power/p.kicad_pcb"} },
@@ -300,6 +329,7 @@ func TestPolicyValidate(t *testing.T) {
 		{name: "an allowed path that climbs out is invalid", policy: func(p *Policy) { p.AllowedPaths = []string{"../"} }},
 		{name: "an empty allowed path is invalid", policy: func(p *Policy) { p.AllowedPaths = []string{"/"} }},
 		{name: "a denied path that climbs out is invalid", policy: func(p *Policy) { p.DeniedPaths = []string{"../"} }},
+		{name: "a held path that climbs out is invalid", policy: func(p *Policy) { p.HeldPaths = []string{"../"} }},
 		{name: "a clean denied folder is valid", policy: func(p *Policy) { p.DeniedPaths = []string{"boards/power/", "x"} }, ok: true},
 	}
 	for _, tt := range tests {

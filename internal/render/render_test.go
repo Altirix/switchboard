@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Altirix/switchboard/internal/cap/workspace"
+	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gittest"
 	"github.com/Altirix/switchboard/internal/gitx"
@@ -61,7 +62,7 @@ func setup(t *testing.T, env map[string]string) (*Manager, gateway.Project, stri
 	cfg := gateway.Config{StateDir: state, Kinds: map[string]gateway.Kind{
 		"cad": {View: &gateway.ViewConfig{
 			Type: gateway.ViewRender, Command: testcmd.Command(t, "render", "{src}", "{out}"),
-			Env: env, Timeout: gateway.Duration(30e9), MaxBytes: 1 << 20,
+			Env: env, Timeout: conf.Duration(30e9), MaxBytes: 1 << 20,
 		}},
 		"plain": {},
 	}}
@@ -79,7 +80,7 @@ func setup(t *testing.T, env map[string]string) (*Manager, gateway.Project, stri
 	gittest.Run(t, seed, "add", ".")
 	gittest.Run(t, seed, "commit", "--quiet", "-m", "first")
 	gittest.Run(t, seed, "push", "--quiet", cache, "main")
-	return New(&cfg, gitx.Git{}), p, gittest.Run(t, seed, "rev-parse", "HEAD")
+	return New(&cfg, gitx.Git{}, nil), p, gittest.Run(t, seed, "rev-parse", "HEAD")
 }
 
 func TestRender(t *testing.T) {

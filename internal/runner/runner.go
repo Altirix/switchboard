@@ -1,289 +1,39 @@
-// Package runner starts each session's server as a transient systemd unit (docs/design.md, section 6.5). The runner
-// runs as root and listens on a unix socket that only the gateway's group may reach. The gateway asks it to spawn
-// a server, and the connection then carries the server's standard input and output. The unit's user, limits and
-// mounts come from the runner's own config, never from the request: the unit sees its own session folder and the
-// project's samples, and nothing else of the state folder.
+// Package runner holds what the runners share (docs/design.md, sections 6.5 and 6.6): the commands of a kind and
+// their templates, the limits of a unit, and the transient systemd unit that runs a server, a sidecar or a build. The
+// runner itself is internal/remote's Agent. The runner on the gateway's host is a shared Agent, which dials the
+// gateway's unix socket.
 package runner
 
 import (
-	"bufio"
-	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net"
+	"io/fs"
+	"log/slog"
+	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/guard"
+	"github.com/Altirix/switchboard/internal/logtext"
 )
 
-// Ops of a Request.
-const (
-	OpSpawn  = "spawn"
-	OpSignal = "signal"
-	// OpBind makes a path in a live session's unit read only, or writable again (docs/design.md, section 9.4).
-	OpBind = "bind"
-	// OpPing asks the runner to answer and do nothing else. The gateway's readiness probe sends it.
-	OpPing = "ping"
-)
-
-// Request is the first line that the gateway sends on a connection, as JSON.
-type Request struct {
-	Op string `json:"op"`
-	// Kind names the kind, for the unit's user and limits.
-	Kind string `json:"kind"`
-	// Project and Session name the session folder. A probe has no project: its folder is the kind's probe folder.
-	Project string `json:"project,omitempty"`
-	Session string `json:"session,omitempty"`
-	Probe   bool   `json:"probe,omitempty"`
-	// Endpoint names the kind's endpoint that a probe runs, for the unit's name. The probe of the project's own
-	// endpoint has none.
-	Endpoint string `json:"endpoint,omitempty"`
-	// Build runs a cache build: Session is the build's id, and its folder is the project's cache/.build/<id>. The
-	// unit has no network.
-	Build bool `json:"build,omitempty"`
-	// Command is the absolute path of the server, then its arguments.
-	Command []string `json:"command,omitempty"`
-	// Env is the whole environment of the server, as KEY=value.
-	Env []string `json:"env,omitempty"`
-	// Dir is the working folder. It must be the session folder or inside it.
-	Dir string `json:"dir,omitempty"`
-	// Grace is how long systemd waits after SIGTERM before SIGKILL, when the runner stops the unit.
-	Grace time.Duration `json:"grace,omitempty"`
-	// Locked are paths in Dir that the server sees read only from its start, such as the units it does not hold.
-	Locked []string `json:"locked,omitempty"`
-	// Unit and Signal are for OpSignal. Signal is TERM or KILL.
-	Unit   string `json:"unit,omitempty"`
-	Signal string `json:"signal,omitempty"`
-	// Path and ReadOnly are for OpBind, with Unit.
-	Path     string `json:"path,omitempty"`
-	ReadOnly bool   `json:"readOnly,omitempty"`
-	// Sidecar names a sidecar of the session or the probe. The spawn starts it in a unit of its own, with the same
-	// user, limits and folders as the server, and the connection carries its standard input and output.
-	Sidecar string `json:"sidecar,omitempty"`
-	// Limits are limits below the kind's cap, for a session's server or sidecar. A field of 0 takes the cap.
-	Limits Limits `json:"limits,omitzero"`
-}
-
-// Response is the runner's answer, one line of JSON. After a spawn that worked, the connection carries the
-// server's standard input and output.
-type Response struct {
-	Unit  string `json:"unit,omitempty"`
-	Error string `json:"error,omitempty"`
-	// Exit is the build's exit code, in a second line after a build ends. -1 means it did not exit by itself.
-	Exit *int `json:"exit,omitempty"`
-}
-
-// shortName is a name of a sidecar or an endpoint, as a pattern.
-const shortName = `[a-z0-9][a-z0-9-]{0,31}`
-
-// maxLine is the longest request or response line.
-const maxLine = 1 << 20
-
-var (
-	nameRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-	sessionRE = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
-	sidecarRE = regexp.MustCompile("^" + shortName + "$")
-	envKeyRE  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	unitRE    = regexp.MustCompile(`^switchboard-[a-z0-9_-]+\.service$`)
-)
-
-// Build asks the runner at socket to run a build, and waits until it ends. It gives the build's exit code. When ctx
-// ends first, Build kills the unit.
-func Build(ctx context.Context, socket string, req Request) (int, error) {
-	req.Op, req.Build = OpSpawn, true
-	c, resp, err := roundTrip(ctx, socket, req)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = c.Close() }()
-	stop := context.AfterFunc(ctx, func() { _ = Signal(context.WithoutCancel(ctx), socket, resp.Unit, "KILL") })
-	defer stop()
-	line, err := readLine(c)
-	if err != nil {
-		return 0, errors.Join(context.Cause(ctx), fmt.Errorf("the build ended without a report: %w", err))
-	}
-	var end Response
-	if err := json.Unmarshal(line, &end); err != nil || end.Exit == nil {
-		return 0, fmt.Errorf("the build's report %q is not valid", line)
-	}
-	return *end.Exit, nil
-}
-
-// Signals that OpSignal may send.
+// Signals that a runner may send to a unit.
 var Signals = []string{"TERM", "KILL"}
 
-// Spawn asks the runner at socket to start a server. On success, conn carries the server's standard input and
-// output: close its write side to close the server's input. Closing conn does not stop the unit: use Signal.
-func Spawn(ctx context.Context, socket string, req Request) (conn *net.UnixConn, unit string, err error) {
-	req.Op = OpSpawn
-	c, resp, err := roundTrip(ctx, socket, req)
-	if err != nil {
-		return nil, "", err
-	}
-	return c, resp.Unit, nil
-}
+// Slice is the systemd slice of every unit that the runner starts. The NixOS module sets its total limits, so all
+// the units together cannot take the whole machine.
+const Slice = "switchboard.slice"
 
-// Ping asks the runner at socket to answer. It gives nil when the runner answers without an error.
-func Ping(ctx context.Context, socket string) error { return ask(ctx, socket, Request{Op: OpPing}) }
-
-// Signal asks the runner to send a signal to a unit that it started.
-func Signal(ctx context.Context, socket, unit, signal string) error {
-	return ask(ctx, socket, Request{Op: OpSignal, Unit: unit, Signal: signal})
-}
-
-// ask sends a request that has nothing after its answer.
-func ask(ctx context.Context, socket string, req Request) error {
-	c, _, err := roundTrip(ctx, socket, req)
-	if err != nil {
-		return err
-	}
-	return c.Close()
-}
-
-func roundTrip(ctx context.Context, socket string, req Request) (*net.UnixConn, Response, error) {
-	var d net.Dialer
-	nc, err := d.DialContext(ctx, "unix", socket)
-	if err != nil {
-		return nil, Response{}, fmt.Errorf("runner: %w", err)
-	}
-	c, ok := nc.(*net.UnixConn)
-	if !ok {
-		_ = nc.Close()
-		return nil, Response{}, errors.New("runner: not a unix socket")
-	}
-	if dl, ok := ctx.Deadline(); ok {
-		_ = c.SetDeadline(dl)
-	}
-	resp, err := exchange(c, req)
-	_ = c.SetDeadline(time.Time{})
-	if err == nil && resp.Error != "" {
-		err = errors.New(resp.Error)
-	}
-	if err != nil {
-		_ = c.Close()
-		return nil, Response{}, fmt.Errorf("runner: %w", err)
-	}
-	return c, resp, nil
-}
-
-func exchange(c net.Conn, req Request) (Response, error) {
-	b, err := json.Marshal(req)
-	if err != nil {
-		return Response{}, err
-	}
-	if _, err := c.Write(append(b, '\n')); err != nil {
-		return Response{}, err
-	}
-	line, err := readLine(c)
-	if err != nil {
-		return Response{}, err
-	}
-	var resp Response
-	if err := json.Unmarshal(line, &resp); err != nil {
-		return Response{}, fmt.Errorf("answer: %w", err)
-	}
-	return resp, nil
-}
-
-// readLine reads one line a byte at a time, so it never reads past the line: the server's output follows it.
-func readLine(r io.Reader) ([]byte, error) {
-	var line []byte
-	var b [1]byte
-	for len(line) < maxLine {
-		if _, err := io.ReadFull(r, b[:]); err != nil {
-			return nil, err
-		}
-		if b[0] == '\n' {
-			return line, nil
-		}
-		line = append(line, b[0])
-	}
-	return nil, errors.New("line too long")
-}
-
-// check refuses a request that is not well formed. It does not look at the file system.
-func (r *Request) check() error {
-	switch r.Op {
-	case OpSignal:
-		if !unitRE.MatchString(r.Unit) || !slices.Contains(Signals, r.Signal) {
-			return errors.New("signal: a switchboard unit and TERM or KILL are required")
-		}
-		return nil
-	case OpBind:
-		if !unitRE.MatchString(r.Unit) || !clean(r.Path) {
-			return errors.New("bind: a switchboard unit and a clean absolute path are required")
-		}
-		return nil
-	case OpSpawn:
-		return r.checkSpawn()
-	case OpPing:
-		return nil
-	default:
-		return fmt.Errorf("op %q is not known", r.Op)
-	}
-}
-
-// checkSpawn refuses a spawn that is not well formed.
-func (r *Request) checkSpawn() error {
-	for _, p := range r.Locked {
-		if !clean(p) {
-			return fmt.Errorf("locked path %q is not clean and absolute", p)
-		}
-	}
-	if !nameRE.MatchString(r.Kind) {
-		return fmt.Errorf("kind %q is not a name", r.Kind)
-	}
-	if !r.Probe && (!nameRE.MatchString(r.Project) || !sessionRE.MatchString(r.Session)) {
-		return errors.New("a project and a session id are required")
-	}
-	if r.Probe && r.Build {
-		return errors.New("a request is a probe or a build, not both")
-	}
-	if r.Endpoint != "" && (!r.Probe || !sidecarRE.MatchString(r.Endpoint)) {
-		return fmt.Errorf("endpoint %q is not a name, or the request is not a probe", r.Endpoint)
-	}
-	if r.Sidecar != "" && (r.Build || !sidecarRE.MatchString(r.Sidecar)) {
-		return fmt.Errorf("sidecar %q is not a name, or the request is a build", r.Sidecar)
-	}
-	return r.checkCommand()
-}
-
-// checkCommand refuses a command or an environment that is not well formed.
-func (r *Request) checkCommand() error {
-	if len(r.Command) == 0 || !strings.HasPrefix(r.Command[0], "/") {
-		return errors.New("command must start with an absolute path")
-	}
-	for _, kv := range r.Env {
-		k, v, ok := strings.Cut(kv, "=")
-		if !ok || !envKeyRE.MatchString(k) || strings.ContainsAny(v, "\n\x00") {
-			return fmt.Errorf("env %q is not KEY=value on one line", k)
-		}
-	}
-	for _, a := range r.Command {
-		if strings.ContainsRune(a, 0) {
-			return errors.New("command holds a zero byte")
-		}
-	}
-	return nil
-}
-
-// clean reports whether p is an absolute path in its shortest form, on one line.
-func clean(p string) bool {
-	return filepath.IsAbs(p) && filepath.Clean(p) == p && !strings.ContainsAny(p, "\n\x00")
-}
+// CgroupRoot is the cgroup folder of the units that the runner starts: the folder of Slice.
+var CgroupRoot = filepath.Join("/sys/fs/cgroup", Slice)
 
 // SessionUnit is the unit of a session's server.
 func SessionUnit(session string) string {
 	return "switchboard-" + strings.ToLower(session) + ".service"
-}
-
-// Bind asks the runner to make path read only in a live session's unit, or writable again.
-func Bind(ctx context.Context, socket, unit, path string, readOnly bool) error {
-	return ask(ctx, socket, Request{Op: OpBind, Unit: unit, Path: path, ReadOnly: readOnly})
 }
 
 // SidecarUnit is the unit of a session's sidecar.
@@ -291,48 +41,229 @@ func SidecarUnit(session, name string) string {
 	return "switchboard-sidecar-" + strings.ToLower(session) + "-" + name + ".service"
 }
 
-// SocketDir is the folder of a session's sidecar sockets in the state folder, or of the probe's with the session
-// "probe". The runner binds it into each unit of the session, so the server and the sidecars reach the sockets.
+// BuildUnit is the unit of a build.
+func BuildUnit(id string) string { return "switchboard-build-" + strings.ToLower(id) + ".service" }
+
+// SocketDir is the folder of a session's sidecar sockets in the state folder. The runner binds it into each unit of
+// the session, so the server and the sidecars reach the sockets.
 func SocketDir(stateDir, session string) string { return filepath.Join(stateDir, "sock", session) }
 
-// TmpDir is the private /tmp that a session's server and sidecars share, in the session's socket folder. The gateway
-// makes it only for a kind with sharedTmp.
+// TmpDir is the private /tmp that a session's server and sidecars share, in the session's socket folder.
 func TmpDir(stateDir, session string) string {
 	return filepath.Join(SocketDir(stateDir, session), "tmp")
 }
 
-// unitName is the unit of a request: switchboard-<session>.service, switchboard-probe-<kind>.service,
-// switchboard-build-<id>.service, or for a sidecar switchboard-sidecar-<session>-<name>.service and
-// switchboard-sidecar-probe-<kind>-<name>.service. The probe of an endpoint adds _<endpoint> to the kind: no kind
-// name has a "_", so it cannot be the name of another kind's probe.
-func (r *Request) unitName() string {
-	probe := r.Kind
-	if r.Endpoint != "" {
-		probe += "_" + r.Endpoint
-	}
-	if r.Sidecar != "" && r.Probe {
-		return "switchboard-sidecar-probe-" + probe + "-" + r.Sidecar + ".service"
-	}
-	if r.Sidecar != "" {
-		return SidecarUnit(r.Session, r.Sidecar)
-	}
-	if r.Probe {
-		return "switchboard-probe-" + probe + ".service"
-	}
-	if r.Build {
-		return "switchboard-build-" + strings.ToLower(r.Session) + ".service"
-	}
-	return SessionUnit(r.Session)
+// BuildDir is the folder of a build in a project's folder. Only the build unit may write it.
+func BuildDir(projectDir, id string) string { return filepath.Join(projectDir, "cache", ".build", id) }
+
+// Clean reports whether p is an absolute path in its shortest form, on one line.
+func Clean(p string) bool {
+	return filepath.IsAbs(p) && filepath.Clean(p) == p && !strings.ContainsAny(p, "\n\x00")
 }
 
-// writeResponse writes one answer line.
-func writeResponse(w *bufio.Writer, resp Response) error {
-	b, err := json.Marshal(resp)
+// RealDir refuses a path that is not a folder in base, or that goes through a symlink. It reads each part of the path
+// through an os.Root of base, so no part can lead out of base.
+func RealDir(base, path string) error {
+	rel, err := filepath.Rel(base, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") || !Clean(path) {
+		return fmt.Errorf("folder %s is not inside %s", path, base)
+	}
+	root, err := os.OpenRoot(base)
 	if err != nil {
+		return fmt.Errorf("folder: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	part := ""
+	for name := range strings.SplitSeq(rel, "/") {
+		part = filepath.Join(part, name)
+		fi, err := root.Lstat(part)
+		switch {
+		case err != nil:
+			return fmt.Errorf("folder: %w", err)
+		case fi.Mode()&fs.ModeSymlink != 0:
+			return fmt.Errorf("folder %s goes through a symlink", path)
+		case !fi.IsDir():
+			return fmt.Errorf("%s is not a folder", path)
+		}
+	}
+	return nil
+}
+
+// Lockable gives the locked paths that are in the working folder. The unit gets them as ReadOnlyPaths: systemd
+// resolves each one in the unit's own view, after it has bound the session folder in, and only takes write access
+// away there. So a link that a unit of the session plants in a locked path cannot bring another folder into view,
+// whenever it swaps it in. systemd reads ReadOnlyPaths as a list: it splits it at white space, and reads quotes and
+// backslashes. A path with one of these, or with ":", is left out.
+func Lockable(log *slog.Logger, work string, paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		switch {
+		case !strings.HasPrefix(p, work+"/"):
+			log.Warn("a locked path is outside the working folder", "path", logtext.Clean(p))
+		case strings.ContainsAny(p, " \t:\"'\\"):
+			log.Warn("a locked path has a character that systemd reads in a list of paths", "path", logtext.Clean(p))
+		default:
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// UnitSpec is what a unit gets.
+type UnitSpec struct {
+	Unit, User, Group             string
+	Limits                        Limits
+	StateDir, SessionDir, Workdir string
+	// ReadOnly are folders of the state folder bound in read only, such as the samples.
+	ReadOnly []string
+	// Locked are paths in the unit's view that it gets read only, such as the units that the session does not hold.
+	Locked []string
+	// Writable are more folders bound in writable, such as the session's socket folder.
+	Writable []string
+	// Tmp, when set, is bound at /tmp and /var/tmp in place of a private /tmp, so the units of a session share it.
+	Tmp          string
+	Grace        time.Duration
+	Env, Command []string
+	// Build runs the unit with --wait in place of --pipe, and gives it no network but loopback.
+	Build bool
+	// Init, when set, is the switchboard binary: the unit runs Command under "<Init> init --", as PID 1 of its PID
+	// namespace, so that a command without a SIGTERM handler still stops.
+	Init string
+}
+
+// privateTmp gives a unit a /tmp of its own. A unit with a shared /tmp gets the session's folder in its place.
+const privateTmp = "PrivateTmp=yes"
+
+// hardening is the sandbox of every unit. The units of all sessions may run as one user. ProtectProc=invisible hides
+// only the processes of other users, and a process may open /proc/<pid>/root of a process of its own user, which
+// leads into that unit's folders. So PrivatePIDs gives each unit a PID namespace and a /proc of its own. The unit's
+// first process is then PID 1 of its namespace, which gets only the signals that it has a handler for. So UnitSpec.Init
+// runs the command under Init, which passes SIGTERM on.
+var hardening = []string{
+	"NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=yes", privateTmp, "PrivateDevices=yes",
+	"ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectKernelLogs=yes", "ProtectControlGroups=yes",
+	"ProtectClock=yes", "ProtectHostname=yes", "ProtectProc=invisible", "ProcSubset=pid", "PrivatePIDs=yes", "RestrictSUIDSGID=yes",
+	"RestrictRealtime=yes", "RestrictNamespaces=yes", "LockPersonality=yes", "SystemCallArchitectures=native",
+	"CapabilityBoundingSet=", "AmbientCapabilities=", "UMask=0007", "KillMode=control-group",
+}
+
+// UnitArgs gives the arguments of systemd-run for a unit. The state folder is an empty tmpfs in the unit, with the
+// session folder bound in, writable, and the read-only folders bound in when they exist.
+func UnitArgs(u UnitSpec) []string {
+	args := []string{
+		"--pipe", "--quiet", "--collect", "--service-type=exec", "--unit=" + u.Unit, "--slice=" + Slice,
+		"--working-directory=" + u.Workdir,
+		"--property=User=" + u.User, "--property=Group=" + u.Group,
+		"--property=TemporaryFileSystem=" + u.StateDir, "--property=BindPaths=" + u.SessionDir,
+		"--property=ReadWritePaths=" + u.SessionDir,
+	}
+	for _, p := range u.Writable {
+		args = append(args, "--property=BindPaths="+p, "--property=ReadWritePaths="+p)
+	}
+	for _, p := range u.ReadOnly {
+		args = append(args, "--property=BindReadOnlyPaths=-"+p)
+	}
+	for _, p := range u.Locked {
+		args = append(args, "--property=ReadOnlyPaths=-"+p)
+	}
+	for _, h := range hardening {
+		if h == privateTmp && u.Tmp != "" {
+			args = append(args, "--property=BindPaths="+u.Tmp+":/tmp", "--property=BindPaths="+u.Tmp+":/var/tmp")
+			continue
+		}
+		args = append(args, "--property="+h)
+	}
+	if u.Build {
+		args[0] = "--wait"
+		args = append(args, "--property=PrivateNetwork=yes")
+	}
+	if u.Limits.MemoryMax > 0 {
+		args = append(args, "--property=MemoryMax="+strconv.FormatInt(u.Limits.MemoryMax, 10))
+	}
+	if u.Limits.TasksMax > 0 {
+		args = append(args, "--property=TasksMax="+strconv.FormatInt(u.Limits.TasksMax, 10))
+	}
+	if u.Grace > 0 {
+		args = append(args, "--property=TimeoutStopSec="+strconv.FormatInt(int64(u.Grace/time.Millisecond), 10)+"ms")
+	}
+	for _, kv := range slices.Sorted(slices.Values(u.Env)) {
+		args = append(args, "--setenv="+kv)
+	}
+	args = append(args, "--")
+	if u.Init != "" {
+		args = append(args, u.Init, InitCommand, "--")
+	}
+	return append(args, u.Command...)
+}
+
+// Systemctl runs the systemctl at path, and gives its output in its error. The caller checks the unit: one that the
+// runner started, after "--".
+func Systemctl(path string, args ...string) error {
+	// The verb is the caller's own, and the unit one that the runner started. It returns at once.
+	out, err := guard.Detached(os.Environ(), path, args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("systemctl %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// binding holds one bind at a time, from the freeze of the slice to its thaw.
+var binding sync.Mutex
+
+// Bind makes path read only in each of the live units, or writable again, with systemctl bind. The path must be in
+// dir, the units' session folder, and must not be a link: systemd follows a link, so a server could plant one to see
+// another folder. A path that is not there has nothing to protect.
+//
+// systemd reads the path again after the check. A unit of the session could swap in a link between the two and get
+// another folder bound in. So Bind freezes every unit of the slice first, and checks only when systemd says that they
+// are frozen: no unit runs from the check until the bind is in place. A unit that starts in the meantime starts
+// frozen, as its cgroup is in the slice.
+func Bind(log *slog.Logger, systemctl string, units []string, dir, path string, readOnly bool) error {
+	if !Clean(path) || !strings.HasPrefix(path, dir+"/") {
+		return fmt.Errorf("path %s is not a clean path inside the session's folder", path)
+	}
+	binding.Lock()
+	defer binding.Unlock()
+	defer func() {
+		if err := Systemctl(systemctl, "thaw", "--", Slice); err != nil {
+			log.Error("cannot thaw the units", "error", err.Error())
+		}
+	}()
+	if err := freeze(systemctl); err != nil {
 		return err
 	}
-	if _, err := w.Write(append(b, '\n')); err != nil {
+	switch resolved, err := filepath.EvalSymlinks(path); {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case resolved != path:
+		return fmt.Errorf("path %s is a link, or is under one", path)
+	}
+	args := []string{"bind"}
+	if readOnly {
+		args = append(args, "--read-only")
+	}
+	var errs []error
+	for _, u := range units {
+		errs = append(errs, Systemctl(systemctl, append(args, "--", u, path, path)...))
+	}
+	return errors.Join(errs...)
+}
+
+// freeze freezes the units of the slice, and checks that systemd has frozen them all. systemd does nothing, and
+// answers that it has worked, when a unit cannot be frozen.
+func freeze(systemctl string) error {
+	if err := Systemctl(systemctl, "freeze", "--", Slice); err != nil {
 		return err
 	}
-	return w.Flush()
+	// The runner's own arguments. It returns at once.
+	out, err := guard.Detached(os.Environ(), systemctl, "show", "--property=FreezerState", "--value", "--", Slice).Output()
+	if err != nil {
+		return fmt.Errorf("the freezer state of %s: %w", Slice, err)
+	}
+	if state := strings.TrimSpace(string(out)); state != "frozen" {
+		return fmt.Errorf("the units of %s are %q, not frozen: the runner binds nothing while they run", Slice, state)
+	}
+	return nil
 }

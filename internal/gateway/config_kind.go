@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/conf"
+	"github.com/Altirix/switchboard/internal/names"
 	"github.com/Altirix/switchboard/internal/runner"
 )
 
@@ -31,12 +33,12 @@ type Kind struct {
 	// (docs/design.md, section 14e).
 	Endpoints map[string]EndpointConfig `json:"endpoints,omitempty"`
 	// Limits are the defaults and the upper limits for each project of the kind.
-	IdleTimeout Duration `json:"idleTimeout,omitempty"`
-	CallTimeout Duration `json:"callTimeout,omitempty"`
-	StopGrace   Duration `json:"stopGrace,omitempty"`
-	MaxSessions int      `json:"maxSessions,omitempty"`
+	IdleTimeout conf.Duration `json:"idleTimeout,omitempty"`
+	CallTimeout conf.Duration `json:"callTimeout,omitempty"`
+	StopGrace   conf.Duration `json:"stopGrace,omitempty"`
+	MaxSessions int           `json:"maxSessions,omitempty"`
 	// EvictAfterIdle is how long a session must be idle before a new session at the cap may end it.
-	EvictAfterIdle Duration `json:"evictAfterIdle,omitempty"`
+	EvictAfterIdle conf.Duration `json:"evictAfterIdle,omitempty"`
 	// MemoryReserve is the memory, in bytes, that each session of the kind reserves against MemoryBudget.
 	MemoryReserve int64 `json:"memoryReserve,omitempty"`
 	// Units says how the units capability finds units and checks claims (docs/design.md, section 9).
@@ -64,6 +66,9 @@ type Kind struct {
 	Data bool `json:"data,omitempty"`
 	// runner is the remote runner that runs the kind, from RunnersConfig, or "" for the gateway's own host.
 	runner string
+	// runs is the runner that starts the kind's units: runner, or LocalRunner on the gateway's own host. "" starts
+	// them as the gateway's child processes.
+	runs string
 }
 
 // SidecarConfig is how to start one sidecar. Its command, arguments and env values may hold the templates of
@@ -77,7 +82,7 @@ type SidecarConfig struct {
 	// "start", the server starts as soon as the sidecar has started.
 	Ready string `json:"ready,omitempty"`
 	// StartTimeout bounds the wait for the socket. The default is 60 s.
-	StartTimeout Duration `json:"startTimeout,omitempty"`
+	StartTimeout conf.Duration `json:"startTimeout,omitempty"`
 }
 
 // DefaultSidecarStartTimeout is the default SidecarConfig.StartTimeout.
@@ -169,7 +174,7 @@ type ViewConfig struct {
 	// Version names the builder's tool versions. A new version makes new renders.
 	Version string `json:"version,omitempty"`
 	// Timeout ends a render that takes longer. The default is 5m.
-	Timeout Duration `json:"timeout,omitempty"`
+	Timeout conf.Duration `json:"timeout,omitempty"`
 	// MaxBytes is the most that the images of one commit can use. The default is 256 MiB.
 	MaxBytes int64 `json:"maxBytes,omitempty"`
 }
@@ -218,7 +223,7 @@ func (v *ViewConfig) complete(k *Kind) error {
 			return errors.New("view.timeout and view.maxBytes must not be below zero")
 		}
 		if v.Timeout == 0 {
-			v.Timeout = Duration(5 * time.Minute)
+			v.Timeout = conf.Duration(5 * time.Minute)
 		}
 		if v.MaxBytes == 0 {
 			v.MaxBytes = 256 << 20
@@ -313,7 +318,7 @@ func (c *Config) completeKind(name string, k *Kind) error {
 }
 
 func (k *Kind) complete(name string) error {
-	if !ValidName(name) {
+	if !names.Valid(name) {
 		return fmt.Errorf("name %q: use 1 to 63 of a-z, 0-9 and -, starting with a letter or digit", name)
 	}
 	if k.runner == "" && (len(k.Server.Command) == 0 || !filepath.IsAbs(k.Server.Command[0])) {
@@ -346,7 +351,7 @@ func (k *Kind) complete(name string) error {
 func (k *Kind) checkNotNegative() error {
 	for _, f := range []struct {
 		name string
-		d    Duration
+		d    conf.Duration
 	}{{"idleTimeout", k.IdleTimeout}, {"callTimeout", k.CallTimeout}, {"stopGrace", k.StopGrace}, {"evictAfterIdle", k.EvictAfterIdle}} {
 		if f.d < 0 {
 			return fmt.Errorf("%s %s is below zero", f.name, f.d)
@@ -476,8 +481,8 @@ func (k *Kind) completeSections() error {
 // Has reports whether the kind uses a capability.
 func (k *Kind) Has(capability string) bool { return slices.Contains(k.Capabilities, capability) }
 
-func setDefault(d *Duration, v time.Duration) {
+func setDefault(d *conf.Duration, v time.Duration) {
 	if *d <= 0 {
-		*d = Duration(v)
+		*d = conf.Duration(v)
 	}
 }

@@ -33,17 +33,20 @@ const (
 type Capability struct {
 	m   *Manager
 	cfg gateway.UnitsConfig
-	// relay is true when the kind's pushes go through the relay. release_unit then waits for the push.
-	relay bool
+	// relay keeps the relay's reports when the kind's pushes go through the relay, or is nil. release_unit then
+	// waits for the push.
+	relay *relaycap.Book
 }
 
-// New makes the capability for a kind.
-func New(env gateway.CapabilityEnv) (gateway.Capability, error) {
-	c := &Capability{m: Open(env.Config), relay: env.Kind.Has(relaycap.Name)}
-	if env.Kind.Units != nil {
-		c.cfg = *env.Kind.Units
+// New gives the capability's factory. Every kind shares the manager m.
+func New(m *Manager) gateway.Factory {
+	return func(env gateway.CapabilityEnv) (gateway.Capability, error) {
+		c := &Capability{m: m, relay: m.relayOf(env.Kind)}
+		if env.Kind.Units != nil {
+			c.cfg = *env.Kind.Units
+		}
+		return c, nil
 	}
-	return c, nil
 }
 
 // Name gives the capability's name.
@@ -106,7 +109,7 @@ func (c *Capability) list(ctx context.Context, s *gateway.Session, _ json.RawMes
 	var out []unitView
 	lead := false
 	branch := claimBranch(s)
-	err = c.m.read(p.Name, func(t *Table) {
+	err = c.m.read(ctx, p.Name, func(t *Table) {
 		lead = t.IsLead(s.ID())
 		for _, u := range list {
 			v := unitView{ID: u.ID, Paths: u.Paths, Ranges: u.Ranges, Sample: u.Sample, State: "free", Requires: u.Requires, ReservedFor: t.ReservedFor(u.ID)}
@@ -166,32 +169,32 @@ func (c *Capability) claim(ctx context.Context, s *gateway.Session, args json.Ra
 		return "", err
 	}
 	if _, ok := units.Find(list, id); !ok {
-		return "", fmt.Errorf("%s is not a unit of this project. %s", id, c.free(s, list))
+		return "", fmt.Errorf("%s is not a unit of this project. %s", id, c.free(ctx, s, list))
 	}
-	if err := c.take(s, id, list); err != nil {
+	if err := c.take(ctx, s, id, list); err != nil {
 		return "", err
 	}
 	return "You hold " + id + " until the session ends or you call release_unit.", nil
 }
 
 // take claims a unit for a session, or says why it cannot.
-func (c *Capability) take(s *gateway.Session, id string, list []units.Unit) error {
+func (c *Capability) take(ctx context.Context, s *gateway.Session, id string, list []units.Unit) error {
 	branch := claimBranch(s)
 	claim := Claim{Unit: id, Session: s.ID(), Branch: branch, Client: s.Client(), Since: c.m.Now().UTC()}
 	var holder Claim
 	taken := false
-	err := c.m.with(s.Project().Name, func(t *Table) (bool, error) {
+	err := c.m.with(ctx, s.Project().Name, func(t *Table) (bool, error) {
 		holder, _ = t.Holder(id)
 		taken = holder.Session != s.ID()
 		return taken, t.Take(claim, c.cfg.MaxPerSession)
 	})
 	switch {
 	case errors.Is(err, ErrHeld):
-		return fmt.Errorf("%s is held by branch %s since %s. %s", id, holder.Branch, holder.Since.UTC().Format("15:04 UTC"), c.free(s, list))
+		return fmt.Errorf("%s is held by branch %s since %s. %s", id, holder.Branch, holder.Since.UTC().Format("15:04 UTC"), c.free(ctx, s, list))
 	case errors.Is(err, ErrBroken):
-		return fmt.Errorf("the owner took %s from this session. Work on another unit. %s", id, c.free(s, list))
+		return fmt.Errorf("the owner took %s from this session. Work on another unit. %s", id, c.free(ctx, s, list))
 	case errors.Is(err, ErrReserved):
-		return fmt.Errorf("%s is reserved for another client by the lead. %s", id, c.free(s, list))
+		return fmt.Errorf("%s is reserved for another client by the lead. %s", id, c.free(ctx, s, list))
 	case errors.Is(err, ErrTooMany):
 		return fmt.Errorf("this session holds %d units, the most it may. Call release_unit first", c.cfg.MaxPerSession)
 	case err != nil:
@@ -204,9 +207,9 @@ func (c *Capability) take(s *gateway.Session, id string, list []units.Unit) erro
 }
 
 // free names the free units, for an error that an agent reads.
-func (c *Capability) free(s *gateway.Session, list []units.Unit) string {
+func (c *Capability) free(ctx context.Context, s *gateway.Session, list []units.Unit) string {
 	var ids []string
-	_ = c.m.read(s.Project().Name, func(t *Table) {
+	_ = c.m.read(ctx, s.Project().Name, func(t *Table) {
 		for _, u := range list {
 			if _, ok := t.Holder(u.ID); !ok {
 				ids = append(ids, u.ID)
@@ -227,14 +230,20 @@ func (c *Capability) release(ctx context.Context, s *gateway.Session, args json.
 	if err != nil {
 		return "", err
 	}
-	if !c.holds(s, id) {
+	if !c.holds(ctx, s, id) {
 		return "", fmt.Errorf("this session does not hold %s", id)
 	}
 	note, err := c.saveAndPush(ctx, s, id)
 	if err != nil {
 		return "", err
 	}
-	if err := c.m.with(s.Project().Name, func(t *Table) (bool, error) { return t.Release(id, s.ID()), nil }); err != nil {
+	err = c.m.with(ctx, s.Project().Name, func(t *Table) (bool, error) {
+		if !t.Release(id, s.ID()) {
+			return false, fmt.Errorf("%s this session no longer holds %s: the owner took it", note, id)
+		}
+		return true, nil
+	})
+	if err != nil {
 		return "", err
 	}
 	s.Emit(gateway.Event{Type: EventReleased, Detail: id})
@@ -242,9 +251,9 @@ func (c *Capability) release(ctx context.Context, s *gateway.Session, args json.
 }
 
 // holds reports whether the session holds a unit.
-func (c *Capability) holds(s *gateway.Session, id string) bool {
+func (c *Capability) holds(ctx context.Context, s *gateway.Session, id string) bool {
 	held := false
-	_ = c.m.read(s.Project().Name, func(t *Table) {
+	_ = c.m.read(ctx, s.Project().Name, func(t *Table) {
 		h, ok := t.Holder(id)
 		held = ok && h.Session == s.ID()
 	})
@@ -262,9 +271,9 @@ func (c *Capability) saveAndPush(ctx context.Context, s *gateway.Session, id str
 	return note, nil
 }
 
-// saveAndPush saves a session's work with a message and, with the relay, waits for its push. It gives a note of
+// saveAndPush saves a session's work with a message and, with the relay's book, waits for its push. It gives a note of
 // what it did.
-func saveAndPush(ctx context.Context, s *gateway.Session, message string, relay bool) (string, error) {
+func saveAndPush(ctx context.Context, s *gateway.Session, message string, relay *relaycap.Book) (string, error) {
 	if _, writable := workspace.Branch(s); !writable {
 		return "Nothing to save.", nil
 	}
@@ -276,8 +285,8 @@ func saveAndPush(ctx context.Context, s *gateway.Session, message string, relay 
 	if changed {
 		note = "Saved " + kit.Short(commit) + "."
 	}
-	if relay {
-		if err := relaycap.WaitPushed(ctx, s); err != nil {
+	if relay != nil {
+		if err := relay.WaitPushed(ctx, s); err != nil {
 			return "", fmt.Errorf("the push did not finish: %w", err)
 		}
 		note += " Pushed."
@@ -303,7 +312,7 @@ func (c *Capability) checkCall(ctx context.Context, s *gateway.Session, tool str
 		if c.cfg.ReadOnly == nil || slices.Contains(c.cfg.ReadOnly, tool) {
 			return nil
 		}
-		return c.needsAClaim(s, tool)
+		return c.needsAClaim(ctx, s, tool)
 	}
 	rule := c.cfg.Claims[i]
 	values := Arguments(args, rule.Arg)
@@ -328,7 +337,7 @@ func (c *Capability) checkCall(ctx context.Context, s *gateway.Session, tool str
 		}
 	}
 	for _, id := range ids {
-		if err := c.take(s, id, list); err != nil {
+		if err := c.take(ctx, s, id, list); err != nil {
 			return err
 		}
 	}
@@ -338,9 +347,9 @@ func (c *Capability) checkCall(ctx context.Context, s *gateway.Session, tool str
 // maxValues is the most values of a claimed argument in one call. Each value is checked against every unit.
 const maxValues = 1000
 
-func (c *Capability) needsAClaim(s *gateway.Session, tool string) error {
+func (c *Capability) needsAClaim(ctx context.Context, s *gateway.Session, tool string) error {
 	n := 0
-	_ = c.m.read(s.Project().Name, func(t *Table) { n = len(t.Held(s.ID())) })
+	_ = c.m.read(ctx, s.Project().Name, func(t *Table) { n = len(t.Held(s.ID())) })
 	if n > 0 {
 		return nil
 	}
@@ -455,9 +464,9 @@ func claimBranch(s *gateway.Session) string {
 // Prepare writes the session's branch into its claims: a claim made before the session bound has none. It refuses a
 // branch that the claims of another session cover, such as the branch of a parked session: the gate would give the
 // new session that session's units.
-func (c *Capability) Prepare(_ context.Context, s *gateway.Session) error {
+func (c *Capability) Prepare(ctx context.Context, s *gateway.Session) error {
 	branch := claimBranch(s)
-	return c.m.with(s.Project().Name, func(t *Table) (bool, error) {
+	return c.m.with(ctx, s.Project().Name, func(t *Table) (bool, error) {
 		if cl, ok := find(t.Claims, func(cl Claim) bool { return branch != "" && cl.Branch == branch && cl.Session != s.ID() }); ok {
 			return false, fmt.Errorf("branch %s holds the unsaved claim of another session on %s. Start a new session on another branch",
 				branch, cl.Unit)
@@ -469,8 +478,9 @@ func (c *Capability) Prepare(_ context.Context, s *gateway.Session) error {
 // Release frees the session's units. A parked session keeps them for ParkedFor, so no one else changes its
 // files before its work is pushed.
 func (c *Capability) Release(s *gateway.Session) {
+	ctx := s.Context()
 	parked := s.Parked()
-	err := c.m.with(s.Project().Name, func(t *Table) (bool, error) {
+	err := c.m.with(ctx, s.Project().Name, func(t *Table) (bool, error) {
 		if parked {
 			return t.Park(s.ID(), c.m.Now().UTC()), nil
 		}
@@ -482,13 +492,14 @@ func (c *Capability) Release(s *gateway.Session) {
 }
 
 // Policy denies the paths of the units that the branch does not hold.
-func (c *Capability) Policy(p gateway.Project, branch string, pol *gate.Policy) error {
-	list, err := c.m.Units(context.Background(), p)
+func (c *Capability) Policy(ctx context.Context, p gateway.Project, branch string, pol *gate.Policy) error {
+	list, err := c.m.Units(ctx, p)
 	if err != nil {
 		return err
 	}
-	return c.m.read(p.Name, func(t *Table) {
-		pol.DeniedPaths = append(pol.DeniedPaths, t.Denied(list, branch)...)
+	return c.m.read(ctx, p.Name, func(t *Table) {
+		denied, held := t.Denied(list, branch)
+		pol.DeniedPaths, pol.HeldPaths = append(pol.DeniedPaths, denied...), append(pol.HeldPaths, held...)
 		if t.Lead == nil || t.Lead.Branch != branch {
 			pol.DeniedPaths = append(pol.DeniedPaths, units.PlanFile)
 		}
@@ -497,9 +508,10 @@ func (c *Capability) Policy(p gateway.Project, branch string, pol *gate.Policy) 
 
 // Status gives the session's units.
 func (c *Capability) Status(s *gateway.Session) any {
+	ctx := s.Context()
 	var held []string
 	lead := false
-	err := c.m.read(s.Project().Name, func(t *Table) {
+	err := c.m.read(ctx, s.Project().Name, func(t *Table) {
 		for _, h := range t.Held(s.ID()) {
 			held = append(held, h.Unit)
 		}

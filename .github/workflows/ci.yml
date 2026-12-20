@@ -1,15 +1,27 @@
 name: CI
 
-# Every check of a pull request (docs/developer-guide.md, section 8). Each job runs one make target, so a failure can
-# be run again locally with the same command.
+# Every check of a push and a pull request, in three tiers (docs/developer-guide.md, section 8). Each job runs make
+# targets, so a failure can be run again locally with the same command.
+#
+#   dev       a push to any branch but main: lint and short tests, under one minute
+#   pr        a pull request that is ready for review, into any branch but main, and a push to main: five minutes,
+#             fifteen at most
+#   release   a pull request into main, and the Release workflow: thirty minutes, one hour at most
+#
+# A draft pull request runs no job of its own: its pushes get the dev tier. The release tier runs the full slow
+# checks, so it skips the quick- jobs of the pr tier.
 
 on:
-  pull_request:
   push:
-    branches:
-      - main
-  # The release workflow runs this whole file first (.github/workflows/release.yml).
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  # The release workflow runs this whole file (.github/workflows/release.yml).
   workflow_call:
+    inputs:
+      fuzz_time:
+        description: 'Time for each fuzz target of the release tier'
+        type: string
+        default: '10m'
 
 permissions:
   contents: read
@@ -24,10 +36,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # ---- dev tier ---------------------------------------------------------------------------------------------------
+
+  # The fast static checks. Dead code and known vulnerabilities wait for the pr tier.
+  dev-lint:
+    if: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Format, tidy, lint, docs, suppressions, design map, workflows and shell scripts
+        run: make -k fmt-check tidy-check lint docs nolint design workflows shell
+
+  # A build, then the short tests of the packages that the push changed.
+  dev-test:
+    if: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+      - name: Build and short tests of the changed packages
+        env:
+          BEFORE: ${{ github.event.before }}
+        # The base is the commit before the push. A new branch has none, so its last commit is the change.
+        run: |
+          base=HEAD^1
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] &&
+            git fetch -q --depth=1 origin "$BEFORE"; then
+            base=$BEFORE
+          fi
+          make fast-changed BASE="$base"
+
+  # ---- pr and release tiers ---------------------------------------------------------------------------------------
+
   # Format, tidy, lint, dead code, known vulnerabilities, docs, the lint suppression count and the design map.
   static:
+    if: ${{ (github.event_name != 'push' || github.ref == 'refs/heads/main') && !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,8 +109,9 @@ jobs:
 
   # Tests with the race detector, the coverage floor, and on a pull request the coverage of the changed lines.
   test:
+    if: ${{ (github.event_name != 'push' || github.ref == 'refs/heads/main') && !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,8 +137,9 @@ jobs:
 
   # The browser checks of the portal: axe on each page in light and dark, the design check, and the owner's flows.
   e2e:
+    if: ${{ (github.event_name != 'push' || github.ref == 'refs/heads/main') && !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -116,83 +171,12 @@ jobs:
           path: ci/e2e/playwright-report/
           retention-days: 14
 
-  # Short runs of the release's slow checks, to catch plain faults early. The full runs are in the release only, so
-  # these jobs do not run again inside a release.
-  # Mutation testing of the changed lines only.
-  quick-mutation:
-    if: ${{ github.event_name != 'workflow_dispatch' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - uses: ./.github/actions/setup
-      - name: Mutation testing of the changed lines
-        run: make mutation-changed BASE=HEAD^1
-
-  # The tests of the changed packages five times, in random order, with the race detector.
-  quick-stress:
-    if: ${{ github.event_name != 'workflow_dispatch' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - uses: ./.github/actions/setup
-      - name: Repeated tests of the changed packages
-        run: make stress-changed BASE=HEAD^1 STRESS=5
-
-  # Each fuzz target of the changed packages for ten seconds.
-  quick-fuzz:
-    if: ${{ github.event_name != 'workflow_dispatch' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - uses: ./.github/actions/setup
-      - name: Short fuzz runs of the changed packages
-        run: make fuzz-changed BASE=HEAD^1 FUZZTIME=10s
-
-  # The load run of ci/load.json, with its default short time.
-  quick-load:
-    if: ${{ github.event_name != 'workflow_dispatch' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-      - name: Short load run
-        run: make load | tee -a "$GITHUB_STEP_SUMMARY"
-
-  # The Nix package and its checks, then a second build that must give the same bytes. The flake checks include
-  # the VM tests, so a pull request needs no release run before it merges.
-  nix:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-        with:
-          github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Flake checks and a reproducible build
-        run: make nix
-
   # Nix lint, workflow security, secrets in the whole history, and known vulnerabilities of every dependency.
   # The tools come from the flake's audit shell, at the versions of flake.lock.
   audit:
+    if: ${{ (github.event_name != 'push' || github.ref == 'refs/heads/main') && !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -207,3 +191,373 @@ jobs:
           # zizmor asks GitHub whether each pinned SHA is a real commit of its action.
           GH_TOKEN: ${{ github.token }}
         run: nix develop .#audit --command make audit
+
+  # The Nix package and its checks, with the VM tests of the NixOS module, so a pull request needs no release run
+  # before it merges. The release tier also builds the package a second time, which must give the same bytes.
+  nix:
+    if: ${{ (github.event_name != 'push' || github.ref == 'refs/heads/main') && !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Flake checks, and in the release tier a reproducible build
+        env:
+          TARGET: ${{ (github.event_name == 'workflow_dispatch' || github.base_ref == 'main') && 'nix' || 'nix-check' }}
+        run: make "$TARGET"
+
+  # ---- pr tier: short runs of the release's slow checks, to catch plain faults early ----------------------------
+
+  # The mutation shards that hold a changed product file. A small change runs one or two shards.
+  quick-mutation-plan:
+    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && github.base_ref != 'main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+      - name: List the shards of the changed files
+        id: plan
+        run: |
+          shards=$(make --no-print-directory mutation-plan BASE=HEAD^1)
+          echo "shards=$shards" | tee -a "$GITHUB_OUTPUT"
+
+  # Mutation testing of the changed lines, one shard of ci/mutation-shards.json for each job.
+  quick-mutation-shard:
+    needs: quick-mutation-plan
+    if: ${{ needs.quick-mutation-plan.outputs.shards != '[]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.quick-mutation-plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+      - name: Mutation testing of the changed lines of the shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: make mutation-changed-shard BASE=HEAD^1 SHARD="$SHARD"
+      - name: Upload the shard report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quick-mutation-${{ matrix.shard }}
+          path: coverage/mutation-${{ matrix.shard }}.json
+          retention-days: 5
+          if-no-files-found: error
+
+  # The shard reports added up into one score, against the thresholds of .gremlins.yaml.
+  quick-mutation:
+    needs: [quick-mutation-plan, quick-mutation-shard]
+    if: ${{ !cancelled() && needs.quick-mutation-plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: No product Go file changed
+        if: ${{ needs.quick-mutation-plan.outputs.shards == '[]' }}
+        run: echo 'No product Go file changed, so no mutants.' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Every shard ran
+        if: ${{ needs.quick-mutation-plan.outputs.shards != '[]' }}
+        env:
+          RESULT: ${{ needs.quick-mutation-shard.result }}
+        run: |
+          if [ "$RESULT" != success ]; then
+            echo "A mutation shard ended with '$RESULT'. Its log says why." >&2
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ needs.quick-mutation-plan.outputs.shards != '[]' }}
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        if: ${{ needs.quick-mutation-plan.outputs.shards != '[]' }}
+      - name: Download the shard reports
+        if: ${{ needs.quick-mutation-plan.outputs.shards != '[]' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: quick-mutation-*
+          path: coverage
+          merge-multiple: true
+      - name: Add up the shards
+        if: ${{ needs.quick-mutation-plan.outputs.shards != '[]' }}
+        run: make mutation-changed-merge | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The tests of the changed packages in random order, with the race detector: two jobs, three runs each.
+  quick-stress:
+    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && github.base_ref != 'main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+      - name: Repeated tests of the changed packages
+        run: make stress-changed BASE=HEAD^1 STRESS=3
+
+  # Each fuzz target of the changed packages for ten seconds.
+  quick-fuzz:
+    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && github.base_ref != 'main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+      - name: Short fuzz runs of the changed packages
+        run: make fuzz-changed BASE=HEAD^1 FUZZTIME=10s
+
+  # The load run of ci/load.json, with its default short time.
+  quick-load:
+    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && github.base_ref != 'main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Short load run
+        run: make load | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # ---- release tier: the full slow checks ------------------------------------------------------------------------
+  # The mutation shards are the longest jobs, so they start first. The other slow jobs wait for static and test, so
+  # they do not take the runners that the shards need.
+
+  # The parts the slow checks are split into, so each part runs as its own job at the same time as the others.
+  release-plan:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.pull_request.draft && github.base_ref == 'main') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.list.outputs.shards }}
+      targets: ${{ steps.list.outputs.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: List the mutation shards and the fuzz targets
+        id: list
+        run: |
+          echo "shards=$(go run ./ci/cmd/mutation names)" >> "$GITHUB_OUTPUT"
+          echo "targets=$(ci/fuzz.sh list)" >> "$GITHUB_OUTPUT"
+
+  # Mutation testing of all product code, one shard of ci/mutation-shards.json for each job.
+  # Runs on GitHub's runners unless the repository variable RELEASE_RUNNER_LABELS names a self-hosted runner, as a
+  # JSON list such as ["self-hosted", "switchboard-release"]. Only the Release workflow uses it, because only people
+  # with write access can start that workflow, so no pull request code reaches that machine.
+  mutation-shard:
+    needs: release-plan
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && vars.RELEASE_RUNNER_LABELS && fromJSON(vars.RELEASE_RUNNER_LABELS) || 'ubuntu-24.04' }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.release-plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Mutation testing
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: make mutation-shard SHARD="$SHARD"
+      - name: Upload the shard report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.shard }}
+          path: coverage/mutation-${{ matrix.shard }}.json
+          retention-days: 5
+          if-no-files-found: error
+
+  # The shard reports added up into one score, against the thresholds of .gremlins.yaml.
+  mutation:
+    needs: mutation-shard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Download the shard reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutation-*
+          path: coverage
+          merge-multiple: true
+      - name: Add up the shards
+        run: make mutation-merge | tee -a "$GITHUB_STEP_SUMMARY"
+      # The Badges workflow reads it for the mutation score badge.
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation
+          path: coverage/mutation.json
+          retention-days: 30
+          if-no-files-found: ignore
+
+  # Lighthouse on the main portal pages. The Badges workflow reads the manifest for two badges.
+  lighthouse:
+    needs: [release-plan, static, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Install the browser check packages and Chromium
+        working-directory: ci/e2e
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Lighthouse
+        run: |
+          CHROME_PATH=$(cd ci/e2e && node -e "console.log(require('playwright').chromium.executablePath())")
+          export CHROME_PATH
+          make lighthouse
+      - name: Upload the Lighthouse reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lighthouse
+          path: ci/e2e/reports/lighthouse/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  # Each fuzz target for fuzz_time, one job each. A failing input is uploaded: add it to the package's testdata/fuzz
+  # folder.
+  fuzz:
+    needs: [release-plan, static, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.release-plan.outputs.targets) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Fuzz
+        env:
+          FUZZTIME: ${{ inputs.fuzz_time || '10m' }}
+          FUZZ_TARGET: ${{ matrix.target }}
+        run: |
+          if ! printf '%s' "$FUZZTIME" | grep -Eq '^[0-9]+[smh]$'; then
+            echo "Fuzz time '$FUZZTIME' is not like 30s, 10m or 1h." >&2
+            exit 1
+          fi
+          make fuzz FUZZTIME="$FUZZTIME" FUZZ_TARGET="$FUZZ_TARGET"
+      - name: Upload failing inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-failures-${{ strategy.job-index }}
+          path: '**/testdata/fuzz/**'
+          retention-days: 30
+          if-no-files-found: ignore
+
+  # Every test 51 times in random order with the race detector: three jobs at once, 17 times each.
+  stress:
+    needs: [release-plan, static, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Repeated tests
+        run: make stress STRESS=17
+
+  # The property tests with many more cases than the test job gives them.
+  props:
+    needs: [release-plan, static, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Deep property tests
+        run: make props RAPID=200000
+
+  # Ten minutes of load on the gateway with the race detector, then checks that it cleaned up after itself.
+  load:
+    needs: [release-plan, static, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Load and soak run
+        run: make load LOADTIME=10m | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: load
+          path: coverage/load.md
+          retention-days: 30
+          if-no-files-found: ignore
+
+  # The benchmarks of this tree against the last release, with the limits of ci/bench.json.
+  bench:
+    needs: [release-plan, static, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The last release tag is the base.
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - name: Benchmarks against the last release
+        run: |
+          base=$(git describe --tags --abbrev=0 --match 'v*' 2> /dev/null || true)
+          if [ -z "$base" ]; then
+            echo 'No earlier release: the benchmarks run with nothing to compare.' | tee -a "$GITHUB_STEP_SUMMARY"
+            make bench
+          else
+            make bench-compare BASE="$base" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload the benchmark outputs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench
+          path: coverage/bench*.txt
+          retention-days: 30
+          if-no-files-found: ignore

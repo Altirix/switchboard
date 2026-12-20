@@ -35,9 +35,17 @@ func hostileAnswer(ctype, body string, header ...string) http.HandlerFunc {
 	}
 }
 
+// hostileData is a peer's page as data whose text is hostilePage.
+var hostileData = `{"status":200,"name":"notfound","title":"x","host":"rea","data":` + strconvQuote(hostilePage) + `}`
+
+func strconvQuote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
 func TestAPeerPageGetsTheHubsPolicyNotItsOwn(t *testing.T) {
 	t.Parallel()
-	hub := fakePeerHub(t, hostileAnswer("text/html; charset=utf-8", hostilePage,
+	hub := fakePeerHub(t, hostileAnswer(pageType, hostileData,
 		"Content-Security-Policy", "script-src * 'unsafe-inline' 'unsafe-eval'",
 		"Set-Cookie", "sso=the-peers-choice; Path=/",
 		"Access-Control-Allow-Origin", "https://evil.example",
@@ -53,6 +61,9 @@ func TestAPeerPageGetsTheHubsPolicyNotItsOwn(t *testing.T) {
 
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET a peer's page = %d, want 200", resp.StatusCode)
+	}
+	if strings.Contains(resp.Body, "<script>fetch") || strings.Contains(resp.Body, `onerror="`) || !strings.Contains(resp.Body, "&lt;script&gt;fetch") {
+		t.Errorf("the hub's page holds the peer's markup: %s", resp.Body)
 	}
 	if got := resp.Header.Values("Content-Security-Policy"); len(got) != 1 || got[0] != pageCSP(hub.portal.peerFrames(hub.portal.peers()["rea"])) {
 		t.Errorf("the peer's page has the policy %q, want only the hub's", got)
@@ -80,7 +91,7 @@ func TestTheHubRefusesAPeerAnswerThatABrowserCouldRun(t *testing.T) {
 	t.Parallel()
 	for _, ctype := range []string{
 		"text/javascript", "application/javascript; charset=utf-8", "text/css", "application/xhtml+xml", "text/xml",
-		"application/xml", "application/wasm", "text/html;;", "TEXT/JAVASCRIPT",
+		"application/xml", "application/wasm", "text/html;;", "TEXT/JAVASCRIPT", "text/html", "text/html; charset=utf-8",
 	} {
 		t.Run(ctype, func(t *testing.T) {
 			t.Parallel()
@@ -263,7 +274,30 @@ func peerWithKinds(t *testing.T, kinds ...gateway.KindInfo) http.HandlerFunc {
 			_, _ = w.Write(info)
 			return
 		}
-		hostileAnswer("text/html", hostilePage)(w, r)
+		hostileAnswer(pageType, hostileData)(w, r)
+	}
+}
+
+func TestTheHubRefusesAPeerPageThatItCannotRender(t *testing.T) {
+	t.Parallel()
+	for name, body := range map[string]string{
+		"not JSON":                  "<html>",
+		"an unknown page":           `{"status":200,"name":"evil","data":"x"}`,
+		"a bad status":              `{"status":99,"name":"notfound","data":"x"}`,
+		"data of no fit":            `{"status":200,"name":"notfound","data":{"a":1}}`,
+		"too large":                 `{"status":200,"name":"notfound","data":"` + strings.Repeat("x", maxPage) + `"}`,
+		"a field of the wrong type": `{"status":200,"name":"projects","data":{"Projects":[{"Live":"many"}]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			hub := fakePeerHub(t, hostileAnswer(pageType, body))
+
+			resp := hub.do(http.MethodGet, "/rea/sessions", nil, nil)
+
+			if resp.StatusCode != http.StatusBadGateway || !strings.Contains(resp.Body, "does not pass on") {
+				t.Errorf("GET = %d %s, want 502", resp.StatusCode, resp.Body)
+			}
+		})
 	}
 }
 
@@ -288,7 +322,7 @@ func displayHub(t *testing.T, web string, h http.Handler) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := New(srv, cfg, nil, Options{})
+	p, err := New(t.Context(), srv, cfg, nil, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

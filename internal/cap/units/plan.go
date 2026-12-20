@@ -37,7 +37,7 @@ func (c *Capability) plan(ctx context.Context, s *gateway.Session, raw json.RawM
 		return "", err
 	}
 	lead := false
-	if err := c.m.read(s.Project().Name, func(t *Table) { lead = t.IsLead(s.ID()) }); err != nil {
+	if err := c.m.read(ctx, s.Project().Name, func(t *Table) { lead = t.IsLead(s.ID()) }); err != nil {
 		return "", err
 	}
 	if !lead {
@@ -48,7 +48,7 @@ func (c *Capability) plan(ctx context.Context, s *gateway.Session, raw json.RawM
 		return "", err
 	}
 	if a.Action == "assign" {
-		return c.assign(s, list, a)
+		return c.assign(ctx, s, list, a)
 	}
 	if _, writable := workspace.Branch(s); !writable {
 		return "", workspace.ErrNoClone
@@ -57,14 +57,14 @@ func (c *Capability) plan(ctx context.Context, s *gateway.Session, raw json.RawM
 }
 
 // assign keeps a unit for a client name or branch, at once.
-func (c *Capability) assign(s *gateway.Session, list []units.Unit, a planArgs) (string, error) {
+func (c *Capability) assign(ctx context.Context, s *gateway.Session, list []units.Unit, a planArgs) (string, error) {
 	if _, ok := units.Find(list, a.Unit); !ok {
 		return "", fmt.Errorf("%s is not a unit of this project", a.Unit)
 	}
 	if len(a.To) > 200 {
 		return "", errors.New("to must be at most 200 characters")
 	}
-	if err := c.m.with(s.Project().Name, func(t *Table) (bool, error) { return t.Reserve(a.Unit, a.To), nil }); err != nil {
+	if err := c.m.with(ctx, s.Project().Name, func(t *Table) (bool, error) { return t.Reserve(a.Unit, a.To), nil }); err != nil {
 		return "", err
 	}
 	if a.To == "" {

@@ -32,11 +32,11 @@ func TestTools(t *testing.T) {
 		k.Server.Env = map[string]string{testmcp.EnvVar: testmcp.ModeServe}
 		return k
 	}(e.cfg.Kinds["re"])
-	srv, err := gateway.New(*e.cfg, gateway.Options{Capabilities: map[string]gateway.Factory{storecap.Name: storecap.New, cache.Name: cache.New}})
+	srv, err := gateway.New(*e.cfg, gateway.Options{Capabilities: map[string]gateway.Factory{storecap.Name: storecap.New(e.samples), cache.Name: cache.New(e.m)}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.AddProject(e.p); err != nil {
+	if _, err := srv.AddProject(t.Context(), e.p); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

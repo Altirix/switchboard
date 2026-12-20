@@ -31,8 +31,9 @@ import (
 	"syscall"
 	"time"
 
-	storecap "github.com/Altirix/switchboard/internal/cap/store"
-	unitscap "github.com/Altirix/switchboard/internal/cap/units"
+	"github.com/Altirix/switchboard/internal/cap/services"
+	"github.com/Altirix/switchboard/internal/state"
+
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/child"
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -114,10 +115,8 @@ func (d demo) near(offset int) (string, error) {
 
 // options are the gateway options of the demo. A fixed demo counts its session ids up, and each server uses 48 MiB
 // and a twentieth of a core.
-func (d demo) options(log *slog.Logger, clock *demoClock) gateway.Options {
-	o := gateway.Options{Log: log, Now: clock.Now, Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, storecap.Name: storecap.New, unitscap.Name: unitscap.New,
-	}}
+func (d demo) options(log *slog.Logger, clock *demoClock, st *state.Store, svc *services.Services) gateway.Options {
+	o := svc.Options(gateway.Options{Log: log, Now: clock.Now, State: st})
 	if d.fixed {
 		var n atomic.Int64
 		o.NewID = func() string { return fmt.Sprintf("DEMO%022d", n.Add(1)) }
@@ -187,7 +186,13 @@ func run(ctx context.Context, d demo, ready func(addr string)) error {
 		CallsQuery: "demo_calls", ErrorsQuery: "demo_errors",
 	}
 	clock := &demoClock{fixed: d.fixed}
-	srv, err := gateway.New(cfg, d.options(log, clock))
+	st, err := gateway.OpenState(cfg.StateDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = st.Close() }()
+	svc := services.New(&cfg, st, log)
+	srv, err := gateway.New(cfg, d.options(log, clock, st, svc))
 	if err != nil {
 		return err
 	}
@@ -195,7 +200,7 @@ func run(ctx context.Context, d demo, ready func(addr string)) error {
 	if err := srv.Probe(ctx); err != nil {
 		return err
 	}
-	pt, err := portal.New(srv, cfg, storecap.Open(&cfg), portal.Options{Log: log, Units: unitscap.Open(&cfg), Version: demoVersion, Now: clock.Now})
+	pt, err := portal.New(ctx, srv, cfg, svc.Samples, portal.Options{Log: log, Units: svc.Units, Version: demoVersion, Now: clock.Now})
 	if err != nil {
 		return err
 	}
@@ -241,7 +246,7 @@ func demoPeers(ctx context.Context, servers *sync.WaitGroup, state, self, listen
 	if err := srv.Probe(ctx); err != nil {
 		return nil, err
 	}
-	pt, err := portal.New(srv, cfg, nil, portal.Options{Log: log, Version: demoVersion})
+	pt, err := portal.New(ctx, srv, cfg, nil, portal.Options{Log: log, Version: demoVersion})
 	if err != nil {
 		return nil, err
 	}

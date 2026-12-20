@@ -105,6 +105,8 @@ linters:
             - "**/internal/gate/**"
             - "**/internal/jsonrpc/**"
             - "**/internal/units/**"
+            - "**/internal/names/**"
+            - "**/internal/wire/**"
           deny:
             - pkg: os
               desc: pure package, the caller does the I/O

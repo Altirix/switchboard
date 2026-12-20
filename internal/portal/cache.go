@@ -42,7 +42,7 @@ func (p *Portal) cacheDo(r *http.Request, method, project, name string) (cacheca
 	m := p.opt.Cache
 	switch method {
 	case http.MethodPost:
-		e, err := m.Build(pr, name)
+		e, err := m.Build(pr, name, p.srv.BuildRunner())
 		return e, p.record(r, gateway.AuditEntry{Project: project, Action: "sample.cache.build", Target: name}, "refused", err)
 	case http.MethodDelete:
 		err := p.record(r, gateway.AuditEntry{Project: project, Action: "sample.cache.purge", Target: name}, "refused", m.Purge(pr, name))
@@ -68,7 +68,7 @@ func (p *Portal) buildOnUpload(project, name string) {
 	if err != nil || !p.caches[pr.Kind].OnUpload {
 		return
 	}
-	if _, err := p.opt.Cache.Build(pr, name); err != nil {
+	if _, err := p.opt.Cache.Build(pr, name, p.srv.BuildRunner()); err != nil {
 		p.opt.Log.Error("cache build on upload", "project", pr.Name, "sample", logtext.Clean(name), "error", logtext.Clean(err.Error()))
 	}
 }

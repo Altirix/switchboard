@@ -81,10 +81,18 @@ func frameSources(cfg gateway.Config) string {
 	return strings.Join(origins, " ")
 }
 
+// viewsPage is the data of the Views page: the views of the hosts that it lists, whether they are all the lab's
+// hosts, and the hub.
+type viewsPage struct {
+	Views []labView
+	All   bool
+	Hub   string
+}
+
 func (p *Portal) viewsPage(w http.ResponseWriter, r *http.Request) {
-	hosts, all := p.labHosts()
-	p.render(w, r, http.StatusOK, "views", "Views", "views", map[string]any{
-		"Views": labViews(hosts), "All": all, "Hub": hubOfContext(r.Context()).Hub,
+	hosts, all := p.labHosts(r.Context())
+	p.render(w, r, http.StatusOK, "views", "Views", "views", viewsPage{
+		Views: labViews(hosts), All: all, Hub: hubOfContext(r.Context()).Hub,
 	})
 }
 
@@ -127,6 +135,13 @@ func (p *Portal) displayRoot(kind, session string) string {
 	return p.link("/views/" + kind + "/" + session + "/display")
 }
 
+// displayPage is the data of a session's display: its view, the session, and the address of the display's page.
+type displayPage struct {
+	View viewRow
+	S    gateway.SessionInfo
+	URL  string
+}
+
 // sessionViewPage shows the display of one session.
 func (p *Portal) sessionViewPage(w http.ResponseWriter, r *http.Request) {
 	v, s, ok := p.sessionView(r.PathValue("kind"), r.PathValue("session"))
@@ -139,7 +154,7 @@ func (p *Portal) sessionViewPage(w http.ResponseWriter, r *http.Request) {
 		root := p.displayRoot(v.Kind, s.Session)
 		src = root + "/" + v.Page(strings.TrimPrefix(root, "/"))
 	}
-	p.render(w, r, http.StatusOK, "display", v.Kind+" · "+s.Client, "views", map[string]any{"View": v, "S": s, "URL": src})
+	p.render(w, r, http.StatusOK, "display", v.Kind+" · "+s.Client, "views", displayPage{View: v, S: s, URL: src})
 }
 
 func (p *Portal) viewRoutes(m *http.ServeMux, h string) {

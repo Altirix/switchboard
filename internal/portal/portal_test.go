@@ -25,11 +25,11 @@ func TestNewNeedsAPortal(t *testing.T) {
 	e := newEnv(t)
 	cfg := e.cfg
 	cfg.Portal = nil
-	if _, err := New(e.srv, cfg, e.portal.store, Options{}); err == nil {
+	if _, err := New(t.Context(), e.srv, cfg, e.portal.store, Options{}); err == nil {
 		t.Error("New without a portal config must fail")
 	}
 	cfg.Portal = &gateway.PortalListener{TrustedProxies: []string{"nonsense"}}
-	if _, err := New(e.srv, cfg, e.portal.store, Options{}); err == nil {
+	if _, err := New(t.Context(), e.srv, cfg, e.portal.store, Options{}); err == nil {
 		t.Error("New with a bad proxy must fail")
 	}
 }
@@ -247,9 +247,6 @@ func TestAParkedSession(t *testing.T) {
 	contains(t, e.get("/", http.StatusOK), "Parked", "fw: agent/x could not finish", "GitHub refused the branch. The work is kept.")
 	contains(t, e.get("/local/sessions/"+sid, http.StatusOK), "Parked: an end step failed.", "Discard")
 	contains(t, e.get("/local/projects", http.StatusOK), "1 parked")
-	if _, err := os.Stat(filepath.Join(e.state, "projects", "fw", "private", sid, "parked.json")); err != nil {
-		t.Errorf("parked.json: %v", err)
-	}
 	e.apiTo(http.StatusNotFound, http.MethodPost, "/api/v1/sessions/"+sid+"/restart", "")
 	e.formTo("/local/sessions/"+sid+"?msg=name-mismatch", "/local/sessions/"+sid+"/discard", url.Values{"confirm": {"no"}})
 	e.formTo("/local/sessions?msg=discarded", "/local/sessions/"+sid+"/discard", url.Values{"confirm": {sid}})

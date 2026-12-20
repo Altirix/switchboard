@@ -201,8 +201,8 @@ func dashboard(tmpl, target string) string {
 
 // withGateways gives a copy of a read whose rows name the host that runs each target, and link to its sessions. A
 // target is a project of a host, or a kind without projects, which the host lists as a project too.
-func (p *Portal) withGateways(read endpointsRead) endpointsRead {
-	hosts, _ := p.labHosts()
+func (p *Portal) withGateways(ctx context.Context, read endpointsRead) endpointsRead {
+	hosts, _ := p.labHosts(ctx)
 	runs := map[string]string{}
 	for _, h := range hosts {
 		for _, hp := range h.Info.Projects {
@@ -222,11 +222,11 @@ func (p *Portal) withGateways(read endpointsRead) endpointsRead {
 }
 
 func (p *Portal) apiEndpoints(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, p.withGateways(p.endpoints(r.Context())))
+	writeJSON(w, http.StatusOK, p.withGateways(r.Context(), p.endpoints(r.Context())))
 }
 
 func (p *Portal) endpointsPage(w http.ResponseWriter, r *http.Request) {
-	read := p.withGateways(p.endpoints(r.Context()))
+	read := p.withGateways(r.Context(), p.endpoints(r.Context()))
 	q := r.URL.Query()
 	profile, state := q.Get("profile"), q.Get("state")
 	var profiles []string

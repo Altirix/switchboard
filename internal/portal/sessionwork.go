@@ -14,17 +14,17 @@ const inspectTimeout = 5 * time.Second
 
 // sessionWork adds the Commits and Workspace cards of the session page to data, and the arguments of its calls
 // when the owner asks for them. Showing the arguments is audited (docs/portal.md, PD12).
-func (p *Portal) sessionWork(r *http.Request, s gateway.SessionInfo, data map[string]any) {
+func (p *Portal) sessionWork(r *http.Request, s gateway.SessionInfo, data *sessionPage) {
 	if r.URL.Query().Get("args") == "1" {
-		data["Args"] = true
+		data.Args = true
 		p.audit(r, gateway.AuditEntry{Project: s.Project, Session: s.Session, Action: "session.arguments", Target: s.Session})
 	}
 	if ws, ok := s.Capabilities["workspace"].(map[string]any); ok {
-		data["Start"], _ = ws["start"].(string)
+		data.Start, _ = ws["start"].(string)
 	}
 	if pr, err := p.gitProject(s.Project); err == nil {
 		if b := s.Branch(); b != "" {
-			data["Compare"] = compareLink(pr.Repo, pr.BaseBranch, b)
+			data.Compare = compareLink(pr.Repo, pr.BaseBranch, b)
 		}
 	}
 	live, ok := p.srv.LiveSession(s.Project, s.Session)
@@ -36,8 +36,8 @@ func (p *Portal) sessionWork(r *http.Request, s gateway.SessionInfo, data map[st
 	d, ok, err := workspace.Inspect(ctx, live)
 	switch {
 	case err != nil:
-		data["WorkError"] = err.Error()
+		data.WorkError = err.Error()
 	case ok:
-		data["Work"] = d
+		data.Work = &d
 	}
 }

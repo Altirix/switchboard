@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/gittest"
+	"github.com/Altirix/switchboard/internal/state"
+	samplestore "github.com/Altirix/switchboard/internal/store"
 
 	recordscap "github.com/Altirix/switchboard/internal/cap/records"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
@@ -60,10 +62,13 @@ func newEnvWith(t *testing.T, caps, kind string) *env {
 		t.Fatal(err)
 	}
 	var capability *Capability
-	srv, err := gateway.New(cfg, gateway.Options{Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, unitscap.Name: unitscap.New, recordscap.Name: recordscap.New,
+	st, samples := gatewaytest.State(t, state), samplestore.New(state)
+	m := unitscap.NewManager(&cfg, st, samples, nil)
+	records := recordscap.NewBook(&cfg, st)
+	srv, err := gateway.New(cfg, gateway.Options{State: st, Capabilities: map[string]gateway.Factory{
+		workspace.Name: workspace.New, unitscap.Name: unitscap.New(m), recordscap.Name: recordscap.New(m, records, samples),
 		Name: func(env gateway.CapabilityEnv) (gateway.Capability, error) {
-			c, err := New(env)
+			c, err := New(NewBook(&cfg, st, m), records)(env)
 			capability, _ = c.(*Capability)
 			return c, err
 		},
@@ -71,7 +76,7 @@ func newEnvWith(t *testing.T, caps, kind string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.AddProject(gateway.Project{Name: "app", Kind: "eda", Repo: gittest.Remote(t, gittest.Files("boards/main/main.kicad_pcb", "boards/io/io.kicad_pcb", "interfaces/a.yaml", "interfaces/b.yaml"))}); err != nil {
+	if _, err := srv.AddProject(t.Context(), gateway.Project{Name: "app", Kind: "eda", Repo: gittest.Remote(t, gittest.Files("boards/main/main.kicad_pcb", "boards/io/io.kicad_pcb", "interfaces/a.yaml", "interfaces/b.yaml"))}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -180,17 +185,17 @@ func checkStaleness(t *testing.T, e *env, worker string) {
 	branch, _ := e.mcp.Status("app", worker, "workspace")["branch"].(string)
 	p := gateway.Project{Name: "app", Kind: "eda", BaseBranch: "main"}
 	var pol gate.Policy
-	if err := e.cap.Policy(p, branch, &pol); err != nil || len(pol.DeniedPaths) != 0 {
+	if err := e.cap.Policy(t.Context(), p, branch, &pol); err != nil || len(pol.DeniedPaths) != 0 {
 		t.Errorf("staleness submit: denied %v, %v", pol.DeniedPaths, err)
 	}
 	e.cap.cfg.Staleness = gateway.StalePush
 	defer func() { e.cap.cfg.Staleness = gateway.StaleSubmit }()
 	pol = gate.Policy{}
-	if err := e.cap.Policy(p, branch, &pol); err != nil || !slices.Equal(pol.DeniedPaths, []string{"boards/io/"}) {
+	if err := e.cap.Policy(t.Context(), p, branch, &pol); err != nil || !slices.Equal(pol.DeniedPaths, []string{"boards/io/"}) {
 		t.Errorf("staleness push: denied %v, %v", pol.DeniedPaths, err)
 	}
 	pol = gate.Policy{}
-	if err := e.cap.Policy(p, "agent/other", &pol); err != nil || len(pol.DeniedPaths) != 0 {
+	if err := e.cap.Policy(t.Context(), p, "agent/other", &pol); err != nil || len(pol.DeniedPaths) != 0 {
 		t.Errorf("staleness push, another branch: denied %v, %v", pol.DeniedPaths, err)
 	}
 }
@@ -218,7 +223,7 @@ func checkVersions(t *testing.T, e *env, owner, worker, late string) {
 	checkStaleness(t, e, worker)
 	e.mcp.OK("app", owner, "workspace_save", `{"message":"nothing new"}`)
 	var pol gate.Policy
-	if err := e.cap.Policy(gateway.Project{Name: "app"}, "agent/x", &pol); err != nil {
+	if err := e.cap.Policy(t.Context(), gateway.Project{Name: "app"}, "agent/x", &pol); err != nil {
 		t.Fatal(err)
 	}
 	blob := gittest.Run(t, e.workdir(owner), "hash-object", "interfaces/a.yaml")
@@ -260,9 +265,8 @@ func checkVersions(t *testing.T, e *env, owner, worker, late string) {
 	if len(list.Changes) != 2 || list.Changes[0].ID != "c2" || list.Changes[1].Status != StatusAccepted || list.Changes[1].ResolvedBy != owner {
 		t.Errorf("list_changes = %+v", list.Changes)
 	}
-	b, err := os.ReadFile(filepath.Join(e.state, "projects", "app", "shared.json"))
-	if err != nil || !strings.Contains(string(b), `"format": 1`) {
-		t.Errorf("shared.json = %s, %v", b, err)
+	if st := e.saved(); st.Format != 1 {
+		t.Errorf("saved state = %+v", st)
 	}
 }
 
@@ -284,17 +288,16 @@ func checkLateSave(t *testing.T, e *env, late string) {
 }
 
 // staleOnDisk gives the stale marks in the saved state: what a restarted gateway would load.
-func (e *env) staleOnDisk() map[string][]Stale {
+func (e *env) staleOnDisk() map[string][]Stale { return e.saved().Stale }
+
+// saved gives the project's shared state as the store has it.
+func (e *env) saved() State {
 	e.mcp.T.Helper()
-	b, err := os.ReadFile(filepath.Join(e.state, "projects", "app", "shared.json"))
-	if err != nil {
-		e.mcp.T.Fatal(err)
+	st, found, err := sharedStates.Read(e.mcp.T.Context(), e.cap.store.states.Store, "app")
+	if err != nil || !found {
+		e.mcp.T.Fatalf("saved state: found %v, %v", found, err)
 	}
-	var st State
-	if err := json.Unmarshal(b, &st); err != nil {
-		e.mcp.T.Fatal(err)
-	}
-	return st.Stale
+	return st
 }
 
 type changeList struct {
@@ -355,11 +358,17 @@ func TestPublishKeepsGoneFiles(t *testing.T) {
 		t.Errorf("version 2 = %+v, %+v", n, st.Units["iface:a"])
 	}
 	var pol gate.Policy
-	s := open(t.TempDir())
-	if err := s.with("app", func(x *State) (bool, error) { *x = *st; return false, nil }); err != nil {
+	dir := t.TempDir()
+	db, err := state.Open(filepath.Join(dir, "state.db"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := (&Capability{store: s}).Policy(gateway.Project{Name: "app"}, "agent/y", &pol); err != nil {
+	t.Cleanup(func() { _ = db.Close() })
+	s := newStore(&gateway.Config{StateDir: dir}, db, nil)
+	if err := s.with(t.Context(), "app", func(x *State) (bool, error) { *x = *st; return true, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Capability{store: s}).Policy(t.Context(), gateway.Project{Name: "app"}, "agent/y", &pol); err != nil {
 		t.Fatal(err)
 	}
 	if pol.Shared["i/b"] != "4" || pol.Shared["i/a"] != strings.Repeat("0", 40) {
@@ -386,7 +395,7 @@ func TestLeadResolvesAndPlanRequires(t *testing.T) {
 	owner, lead, worker := e.open(), e.open(), e.open()
 	e.mcp.OK("app", owner, "write", `{"path":"interfaces/a.yaml","content":"x"}`)
 	e.mcp.OK("app", worker, "request_change", `{"target":"iface:a","text":"please"}`)
-	if err := e.cap.units.SetLead("app", lead, ""); err != nil {
+	if err := e.cap.units.SetLead(t.Context(), "app", lead, ""); err != nil {
 		t.Fatal(err)
 	}
 	e.mcp.OK("app", lead, "resolve_change", `{"id":"c1","status":"rejected","note":"no"}`)
@@ -410,5 +419,33 @@ func TestListChangesShowsRecordConflicts(t *testing.T) {
 	sid := e.open()
 	if out := e.mcp.OK("app", sid, "list_changes", `{}`); !strings.Contains(out, `"recordConflicts":[{"dir":"notes/"`) {
 		t.Errorf("list_changes = %s", out)
+	}
+}
+
+func TestTheNextHolderOfASharedUnitCannotUndoItsVersion(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	a := e.open()
+	e.mcp.OK("app", a, "write", `{"path":"interfaces/a.yaml","content":"v1\n"}`)
+	e.mcp.OK("app", a, "workspace_save", `{"message":"v1"}`)
+	e.mcp.OK("app", a, "release_unit", `{"unit":"iface:a"}`)
+
+	// The next holder starts from the base branch, which does not have version 1.
+	b := e.open()
+	e.mcp.OK("app", b, "write", `{"path":"interfaces/a.yaml","content":"old and more\n"}`)
+	texts, _ := e.mcp.CallAll("app", b, "workspace_save", `{"message":"b"}`)
+
+	if v := e.saved().Units["iface:a"]; v == nil || v.Number != 1 {
+		t.Fatalf("a branch without version 1 published %+v", v)
+	}
+	if !hasNotice(append(texts, e.notices(b)...), "it does not have its latest version") {
+		t.Error("the holder is not told why nothing was published")
+	}
+	// After sync_shared, its next save is version 2.
+	e.mcp.OK("app", b, "sync_shared", `{"unit":"iface:a"}`)
+	e.mcp.OK("app", b, "write", `{"path":"interfaces/a.yaml","content":"v2\n"}`)
+	e.mcp.OK("app", b, "workspace_save", `{"message":"v2"}`)
+	if v := e.saved().Units["iface:a"]; v == nil || v.Number != 2 {
+		t.Errorf("after sync_shared = %+v", v)
 	}
 }

@@ -4,19 +4,16 @@
 package records
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path"
 	"slices"
 	"sync"
 	"time"
 
-	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -35,8 +32,6 @@ const (
 	rejectedFile  = "rejected-"
 	maxFile       = 16 << 20
 	maxListed     = 20
-	// nextKey is the session value with the number of the session's next record.
-	nextKey = "records.next"
 )
 
 // Capability is the records capability of one kind.
@@ -52,17 +47,19 @@ type Capability struct {
 	Now func() time.Time
 }
 
-// New makes the capability for a kind.
-func New(env gateway.CapabilityEnv) (gateway.Capability, error) {
-	if env.Kind.Records == nil {
-		return nil, errors.New("the records capability needs records.tools")
+// New gives the capability's factory. Every kind shares the units manager, the book and the sample store.
+func New(m *unitscap.Manager, book *Book, samples *store.Store) gateway.Factory {
+	return func(env gateway.CapabilityEnv) (gateway.Capability, error) {
+		if env.Kind.Records == nil {
+			return nil, errors.New("the records capability needs records.tools")
+		}
+		c := &Capability{cfg: *env.Kind.Records, units: m, book: book, Now: time.Now}
+		if _, templated := gateway.RecordsBase(c.cfg.Dir); templated {
+			c.store = samples
+		}
+		c.units.AddSubmitCheck(env.KindName, Name, c.submitted)
+		return c, nil
 	}
-	c := &Capability{cfg: *env.Kind.Records, units: unitscap.Open(env.Config), book: OpenBook(env.Config), Now: time.Now}
-	if _, templated := gateway.RecordsBase(c.cfg.Dir); templated {
-		c.store = storecap.Open(env.Config)
-	}
-	c.units.AddSubmitCheck(env.KindName, Name, c.submitted)
-	return c, nil
 }
 
 // Name gives the capability's name.
@@ -120,8 +117,9 @@ func (c *Capability) Called(ctx context.Context, s *gateway.Session, tool string
 		note = fmt.Sprintf("the %s record at %s is outside your claim, so it went to %s%s. Claim the unit that owns the address first: call list_units.",
 			r.Kind, r.Addr, dir, file)
 	}
-	if err := c.add(s, dir+file, r); err != nil {
+	if err := c.add(ctx, s, dir+file, r, file != s.ID()+".jsonl"); err != nil {
 		s.Log().Error("cannot write a record", "error", err.Error())
+		s.Notify(fmt.Sprintf("the gateway could not write the %s record at %s: %v. Call the tool again.", r.Kind, r.Addr, err))
 		return
 	}
 	if note != "" {
@@ -135,11 +133,11 @@ func (c *Capability) where(ctx context.Context, s *gateway.Session, a uint64) (w
 	if err != nil {
 		return where{}, err
 	}
-	claims, err := c.units.Claims(p.Name)
+	claims, err := c.units.Claims(ctx, p.Name)
 	if err != nil {
 		return where{}, err
 	}
-	l, err := c.units.LeadOf(p.Name)
+	l, err := c.units.LeadOf(ctx, p.Name)
 	if err != nil {
 		return where{}, err
 	}
@@ -163,23 +161,20 @@ func (c *Capability) where(ctx context.Context, s *gateway.Session, a uint64) (w
 	return w, nil
 }
 
-// add appends a record to a file of the work tree. The record gets the session's next number.
-func (c *Capability) add(s *gateway.Session, name string, r records.Record) error {
+// add puts a record in the journal, then appends it to a file of the work tree. The journal gives it the session's
+// next number.
+func (c *Capability) add(ctx context.Context, s *gateway.Session, name string, r records.Record, rejected bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	r, err := c.book.write(ctx, s.Project().Name, r, rejected)
+	if err != nil {
+		return err
+	}
 	root, err := os.OpenRoot(s.Workdir())
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	n, ok := s.Value(nextKey).(int)
-	if !ok {
-		if n, err = c.count(root, s.ID()); err != nil {
-			return err
-		}
-		n++
-	}
-	r.ID = fmt.Sprintf("%s/%d", s.ID(), n)
 	if err := root.MkdirAll(path.Dir(name), 0o770); err != nil {
 		return err
 	}
@@ -188,27 +183,5 @@ func (c *Capability) add(s *gateway.Session, name string, r records.Record) erro
 		return err
 	}
 	_, err = f.Write(records.Lines([]records.Record{r}))
-	if err = errors.Join(err, f.Close()); err == nil {
-		s.SetValue(nextKey, n+1)
-	}
-	return err
-}
-
-// count gives the number of records that a session's files in the work tree hold, so a session that starts again
-// on its branch goes on with its numbers.
-func (c *Capability) count(root *os.Root, session string) (int, error) {
-	n := 0
-	for _, dir := range c.folders(root, true) {
-		for _, file := range []string{session + ".jsonl", rejectedFile + session + ".jsonl"} {
-			b, err := workspace.ReadFile(root, dir+file, maxFile)
-			switch {
-			case errors.Is(err, fs.ErrNotExist):
-			case err != nil:
-				return 0, err
-			default:
-				n += bytes.Count(b, []byte{'\n'})
-			}
-		}
-	}
-	return n, nil
+	return errors.Join(err, f.Close())
 }

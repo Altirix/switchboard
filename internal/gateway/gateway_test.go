@@ -111,8 +111,13 @@ func TestProbeFails(t *testing.T) {
 			change(&cfg)
 			ctx, cancel := context.WithTimeout(context.Background(), wait)
 			defer cancel()
-			if err := mustNew(t, cfg, Options{}).Probe(ctx); err == nil {
-				t.Fatal("Probe must fail")
+			// A state folder that cannot be made fails at New, the others at Probe.
+			srv, err := New(cfg, Options{})
+			if err == nil {
+				err = srv.Probe(ctx)
+			}
+			if err == nil {
+				t.Fatal("New or Probe must fail")
 			}
 		})
 	}

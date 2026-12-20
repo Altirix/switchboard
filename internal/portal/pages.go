@@ -3,6 +3,7 @@ package portal
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"embed"
 	"errors"
 	"fmt"
@@ -20,6 +21,9 @@ import (
 	"time"
 	"unicode"
 
+	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
+
+	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/store"
@@ -53,6 +57,21 @@ func loadPages() (*pages, error) {
 		pg.byName[strings.TrimSuffix(path.Base(n), ".html")] = t
 	}
 	return pg, nil
+}
+
+// view gives what every page of this portal gets.
+func (p *Portal) view(r *http.Request, title, nav string, data any) view {
+	u := user(r.Context())
+	v := view{
+		Title: title, Nav: nav, Host: p.cfg.Host, User: u, SignOut: p.cfg.SignOutURL, CSRF: p.token(u),
+		Samples: len(p.stores) > 0, Units: p.opt.Units != nil, Changes: p.opt.Changes != nil, Branches: len(p.gitKinds) > 0, Evidence: len(p.evidence) > 0, Views: p.views, Endpoints: p.cfg.Endpoints != nil, Now: p.opt.Now(), Data: data,
+	}
+	if b, ok := messages[r.URL.Query().Get("msg")]; ok {
+		v.Banner = &b
+	}
+	hv := hubOfContext(r.Context())
+	v.Hub, v.Hosts = hv.Hub, hv.Hosts
+	return v
 }
 
 // view is what every page gets.
@@ -134,16 +153,11 @@ var messages = map[string]banner{
 }
 
 func (p *Portal) render(w http.ResponseWriter, r *http.Request, status int, name, title, nav string, data any) {
-	u := user(r.Context())
-	v := view{
-		Title: title, Nav: nav, Host: p.cfg.Host, User: u, SignOut: p.cfg.SignOutURL, CSRF: p.token(u),
-		Samples: len(p.stores) > 0, Units: p.opt.Units != nil, Changes: p.opt.Changes != nil, Branches: len(p.gitKinds) > 0, Evidence: len(p.evidence) > 0, Views: p.views, Endpoints: p.cfg.Endpoints != nil, Now: p.opt.Now(), Data: data,
+	v := p.view(r, title, nav, data)
+	if wantsData(r) {
+		writeData(w, status, v, name)
+		return
 	}
-	if b, ok := messages[r.URL.Query().Get("msg")]; ok {
-		v.Banner = &b
-	}
-	hv := hubOfContext(r.Context())
-	v.Hub, v.Hosts = hv.Hub, hv.Hosts
 	var buf bytes.Buffer
 	if err := p.pages.byName[name].ExecuteTemplate(&buf, "layout", v); err != nil {
 		p.opt.Log.Error("portal page", "page", name, "error", err.Error())
@@ -191,11 +205,11 @@ type projectRow struct {
 	// Cache counts the samples by the state of their analysis cache, when the kind has the cache.
 	Cache map[string]int
 	// Relay is the relay's state, when the kind uses the relay. RelayKnown is false before its first report.
-	Relay      *gateway.RelayState
+	Relay      *relaycap.ProjectState
 	RelayKnown bool
 }
 
-func (p *Portal) projectRows() []projectRow {
+func (p *Portal) projectRows(ctx context.Context) []projectRow {
 	projects := p.srv.Projects()
 	rows := make([]projectRow, 0, len(projects))
 	parked := map[string]int{}
@@ -220,7 +234,7 @@ func (p *Portal) projectRows() []projectRow {
 			}
 		}
 		if p.relayKinds[pr.Kind] {
-			st, ok := p.srv.RelayState(pr.Name)
+			st, ok := p.opt.Relay.State(ctx, pr.Name)
 			row.Relay, row.RelayKnown = &st, ok
 		}
 		rows = append(rows, row)
@@ -239,10 +253,10 @@ func (p *Portal) overview(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	needs = append(needs, p.hostNeeds()...)
+	needs = append(needs, p.hostNeeds(r.Context())...)
 	needs = append(needs, p.scopeNeeds()...)
 	needs = append(needs, p.endpointNeeds(r.Context())...)
-	for _, pr := range p.projectRows() {
+	for _, pr := range p.projectRows(r.Context()) {
 		if pr.Live >= pr.MaxSessions { // A project always has a limit.
 			needs = append(needs, need{
 				Tone: "warn", Label: "At cap", Title: fmt.Sprintf("%s: %d of %d sessions", pr.Name, pr.Live, pr.MaxSessions),
@@ -250,7 +264,7 @@ func (p *Portal) overview(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	lab := labOf(p.hostRows())
+	lab := labOf(p.hostRows(r.Context()))
 	p.render(w, r, http.StatusOK, "overview", "Overview", "overview", map[string]any{
 		"Needs": needs, "Lab": lab, "Recent": p.srv.AuditTail(5, nil),
 	})
@@ -292,26 +306,42 @@ func labOf(rows []hostRow) labSum {
 	return lab
 }
 
+// sessionPage is the data of a session's page.
+type sessionPage struct {
+	S gateway.SessionInfo
+	// Args is true when the page shows the arguments of the calls.
+	Args bool
+	// Start is the commit that the session's workspace started at, and Compare a link to its changes on the git host.
+	Start, Compare string
+	// Work is what the session's clone holds now, or WorkError why it could not be read.
+	Work      *workspace.Details
+	WorkError string
+	// View links the session's view. Lead is true when the session is its project's lead, and Units when its kind
+	// has units.
+	View        string
+	Lead, Units bool
+}
+
 func (p *Portal) sessionPage(w http.ResponseWriter, r *http.Request) {
 	s, err := p.srv.SessionByID(r.PathValue("id"))
 	if err != nil {
 		p.render(w, r, http.StatusNotFound, "notfound", "Not found", "sessions", "That session is gone. It ended, or the gateway restarted.")
 		return
 	}
-	data := map[string]any{"S": s}
+	data := &sessionPage{S: s}
 	p.sessionWork(r, s, data)
 	if v := p.viewOf(s.Kind); v != nil {
 		switch {
 		case !v.PerSession():
-			data["View"] = p.link("/views/" + s.Kind)
+			data.View = p.link("/views/" + s.Kind)
 		case hasDisplay(s):
-			data["View"] = p.link("/views/" + s.Kind + "/" + s.Session)
+			data.View = p.link("/views/" + s.Kind + "/" + s.Session)
 		}
 	}
 	if p.opt.Units != nil {
-		if lead, err := p.opt.Units.LeadOf(s.Project); err == nil {
-			data["Lead"] = lead != nil && lead.Session == s.Session
-			data["Units"] = p.hasUnits(s.Kind)
+		if lead, err := p.opt.Units.LeadOf(r.Context(), s.Project); err == nil {
+			data.Lead = lead != nil && lead.Session == s.Session
+			data.Units = p.hasUnits(s.Kind)
 		}
 	}
 	p.render(w, r, http.StatusOK, "session", cmp.Or(s.Branch(), s.Session), "sessions", data)
@@ -344,24 +374,39 @@ func (p *Portal) sessionAction(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// projectsPage is the data of the Projects page.
+type projectsPage struct{ Projects []projectRow }
+
 func (p *Portal) projectsPage(w http.ResponseWriter, r *http.Request) {
-	p.render(w, r, http.StatusOK, "projects", "Projects", "projects", map[string]any{"Projects": p.projectRows()})
+	p.render(w, r, http.StatusOK, "projects", "Projects", "projects", projectsPage{Projects: p.projectRows(r.Context())})
 }
 
 func (p *Portal) newProjectPage(w http.ResponseWriter, r *http.Request) {
 	p.renderNewProject(w, r, http.StatusOK, gateway.Project{BaseBranch: gateway.DefaultBaseBranch}, "", "")
 }
 
+// newProjectPage is the data of the new project form: the kinds that take projects, the typed project, its memory
+// per session as typed, and why the last try failed.
+type newProjectPage struct {
+	Kinds   []gateway.KindInfo
+	P       gateway.Project
+	Mem     string
+	Problem string
+	// MCPBase is the MCP address of a project, with <name> for its name.
+	MCPBase string
+}
+
 // renderNewProject shows the new project form with the typed project. mem is the typed memory per session, which a
 // refused form shows as it was typed.
 func (p *Portal) renderNewProject(w http.ResponseWriter, r *http.Request, status int, pr gateway.Project, mem, problem string) {
 	kinds := slices.DeleteFunc(p.srv.Kinds(), func(k gateway.KindInfo) bool { return !k.Projects })
-	p.render(w, r, status, "newproject", "New project", "projects", map[string]any{
-		"Kinds": kinds, "P": pr, "Mem": mem, "Problem": problem, "MCPBase": p.mcpAddress("<name>"),
+	p.render(w, r, status, "newproject", "New project", "projects", newProjectPage{
+		Kinds: kinds, P: pr, Mem: mem, Problem: problem, MCPBase: p.mcpAddress("<name>"),
 	})
 }
 
-func (p *Portal) createProject(w http.ResponseWriter, r *http.Request) {
+// projectForm reads the new project form.
+func projectForm(r *http.Request) (gateway.Project, error) {
 	pr := gateway.Project{
 		Name: strings.TrimSpace(r.PostFormValue("name")), Kind: r.PostFormValue("kind"),
 		Repo: strings.TrimSpace(r.PostFormValue("repo")), BaseBranch: strings.TrimSpace(r.PostFormValue("baseBranch")),
@@ -371,6 +416,11 @@ func (p *Portal) createProject(w http.ResponseWriter, r *http.Request) {
 	}
 	mem, err := memoryField(r)
 	pr.MemoryMax = mem
+	return pr, err
+}
+
+func (p *Portal) createProject(w http.ResponseWriter, r *http.Request) {
+	pr, err := projectForm(r)
 	var added gateway.Project
 	if err == nil {
 		added, err = p.addProject(r, pr)
@@ -404,6 +454,33 @@ func (p *Portal) projectPage(w http.ResponseWriter, r *http.Request) {
 	p.showProject(w, r, http.StatusOK, pr, pr, "", "")
 }
 
+// projectPage is the data of a project's page.
+type projectPage struct {
+	P    gateway.Project
+	Kind gateway.KindInfo
+	// MCP is the project's MCP address, and Endpoints the addresses of its kind's named endpoints.
+	MCP       string
+	Endpoints map[string]string
+	Sessions  []gateway.SessionInfo
+	Recent    []gateway.AuditEntry
+	Draining  bool
+	// Edit is the edit form's project, Mem its memory per session as typed, and Problem why the last edit failed.
+	Edit     gateway.Project
+	Mem      string
+	Problem  string
+	Editable bool
+	Kinds    []gateway.KindInfo
+	// Scopes are the scopes that hold the project.
+	Scopes []string
+	// Used and Files are the project's samples, and Quota their limit, when its kind has the store. Quota is 0
+	// without the store.
+	Used, Quota int64
+	Files       int
+	// Key is the deploy key, when the kind uses the relay. KeysPage adds it on GitHub.
+	Key      *relaycap.DeployKey
+	KeysPage string
+}
+
 // showProject shows a project's page. The edit form holds edit and mem, the memory per session as it was typed, and
 // problem says why the last edit was refused.
 func (p *Portal) showProject(w http.ResponseWriter, r *http.Request, status int, pr, edit gateway.Project, mem, problem string) {
@@ -413,19 +490,19 @@ func (p *Portal) showProject(w http.ResponseWriter, r *http.Request, status int,
 			kind = k
 		}
 	}
-	data := map[string]any{
-		"P": pr, "Kind": kind, "MCP": p.mcpAddress(pr.Name), "Endpoints": p.endpointAddresses(pr), "Sessions": p.srv.Sessions(pr.Name),
-		"Recent":   p.srv.AuditTail(10, func(e gateway.AuditEntry) bool { return e.Project == pr.Name }),
-		"Draining": p.srv.Drained(pr.Name).Draining, "Edit": edit, "Problem": problem, "Editable": kind.Projects,
-		"Kinds": []gateway.KindInfo{kind}, "Mem": mem,
-		"Scopes": p.srv.HeldScopes()[pr.Name],
+	data := &projectPage{
+		P: pr, Kind: kind, MCP: p.mcpAddress(pr.Name), Endpoints: p.endpointAddresses(pr), Sessions: p.srv.Sessions(pr.Name),
+		Recent:   p.srv.AuditTail(10, func(e gateway.AuditEntry) bool { return e.Project == pr.Name }),
+		Draining: p.srv.Drained(pr.Name).Draining, Edit: edit, Problem: problem, Editable: kind.Projects,
+		Kinds: []gateway.KindInfo{kind}, Mem: mem,
+		Scopes: p.srv.HeldScopes()[pr.Name],
 	}
 	if p.stores[pr.Kind] {
 		used, _ := p.store.Used(pr.Name)
 		files, _ := p.store.List(pr.Name)
-		data["Used"], data["Quota"], data["Files"] = used, p.store.Quota, len(files)
+		data.Used, data.Quota, data.Files = used, p.store.Quota, len(files)
 	}
-	p.keyData(pr, data)
+	p.keyData(r.Context(), pr, data)
 	p.render(w, r, status, "project", pr.Name, "projects", data)
 }
 
@@ -474,12 +551,20 @@ func (p *Portal) removeProject(w http.ResponseWriter, r *http.Request) {
 // auditShown is how many audit entries the Audit page shows.
 const auditShown = 200
 
+// auditPage is the data of the Audit page: the newest entries that pass the filter, how many pass it, and the filter.
+type auditPage struct {
+	Entries                []gateway.AuditEntry
+	Count                  int
+	Project, Actor, Action string
+	Refused                bool
+}
+
 func (p *Portal) auditPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	all := p.srv.AuditTail(math.MaxInt, auditFilter(r))
-	p.render(w, r, http.StatusOK, "audit", "Audit", "audit", map[string]any{
-		"Entries": all[:min(len(all), auditShown)], "Count": len(all), "Project": q.Get("project"), "Actor": q.Get("actor"),
-		"Action": q.Get("action"), "Refused": refusedOnly(q),
+	p.render(w, r, http.StatusOK, "audit", "Audit", "audit", auditPage{
+		Entries: all[:min(len(all), auditShown)], Count: len(all), Project: q.Get("project"), Actor: q.Get("actor"),
+		Action: q.Get("action"), Refused: refusedOnly(q),
 	})
 }
 

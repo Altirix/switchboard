@@ -13,10 +13,11 @@ import (
 	"testing"
 	"time"
 
-	unitscap "github.com/Altirix/switchboard/internal/cap/units"
+	"github.com/Altirix/switchboard/internal/cap/services"
+
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 
 	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
-	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
@@ -60,9 +61,11 @@ func (s *switchable) set(h http.Handler) { s.h.Store(&h) }
 
 // world is a gateway with its relay API, a relay, and a bare repository as the remote.
 type world struct {
-	t      *testing.T
-	srv    *gateway.Server
-	gwCfg  gateway.Config
+	t     *testing.T
+	srv   *gateway.Server
+	gwCfg gateway.Config
+	// svc is the services of the gateway that runs now.
+	svc    *services.Services
 	mcpH   switchable
 	apiH   switchable
 	mcp    *mcptest.Client
@@ -95,7 +98,7 @@ func newWorld(t *testing.T) *world {
 	}
 	w.gwCfg = cfg
 	w.startGateway()
-	if _, err := w.srv.AddProject(gateway.Project{Name: "app", Kind: "code", Repo: w.remote}); err != nil {
+	if _, err := w.srv.AddProject(t.Context(), gateway.Project{Name: "app", Kind: "code", Repo: w.remote}); err != nil {
 		t.Fatal(err)
 	}
 	w.api = httptest.NewServer(&w.apiH)
@@ -121,9 +124,9 @@ func (w *world) startGateway() {
 // sets it.
 func (w *world) newGateway() http.Handler {
 	w.t.Helper()
-	srv, err := gateway.New(w.gwCfg, gateway.Options{Log: slog.New(slog.NewTextHandler(w.log, nil)), Capabilities: map[string]gateway.Factory{
-		workspace.Name: workspace.New, relaycap.Name: relaycap.New, storecap.Name: storecap.New, unitscap.Name: unitscap.New,
-	}})
+	st := gatewaytest.State(w.t, w.state)
+	w.svc = services.New(&w.gwCfg, st, nil)
+	srv, err := gateway.New(w.gwCfg, w.svc.Options(gateway.Options{Log: slog.New(slog.NewTextHandler(w.log, nil)), State: st}))
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -369,13 +372,10 @@ func TestAGatewayRestart(t *testing.T) {
 	head := w.head(sid)
 	w.waitFor("the push after the restart", func() bool { return w.remoteTip("agent/after") == head })
 	w.waitPush("the push report", sid, pushed)
-	if !strings.Contains(w.log.String(), "the gateway restarted") {
-		t.Error("the relay must see the new epoch")
-	}
 }
 
-// A session of a new gateway run can ask for a sync before the relay sees the restart. The relay answers it, so the
-// session does not wait for the sync to time out.
+// A session of a new gateway run can ask for a sync while the relay cannot reach the gateway. The command waits in the
+// outbox, and the relay answers it when it is back, so the session does not wait for the sync to time out.
 func TestARequestMadeBeforeTheRelaySeesARestartIsAnswered(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -388,13 +388,14 @@ func TestARequestMadeBeforeTheRelaySeesARestartIsAnswered(t *testing.T) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), wait)
 		defer cancel()
-		for since := int64(0); ctx.Err() == nil; {
-			for _, e := range srv.EventsSince(ctx, since) {
-				if e.Type == gateway.EventSyncRequested {
+		for after := int64(0); ctx.Err() == nil; {
+			cmds, _ := srv.State().WaitOutbox(ctx, after)
+			for _, c := range cmds {
+				if c.Type == relayapi.CommandSync {
 					w.apiH.set(api)
 					return
 				}
-				since = e.Seq
+				after = c.ID
 			}
 		}
 	}()
@@ -436,7 +437,7 @@ func TestAPolicyRefusalAndANewProject(t *testing.T) {
 	w := newWorld(t)
 	w.cfg.SSHCommand = "ssh -o BatchMode=yes"
 	w.cfg.SSHCommands = map[string]string{"app": "ssh -o BatchMode=yes -o IdentitiesOnly=yes"}
-	if _, err := w.srv.AddProject(gateway.Project{Name: "locked", Kind: "code", Repo: w.remote, Protected: []string{"agent/locked"}}); err != nil {
+	if _, err := w.srv.AddProject(t.Context(), gateway.Project{Name: "locked", Kind: "code", Repo: w.remote, Protected: []string{"agent/locked"}}); err != nil {
 		t.Fatal(err)
 	}
 	// A branch in the cache that no session may push, as if written by hand.
@@ -455,7 +456,7 @@ func TestAPolicyRefusalAndANewProject(t *testing.T) {
 	}
 	// A project added while the relay runs, without a repo: its sync fails, and the relay says so.
 	seq = w.srv.LastEvent()
-	if _, err := w.srv.AddProject(gateway.Project{Name: "empty", Kind: "code"}); err != nil {
+	if _, err := w.srv.AddProject(t.Context(), gateway.Project{Name: "empty", Kind: "code"}); err != nil {
 		t.Fatal(err)
 	}
 	ev, err = w.srv.WaitEvent(ctx, seq, func(e gateway.Event) bool { return e.Type == gateway.EventSynced && e.Project == "empty" })
@@ -479,7 +480,7 @@ func TestAWrongSecret(t *testing.T) {
 func TestASampleIsNotPushed(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	if _, _, err := storecap.Open(&w.gwCfg).Put("app", "fw.bin", "owner", strings.NewReader("secret firmware")); err != nil {
+	if _, _, err := w.svc.Samples.Put("app", "fw.bin", "owner", strings.NewReader("secret firmware")); err != nil {
 		t.Fatal(err)
 	}
 	w.startRelay()
@@ -493,7 +494,7 @@ func TestASampleIsNotPushed(t *testing.T) {
 func TestAnotherBranchsUnitIsNotPushed(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	if _, _, err := storecap.Open(&w.gwCfg).Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
+	if _, _, err := w.svc.Samples.Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
 		t.Fatal(err)
 	}
 	w.startRelay()
@@ -516,7 +517,7 @@ func TestAnotherBranchsUnitIsNotPushed(t *testing.T) {
 func TestAnUndoneChangeToAnotherBranchsUnitIsNotPushed(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	if _, _, err := storecap.Open(&w.gwCfg).Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
+	if _, _, err := w.svc.Samples.Put("app", "fw.bin", "owner", strings.NewReader("firmware")); err != nil {
 		t.Fatal(err)
 	}
 	w.startRelay()

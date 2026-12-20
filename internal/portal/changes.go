@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 
@@ -29,16 +30,16 @@ func (p *Portal) sharedProject(name string) (string, error) {
 	return pr.Name, err
 }
 
-func (p *Portal) changesOf(name string) ([]sharedcap.Change, error) {
+func (p *Portal) changesOf(ctx context.Context, name string) ([]sharedcap.Change, error) {
 	project, err := p.sharedProject(name)
 	if err != nil {
 		return nil, err
 	}
-	return p.opt.Changes.Changes(project)
+	return p.opt.Changes.Changes(ctx, project)
 }
 
 func (p *Portal) apiChanges(w http.ResponseWriter, r *http.Request) {
-	list, err := p.changesOf(r.PathValue("project"))
+	list, err := p.changesOf(r.Context(), r.PathValue("project"))
 	answer(w, http.StatusOK, list, err)
 }
 
@@ -48,7 +49,7 @@ func (p *Portal) resolveChange(r *http.Request, name, id, status, note string) (
 	if err != nil {
 		return sharedcap.Change{}, err
 	}
-	ch, err := p.opt.Changes.Resolve(project, id, status, note, "owner:"+user(r.Context()))
+	ch, err := p.opt.Changes.Resolve(r.Context(), project, id, status, note, "owner:"+user(r.Context()))
 	err = p.record(r, gateway.AuditEntry{Project: project, Action: "change.resolve", Target: id, Detail: status}, "refused", err)
 	if err != nil {
 		return ch, badRequestUnless(err, sharedcap.ErrNoChange)
@@ -68,16 +69,24 @@ func (p *Portal) apiResolve(r *http.Request, body resolution) (any, error) {
 	return p.resolveChange(r, r.PathValue("project"), r.PathValue("id"), body.Status, body.Note)
 }
 
+// changesPage is the data of the Changes page: the projects with shared units, the one it shows, and its change
+// requests.
+type changesPage struct {
+	Projects []gateway.Project
+	Project  string
+	Changes  []sharedcap.Change
+}
+
 func (p *Portal) changesPage(w http.ResponseWriter, r *http.Request) {
 	projects, project := p.pickProject(r, func(kind string) bool { return p.hasCapability(kind, sharedcap.Name) })
-	data := map[string]any{"Projects": projects, "Project": project}
+	data := changesPage{Projects: projects, Project: project}
 	if project != "" {
-		list, err := p.changesOf(project)
+		list, err := p.changesOf(r.Context(), project)
 		if err != nil {
 			p.render(w, r, statusOf(err), "notfound", "Not found", "changes", "That project does not exist, or has no shared units.")
 			return
 		}
-		data["Changes"] = list
+		data.Changes = list
 	}
 	p.render(w, r, http.StatusOK, "changes", "Changes", "changes", data)
 }

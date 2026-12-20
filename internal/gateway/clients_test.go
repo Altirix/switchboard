@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/conf"
 )
 
 // The test server listens on 127.0.0.1, so a config that trusts it makes the test client the edge.
@@ -39,7 +41,7 @@ func clientLimit(t *testing.T, proxy string, perClient int) *env {
 	return newEnv(t, func(c *Config, _ *Options) {
 		c.TrustedProxies = []string{proxy}
 		c.MaxSessionsPerClient = perClient
-		editKind(c, func(k *Kind) { k.MaxSessions = 10; k.EvictAfterIdle = Duration(time.Minute) })
+		editKind(c, func(k *Kind) { k.MaxSessions = 10; k.EvictAfterIdle = conf.Duration(time.Minute) })
 	})
 }
 
@@ -54,15 +56,15 @@ func TestTheEdgeNamesTheClient(t *testing.T) {
 	}
 }
 
+// With trustedProxies, only the edge reaches the gateway: a request from another address cannot name a client, and
+// cannot open a session at all.
 func TestOnlyTheEdgeCanNameTheClient(t *testing.T) {
 	t.Parallel()
 	e := clientLimit(t, notTheEdge, 0)
 
-	sid := e.openAs("ci-bot")
+	r := e.do(http.MethodPost, "", initBody, HeaderClient, "ci-bot")
 
-	if got := e.srv.session(sid).Client(); got != "tester" {
-		t.Errorf("client = %q, want the clientInfo name tester", got)
-	}
+	scopeRefused(t, r)
 }
 
 func TestAClientAtItsLimitIsRefused(t *testing.T) {
@@ -169,7 +171,7 @@ func TestAnEdgeHeaderThatComesTwiceIsRefused(t *testing.T) {
 		t.Run(header, func(t *testing.T) {
 			t.Parallel()
 			e := clientLimit(t, asEdge, 0)
-			must(t, e.srv.SetHeldScopes(map[string][]string{"p": {"board", "lab"}}))
+			must(t, e.srv.SetHeldScopes(t.Context(), map[string][]string{"p": {"board", "lab"}}))
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, e.url, strings.NewReader(initBody))
 			must(t, err)
 			req.Header.Set("Content-Type", "application/json")

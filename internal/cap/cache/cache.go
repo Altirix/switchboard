@@ -24,14 +24,18 @@ const Name = "cache"
 // Capability is the cache capability of one kind.
 type Capability struct {
 	m *Manager
+	// run runs the builds on the runner, or is nil.
+	run gateway.BuildRunner
 }
 
-// New makes the capability for a kind.
-func New(env gateway.CapabilityEnv) (gateway.Capability, error) {
-	if env.Kind.Cache == nil {
-		return nil, errors.New("the cache capability needs cache.command and cache.version")
+// New gives the capability's factory. Every kind shares the manager m.
+func New(m *Manager) gateway.Factory {
+	return func(env gateway.CapabilityEnv) (gateway.Capability, error) {
+		if env.Kind.Cache == nil {
+			return nil, errors.New("the cache capability needs cache.command and cache.version")
+		}
+		return &Capability{m: m, run: env.Builds}, nil
 	}
-	return &Capability{m: Open(env.Config)}, nil
 }
 
 // Name gives the capability's name.
@@ -84,7 +88,7 @@ func (c *Capability) build(_ context.Context, s *gateway.Session, raw json.RawMe
 	if err != nil {
 		return "", err
 	}
-	e, err := c.m.Build(s.Project(), name)
+	e, err := c.m.Build(s.Project(), name, c.run)
 	if err != nil {
 		return "", notFound(err, name)
 	}

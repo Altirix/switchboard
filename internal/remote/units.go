@@ -36,6 +36,7 @@ func (a *Agent) startUnit(spec runner.UnitSpec, withStdin bool, stdout, stderr i
 	}
 	// The arguments come from the runner's own config. The unit outlives the request, so no context ends it.
 	// systemd-run gets the agent's environment.
+	spec.Init = a.Init
 	cmd := guard.Detached(os.Environ(), a.cfg.SystemdRun, runner.UnitArgs(spec)...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	var stdin io.WriteCloser
@@ -150,10 +151,10 @@ func (a *Agent) start(w http.ResponseWriter, r *http.Request) {
 		a.refuse(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	argv, env := command(s.server.Command, s.server.Env, s.expand(), s.vars(req.Client, req.Probe))
+	argv, env := runner.Expand(s.server.Command, s.server.Env, s.values(), s.vars(req.Client, req.Probe))
 	stdout, out := io.Pipe()
 	name := serverUnit(s, req.Probe)
-	u, stdin, err := a.startUnit(a.unitSpec(s, name, limits, req.Grace, argv, env), true, out,
+	u, stdin, err := a.startUnit(a.unitSpec(s, name, limits, req.Grace, argv, env, req.Locked), true, out,
 		&lineWriter{emit: func(line string) { a.log.Info("unit stderr", "unit", name, "line", line) }})
 	if err != nil {
 		a.refuse(w, http.StatusConflict, err)

@@ -63,6 +63,7 @@ Tests use descriptive and meaningful phrases (DAMP). A reader understands a test
 | 6.1 Test a package through its own interface. | A test of the portal goes through HTTP. A test of the config goes through `ParseConfig`. |
 | 6.2 Fake only at a boundary. | Replace the network, the clock, a child process or the file system. Do not replace a type inside the package. |
 | 6.3 Pure packages get pure tests. | A pure package takes data and gives data. Its tests need no server, file or fake. |
+| 6.4 Pin the wire between the hub and a peer. | `internal/portal/testdata/contract.txt` holds the JSON shape of each type between them. A change of a shape fails `TestTheWireContract`. After a change on purpose, run it with `-update` and review the diff. |
 
 ## 7. Speed
 

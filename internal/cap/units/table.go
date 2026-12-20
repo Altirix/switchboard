@@ -242,9 +242,10 @@ func (t *Table) SetBranch(session, branch string) bool {
 	return changed
 }
 
-// Denied gives the paths of every unit that branch does not hold, for the gate. A path that a unit of the branch
-// covers is not denied, even when another unit covers it too.
-func (t *Table) Denied(list []units.Unit, branch string) []string {
+// Denied gives the paths of every unit that branch does not hold, and the paths of the units that it holds, for the
+// gate. An entry that a unit of the branch has too is not denied. The gate decides a path by its longest entry, as
+// units.Owner does.
+func (t *Table) Denied(list []units.Unit, branch string) (denied, held []string) {
 	var mine, others, out []string
 	for _, u := range list {
 		if h, ok := t.Holder(u.ID); ok && h.Branch == branch {
@@ -258,5 +259,6 @@ func (t *Table) Denied(list []units.Unit, branch string) []string {
 			out = append(out, p)
 		}
 	}
-	return out
+	slices.Sort(mine)
+	return out, slices.Compact(mine)
 }

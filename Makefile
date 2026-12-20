@@ -1,6 +1,7 @@
 # The checks of Switchboard (docs/developer-guide.md). `make help` lists the targets.
 #
 #   make fast             the inner loop: build and short tests, a few seconds
+#   make fast-changed     the dev tier of CI: build, and short tests of the packages changed since BASE
 #   make check            every check that a pull request runs, except diff-cover, which compares with BASE
 #   make release-check    check, then the slow and deep checks of a release
 
@@ -11,7 +12,7 @@ COVER    := coverage/cover.out
 MUTATE   := ./internal/... ./cmd/...
 # MUTATE_SKIP are the test support packages that .gremlins.yaml's exclude-files lists. gremlins matches that list
 # against paths in the module, so it misses them when it is given packages: mutation-changed leaves them out here.
-MUTATE_SKIP := \./internal/(testmcp|mcptest|testcmd|runnertest|gittest|gateway/gatewaytest)
+MUTATE_SKIP := \./internal/(testmcp|mcptest|testcmd|runnertest|gittest|gateway/gatewaytest|remote/remotetest)
 FUZZTIME ?= 5m
 # One fuzz target, as "package target", for make fuzz. Empty means every target.
 FUZZ_TARGET ?=
@@ -40,7 +41,7 @@ NIX_FILES := flake.nix $(wildcard nix/*.nix nix/*/*.nix)
 
 .DEFAULT_GOAL := fast
 .PHONY: help fast fmt fmt-check tidy-check lint nolint test floor cover deadcode vuln docs design workflows shell check \
-	diff-cover mutation-changed mutation mutation-shard mutation-merge bench bench-compare load badges screenshots design-review e2e-deps e2e-types e2e lighthouse fuzz fuzz-changed stress stress-changed props nix \
+	fast-changed nix-check diff-cover mutation-changed mutation-plan mutation-changed-shard mutation-changed-merge mutation mutation-shard mutation-merge bench bench-compare load badges screenshots design-review e2e-deps e2e-types e2e lighthouse fuzz fuzz-changed stress stress-changed props nix \
 	audit nix-lint audit-workflows secrets osv release-check
 
 help: ## List the targets.
@@ -49,6 +50,11 @@ help: ## List the targets.
 fast: ## Inner loop: build, vet and short tests.
 	$(GO) build ./...
 	$(GO) test -short ./...
+
+fast-changed: ## Build, then short tests of the packages changed since BASE only. The dev tier of CI runs it.
+	$(GO) build ./...
+	@pkgs="$$(ci/changed-packages.sh $(BASE))"; \
+	if [ -z "$$pkgs" ]; then echo "No Go file changed since $(BASE): no tests."; else $(GO) test -short $$pkgs; fi
 
 fmt: ## Format the code.
 	$(TOOL) golangci-lint fmt
@@ -103,6 +109,24 @@ mutation-changed: ## Mutation testing of the lines changed since BASE. Nothing t
 	else \
 		$(TOOL) gremlins unleash --diff $(BASE) $$(ci/changed-packages.sh $(BASE) internal cmd | tr ' ' '\n' | grep -v -x -E '$(MUTATE_SKIP)'); \
 	fi
+
+# The product Go files changed since BASE, as ./paths, less the test support packages of MUTATE_SKIP.
+CHANGED_PRODUCT = git diff --name-only --diff-filter=d $(BASE) -- 'internal/*.go' 'cmd/*.go' ':!*_test.go' | \
+	sed 's|^|./|' | grep -v -E '^$(MUTATE_SKIP)/[^/]+$$'
+
+mutation-plan: ## The shards of ci/mutation-shards.json that hold a product Go file changed since BASE, as a JSON list.
+	@$(GO) run ./ci/cmd/mutation plan $$($(CHANGED_PRODUCT))
+
+mutation-changed-shard: ## make mutation-changed for one SHARD of make mutation-plan. Run mutation-changed-merge after.
+	@mkdir -p coverage
+	@test -n "$(SHARD)" || { echo "Set SHARD to a name that make mutation-plan gives." >&2; exit 2; }
+	args="$$($(GO) run ./ci/cmd/mutation shard $(SHARD) \
+		$$(ci/changed-packages.sh $(BASE) internal cmd | tr ' ' '\n' | grep -v -x -E '$(MUTATE_SKIP)'))" && \
+		$(TOOL) gremlins unleash --diff $(BASE) --threshold-efficacy 0 --threshold-mcover 0 \
+		-o coverage/mutation-$(SHARD).json $$args
+
+mutation-changed-merge: ## Sum the reports of make mutation-changed-shard in coverage/, against .gremlins.yaml.
+	@$(GO) run ./ci/cmd/mutation merge -partial -o coverage/mutation.json coverage
 
 bench: ## Benchmarks of this tree. The output is coverage/bench.txt.
 	@mkdir -p coverage
@@ -182,8 +206,10 @@ props: ## Property tests of the packages that use rapid, with RAPID cases each.
 	$(GO) test -count=1 $$($(GO) list -f '{{range .TestImports}}{{if eq . "pgregory.net/rapid"}}{{$$.ImportPath}}{{end}}{{end}}' ./...) \
 		-args -rapid.checks=$(RAPID)
 
-nix: ## The Nix package and its checks, then a second build that must give the same bytes.
+nix-check: ## The Nix package and its checks, with the VM tests of the NixOS module. The pull request tier runs it.
 	nix flake check -L
+
+nix: nix-check ## make nix-check, then a second build that must give the same bytes. The release tier runs it.
 	nix build -L .#switchboard --rebuild
 
 # The audit tools come from the flake: nix develop .#audit --command make audit

@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/gate"
-	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gitx"
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 )
 
 // Refs in the quarantine repository: the remote's branches, and the session branches as the gateway has them.
@@ -27,7 +27,7 @@ const (
 )
 
 // repo makes the project's quarantine repository when needed.
-func (r *Relay) repo(ctx context.Context, p gateway.RelayProject) (string, error) {
+func (r *Relay) repo(ctx context.Context, p relayapi.Project) (string, error) {
 	dir := filepath.Join(r.cfg.StateDir, p.Name+".git")
 	return dir, gitx.EnsureBare(ctx, r.git, dir)
 }
@@ -38,14 +38,14 @@ const remoteTimeout = time.Hour
 
 // remote runs git against the project's remote, with the project's ssh command: the options, then the remote, then
 // the refspecs. It refuses a repo that would make git read the relay's own state.
-func (r *Relay) remote(ctx context.Context, dir string, p gateway.RelayProject, opts []string, specs ...string) error {
+func (r *Relay) remote(ctx context.Context, dir string, p relayapi.Project, opts []string, specs ...string) error {
 	if err := gitx.CheckRepo(p.Repo, r.cfg.StateDir); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, cmp.Or(r.remoteWait, remoteTimeout))
 	defer cancel()
 	args := []string{"-c", "protocol.ssh.allow=always", "-c", "protocol.https.allow=always"}
-	if ssh := r.sshCommand(p.Name); ssh != "" {
+	if ssh := r.sshCommand(p); ssh != "" {
 		args = append(args, "-c", "core.sshCommand="+ssh)
 	}
 	args = append(append(args, opts...), "--end-of-options", p.Repo)
@@ -56,23 +56,23 @@ func (r *Relay) remote(ctx context.Context, dir string, p gateway.RelayProject, 
 // gatewayGit runs git against the gateway's git endpoint of the project. The secret goes in the environment, not on
 // the command line, so other users of the host cannot read it. The second header names the project's remote as the
 // relay knows it: the gateway refuses a push to the cache when the owner changed the remote since.
-func (r *Relay) gatewayGit(ctx context.Context, dir string, p gateway.RelayProject, args ...string) (string, error) {
+func (r *Relay) gatewayGit(ctx context.Context, dir string, p relayapi.Project, args ...string) (string, error) {
 	env := []string{
 		"GIT_CONFIG_COUNT=2",
 		"GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Bearer " + r.secret,
-		"GIT_CONFIG_KEY_1=http.extraHeader", "GIT_CONFIG_VALUE_1=" + gateway.HeaderRemote + ": " + gateway.RemoteID(p.Repo),
+		"GIT_CONFIG_KEY_1=http.extraHeader", "GIT_CONFIG_VALUE_1=" + relayapi.HeaderRemote + ": " + relayapi.RemoteID(p.Repo),
 	}
 	all := append([]string{"-c", "protocol.http.allow=always", "-c", "protocol.https.allow=always"}, args...)
 	return r.git.RunEnv(ctx, dir, env, all...)
 }
 
-func (r *Relay) cacheURL(p gateway.RelayProject) string {
+func (r *Relay) cacheURL(p relayapi.Project) string {
 	return r.cfg.Gateway + "/v1/git/" + url.PathEscape(p.Name) + "/cache.git"
 }
 
 // sync fetches the remote's branches, then pushes the base branch and the protected branches into the gateway's
 // cache. It gives the base branch's commit, or "" when the remote has none.
-func (r *Relay) sync(ctx context.Context, p gateway.RelayProject) (string, error) {
+func (r *Relay) sync(ctx context.Context, p relayapi.Project) (string, error) {
 	dir, err := r.repo(ctx, p)
 	if err != nil {
 		return "", err
@@ -100,12 +100,12 @@ func (r *Relay) sync(ctx context.Context, p gateway.RelayProject) (string, error
 	return r.git.RevParse(ctx, dir, upstreamRefs+p.BaseBranch)
 }
 
-func (r *Relay) fetchRemote(ctx context.Context, dir string, p gateway.RelayProject) error {
+func (r *Relay) fetchRemote(ctx context.Context, dir string, p relayapi.Project) error {
 	return r.remote(ctx, dir, p, []string{"fetch", "--quiet", "--no-tags", "--prune"}, "+refs/heads/*:"+upstreamRefs+"*")
 }
 
 // sessionBranches lists the session branches in the gateway's cache.
-func (r *Relay) sessionBranches(ctx context.Context, p gateway.RelayProject) ([]string, error) {
+func (r *Relay) sessionBranches(ctx context.Context, p relayapi.Project) ([]string, error) {
 	dir, err := r.repo(ctx, p)
 	if err != nil {
 		return nil, err
@@ -128,7 +128,7 @@ func (r *Relay) sessionBranches(ctx context.Context, p gateway.RelayProject) ([]
 // the commit, and a refusal or an error. A branch that the remote already has at that commit gives no refusal and
 // no error, so the gateway gets its report again. A branch name that no session may push is refused before git
 // runs, with no commit.
-func (r *Relay) push(ctx context.Context, p gateway.RelayProject, branch string) (string, string, error) {
+func (r *Relay) push(ctx context.Context, p relayapi.Project, branch string) (string, string, error) {
 	if !gate.ValidBranch(branch) || !strings.HasPrefix(branch, gate.AgentPrefix) {
 		return "", fmt.Sprintf("push refused (%s): %q is not a branch that a session may push", gate.WrongBranch, branch), nil
 	}
@@ -180,7 +180,7 @@ func (r *Relay) push(ctx context.Context, p gateway.RelayProject, branch string)
 
 // update describes the push of commit to branch for the gate: the remote's tip, whether it is a fast-forward, the
 // change of the branch, the change of each new commit, and the new blobs. It also gives the object id of each blob.
-func (r *Relay) update(ctx context.Context, dir string, p gateway.RelayProject, branch, commit string) (gate.Update, []string, error) {
+func (r *Relay) update(ctx context.Context, dir string, p relayapi.Project, branch, commit string) (gate.Update, []string, error) {
 	u := gate.Update{
 		Ref: "refs/heads/" + branch, New: commit, Old: strings.Repeat("0", len(commit)),
 		MaxCommits: cmp.Or(r.cfg.MaxCommits, gate.DefaultMaxCommits),
@@ -195,9 +195,8 @@ func (r *Relay) update(ctx context.Context, dir string, p gateway.RelayProject, 
 		if old == commit {
 			return u, nil, nil
 		}
-		_, err := r.git.Run(ctx, dir, "merge-base", "--is-ancestor", old, commit)
-		u.FastForward = err == nil
-		if err != nil && !gitx.IsExit(err, 1) {
+		var err error
+		if u.FastForward, err = r.git.IsAncestor(ctx, dir, old, commit); err != nil {
 			return u, nil, err
 		}
 	} else if from, err = r.forkPoint(ctx, dir, p, commit); err != nil {
@@ -212,7 +211,7 @@ func (r *Relay) update(ctx context.Context, dir string, p gateway.RelayProject, 
 }
 
 // forkPoint is where a new branch left the base branch, or the empty tree when they share nothing.
-func (r *Relay) forkPoint(ctx context.Context, dir string, p gateway.RelayProject, commit string) (string, error) {
+func (r *Relay) forkPoint(ctx context.Context, dir string, p relayapi.Project, commit string) (string, error) {
 	base, err := r.git.RevParse(ctx, dir, upstreamRefs+p.BaseBranch)
 	if err != nil {
 		return "", err

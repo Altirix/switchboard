@@ -3,10 +3,8 @@ package portal
 import (
 	"context"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"mime"
 	"net"
@@ -25,6 +23,7 @@ import (
 
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/logtext"
+	"github.com/Altirix/switchboard/internal/names"
 )
 
 // This file is the hub: one portal for the gateways of several hosts (docs/design.md, section 12.7). The hub reads
@@ -111,6 +110,10 @@ type peer struct {
 	proxy     *httputil.ReverseProxy
 	// nix is true for a peer of portal.peers in the Nix config. The others were added in the portal.
 	nix bool
+	// prefix is the path of the peer's MCP addresses at the edge: portal.peers.<name>.prefix, or "/<name>". The hub
+	// takes it from its own config, never from the mcpBase that the peer reports: a peer runs hostile samples, and
+	// could else claim any path behind the edge for the scopes that hold its projects.
+	prefix string
 
 	mu      sync.Mutex
 	info    HostInfo
@@ -124,7 +127,7 @@ type peer struct {
 }
 
 // hubOf reads the hub and peer settings of the portal's config, and the hosts added in the portal.
-func (p *Portal) hubOf(cfg *gateway.PortalListener) error {
+func (p *Portal) hubOf(ctx context.Context, cfg *gateway.PortalListener) error {
 	if h := cfg.Hub; h != nil {
 		token, err := gateway.ReadSecret(h.TokenFile, "portal hub token")
 		if err != nil {
@@ -143,12 +146,15 @@ func (p *Portal) hubOf(cfg *gateway.PortalListener) error {
 			return err
 		}
 		peers[name] = p.newPeer(name, c.URL, "", token)
+		if c.Prefix != "" {
+			peers[name].prefix = c.Prefix
+		}
 	}
-	p.hosts = hostBook{path: hostsPath(p.stateDir), tokens: tokenFolder{dir: cfg.HostTokenDir, uid: p.opt.UID()}, wake: make(chan struct{}, 1)}
+	p.hosts = hostBook{tokens: tokenFolder{dir: cfg.HostTokenDir, uid: p.opt.UID()}, wake: make(chan struct{}, 1)}
 	// A peer shows only itself, unless Nix gives it peers too.
 	p.hosts.open = cfg.Hub == nil || len(cfg.Peers) > 0
 	if p.hosts.open {
-		if err := p.loadHosts(peers); err != nil {
+		if err := p.loadHosts(ctx, peers); err != nil {
 			return err
 		}
 	}
@@ -160,7 +166,7 @@ func (p *Portal) hubOf(cfg *gateway.PortalListener) error {
 // The caller has checked the address with gateway.CheckPeerURL, so it parses.
 func (p *Portal) newPeer(name, rawURL, tokenFile string, token []byte) *peer {
 	base, _ := url.Parse(rawURL)
-	pe := &peer{name: name, base: base, token: token, tokenFile: tokenFile, nix: tokenFile == ""}
+	pe := &peer{name: name, base: base, token: token, tokenFile: tokenFile, nix: tokenFile == "", prefix: "/" + name}
 	pe.proxy = &httputil.ReverseProxy{
 		// The proxy sends each write of the event stream to the browser at once, as it does for any stream.
 		Rewrite:        func(r *httputil.ProxyRequest) { p.toPeer(pe, r) },
@@ -234,6 +240,7 @@ func (p *Portal) toPeer(pe *peer, r *httputil.ProxyRequest) {
 	r.Out.Header.Set("Authorization", "Bearer "+string(token))
 	r.Out.Header.Set(HeaderHub, p.cfg.Host)
 	r.Out.Header.Set(HeaderHosts, strings.Join(p.hostsOf(), ","))
+	r.Out.Header.Set(HeaderPage, "data")
 }
 
 // peerDown answers when a peer does not answer a request that the hub passed on, or gives an answer that the hub
@@ -276,12 +283,12 @@ func (p *Portal) hubFromRequest(r *http.Request, viaHub bool) hubView {
 		return hubView{}
 	}
 	hub := r.Header.Get(HeaderHub)
-	if !gateway.ValidName(hub) {
+	if !names.Valid(hub) {
 		return hubView{}
 	}
 	var hosts []string
 	for h := range strings.SplitSeq(r.Header.Get(HeaderHosts), ",") {
-		if gateway.ValidName(h) {
+		if names.Valid(h) {
 			hosts = append(hosts, h)
 		}
 	}
@@ -303,7 +310,7 @@ func (p *Portal) RunPeers(ctx context.Context) {
 	defer t.Stop()
 	for {
 		p.PollPeers(ctx)
-		p.flushScopes()
+		p.flushScopes(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -343,32 +350,15 @@ func (p *Portal) poll(ctx context.Context, pe *peer) {
 	pe.info, pe.contact, pe.err, pe.badToken, pe.wait, pe.next = info, p.opt.Now(), "", false, 0, time.Time{}
 	pe.mu.Unlock()
 	if p.scopes != nil && info.Projects != nil {
-		p.pruneHost(pe.name, info.Projects, asked)
+		p.pruneHost(ctx, pe.name, info.Projects, asked)
 		p.sendHeld(ctx, pe, token)
 	}
 }
 
 func (p *Portal) readPeer(ctx context.Context, pe *peer, token []byte) (HostInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pe.base.JoinPath("/api/v1/host").String(), nil)
-	if err != nil {
-		return HostInfo{}, err
-	}
-	req.Header.Set("Authorization", "Bearer "+string(token))
-	req.Header.Set(HeaderUser, hubUser)
-	req.Header.Set(HeaderHub, p.cfg.Host)
-	resp, err := p.opt.Client.Do(req)
-	if err != nil {
-		return HostInfo{}, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return HostInfo{}, fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
 	var info HostInfo
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&info); err != nil {
-		return HostInfo{}, fmt.Errorf("the answer is not a host: %w", err)
-	}
-	return info, nil
+	err := p.callPeerWith(ctx, pe, token, hubUser, http.MethodGet, "/api/v1/host", nil, &info, http.StatusOK)
+	return info, err
 }
 
 // due reports whether the peer should be read now.
@@ -396,13 +386,13 @@ func (pe *peer) tokenFailed(err error) {
 }
 
 // hostInfo is this gateway's own row of the Hosts page.
-func (p *Portal) hostInfo() HostInfo {
+func (p *Portal) hostInfo(ctx context.Context) HostInfo {
 	d := p.srv.Drained("")
 	ready := p.srv.Ready()
 	info := HostInfo{
 		VersionInfo: p.versionInfo(), Budget: p.budget, Cores: runtime.NumCPU(),
 		Draining: d.Draining, Live: d.Live, Parked: d.Parked, Ready: &ready, Runners: p.srv.Runners(),
-		MCPBase: p.cfg.MCPBase, Projects: p.hostProjects(), Scopes: p.srv.HeldScopes(),
+		MCPBase: p.cfg.MCPBase, Projects: p.hostProjects(ctx), Scopes: p.srv.HeldScopes(),
 	}
 	info.KindDetails = p.srv.Kinds()
 	for _, k := range info.KindDetails {
@@ -433,8 +423,8 @@ func (p *Portal) apiVersion(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, p.versionInfo())
 }
 
-func (p *Portal) apiHost(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, p.hostInfo())
+func (p *Portal) apiHost(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, p.hostInfo(r.Context()))
 }
 
 // hostRow is a row of the Hosts page.
@@ -460,10 +450,10 @@ type hostRow struct {
 	URL, TokenFile string
 }
 
-func (p *Portal) hostRows() []hostRow {
+func (p *Portal) hostRows(ctx context.Context) []hostRow {
 	peers := p.peers()
 	rows := make([]hostRow, 1, 1+len(peers))
-	rows[0] = hostRow{Name: p.cfg.Host, Info: p.hostInfo(), Self: true, Known: true, Nix: true}
+	rows[0] = hostRow{Name: p.cfg.Host, Info: p.hostInfo(ctx), Self: true, Known: true, Nix: true}
 	for _, name := range slices.Sorted(maps.Keys(peers)) {
 		pe := peers[name]
 		pe.mu.Lock()
@@ -505,12 +495,12 @@ func semver(v string) ([]int, bool) {
 }
 
 // hostNeeds are the overview's items for the peers: one that does not answer, and one with parked sessions.
-func (p *Portal) hostNeeds() []need {
+func (p *Portal) hostNeeds(ctx context.Context) []need {
 	if len(p.peers()) == 0 {
 		return nil
 	}
 	var needs []need
-	for _, row := range p.hostRows() {
+	for _, row := range p.hostRows(ctx) {
 		switch {
 		case row.Self:
 		case row.BadToken:
@@ -614,8 +604,9 @@ func (p *Portal) fromPeer(pe *peer, resp *http.Response) error {
 		return nil
 	case err != nil:
 		return refusedAnswerError{"an answer of no valid type"}
-	case media == "text/html":
+	case media == pageType:
 		h.Set("Content-Security-Policy", pageCSP(p.peerFrames(pe)))
+		return p.renderPeerPage(resp)
 	case !inertTypes[media]:
 		return refusedAnswerError{"an answer of the type " + media}
 	}

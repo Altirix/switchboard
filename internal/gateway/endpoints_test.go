@@ -210,7 +210,7 @@ func TestRecoveredSessionKeepsItsEndpoint(t *testing.T) {
 	})
 	rec, err := json.Marshal(sessionRecord{ID: "S0099", Project: "p", Endpoint: "cli", Client: "old", Version: "2025-06-18"})
 	must(t, err)
-	e.sessionDir("p", "S0099", map[string]string{recordFile: string(rec)})
+	e.sessionDir("p", "S0099", map[string]string{"session.json": string(rec)})
 
 	_, err = e.srv.Recover()
 
@@ -227,12 +227,8 @@ func TestEndpointSessionRecordNamesItsEndpoint(t *testing.T) {
 	sid := cli.open()
 	cli.tool(sid, "whoami")
 
-	b, err := os.ReadFile(filepath.Join(e.srv.session(sid).PrivateDir(), recordFile))
+	rec, _, err := sessionRecords.Read(t.Context(), e.srv.State(), e.srv.session(sid).ID())
 
-	var rec sessionRecord
-	if err == nil {
-		err = json.Unmarshal(b, &rec)
-	}
 	if err != nil || rec.Endpoint != "cli" {
 		t.Errorf("record %+v: %v", rec, err)
 	}

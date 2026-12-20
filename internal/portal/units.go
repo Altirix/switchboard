@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	recordscap "github.com/Altirix/switchboard/internal/cap/records"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -40,15 +41,15 @@ func (p *Portal) unitRows(ctx context.Context, name string) ([]unitRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	claims, err := p.opt.Units.Claims(pr.Name)
+	claims, err := p.opt.Units.Claims(ctx, pr.Name)
 	if err != nil {
 		return nil, err
 	}
-	reserved, err := p.opt.Units.Reservations(name)
+	reserved, err := p.opt.Units.Reservations(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	ready, err := p.opt.Units.ReadyUnits(name)
+	ready, err := p.opt.Units.ReadyUnits(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +109,7 @@ func (p *Portal) clearReady(r *http.Request, project, unit string) error {
 		return err
 	}
 	project = pr.Name
-	had, err := p.opt.Units.ClearReady(project, unit)
+	had, err := p.opt.Units.ClearReady(r.Context(), project, unit)
 	if err == nil && !had {
 		err = fmt.Errorf("%w: %s is not ready for review", unitscap.ErrNotHeld, unit)
 	}
@@ -119,9 +120,19 @@ func (p *Portal) apiClearReady(w http.ResponseWriter, r *http.Request) {
 	answer(w, http.StatusNoContent, nil, p.clearReady(r, r.PathValue("project"), r.PathValue("unit")))
 }
 
+// unitsPage is the data of the Units page: the projects with units, the one it shows, its units, its lead and the
+// conflicts of its records.
+type unitsPage struct {
+	Projects  []gateway.Project
+	Project   string
+	Units     []unitRow
+	Lead      *unitscap.Lead
+	Conflicts []recordscap.FolderConflicts
+}
+
 func (p *Portal) unitsPage(w http.ResponseWriter, r *http.Request) {
 	projects, project := p.pickProject(r, p.hasUnits)
-	data := map[string]any{"Projects": projects, "Project": project}
+	data := unitsPage{Projects: projects, Project: project}
 	if project != "" {
 		pr, err := p.project(project)
 		var rows []unitRow
@@ -132,12 +143,12 @@ func (p *Portal) unitsPage(w http.ResponseWriter, r *http.Request) {
 			p.render(w, r, statusOf(err), "notfound", "Not found", "units", "That project does not exist, or its units cannot be read.")
 			return
 		}
-		data["Units"] = rows
-		if lead, err := p.opt.Units.LeadOf(pr.Name); err == nil && lead != nil {
-			data["Lead"] = lead
+		data.Units = rows
+		if lead, err := p.opt.Units.LeadOf(r.Context(), pr.Name); err == nil {
+			data.Lead = lead
 		}
-		if conflicts, err := p.conflictsOf(pr.Name); err == nil {
-			data["Conflicts"] = conflicts
+		if conflicts, err := p.conflictsOf(r.Context(), pr.Name); err == nil {
+			data.Conflicts = conflicts
 		}
 	}
 	p.render(w, r, http.StatusOK, "units", "Units", "units", data)
@@ -179,21 +190,21 @@ func (p *Portal) hasCapability(kind, capability string) bool {
 
 // setLead makes a live session the lead of its project, or clears the lead when it is this session (docs/design.md,
 // section 9.6). A token holder cannot make itself lead: only the portal can.
-func (p *Portal) setLead(s gateway.SessionInfo, on bool) error {
+func (p *Portal) setLead(ctx context.Context, s gateway.SessionInfo, on bool) error {
 	if p.opt.Units == nil || !p.hasUnits(s.Kind) {
 		return badRequest("the session's kind has no units")
 	}
 	if !on {
-		lead, err := p.opt.Units.LeadOf(s.Project)
+		lead, err := p.opt.Units.LeadOf(ctx, s.Project)
 		if err != nil || lead == nil || lead.Session != s.Session {
 			return errors.Join(err, badRequest("the session is not the lead"))
 		}
-		return p.opt.Units.SetLead(s.Project, "", "")
+		return p.opt.Units.SetLead(ctx, s.Project, "", "")
 	}
 	if s.State == gateway.StateParked || s.State == gateway.StateEnding || s.State == gateway.StateEnded {
 		return badRequest("only a live session can be the lead")
 	}
-	return p.opt.Units.SetLead(s.Project, s.Session, s.Branch())
+	return p.opt.Units.SetLead(ctx, s.Project, s.Session, s.Branch())
 }
 
 func (p *Portal) unitRoutes(m *http.ServeMux, h string) {

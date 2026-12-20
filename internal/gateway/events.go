@@ -5,6 +5,9 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/state"
+	"github.com/Altirix/switchboard/internal/wire/relayapi"
 )
 
 // Event is one thing that happened, for the relay and the portal (docs/design.md, sections 8.4 and 12.2).
@@ -17,43 +20,25 @@ type Event struct {
 	Branch  string    `json:"branch,omitempty"`
 	Commit  string    `json:"commit,omitempty"`
 	Detail  string    `json:"detail,omitempty"`
-	// Answers is the seq of the sync_requested event that a synced event answers, or 0.
+	// Answers is the ID of the relay command that a report of the relay answers, or 0.
 	Answers int64 `json:"answers,omitempty"`
 }
 
-// The event types.
+// The event types. The relay's reports are events too, with the types of package relayapi.
 const (
 	EventBranchUpdated = "branch_updated"
 	EventSessionStart  = "session_start"
 	EventSessionEnd    = "session_end"
-	// EventSyncRequested asks the relay to fetch the project's remote into the cache.
-	EventSyncRequested = "sync_requested"
-	// The relay's reports: the cache holds the remote's base branch; a branch reached the remote; the gate or the
-	// remote refused a branch.
-	EventSynced       = "synced"
-	EventBranchPushed = "branch_pushed"
-	EventPushRefused  = "push_refused"
+	// EventProjectAdded tells the portal's live pages of a new project.
 	EventProjectAdded = "project_added"
-	// EventProjectRemoved tells the relay to delete the project's deploy key.
-	EventProjectRemoved = "project_removed"
-	// EventProjectUpdated says that the owner changed a project. Detail lists the changed fields, such as "repo". The
-	// relay reads the projects again and syncs the project from its remote.
-	EventProjectUpdated = "project_updated"
-	// EventDeployKey is the relay's report of a project's public deploy key, in Detail.
-	EventDeployKey = "deploy_key"
-	// EventAccessCheckRequested asks the relay to check the deploy key's access to the remote.
-	EventAccessCheckRequested = "access_check_requested"
-	// EventAccessChecked is the relay's answer: Detail is the result, then a colon and the reason when it failed.
-	EventAccessChecked = "access_checked"
-	// EventKeyRotationRequested asks the relay to delete the project's deploy key and make a new one. The relay
-	// answers with a deploy_key report of the new key, or with key_rotation_failed.
-	EventKeyRotationRequested = "key_rotation_requested"
-	// EventKeyRotationFailed is the relay's answer when it made no new key. Detail is the reason.
-	EventKeyRotationFailed = "key_rotation_failed"
+	EventSynced       = relayapi.ReportSynced
+	EventBranchPushed = relayapi.ReportPushed
+	EventPushRefused  = relayapi.ReportRefused
 )
 
-// eventLog keeps the last events in memory. A reader that falls behind more than its size reads from the oldest
-// event that it holds. The relay sees the gap in the numbers and syncs every project, so no branch is lost.
+// eventLog keeps the last events in memory, for the portal's live pages and for sessions that wait for a report.
+// A reader that falls behind more than its size reads from the oldest event that it holds. No command depends on it:
+// the relay's commands are in the outbox of the store.
 type eventLog struct {
 	mu     sync.Mutex
 	size   int
@@ -126,9 +111,6 @@ func (s *Server) EventsSince(ctx context.Context, seq int64) []Event {
 	return s.events.since(ctx, seq)
 }
 
-// Epoch names this run of the gateway. Event numbers start again when it changes.
-func (s *Server) Epoch() string { return s.epoch }
-
 // LastEvent is the sequence number of the newest event, or 0.
 func (s *Server) LastEvent() int64 { return s.events.last() }
 
@@ -161,12 +143,43 @@ func (s *Session) WaitEvent(ctx context.Context, seq int64, match func(Event) bo
 	return s.srv.WaitEvent(ctx, seq, func(e Event) bool { return e.Project == s.project.Name && match(e) })
 }
 
-// Emit records an event of this session.
+// Emit records an event of this session. A new commit of a session branch asks the relay to push it.
 func (s *Session) Emit(e Event) Event {
 	e.Project, e.Session = s.project.Name, s.id
+	if e.Type == EventBranchUpdated {
+		err := s.srv.opt.State.Update(s.srv.base, func(tx *state.Tx) error {
+			return s.srv.enqueue(tx, s.project.Project, relayapi.CommandPush, e.Branch)
+		})
+		if err != nil {
+			s.srv.opt.Log.Error("cannot ask the relay to push", "session", s.id, "error", err.Error())
+		}
+	}
 	e = s.srv.Emit(e)
 	for _, o := range hooks[Observer](s.project.kind.caps) {
 		o.Observe(s, e)
 	}
 	return e
+}
+
+// RequestSync asks the relay to fetch the project's remote into the cache, and waits for its answer until ctx ends.
+// It gives the base branch's commit, or the relay's reason when the sync failed.
+func (s *Session) RequestSync(ctx context.Context) (string, error) {
+	var id int64
+	seq := s.srv.LastEvent()
+	err := s.srv.opt.State.Update(ctx, func(tx *state.Tx) error {
+		var err error
+		id, err = tx.Enqueue(state.Command{Type: relayapi.CommandSync, Project: s.project.Name})
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	e, err := s.WaitEvent(ctx, seq, func(e Event) bool { return e.Type == EventSynced && e.Answers == id })
+	switch {
+	case err != nil:
+		return "", err
+	case e.Commit == "":
+		return "", errors.New(e.Detail)
+	}
+	return e.Commit, nil
 }
