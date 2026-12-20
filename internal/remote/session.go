@@ -109,20 +109,7 @@ func (a *Agent) newSession(r StartRequest) (*session, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if s, ok := a.sessions[id]; ok {
-		if s.kind != kind || s.project != project || s.endpoint != endpoint {
-			return nil, fmt.Errorf("session %s runs already, for another kind, project or endpoint", id)
-		}
-		// The units of the session can write in its folder, so they could plant a link where a later working folder
-		// will be. Check the new one as a new session's.
-		if shared && r.Workdir != "" {
-			if err := runner.RealDir(a.cfg.StateDir, r.Workdir); err != nil {
-				return nil, err
-			}
-		}
-		s.mu.Lock()
-		s.workdir = r.Workdir
-		s.mu.Unlock()
-		return s, nil
+		return a.again(s, kind, project, endpoint, r.Workdir)
 	}
 	s := &session{
 		id: id, project: project, kind: kind, k: k, endpoint: endpoint, server: server, dir: dir, sockets: runner.SocketDir(a.cfg.StateDir, id),
@@ -133,6 +120,24 @@ func (a *Agent) newSession(r StartRequest) (*session, error) {
 		return nil, err
 	}
 	a.sessions[id] = s
+	return s, nil
+}
+
+// again gives a running session for its new start, with the working folder of that start. The units of the session
+// can write in its folder, so they could plant a link where a later working folder will be. So a shared runner checks
+// it as it checks a new session's. It needs a.mu.
+func (a *Agent) again(s *session, kind, project, endpoint, workdir string) (*session, error) {
+	if s.kind != kind || s.project != project || s.endpoint != endpoint {
+		return nil, fmt.Errorf("session %s runs already, for another kind, project or endpoint", s.id)
+	}
+	if s.shared && workdir != "" {
+		if err := runner.RealDir(a.cfg.StateDir, workdir); err != nil {
+			return nil, err
+		}
+	}
+	s.mu.Lock()
+	s.workdir = workdir
+	s.mu.Unlock()
 	return s, nil
 }
 

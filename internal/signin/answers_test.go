@@ -272,7 +272,9 @@ func TestWaitEndsWithItsContext(t *testing.T) {
 }
 
 // s0 gives the provider's address of a device answer.
-func s0(m map[string]any) string { return strings.TrimSuffix(m["verification_uri"].(string), "/activate") }
+func s0(m map[string]any) string {
+	return strings.TrimSuffix(m["verification_uri"].(string), "/activate")
+}
 
 func TestTheDevicePromptShowsOnlyPlainText(t *testing.T) {
 	t.Parallel()
