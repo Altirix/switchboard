@@ -721,7 +721,7 @@ func TestAChangeThePeerRefusesLeavesTheScopes(t *testing.T) {
 	}
 }
 
-// peerForm posts a form to a peer's page through the hub, with the peer's form token.
+// peerForm posts a form to a peer's page through the hub, with the hub's form token.
 func (e *env) peerForm(path string, values url.Values) reply {
 	e.t.Helper()
 	values.Set("csrf", e.portal.token(e.user))

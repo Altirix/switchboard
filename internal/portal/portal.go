@@ -70,6 +70,8 @@ type Portal struct {
 	trusted []netip.Prefix
 	key     []byte
 	mux     *http.ServeMux
+	// peerMux holds the requests under a peer that the hub answers as the peer's client.
+	peerMux *http.ServeMux
 	pages   *pages
 	// stateDir and git read the projects' caches, for the branches and the evidence.
 	stateDir string
@@ -309,8 +311,9 @@ func (p *Portal) servePeer(w http.ResponseWriter, r *http.Request, u string, pe 
 			return
 		}
 	}
-	if c, ok := projectChangeOf(r, pe.name); ok {
-		p.passProjectChange(w, r, pe, c)
+	if _, pattern := p.peerMux.Handler(r); pattern != "" {
+		p.secure(w.Header())
+		p.peerMux.ServeHTTP(w, r)
 		return
 	}
 	p.passToPeer(w, r, pe)

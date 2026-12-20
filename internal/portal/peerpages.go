@@ -91,8 +91,48 @@ func writeData(w http.ResponseWriter, status int, v view, name string) {
 	_, _ = w.Write(raw)
 }
 
+// decodePage reads a page as data into the page's own type. It refuses a page that the hub does not know.
+func decodePage(raw []byte) (pageData, any, error) {
+	var pd pageData
+	if err := json.Unmarshal(raw, &pd); err != nil {
+		return pageData{}, nil, refusedAnswerError{"a page that is not valid data"}
+	}
+	newData, ok := pageTypes[pd.Name]
+	if !ok || pd.Status < 200 || pd.Status > 599 {
+		return pageData{}, nil, refusedAnswerError{fmt.Sprintf("a page %q with the status %d", pd.Name, pd.Status)}
+	}
+	data := newData()
+	if err := json.Unmarshal(pd.Data, data); err != nil {
+		return pageData{}, nil, refusedAnswerError{"page " + pd.Name + " with data that is not valid"}
+	}
+	return pd, data, nil
+}
+
+// pageHTML renders a peer's page with the hub's templates, as the hub's user sees it.
+func (p *Portal) pageHTML(r *http.Request, pd pageData, data any) ([]byte, error) {
+	if v := reflect.ValueOf(data); v.Kind() == reflect.Pointer {
+		data = v.Elem().Interface()
+	}
+	v := p.view(r, pd.Title, pd.Nav, data)
+	v.Host, v.Samples, v.Units, v.Changes, v.Branches = pd.Host, pd.Samples, pd.Units, pd.Changes, pd.Branches
+	v.Evidence, v.Views, v.Endpoints = pd.Evidence, pd.Views, pd.Endpoints
+	var buf bytes.Buffer
+	if err := p.pages.byName[pd.Name].ExecuteTemplate(&buf, "layout", v); err != nil {
+		return nil, refusedAnswerError{"page " + pd.Name + " that the hub cannot make: " + err.Error()}
+	}
+	return buf.Bytes(), nil
+}
+
+// writePage writes a page that the caller made, with the portal's headers of a page.
+func writePage(w http.ResponseWriter, status int, page []byte) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_, _ = w.Write(page)
+}
+
 // renderPeerPage renders a peer's page as data with the hub's templates, in place of the peer's answer. It reads at
-// most maxPage bytes, and refuses a page that the hub does not know.
+// most maxPage bytes.
 func (p *Portal) renderPeerPage(resp *http.Response) error {
 	raw, err := guard.ReadAll(resp.Body, maxPage)
 	_ = resp.Body.Close()
@@ -102,31 +142,19 @@ func (p *Portal) renderPeerPage(resp *http.Response) error {
 	if err != nil {
 		return err
 	}
-	var pd pageData
-	if err := json.Unmarshal(raw, &pd); err != nil {
-		return refusedAnswerError{"a page that is not valid data"}
+	pd, data, err := decodePage(raw)
+	if err != nil {
+		return err
 	}
-	newData, ok := pageTypes[pd.Name]
-	if !ok || pd.Status < 200 || pd.Status > 599 {
-		return refusedAnswerError{fmt.Sprintf("a page %q with the status %d", pd.Name, pd.Status)}
-	}
-	data := newData()
-	if err := json.Unmarshal(pd.Data, data); err != nil {
-		return refusedAnswerError{"page " + pd.Name + " with data that is not valid"}
-	}
-	r := resp.Request
-	v := p.view(r, pd.Title, pd.Nav, reflect.ValueOf(data).Elem().Interface())
-	v.Host, v.Samples, v.Units, v.Changes, v.Branches = pd.Host, pd.Samples, pd.Units, pd.Changes, pd.Branches
-	v.Evidence, v.Views, v.Endpoints = pd.Evidence, pd.Views, pd.Endpoints
-	var buf bytes.Buffer
-	if err := p.pages.byName[pd.Name].ExecuteTemplate(&buf, "layout", v); err != nil {
-		return refusedAnswerError{"page " + pd.Name + " that the hub cannot make: " + err.Error()}
+	page, err := p.pageHTML(resp.Request, pd, data)
+	if err != nil {
+		return err
 	}
 	resp.StatusCode, resp.Status = pd.Status, ""
 	resp.Header.Set("Content-Type", "text/html; charset=utf-8")
 	resp.Header.Set("Cache-Control", "no-store")
-	resp.Header.Set("Content-Length", strconv.Itoa(buf.Len()))
-	resp.ContentLength = int64(buf.Len())
-	resp.Body = io.NopCloser(&buf)
+	resp.Header.Set("Content-Length", strconv.Itoa(len(page)))
+	resp.ContentLength = int64(len(page))
+	resp.Body = io.NopCloser(bytes.NewReader(page))
 	return nil
 }

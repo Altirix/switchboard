@@ -402,7 +402,8 @@ func (p *Portal) renderNewProject(w http.ResponseWriter, r *http.Request, status
 	})
 }
 
-func (p *Portal) createProject(w http.ResponseWriter, r *http.Request) {
+// projectForm reads the new project form.
+func projectForm(r *http.Request) (gateway.Project, error) {
 	pr := gateway.Project{
 		Name: strings.TrimSpace(r.PostFormValue("name")), Kind: r.PostFormValue("kind"),
 		Repo: strings.TrimSpace(r.PostFormValue("repo")), BaseBranch: strings.TrimSpace(r.PostFormValue("baseBranch")),
@@ -412,6 +413,11 @@ func (p *Portal) createProject(w http.ResponseWriter, r *http.Request) {
 	}
 	mem, err := memoryField(r)
 	pr.MemoryMax = mem
+	return pr, err
+}
+
+func (p *Portal) createProject(w http.ResponseWriter, r *http.Request) {
+	pr, err := projectForm(r)
 	var added gateway.Project
 	if err == nil {
 		added, err = p.addProject(r, pr)

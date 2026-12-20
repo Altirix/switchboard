@@ -117,7 +117,7 @@ func TestAPeerAnswerOverItsLimitMakesNoScope(t *testing.T) {
 	hub := fakePeerHub(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"name":"fw","pad":"` + strings.Repeat("x", maxRecorded) + `"}`))
+		_, _ = w.Write([]byte(`{"name":"fw","pad":"` + strings.Repeat("x", maxPeerAnswer) + `"}`))
 	})
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, hub.web.URL+"/rea/api/v1/projects",
 		strings.NewReader(`{"name":"fw","kind":"code"}`))
@@ -132,7 +132,7 @@ func TestAPeerAnswerOverItsLimitMakesNoScope(t *testing.T) {
 	if err == nil {
 		_ = resp.Body.Close()
 		if resp.StatusCode == http.StatusCreated {
-			t.Errorf("the hub passed on an answer over %d bytes", maxRecorded)
+			t.Errorf("the hub passed on an answer over %d bytes", maxPeerAnswer)
 		}
 	}
 	if _, err := hub.portal.scopes.Get("fw"); err == nil {

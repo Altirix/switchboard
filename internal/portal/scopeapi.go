@@ -1,12 +1,9 @@
 package portal
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -199,28 +196,7 @@ func (p *Portal) sendHeld(ctx context.Context, pe *peer, token []byte) {
 }
 
 func (p *Portal) putHeld(ctx context.Context, pe *peer, token []byte, held map[string][]string) error {
-	body, err := json.Marshal(held)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, pe.base.JoinPath("/api/v1/scopes/held").String(), bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+string(token))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(HeaderUser, hubUser)
-	req.Header.Set(HeaderHub, p.cfg.Host)
-	req.Header.Set(HeaderRequest, "1")
-	resp, err := p.opt.Client.Do(req)
-	if err != nil {
-		return err
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	return nil
+	return p.callPeerWith(ctx, pe, token, hubUser, http.MethodPut, "/api/v1/scopes/held", held, nil, http.StatusNoContent)
 }
 
 // apiSetHeld takes, on a peer, the scopes that hold its projects. Only the hub may send them.
