@@ -32,7 +32,10 @@ def open_session(mcp):
         "method": "initialize",
         "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "vm-test", "version": "1"}},
     }
-    out = machine.succeed(f"curl -sf -D - -o /dev/null {HEADERS} -d {shlex.quote(json.dumps(body))} '{mcp}'")
+    # The gateway probes the kind, and its display sidecar, when the runner connects. Until then, initialize gets 503.
+    out = machine.wait_until_succeeds(
+        f"curl -sf -D - -o /dev/null {HEADERS} -d {shlex.quote(json.dumps(body))} '{mcp}'", timeout=120
+    )
     for line in out.splitlines():
         if line.lower().startswith("mcp-session-id:"):
             sid = line.split(":", 1)[1].strip()
