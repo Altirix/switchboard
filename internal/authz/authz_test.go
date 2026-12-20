@@ -405,7 +405,8 @@ func TestAnUpdateChangesOnlyWhatItNames(t *testing.T) {
 	site := Member{Host: "rea", Project: "site"}
 	r.now = r.now.Add(time.Hour)
 
-	members, profiles, err := r.Update(t.Context(), "s", &[]Member{site, app}, nil)
+	got, err := r.Update(t.Context(), "s", Edit{Members: &[]Member{site, app}})
+	members, profiles := got.Members, got.Profiles
 
 	sc, _ := r.Get("s")
 	if err != nil || !slices.Equal(members, []Member{app, site}) || !slices.Equal(profiles, []string{"docs"}) || !slices.Equal(sc.Members, members) ||
@@ -415,7 +416,7 @@ func TestAnUpdateChangesOnlyWhatItNames(t *testing.T) {
 	if !sc.Added[site.String()].Equal(r.stamp()) || sc.Added[app.String()].Equal(r.stamp()) {
 		t.Errorf("added = %v", sc.Added)
 	}
-	_, _, err = r.Update(t.Context(), "s", nil, &[]string{})
+	_, err = r.Update(t.Context(), "s", Edit{Profiles: &[]string{}})
 	if sc, _ = r.Get("s"); err != nil || len(sc.Profiles) != 0 || len(sc.Members) != 2 {
 		t.Errorf("an update of the profiles = %v, scope %+v", err, sc)
 	}
@@ -426,8 +427,9 @@ func TestAnUpdateKeepsTheRule(t *testing.T) {
 	r := newRig(t, hosts())
 	r.create(t, "s", []Member{{Host: "hub", Project: "repo"}})
 
-	members, profiles, err := r.Update(t.Context(), "s", nil, &[]string{"web"})
-	_, _, errNone := r.Update(t.Context(), "x", nil, nil)
+	got, err := r.Update(t.Context(), "s", Edit{Profiles: &[]string{"web"}})
+	members, profiles := got.Members, got.Profiles
+	_, errNone := r.Update(t.Context(), "x", Edit{})
 
 	if !errors.Is(err, ErrInvalid) || members != nil || profiles != nil || !errors.Is(errNone, ErrNoScope) {
 		t.Errorf("update = %v %v %v, of no scope %v", members, profiles, err, errNone)
@@ -445,7 +447,7 @@ func TestAnUpdateGivesAnOldScopeItsAddedTimes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, _, err := r.Update(t.Context(), "s", &[]Member{app, {Host: "rea", Project: "site"}}, nil)
+	_, err := r.Update(t.Context(), "s", Edit{Members: &[]Member{app, {Host: "rea", Project: "site"}}})
 
 	if sc, _ := r.Get("s"); err != nil || len(sc.Added) != 1 {
 		t.Errorf("added = %v, %v", sc.Added, err)
@@ -537,7 +539,7 @@ func TestAnOwnScopeWithAnotherMemberStays(t *testing.T) {
 	if _, err := r.CreateOwn(t.Context(), "app", app); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := r.Update(t.Context(), "app", &[]Member{app, site}, nil); err != nil {
+	if _, err := r.Update(t.Context(), "app", Edit{Members: &[]Member{app, site}}); err != nil {
 		t.Fatal(err)
 	}
 

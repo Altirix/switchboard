@@ -408,9 +408,9 @@ func (s *Server) initialize(w http.ResponseWriter, r *http.Request, p *project, 
 		writeError(w, http.StatusBadRequest, m.ID, jsonrpc.CodeInvalidParams, err.Error())
 		return
 	}
-	s.opt.Log.Info("session start", "session", sess.id, "project", p.Name, "endpoint", ep.name, "client", logtext.Clean(sess.client), "version", logtext.Clean(version))
+	s.opt.Log.Info("session start", "session", sess.id, "project", p.Name, "endpoint", ep.name, "client", logtext.Clean(sess.client), "user", logtext.Clean(sess.edge.user), "version", logtext.Clean(version))
 	sess.Emit(Event{Type: EventSessionStart, Detail: sess.client})
-	s.Audit(AuditEntry{Actor: sess.actor(), Project: p.Name, Session: sess.id, Action: "session.start", Target: sess.auditTarget()})
+	s.Audit(AuditEntry{Actor: sess.actor(), User: sess.edge.user, Project: p.Name, Session: sess.id, Action: "session.start", Target: sess.auditTarget()})
 
 	probe := ep.probed()
 	res := map[string]any{"protocolVersion": version, "capabilities": probe.Capabilities, "serverInfo": probe.ServerInfo}

@@ -1062,6 +1062,10 @@ scope closes that gap and keeps the setup without a deploy: scopes, keys and mem
    working. Set `required` when the edge does the check for every project.
 8. Code (0.7): the package `internal/authz` holds the scopes, the keys, the rule and the check. It renders no page and
    writes no audit. The portal shows and changes scopes through it, and writes the audit.
+9. Users (0.8): the edge can verify an OAuth token and send its user to the check, in place of a key. The identity
+   provider grants one coarse scope (`sb`). The portal keeps the users of each scope, so a new scope needs no deploy.
+   The check reads a user only with the edge's secret. A request has one scope, so the rule holds. The audit names the
+   user, and `maxSessionsPerClient` can count by user. A scope can refuse its key (`oauthOnly`).
 
 Decisions in this design, and why:
 
@@ -1075,6 +1079,9 @@ Decisions in this design, and why:
 | Scopes are a package of their own | The rule and the check are the security boundary. Their tests run without the portal, and the portal cannot skip the rule. |
 | A failed check is limited, a good one is not | A key has 256 bits, so guessing fails anyway. The limit bounds the work and the log of a flood. |
 | `scopes` is a gateway setting, not one for each kind | The edge checks each host as a whole. One setting is simpler to reason about during an upgrade. |
+| Scope users are in the portal, not in the identity provider (0.8) | A group for each scope would need a deploy of the identity provider for each new scope. |
+| The check reads a user only with the edge's secret (0.8) | nginx's `auth_request` passes an agent's headers on. An address check cannot tell two edge paths on one host apart. |
+| One scope for each request, also for a user (0.8) | A token with two scopes could otherwise join a web scope with a data scope, and break the rule. |
 
 ### 12.4 Audit log
 

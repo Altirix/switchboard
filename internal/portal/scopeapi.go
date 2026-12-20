@@ -34,6 +34,9 @@ type scopeEdit struct {
 	Name     string          `json:"name,omitempty"`
 	Members  *[]authz.Member `json:"members,omitempty"`
 	Profiles *[]string       `json:"profiles,omitempty"`
+	// Users may use the scope with a sign-in that the edge verified. OAuthOnly refuses the scope's key.
+	Users     *[]string `json:"users,omitempty"`
+	OAuthOnly *bool     `json:"oauthOnly,omitempty"`
 }
 
 // initScopes reads the hub and the peers, then the scopes on the hub.
@@ -44,9 +47,17 @@ func (p *Portal) initScopes(ctx context.Context, cfg gateway.Config) error {
 	if !p.hosts.open {
 		return nil
 	}
+	var identity *authz.Identity
+	if id := p.cfg.Identity; id != nil {
+		token, err := gateway.ReadSecret(id.TokenFile, "portal identity token")
+		if err != nil {
+			return err
+		}
+		identity = &authz.Identity{Token: token, Scope: id.Scope}
+	}
 	var err error
 	p.scopes, err = authz.Open(ctx, p.srv.State(), cfg.StateDir, authz.Config{
-		Hosts: hubHosts{p}, Profiles: p.cfg.Profiles, KeyHeader: p.cfg.KeyHeader, Now: p.opt.Now,
+		Hosts: hubHosts{p}, Profiles: p.cfg.Profiles, KeyHeader: p.cfg.KeyHeader, Identity: identity, Now: p.opt.Now,
 	})
 	return err
 }
@@ -77,17 +88,29 @@ func membersText(members []authz.Member, profiles []string) string {
 	return cmp.Or(strings.Join(parts, ", "), "nothing")
 }
 
+// scopeText names what a scope opens and who may use it, for the audit.
+func scopeText(sc authz.Scope) string {
+	text := membersText(sc.Members, sc.Profiles)
+	if len(sc.Users) > 0 {
+		text += "; users " + strings.Join(sc.Users, ", ")
+	}
+	if sc.OAuthOnly {
+		text += "; sign-in only"
+	}
+	return text
+}
+
 // updateScope changes the members, the profiles or both of a scope.
 func (p *Portal) updateScope(ctx context.Context, actor, name string, edit scopeEdit) (authz.Info, error) {
-	members, profiles, err := p.scopes.Update(ctx, name, edit.Members, edit.Profiles)
+	sc, err := p.scopes.Update(ctx, name, authz.Edit{Members: edit.Members, Profiles: edit.Profiles, Users: edit.Users, OAuthOnly: edit.OAuthOnly})
 	if errors.Is(err, authz.ErrNoScope) {
 		return authz.Info{}, err
 	}
-	if err = p.recordAs(actor, gateway.AuditEntry{Action: "scope.update", Target: name, Detail: membersText(members, profiles)}, "refused", err); err != nil {
+	if err = p.recordAs(actor, gateway.AuditEntry{Action: "scope.update", Target: name, Detail: scopeText(sc)}, "refused", err); err != nil {
 		return authz.Info{}, err
 	}
 	p.pushHeld(ctx)
-	sc, err := p.scopes.Get(name)
+	sc, err = p.scopes.Get(name)
 	return p.scopes.Info(sc), err
 }
 

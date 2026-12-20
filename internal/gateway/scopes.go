@@ -20,6 +20,11 @@ import (
 // trustedProxies.
 const HeaderScope = "X-Switchboard-Scope"
 
+// HeaderAgentUser is the user that the edge verified for the request, such as the subject of an OAuth token. The
+// hub's check names it, and the gateway reads it only from trustedProxies with a scope. It records the user in the
+// audit, and can count sessions by user (Config.SessionsPerClientBy).
+const HeaderAgentUser = "X-Switchboard-User"
+
 // The values of Config.Scopes.
 const (
 	// ScopesOptional keeps the behaviour of a gateway without scopes for a request with no scope. A request with a
@@ -28,6 +33,15 @@ const (
 	// ScopesRequired refuses each request without a scope from the edge.
 	ScopesRequired = "required"
 )
+
+// The values of Config.SessionsPerClientBy.
+const (
+	ClientByName = "client"
+	ClientByUser = "user"
+)
+
+// maxUser is the longest user that the gateway takes from the edge, as the hub's check does.
+const maxUser = 200
 
 // ScopePrefix starts the client name and the audit actor of a session that a scope opened.
 const ScopePrefix = "scope:"
@@ -122,14 +136,15 @@ func (s *Server) holds(ctx context.Context, project, scope string) bool {
 	return err == nil && slices.Contains(held, scope)
 }
 
-// caller is who the edge says sends a request: the scope of X-Switchboard-Scope and the client of X-MCP-Client.
-// Each is "" when the request has none, or when it does not come from trustedProxies.
+// caller is who the edge says sends a request: the scope of X-Switchboard-Scope, the client of X-MCP-Client and
+// the user of X-Switchboard-User. Each is "" when the request has none, or when it does not come from
+// trustedProxies. The user is "" also without a scope: only the hub's check names a user, with a scope.
 type caller struct {
-	scope, client string
+	scope, client, user string
 }
 
 // named reports whether the edge named the caller. Only such a name counts for maxSessionsPerClient.
-func (c caller) named() bool { return c != caller{} }
+func (c caller) named() bool { return c.scope != "" || c.client != "" }
 
 // callerOf reads the edge's headers of a request. A header that the edge sets must come once: a second value may be
 // the agent's own, which an edge that adds its value and does not replace the agent's would pass on.
@@ -141,7 +156,7 @@ func (s *Server) callerOf(r *http.Request) (caller, error) {
 	for _, h := range []struct {
 		name string
 		to   *string
-	}{{HeaderScope, &c.scope}, {HeaderClient, &c.client}} {
+	}{{HeaderScope, &c.scope}, {HeaderClient, &c.client}, {HeaderAgentUser, &c.user}} {
 		switch v := r.Header.Values(h.name); len(v) {
 		case 0:
 		case 1:
@@ -151,6 +166,9 @@ func (s *Server) callerOf(r *http.Request) (caller, error) {
 		}
 	}
 	c.client = bounded(c.client, maxClient)
+	if c.scope == "" || len(c.user) > maxUser {
+		c.user = ""
+	}
 	return c, nil
 }
 

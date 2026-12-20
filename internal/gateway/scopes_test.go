@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/Altirix/switchboard/internal/testmcp"
@@ -240,4 +241,61 @@ func TestAScopeOpensTheEndpointsOfItsProjectOnly(t *testing.T) {
 		t.Errorf("initialize on the endpoint = %d %s, want a session of scope:board", held.status, held.body)
 	}
 	scopeRefused(t, other)
+}
+
+// initAsUser sends initialize with the scope and the user headers, and gives the reply.
+func (e *env) initAsUser(scope, user string) reply {
+	e.t.Helper()
+	return e.do(http.MethodPost, "", initBody, HeaderScope, scope, HeaderAgentUser, user)
+}
+
+func TestTheAuditNamesTheUserBesideTheScope(t *testing.T) {
+	t.Parallel()
+	e := scopeEnv(t, ScopesOptional, 0)
+
+	e.initAsUser("board", "alice")
+
+	got := e.srv.AuditTail(1, func(a AuditEntry) bool { return a.Action == "session.start" })
+	if len(got) != 1 || got[0].Actor != ScopePrefix+"board" || got[0].User != "alice" {
+		t.Errorf("audit = %+v", got)
+	}
+}
+
+func TestAUserWithoutAScopeIsNotRead(t *testing.T) {
+	t.Parallel()
+	e := scopeEnv(t, ScopesOptional, 0)
+
+	e.do(http.MethodPost, "", initBody, HeaderAgentUser, "alice")
+
+	got := e.srv.AuditTail(1, func(a AuditEntry) bool { return a.Action == "session.start" })
+	if len(got) != 1 || got[0].User != "" {
+		t.Errorf("audit = %+v", got)
+	}
+}
+
+func TestTheClientLimitCanCountByUser(t *testing.T) {
+	t.Parallel()
+	for by, wantRefused := range map[string]bool{ClientByUser: true, ClientByName: false} {
+		t.Run(by, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, func(c *Config, _ *Options) {
+				c.TrustedProxies = []string{asEdge}
+				c.MaxSessionsPerClient = 1
+				c.SessionsPerClientBy = by
+				editKind(c, func(k *Kind) { k.MaxSessions = 10 })
+			})
+			must(t, e.srv.SetHeldScopes(t.Context(), map[string][]string{"p": {"board", "lab"}}))
+			e.initAsUser("board", "alice")
+
+			r := e.initAsUser("lab", "alice")
+
+			refused := r.status == http.StatusServiceUnavailable && r.msgs[0].Error.Code == CodeClientLimit
+			if refused != wantRefused {
+				t.Errorf("a second session of alice in another scope = %d %s", r.status, r.body)
+			}
+			if wantRefused && !strings.Contains(r.msgs[0].Error.Message, "client user:alice has its limit") {
+				t.Errorf("refusal = %s", r.msgs[0].Error.Message)
+			}
+		})
+	}
 }

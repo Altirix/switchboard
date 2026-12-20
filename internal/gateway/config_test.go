@@ -397,6 +397,27 @@ func TestAPeersPrefixMustBeACleanPath(t *testing.T) {
 	}
 }
 
+func TestAnUnknownClientCountIsRefused(t *testing.T) {
+	t.Parallel()
+
+	_, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","sessionsPerClientBy":"team","kinds":{"p":{"server":{"command":["/bin/x"]}}}}`))
+
+	if err == nil || !strings.Contains(err.Error(), "sessionsPerClientBy") {
+		t.Errorf("err = %v, want a refusal of sessionsPerClientBy", err)
+	}
+}
+
+func TestTheIdentityScopeIsSbByDefault(t *testing.T) {
+	t.Parallel()
+
+	c, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["127.0.0.1"],
+		"identity":{"tokenFile":"/run/t"}},"kinds":{"p":{"server":{"command":["/bin/x"]}}}}`))
+
+	if err != nil || c.Portal.Identity.Scope != "sb" || c.SessionsPerClientBy != ClientByName {
+		t.Errorf("config = %+v, %v", c.Portal, err)
+	}
+}
+
 func TestAnUnknownScopesModeIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -416,6 +437,9 @@ func TestABadProfileOrKeyHeaderIsRefused(t *testing.T) {
 		"a path with a query":       `"profiles":{"web":{"paths":["/web/?x=1"]}}`,
 		"a bad key header":          `"keyHeader":"X Key"`,
 		"a key header with DEL":     `"keyHeader":"X-Key\u007f"`,
+		"an identity token in Nix":  `"identity":{"tokenFile":"/nix/store/x-token"}`,
+		"a relative identity token": `"identity":{"tokenFile":"token"}`,
+		"an identity scope with :":  `"identity":{"tokenFile":"/run/t","scope":"sb:x"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

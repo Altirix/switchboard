@@ -108,6 +108,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `listen` | Required | The address of the MCP listener |
 | `trustedProxies` | None | The addresses or CIDR prefixes of the edge in front of the MCP listener. From them, `X-MCP-Client` names the client. See section 12.1. |
 | `maxSessionsPerClient` | None | The live sessions that one client, named by the edge, can hold in all projects. See section 12.1. |
+| `sessionsPerClientBy` | `client` | `client` or `user`. With `user`, `maxSessionsPerClient` counts the sessions of a user that the edge verified, in all scopes. See section 10.4. |
 | `scopes` | `optional` | `optional` or `required`. With `required`, each request needs a scope from the edge that holds its project. See section 10.4. |
 | `stateDir` | Required | An absolute path. It holds projects, caches and session directories. |
 | `allowedOrigins` | None | Browser origins that may call the gateway. A request without an `Origin` header is always allowed. |
@@ -135,6 +136,8 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `portal.hostTokenDir` | `<stateDir>/host-tokens` | On the hub: an absolute path outside the Nix store. It holds a token file for each host that the Hosts page adds. See section 10.1. |
 | `portal.profiles.<name>` | None | On the hub: a server outside Switchboard that a scope's key may also open. It has `description`, `paths`, `web` and `data`. See section 10.4. |
 | `portal.keyHeader` | `Authorization` | On the hub: the header of the edge's check that carries the scope key. With `Authorization`, the value is `Bearer <key>`. |
+| `portal.identity.tokenFile` | None | On the hub: an absolute path outside the Nix store. The edge's token check sends this secret in `X-Switchboard-Identity`. With it, the check takes a verified user in place of a key. See section 10.4. |
+| `portal.identity.scope` | `sb` | On the hub: the OAuth scope that a token must hold. A token can also hold one `sb:<name>` to ask for a scope. |
 | `portal.viewWeb` | None. The NixOS module sets noVNC. | On the hub: an absolute folder with the display files for the sessions of peers. See section 10.3. |
 | `portal.endpoints.metricsUrl` | None | The address of the metrics store's HTTP API. Without it, there is no Endpoints page. See section 10.2. |
 | `portal.endpoints.dashboardUrl` | None | The address of an endpoint's dashboard. `{target}` in it is the endpoint's target. |
@@ -839,6 +842,73 @@ location = /_scope {
 ```
 
 Set the edge's own `proxy_set_header X-Switchboard-Scope` on each MCP location, so that an agent cannot send its own.
+Do the same for `X-Switchboard-User`. The check sends it empty for a key, so the edge replaces an agent's own copy.
+
+```nginx
+location /lab/ {
+    auth_request /_scope;
+    auth_request_set $scope $upstream_http_x_switchboard_scope;
+    auth_request_set $sb_user $upstream_http_x_switchboard_user;
+    proxy_set_header X-Switchboard-Scope $scope;
+    proxy_set_header X-Switchboard-User $sb_user;
+    proxy_pass http://192.0.2.10:8411/;
+}
+```
+
+In the `/_scope` location, also clear the identity headers. Then an agent cannot send them to the check:
+
+```nginx
+    proxy_set_header X-Switchboard-Identity "";
+    proxy_set_header X-Switchboard-User "";
+    proxy_set_header X-Switchboard-Grant "";
+```
+
+#### A user in place of a key (0.8)
+
+The edge can verify an OAuth token, and send the token's user to the check. Then one short-lived token opens a
+scope, and the audit names the user. Keys still work for clients without OAuth.
+
+| Part | Detail |
+|---|---|
+| Identity provider | Grants one OAuth scope, `sb` by default, to the group of Switchboard users. One scope map is enough: a new Switchboard scope needs no change there. |
+| Scope users | The owner lists the users of each scope in the portal: `users` in the API. A user is the token's subject (`sub`). |
+| Key off | `oauthOnly` on a scope refuses its key. Only its users open it. A scope with `oauthOnly` needs at least one user. |
+| The edge | Verifies the token. It sends the secret of `portal.identity.tokenFile` in `X-Switchboard-Identity`. It sends the subject in `X-Switchboard-User`, and the token's scopes in `X-Switchboard-Grant`. |
+| Access tokens | Make them live for minutes. A user that the owner removes keeps access until the token expires. |
+
+The check reads `X-Switchboard-User` and `X-Switchboard-Grant` only with the right secret. Without it, it reads the key
+as before. Thus an edge path that passes an agent's headers on cannot let the agent name a user.
+
+| Answer | When |
+|---|---|
+| 200, with `X-Switchboard-Scope` and `X-Switchboard-User` | The grant holds `sb`, and a scope of the user opens the path. With one `sb:<name>` in the grant, only that scope can open it. Of several scopes, the first by name wins. |
+| 401, with `WWW-Authenticate: Bearer scope="sb"` | No valid user, a user header that comes twice, or a grant without `sb`. A key of an `oauthOnly` scope gets 401 too. |
+| 403 | No scope of the user opens the path, or the grant names more than one `sb:<name>`. |
+
+Each request has one scope only. So the rule of scopes holds for each request, also for a user of several scopes.
+
+agentgateway can do the check with its HTTP `extAuthz` policy. Check that your version has these fields:
+
+```yaml
+extAuthz:
+  host: 192.0.2.10:8413
+  protocol:
+    http:
+      path: '"/_scope/check"'
+      addRequestHeaders:
+        x-original-uri: request.path
+        x-switchboard-identity: '"<the secret>"'
+        x-switchboard-user: jwt.sub
+        x-switchboard-grant: jwt.scope
+      includeResponseHeaders:
+      - x-switchboard-scope
+      - x-switchboard-user
+```
+
+By default the HTTP protocol sends only `Authorization` to the check. Thus an agent's own identity headers do not
+reach it. Also remove an agent's `X-Switchboard-Scope` and `X-Switchboard-User` before the request goes upstream.
+Without HTTP `extAuthz`, let agentgateway verify the token. Then it passes the request to an internal nginx
+location. That location sends the identity headers and does the `auth_request` above.
 
 #### The gateway's own check
 
@@ -847,6 +917,7 @@ Each gateway checks again, in case the edge is wrong. The hub sends each gateway
 | Request | Result |
 |---|---|
 | `X-Switchboard-Scope` from `trustedProxies`, for a scope that holds the project | The session's client is `scope:<name>`. It counts for `maxSessionsPerClient`, and the audit names the actor `scope:<name>`. |
+| `X-Switchboard-User` with a scope, from `trustedProxies` | The audit names the user in `user`, beside the actor. With `sessionsPerClientBy` `user`, the user's sessions count together for `maxSessionsPerClient`. Without a scope, the gateway ignores it. |
 | `X-Switchboard-Scope` from `trustedProxies`, for a scope without the project, at its address or an endpoint | HTTP 403 with code -32010 |
 | No `X-Switchboard-Scope` from `trustedProxies`, with `scopes` `optional` | As without scopes |
 | Any request from another address, when `trustedProxies` is set | HTTP 403 with code -32010, also with `scopes` `optional` |
@@ -856,7 +927,7 @@ Each gateway checks again, in case the edge is wrong. The hub sends each gateway
 
 When a scope no longer holds a project, its sessions of that project end with the reason `scope changed`. A removed project leaves its scopes on its gateway at once.
 
-The API is `GET` and `POST /api/v1/scopes`, then `GET`, `PATCH` and `DELETE /api/v1/scopes/<name>`, and `POST /api/v1/scopes/<name>/rotate`. The body of `POST` is `{"name", "members": [{"host", "project"}], "profiles": []}`. `PATCH` changes only the fields that it names. `POST /api/v1/projects` gives the new project's scope and key in `scope`. The audit records `scope.create`, `scope.update`, `scope.rotate` and `scope.remove`.
+The API is `GET` and `POST /api/v1/scopes`, then `GET`, `PATCH` and `DELETE /api/v1/scopes/<name>`, and `POST /api/v1/scopes/<name>/rotate`. The body of `POST` is `{"name", "members": [{"host", "project"}], "profiles": []}`. `PATCH` changes only the fields that it names. It can also set `users` and `oauthOnly`. `POST /api/v1/projects` gives the new project's scope and key in `scope`. The audit records `scope.create`, `scope.update`, `scope.rotate` and `scope.remove`.
 
 ## 11. Units
 
