@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -211,6 +212,12 @@ func (a *Authz) serveUser(w http.ResponseWriter, r *http.Request, path string, n
 	name := ""
 	if len(named) == 1 {
 		name = named[0]
+	} else if a.mixed(user) {
+		answer(w, http.StatusForbidden, map[string]string{
+			"error": "the scopes of this user together mix web reading with data or git: ask for one scope with " + base + ":<name>",
+			"user":  user,
+		})
+		return
 	}
 	sc, ok := a.book.forUser(user, name, now, func(sc Scope) bool { return a.opens(sc, path) })
 	if !ok {
@@ -218,6 +225,22 @@ func (a *Authz) serveUser(w http.ResponseWriter, r *http.Request, path string, n
 		return
 	}
 	a.allow(w, sc.Name, user)
+}
+
+// mixed reports whether the scopes of a user, taken together, break the rule of scopes. A token that names no scope
+// reaches each of them, one scope for each request. So one agent could read the web with one request and reach the
+// owner's data or git with the next. Such a token must name one scope. A scope that opens nothing does not count.
+func (a *Authz) mixed(user string) bool {
+	var members []Member
+	var profiles []string
+	for _, sc := range a.book.all() {
+		if !slices.Contains(sc.Users, user) || a.Problem(sc.Members, nil) != "" {
+			continue
+		}
+		granted, _ := a.Grant(sc)
+		members, profiles = append(members, sc.Members...), append(profiles, granted...)
+	}
+	return a.Problem(members, profiles) != ""
 }
 
 // allow answers 200 with the scope and the user. The user header is there also when it is empty, so that an edge

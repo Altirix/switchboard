@@ -1,6 +1,7 @@
 package authz
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -187,5 +188,54 @@ func TestScopeUsersAreCheckedAndSorted(t *testing.T) {
 	_, errRule := r.Update(t.Context(), "s", Edit{Members: &[]Member{{Host: "hub", Project: "nope"}}})
 	if !errors.Is(errRule, ErrInvalid) || errors.Is(errRule, ErrUsers) {
 		t.Errorf("a refusal of the members = %v, want no users error", errRule)
+	}
+}
+
+func TestATokenOfAUserWhoseScopesMixWebAndDataMustNameOne(t *testing.T) {
+	t.Parallel()
+	r := newIdentityRig(t)
+	browse, notes := Member{Host: "hub", Project: "browse"}, Member{Host: "hub", Project: "notes"}
+	r.create(t, "b", []Member{browse})
+	r.create(t, "n", []Member{notes})
+	r.users(t, "b", false, "alice")
+	r.users(t, "n", false, "alice")
+
+	unnamed := r.checkUser(identityToken, "alice", "sb", "/lab/browse/mcp")
+	namedWeb := r.checkUser(identityToken, "alice", "sb sb:b", "/lab/browse/mcp")
+	namedData := r.checkUser(identityToken, "alice", "sb sb:n", "/lab/notes/mcp")
+
+	var body map[string]string
+	_ = json.Unmarshal(unnamed.Body.Bytes(), &body)
+	want := "the scopes of this user together mix web reading with data or git: ask for one scope with sb:<name>"
+	if unnamed.Code != http.StatusForbidden || body["error"] != want || body["user"] != "alice" || unnamed.Header().Get(gateway.HeaderScope) != "" {
+		t.Errorf("a token that names no scope = %d %q %v", unnamed.Code, unnamed.Body.String(), unnamed.Header())
+	}
+	if namedWeb.Header().Get(gateway.HeaderScope) != "b" || namedData.Header().Get(gateway.HeaderScope) != "n" {
+		t.Errorf("named = %d %v, %d %v", namedWeb.Code, namedWeb.Header(), namedData.Code, namedData.Header())
+	}
+}
+
+func TestScopesThatKeepTheRuleTogetherNeedNoName(t *testing.T) {
+	t.Parallel()
+	h := hosts()
+	r := newRig(t, h)
+	r.cfg.Identity = &Identity{Token: []byte(identityToken), Scope: "sb"}
+	r.create(t, "a", []Member{app})
+	r.create(t, "w", nil, "web")
+	r.create(t, "o", []Member{{Host: "hub", Project: "repo"}})
+	for _, name := range []string{"a", "w", "o"} {
+		r.users(t, name, false, "alice")
+	}
+	// A scope of another user does not count either.
+	r.create(t, "n", []Member{{Host: "hub", Project: "notes"}})
+	r.users(t, "n", false, "bob")
+	// The kind of repo now reads the web too, so scope o breaks the rule alone. It opens nothing, so it does not count.
+	h["hub"].Projects["repo"] = Project{Kind: "git", Pushes: true, Web: true}
+
+	app := r.checkUser(identityToken, "alice", "sb", "/lab/app/mcp")
+	web := r.checkUser(identityToken, "alice", "sb", "/web/x")
+
+	if app.Code != http.StatusOK || app.Header().Get(gateway.HeaderScope) != "a" || web.Code != http.StatusOK || web.Header().Get(gateway.HeaderScope) != "w" {
+		t.Errorf("app = %d %v, web = %d %v", app.Code, app.Header(), web.Code, web.Header())
 	}
 }

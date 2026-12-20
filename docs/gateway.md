@@ -886,8 +886,12 @@ as before. Thus an edge path that passes an agent's headers on cannot let the ag
 | 200, with `X-Switchboard-Scope` and `X-Switchboard-User` | The grant holds `sb`, and a scope of the user opens the path. With one `sb:<name>` in the grant, only that scope can open it. Of several scopes, the first by name wins. |
 | 401, with `WWW-Authenticate: Bearer scope="sb"` | No valid user, a user header that comes twice, or a grant without `sb`. A key of an `oauthOnly` scope gets 401 too. |
 | 403 | No scope of the user opens the path, or the grant names more than one `sb:<name>`. |
+| 403 | The grant names no `sb:<name>`, and the user's scopes together mix web reading with data or git. |
 
-Each request has one scope only. So the rule of scopes holds for each request, also for a user of several scopes.
+Each request has one scope only. But a token that names no scope reaches each scope of its user, one for each request.
+So one agent could read the web with one request and reach your data with the next. Thus the rule of scopes also
+holds for all the scopes of a user together. When they break it, the token must name one scope with `sb:<name>`.
+Give the provider a scope map for each such `sb:<name>`, or give the agent a key.
 
 agentgateway can do the check with its HTTP `extAuthz` policy. Check that your version has these fields:
 
