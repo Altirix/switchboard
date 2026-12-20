@@ -44,12 +44,12 @@ const (
 // secret is the identity secret that agentgateway sends to the check. Each run makes its own.
 var secret = rand.Text()
 
-func main() { os.Exit(mainCode()) }
+func main() { os.Exit(mainCode(os.Args[1:])) }
 
-func mainCode() int {
-	bin := flag.String("agentgateway", "", "the agentgateway binary")
-	flag.Parse()
-	if *bin == "" {
+func mainCode(args []string) int {
+	fs := flag.NewFlagSet("extauthz", flag.ContinueOnError)
+	bin := fs.String("agentgateway", "", "the agentgateway binary")
+	if err := fs.Parse(args); err != nil || *bin == "" {
 		fmt.Fprintln(os.Stderr, "usage: extauthz -agentgateway <path>")
 		return 2
 	}

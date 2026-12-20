@@ -237,10 +237,25 @@ func readFile(path string) ([]byte, error) {
 func TestMainWithNoBinaryShowsTheUsage(t *testing.T) {
 	t.Parallel()
 
-	code := mainCode()
+	for _, args := range [][]string{nil, {"-nope"}} {
+		if code := mainCode(args); code != 2 {
+			t.Errorf("mainCode(%q) = %d, want 2", args, code)
+		}
+	}
+}
 
-	if code != 2 {
-		t.Errorf("mainCode() = %d, want 2", code)
+func TestMainGivesTheResultOfTheRun(t *testing.T) {
+	t.Parallel()
+	good := filepath.Join(t.TempDir(), "agentgateway")
+	testcmd.Link(t, good)
+	leaky := filepath.Join(t.TempDir(), "agentgateway-leaky")
+	testcmd.Link(t, leaky)
+
+	if code := mainCode([]string{"-agentgateway", good}); code != 0 {
+		t.Errorf("mainCode with a good edge = %d, want 0", code)
+	}
+	if code := mainCode([]string{"-agentgateway", leaky}); code != 1 {
+		t.Errorf("mainCode with a leaky edge = %d, want 1", code)
 	}
 }
 
