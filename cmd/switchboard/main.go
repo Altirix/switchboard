@@ -40,6 +40,7 @@ const usage = `usage:
   switchboard relay -config <file> [-check]           run the relay that pushes session branches
   switchboard runner -config <file> [-check]          run the root runner that starts servers as systemd units
   switchboard remote-runner -config <file> [-check]   run a runner on another host, which dials the gateway
+  switchboard auth <login|token|header|proxy> ...     sign a command-line client in with OAuth
   switchboard version                                 print the version
   switchboard init -- <command> [args...]             run a unit's command; the runner starts it as a unit's PID 1
 
@@ -80,6 +81,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			_, _ = fmt.Fprintln(stdout, version)
 			return 0
 		}
+	case "auth":
+		return authCommand(ctx, args[1:], stdout, stderr)
 	case "gateway":
 		return gatewayCommand(ctx, args[1:], stdout, stderr)
 	case "relay":

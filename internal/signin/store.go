@@ -1,0 +1,126 @@
+package signin
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/Altirix/switchboard/internal/guard"
+	"github.com/Altirix/switchboard/internal/names"
+)
+
+// This file keeps a sign-in in a file of the user's own: the provider, the client and the tokens. The folder has
+// mode 0700 and each file 0600, as the tokens open the user's scopes.
+
+// Profile is one sign-in, by a name of the user's choice.
+type Profile struct {
+	Issuer   string   `json:"issuer"`
+	Provider Provider `json:"provider"`
+	ClientID string   `json:"clientId"`
+	Scope    string   `json:"scope"`
+	Token    Token    `json:"token"`
+}
+
+// Store is the folder of the profiles.
+type Store struct {
+	Dir string
+}
+
+// ErrNoProfile is the error of a profile that has no file: the user has not signed in.
+var ErrNoProfile = errors.New("not signed in")
+
+// maxProfile bounds a profile file.
+const maxProfile = 256 << 10
+
+// file gives the file name of a profile. A name is 1 to 63 of a-z, 0-9 and -.
+func file(name string) (string, error) {
+	if !names.Valid(name) {
+		return "", fmt.Errorf("profile %q: use 1 to 63 of a-z, 0-9 and -", name)
+	}
+	return name + ".json", nil
+}
+
+// Load reads a profile.
+func (s Store) Load(name string) (Profile, error) {
+	base, err := file(name)
+	if err != nil {
+		return Profile{}, err
+	}
+	f, err := openIn(s.Dir, base)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Profile{}, fmt.Errorf("profile %s: %w: run switchboard auth login", name, ErrNoProfile)
+	}
+	if err != nil {
+		return Profile{}, err
+	}
+	defer func() { _ = f.Close() }()
+	b, err := guard.ReadAll(f, maxProfile)
+	if err != nil {
+		return Profile{}, err
+	}
+	var p Profile
+	if err := json.Unmarshal(b, &p); err != nil {
+		return Profile{}, fmt.Errorf("profile %s: %w", name, err)
+	}
+	return p, nil
+}
+
+// Save writes a profile, at once and whole.
+func (s Store) Save(name string, p Profile) error {
+	base, err := file(name)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return err
+	}
+	// The folder holds tokens: refuse one that others can read, rather than change a folder of the user's.
+	if info, err := os.Stat(s.Dir); err != nil {
+		return err
+	} else if info.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("the folder %s has mode %o: run chmod 700 on it", s.Dir, info.Mode().Perm())
+	}
+	b, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		return err
+	}
+	return guard.WriteFile(filepath.Join(s.Dir, base), b)
+}
+
+// openIn opens a file of a folder through os.Root, so that a link cannot lead out of the folder.
+func openIn(dir, name string) (*os.File, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	return root.Open(name)
+}
+
+// early is how long before its end an access token counts as ended, so that a request does not reach the edge
+// with a token that ends on the way.
+const early = time.Minute
+
+// Fresh gives an access token of a profile that lasts at least a minute more. It refreshes the token when not, and
+// saves the new one.
+func (s Store) Fresh(ctx context.Context, c *Client, name string) (string, error) {
+	p, err := s.Load(name)
+	if err != nil {
+		return "", err
+	}
+	t := p.Token
+	if t.AccessToken != "" && (t.Expiry.IsZero() || c.Now().Add(early).Before(t.Expiry)) {
+		return t.AccessToken, nil
+	}
+	c.Provider, c.ID, c.Scope = p.Provider, p.ClientID, p.Scope
+	if t, err = c.Refresh(ctx, t.RefreshToken); err != nil {
+		return "", fmt.Errorf("profile %s: %w", name, err)
+	}
+	p.Token = t
+	return t.AccessToken, s.Save(name, p)
+}
