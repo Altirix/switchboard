@@ -1,8 +1,10 @@
 package authz
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -177,7 +179,13 @@ func TestScopeUsersAreCheckedAndSorted(t *testing.T) {
 	if err != nil || len(got.Users) != 2 || got.Users[0] != "alice" {
 		t.Errorf("users = %v %v", got.Users, err)
 	}
-	if errBad == nil || errEmpty == nil {
-		t.Errorf("bad user = %v, sign-in only without users = %v", errBad, errEmpty)
+	for _, e := range []error{errBad, errEmpty} {
+		if !errors.Is(e, ErrUsers) || !errors.Is(e, ErrInvalid) || !strings.HasPrefix(e.Error(), "invalid scope: ") {
+			t.Errorf("err = %v, want an invalid scope that names its users", e)
+		}
+	}
+	_, errRule := r.Update(t.Context(), "s", Edit{Members: &[]Member{{Host: "hub", Project: "nope"}}})
+	if !errors.Is(errRule, ErrInvalid) || errors.Is(errRule, ErrUsers) {
+		t.Errorf("a refusal of the members = %v, want no users error", errRule)
 	}
 }

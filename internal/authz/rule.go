@@ -14,9 +14,21 @@ import (
 // break of the rule.
 var ErrInvalid = errors.New("invalid scope")
 
+// ErrUsers marks an invalid scope whose fault is in its users, so that a form can show the error at that field.
+var ErrUsers = errors.New("invalid users")
+
 func invalid(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, a...))
 }
+
+// usersError is an invalid scope whose fault is in its users. errors.Is finds ErrInvalid and ErrUsers in it.
+type usersError struct{ text string }
+
+func (e usersError) Error() string { return ErrInvalid.Error() + ": " + e.text }
+
+func (e usersError) Is(target error) bool { return target == ErrInvalid || target == ErrUsers }
+
+func invalidUsers(format string, a ...any) error { return usersError{text: fmt.Sprintf(format, a...)} }
 
 // Problem gives why a scope with these members and profiles breaks the rule, or "". A member that the hub does not
 // know counts as one that holds data: the hub cannot show that it does not.
@@ -130,7 +142,7 @@ func validUsers(users []string) ([]string, error) {
 	users = slices.Compact(users)
 	for _, u := range users {
 		if !validUser(u) {
-			return nil, invalid("user %q: use 1 to %d printable characters without a space, comma or quote", u, maxUser)
+			return nil, invalidUsers("user %q: use 1 to %d printable characters without a space, comma or quote", u, maxUser)
 		}
 	}
 	return users, nil

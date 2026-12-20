@@ -214,7 +214,7 @@ func (a *Authz) Update(ctx context.Context, name string, e Edit) (Scope, error) 
 		return Scope{}, err
 	}
 	if next.OAuthOnly && len(next.Users) == 0 {
-		return Scope{}, invalid("a scope that refuses its key needs at least one user")
+		return Scope{}, invalidUsers("a scope that refuses its key needs at least one user")
 	}
 	return next, a.book.change(ctx, func(scopes map[string]*Scope) error {
 		sc := scopes[name]

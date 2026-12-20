@@ -82,7 +82,9 @@
       "route": "/scopes/<name>",
       "boards": {
         "desktop": "Scope details",
-        "profiles closed": "Scope details, profiles closed"
+        "profiles closed": "Scope details, profiles closed",
+        "sign-in users": "Scope details, sign-in users",
+        "sign-in only without users": "Scope details, sign-in only without users"
       },
       "elements": [
         {"role": "link", "name": "← Scopes"},
@@ -90,7 +92,10 @@
         {"text": "Made"},
         {"text": "Last used"},
         {"text": "Opens"},
+        {"text": "Sign-in"},
         {"role": "heading", "level": 2, "name": "/^Change the scope$/i"},
+        {"role": "textbox", "name": "/^Sign-in users/"},
+        {"role": "checkbox", "name": "Sign-in only: refuse the key"},
         {"role": "button", "name": "Save"},
         {"role": "heading", "level": 2, "name": "/^Recent$/i"},
         {"text": "New key"},

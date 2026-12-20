@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"errors"
 	"maps"
 	"net/http"
 	"net/url"
@@ -68,7 +69,23 @@ type scopeForm struct {
 	Name     string
 	Members  []authz.Member
 	Profiles []string
-	Problem  string
+	// Users is the text of the users field: one user per line.
+	Users     string
+	OAuthOnly bool
+	Problem   string
+	// UsersProblem is a refusal of the users, which the form shows at that field.
+	UsersProblem string
+}
+
+// formUsers reads the users field of a scope form: one user per line, blank lines left out.
+func formUsers(text string) []string {
+	users := []string{}
+	for line := range strings.Lines(text) {
+		if u := strings.TrimSpace(line); u != "" {
+			users = append(users, u)
+		}
+	}
+	return users
 }
 
 // Has reports whether the form holds a member, as host/project, or a profile.
@@ -138,7 +155,9 @@ func (p *Portal) scopePage(w http.ResponseWriter, r *http.Request) {
 		p.render(w, r, http.StatusNotFound, "notfound", "Not found", "scopes", "That scope does not exist.")
 		return
 	}
-	p.renderScope(w, r, http.StatusOK, sc, scopeForm{Name: sc.Name, Members: sc.Members, Profiles: sc.Profiles})
+	p.renderScope(w, r, http.StatusOK, sc, scopeForm{
+		Name: sc.Name, Members: sc.Members, Profiles: sc.Profiles, Users: strings.Join(sc.Users, "\n"), OAuthOnly: sc.OAuthOnly,
+	})
 }
 
 func (p *Portal) renderScope(w http.ResponseWriter, r *http.Request, status int, sc authz.Scope, form scopeForm) {
@@ -160,13 +179,26 @@ func (p *Portal) renderScope(w http.ResponseWriter, r *http.Request, status int,
 func (p *Portal) editScopeForm(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("scope")
 	members, profiles := formMembers(r), r.PostForm["profile"]
-	if _, err := p.updateScope(r.Context(), user(r.Context()), name, scopeEdit{Members: &members, Profiles: &profiles}); err != nil {
+	usersText, oauthOnly := r.PostFormValue("users"), r.PostFormValue("oauthOnly") != ""
+	users := formUsers(usersText)
+	edit := scopeEdit{Members: &members, Profiles: &profiles}
+	// A form without the users field changes neither the users nor the sign-in switch.
+	if _, ok := r.PostForm["users"]; ok {
+		edit.Users, edit.OAuthOnly = &users, &oauthOnly
+	}
+	if _, err := p.updateScope(r.Context(), user(r.Context()), name, edit); err != nil {
 		sc, gerr := p.scopes.Get(name)
 		if gerr != nil {
 			p.render(w, r, http.StatusNotFound, "notfound", "Not found", "scopes", "That scope does not exist.")
 			return
 		}
-		p.renderScope(w, r, statusOf(err), sc, scopeForm{Name: name, Members: members, Profiles: profiles, Problem: problemText(err)})
+		form := scopeForm{Name: name, Members: members, Profiles: profiles, Users: usersText, OAuthOnly: oauthOnly}
+		if errors.Is(err, authz.ErrUsers) {
+			form.UsersProblem = problemText(err)
+		} else {
+			form.Problem = problemText(err)
+		}
+		p.renderScope(w, r, statusOf(err), sc, form)
 		return
 	}
 	p.redirect(w, r, "/scopes/"+url.PathEscape(name), "scope-updated")

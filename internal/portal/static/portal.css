@@ -150,6 +150,9 @@ fieldset.field legend { font-weight: 500; padding: 0; margin-bottom: 6px; }
 .field .field-inline input { width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .hint { margin: 0; color: var(--muted); font-size: 13px; }
+.hint.field-error { color: var(--danger); }
+.field [aria-invalid="true"] { border-color: var(--danger); }
+.field .optional { font-weight: 400; }
 .form-actions { display: flex; gap: 8px; justify-content: flex-start; }
 .upload { padding: 16px 20px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; border-style: dashed; }
 .upload-pick { min-width: 0; max-width: 100%; }
