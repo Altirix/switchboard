@@ -59,6 +59,8 @@ button.chip { font: inherit; cursor: pointer; }
 
 /* Cards, tables, key and value lists */
 .display { width: 100%; aspect-ratio: 16 / 10; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+/* "Open in new tab" opens the page at #display: the display then fills the window. */
+.display:target { position: fixed; inset: 0; z-index: 4; height: 100%; aspect-ratio: auto; border: 0; border-radius: 0; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow-x: auto; }
 table.list { width: 100%; border-collapse: collapse; }
 table.list th { font-size: 12px; font-weight: 500; color: var(--muted); text-align: left; padding: 12px 20px; border-bottom: 1px solid var(--border); white-space: nowrap; }

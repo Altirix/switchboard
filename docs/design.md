@@ -1143,7 +1143,15 @@ A headed browser with a display for each session keeps the agents apart: one age
 1. The view address holds `{session}`. The edge or another host serves each session's display at its own address.
 2. A sidecar of the session runs the display: Xvnc, and websockify on the sidecar's unix socket. The server, the browser, draws on that Xvnc. The portal passes the display's WebSocket on to the socket of the session. No TCP port is open, and the socket folder is shared only through the gateway's group.
 
-With a sidecar, the display is part of the portal's own site. But a session's server and its sidecar run as one user, and both can write the socket folder. Agent code in the server can thus replace the sidecar's socket. A page from that socket would run as the portal's site, with the owner's sign-in. It could call the portal's API. So the portal trusts only the bytes of the WebSocket from the sidecar. It serves noVNC's page and files itself, from a folder of the gateway's config (`view.web`). It checks the owner, the session, and the Origin of the WebSocket. It sets its own security headers on the display.
+With a sidecar, the display comes from the portal's own address. But a session's server and its sidecar run as one user, and both can write the socket folder. Agent code in the server can thus replace the sidecar's socket. A page from that socket would run as the portal's site, with the owner's sign-in. It could call the portal's API. So the portal trusts only the bytes of the WebSocket from the sidecar. It serves noVNC's page and files itself, from a folder of the gateway's config (`view.web`). It checks the owner, the session, and the Origin of the WebSocket. It sets its own security headers on the display.
+
+noVNC itself still reads the bytes of a hostile session. A bug in it could give a script on the portal's site. So the page runs in a sandbox with an origin of its own (0.9):
+
+1. The `sandbox` policy is on the answer too, so it also holds in a tab of its own. The page has no sign-in, no portal page and no connection.
+2. Such a page sends no sign-in cookie, so the edge would refuse each file that it loads. The portal thus gives the page as one document, with its modules in an import map.
+3. The page cannot open the WebSocket either. The portal's page around it opens it and passes the bytes through a message port. The page in the sandbox does not choose the address.
+
+A second host name for displays gives the same, but each edge would need one more site and certificate.
 
 `view` is a capability like the others in section 3. A project or endpoint names its kind. The Endpoints page shows a
 view link where one exists.

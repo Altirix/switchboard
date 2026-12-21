@@ -694,7 +694,7 @@ A view shows the display of a kind's servers, such as a browser that an agent dr
 | `view.url` | `vnc` needs `url` or `sidecar` | The `http` or `https` address of the display page, such as noVNC. Its path and query can hold `{session}` and `{project}`. |
 | `view.sidecar` | `vnc` needs `url` or `sidecar` | The name of the kind's sidecar that serves the display's WebSocket. Do not set it with `url`. |
 | `view.web` | Required with `sidecar` | The absolute path of the folder of the display's page and files, such as noVNC's |
-| `view.path` | `vnc.html?autoconnect=1&resize=remote&path={display}/websockify` | The display page in `view.web`. Only with `sidecar`. |
+| `view.path` | `vnc.html?autoconnect=1&resize=remote&path={display}/websockify` | The display page in `view.web`, an `.html` file. Only with `sidecar`. |
 | `view.command` | Required for `render` | An absolute path, then the arguments. They can hold `{src}`, `{out}` and `{commit}`. |
 | `view.env` | None | The whole environment of the render command |
 | `view.version` | None | The versions of the render tools. A new version or command makes new renders. |
@@ -740,8 +740,10 @@ websockify needs no `--web`, because the portal serves the files. Its socket mod
 The portal serves the folder `/<host>/views/<kind>/<session>/display/` of each session:
 
 - `display/websockify` is the WebSocket. The portal passes it on to the socket of that session. A request to this path without `Upgrade: websocket` is not found.
-- Each other path is a file of `view.web`. A folder or a missing file is not found. The portal serves only `GET` and `HEAD`.
-- The page of the session embeds `view.path` in that folder. In `view.path`, `{display}` is the portal's path of the folder, without the first slash. noVNC needs it to find its WebSocket.
+- An `.html` page of `view.web` is one document: the portal puts its scripts, styles, images and sounds in it. No other file of `view.web` has an address. The portal serves only `GET` and `HEAD`.
+- One file can have 1 MiB, and all files of a page 8 MiB. A page with a missing or larger file gives HTTP 500, and the log names the problem.
+- The page loads nothing while it runs. Thus noVNC shows its texts in English, reads no `defaults.json` and does not remember its settings.
+- The page of the session embeds `view.path` in that folder. In `view.path`, `{display}` is the portal's path of the folder, without the first slash. noVNC needs an address there, but the portal picks the WebSocket of the session itself.
 
 The portal trusts only the bytes of the WebSocket from the sidecar. The server of a session runs as the same user as its sidecar, and both can write the socket folder. So the server can replace the sidecar's socket. A page from that socket would run as the portal's site, with the owner's sign-in. Thus the portal never shows a page or a header from the sidecar. The portal also protects the display like its own pages:
 
@@ -750,7 +752,8 @@ The portal trusts only the bytes of the WebSocket from the sidecar. The server o
 - A WebSocket must have the `Origin` header of the portal's own site.
 - The portal removes the owner's headers and cookies from the request. It removes the sidecar's cookies from the response.
 - When the sidecar does not switch to the WebSocket, the portal gives "Bad Gateway" with its own text.
-- The portal sets its own Content-Security-Policy on the files. Only the portal's pages can frame them. A page of `view.web` can run its own inline scripts, by their hashes, and no other inline script.
+- The page reads the bytes of a session that can be hostile. So it runs in a sandbox with an origin of its own. It cannot reach the portal's pages, its API or the sign-in. Its Content-Security-Policy lets it run its own scripts and connect to nothing. Only the portal's pages can frame it.
+- The portal's page around the display holds the WebSocket. It passes the bytes on and does not read them.
 
 On the hub, the display of a peer's session has the same paths under `/<peer>/`. The hub serves its page and files
 from its own `view.web`, never from the peer: a peer must not run its own script on the portal's site (docs/design.md,

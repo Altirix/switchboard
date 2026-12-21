@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -178,77 +179,136 @@ func TestSidecarViewEmbedsTheSessionsDisplayOfThePortal(t *testing.T) {
 	resp := e.do(http.MethodGet, "/local/views/screen/"+sid, nil, nil)
 
 	root := "/local/views/screen/" + sid + "/display"
-	contains(t, resp.Body, `<iframe id="display" class="display" src="`+root+`/vnc.html?autoconnect=1&amp;resize=remote&amp;path=`+strings.TrimPrefix(root, "/")+`/websockify"`)
+	contains(t, resp.Body, `<iframe id="display" class="display" sandbox="allow-scripts allow-forms" data-display src="`+root+`/vnc.html?autoconnect=1&amp;resize=remote&amp;path=`+strings.TrimPrefix(root, "/")+`/websockify"`)
 	if csp := resp.Header.Get("Content-Security-Policy"); !strings.HasSuffix(csp, "; frame-src 'self'") {
 		t.Errorf("CSP = %q", csp)
 	}
 }
 
-// noVNC makes a folder like noVNC's: a page with an inline script and a script file.
-func noVNC(t *testing.T) string {
+// noVNCFiles are files like noVNC's: a page with a stylesheet, an image, a sound, a script and modules that import each
+// other from other folders.
+func noVNCFiles() map[string]string {
+	return map[string]string{
+		"vnc.html": `<html><head><link rel="icon" href="app/icon.ico"><link rel="stylesheet" href="app/styles/base.css">
+			<script src="app/plain.js"></script><script type="module" src="app/error.js"></script>
+			<script type="module">import UI from "./app/ui.js";</script></head>
+			<body><img src="app/logo.svg"><img src="https://other.example/x.png"></body></html>`,
+		"app/styles/base.css": `a { background: url("../logo.svg") } b { background: url(data:image/png;base64,AA) }`,
+		"app/plain.js":        "plain()",
+		"app/error.js":        "failed();\n",
+		"app/ui.js":           "import { log } from '../core/log.js';\nexport default {};\n",
+		"core/log.js":         "import UI from \"../app/ui.js\";\nexport { log } from './deep.js';\n",
+		"core/deep.js":        "export const log = 1;\n",
+		"app/logo.svg":        "<svg/>",
+		"websockify":          "a file of the same name as the WebSocket\n",
+	}
+}
+
+// writeWeb writes files to a new folder.
+func writeWeb(t *testing.T, files map[string]string) string {
 	t.Helper()
 	web := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(web, "app"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	files := map[string]string{
-		"vnc.html":   `<html><script type="module" src="app/ui.js"></script><script type="module">import UI from "./app/ui.js";</script></html>`,
-		"app/ui.js":  "export default {};\n",
-		"websockify": "a file of the same name as the WebSocket\n",
-	}
 	for name, body := range files {
-		if err := os.WriteFile(filepath.Join(web, name), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		must(t, os.MkdirAll(filepath.Dir(filepath.Join(web, name)), 0o700))
+		must(t, os.WriteFile(filepath.Join(web, name), []byte(body), 0o600))
 	}
 	return web
 }
 
-func TestSidecarDisplayServesThePageFromViewWeb(t *testing.T) {
+func noVNC(t *testing.T) string {
+	t.Helper()
+	return writeWeb(t, noVNCFiles())
+}
+
+func inBase64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+
+func TestSidecarDisplayIsOneDocumentWithAllItsFiles(t *testing.T) {
 	t.Parallel()
 	e := newViewEnv(t, `{`+screenKind(noVNC(t))+`}`)
 	sid := boundScreen(e)
 
 	resp := e.do(http.MethodGet, "/local/views/screen/"+sid+"/display/vnc.html", nil, nil)
 
-	if resp.StatusCode != http.StatusOK || !strings.Contains(resp.Body, `import UI from "./app/ui.js";`) {
-		t.Fatalf("GET = %d, %q: want the page of view.web", resp.StatusCode, resp.Body)
+	if ct := resp.Header.Get("Content-Type"); resp.StatusCode != http.StatusOK || !strings.HasPrefix(ct, "text/html") {
+		t.Fatalf("GET = %d, Content-Type %q\n%s", resp.StatusCode, ct, resp.Body)
 	}
-	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
-		t.Errorf("Content-Type = %q", ct)
+	svg := "data:image/svg+xml;base64," + inBase64("<svg/>")
+	contains(t, resp.Body, `<img src="`+svg+`">`, `background: url("`+svg+`")`, `url("data:image/png;base64,AA")`,
+		"<script>plain()</script>", `import "display:/app/error.js";`, `import UI from "display:/app/ui.js";`,
+		`"display:/app/ui.js":"data:text/javascript;base64,`+inBase64("import { log } from \"display:/core/log.js\";\nexport default {};\n")+`"`,
+		`"display:/core/log.js":"data:text/javascript;base64,`+inBase64("import UI from \"display:/app/ui.js\";\nexport { log } from \"display:/core/deep.js\";\n")+`"`,
+		`"display:/core/deep.js":`, "https://other.example/x.png")
+	if strings.Contains(resp.Body, "icon.ico") {
+		t.Error("the page still names a file that it does not hold")
+	}
+	if socket, first := strings.Index(resp.Body, "window.WebSocket ="), strings.Index(resp.Body, "plain()"); socket < 0 || socket > first {
+		t.Error("the page's scripts run before its WebSocket is replaced")
 	}
 }
 
-func TestSidecarDisplayPageMayRunOnlyItsOwnInlineScripts(t *testing.T) {
+func TestSidecarDisplayRunsApartFromThePortal(t *testing.T) {
 	t.Parallel()
 	e := newViewEnv(t, `{`+screenKind(noVNC(t))+`}`)
 	sid := boundScreen(e)
-	sum := sha256.Sum256([]byte(`import UI from "./app/ui.js";`))
-	inline := "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 
+	around := e.get("/local/views/screen/"+sid, http.StatusOK)
 	resp := e.do(http.MethodGet, "/local/views/screen/"+sid+"/display/vnc.html", nil, nil)
 
+	contains(t, around, `sandbox="allow-scripts allow-forms" data-display`, `href="#display"`)
 	csp := resp.Header.Values("Content-Security-Policy")
-	if len(csp) != 1 || !strings.Contains(csp[0], "script-src 'self' "+inline+";") || !strings.Contains(csp[0], "frame-ancestors 'self'") {
-		t.Errorf("CSP = %q, want scripts of the portal and the page's one inline script, and frames of the portal only", csp)
+	if len(csp) != 1 {
+		t.Fatalf("CSP = %q, want one", csp)
+	}
+	rules := map[string][]string{}
+	for rule := range strings.SplitSeq(csp[0], ";") {
+		f := strings.Fields(rule)
+		rules[f[0]] = f[1:]
+	}
+	// Without allow-same-origin, the page has an origin of its own, also in a tab of its own.
+	if got := strings.Join(rules["sandbox"], " "); got != "allow-scripts allow-forms" {
+		t.Errorf("sandbox = %q", got)
+	}
+	if got := strings.Join(rules["default-src"], " "); got != "'none'" || rules["connect-src"] != nil {
+		t.Errorf("default-src = %q, connect-src = %q: want no connection", got, rules["connect-src"])
+	}
+	if got := strings.Join(rules["frame-ancestors"], " "); got != "'self'" {
+		t.Errorf("frame-ancestors = %q", got)
+	}
+	// Each inline script of the page is allowed by its hash, and no other.
+	scripts := scriptTag.FindAllStringSubmatch(resp.Body, -1)
+	for _, m := range scripts {
+		sum := sha256.Sum256([]byte(m[2]))
+		if h := "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"; !slices.Contains(rules["script-src"], h) {
+			t.Errorf("script-src does not allow the page's script %.40q", m[2])
+		}
+	}
+	if want := len(scripts) + 1; len(rules["script-src"]) != want || !slices.Contains(rules["script-src"], "data:") {
+		t.Errorf("script-src = %q, want the %d scripts and data:", rules["script-src"], len(scripts))
 	}
 	if xfo := resp.Header.Values("X-Frame-Options"); len(xfo) != 1 || xfo[0] != "SAMEORIGIN" {
 		t.Errorf("X-Frame-Options = %q", xfo)
 	}
 }
 
-func TestSidecarDisplayServesScriptsAsScripts(t *testing.T) {
+func TestSidecarDisplayWithAProblemInItsFilesGivesNoPage(t *testing.T) {
 	t.Parallel()
-	e := newViewEnv(t, `{`+screenKind(noVNC(t))+`}`)
-	sid := boundScreen(e)
+	for name, files := range map[string]map[string]string{
+		"a module that is missing":     {"vnc.html": `<script type="module" src="gone.js"></script>`},
+		"a stylesheet out of view.web": {"vnc.html": `<link rel="stylesheet" href="../../../../../../etc/passwd">`},
+		"a file over the limit":        {"vnc.html": `<img src="huge.png">`, "huge.png": strings.Repeat("a", maxDisplayFile+1)},
+		"many files over the limit":    {"vnc.html": strings.Repeat(`<img src="big.png">`, 9), "big.png": strings.Repeat("a", maxDisplayFile)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newViewEnv(t, `{`+screenKind(writeWeb(t, files))+`}`)
+			sid := boundScreen(e)
 
-	resp := e.do(http.MethodGet, "/local/views/screen/"+sid+"/display/app/ui.js", nil, nil)
+			resp := e.do(http.MethodGet, "/local/views/screen/"+sid+"/display/vnc.html", nil, nil)
 
-	if ct := resp.Header.Get("Content-Type"); resp.StatusCode != http.StatusOK || !strings.HasPrefix(ct, "text/javascript") {
-		t.Errorf("GET = %d, Content-Type %q", resp.StatusCode, ct)
-	}
-	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self';") {
-		t.Errorf("CSP = %q, want no inline script", csp)
+			if resp.StatusCode != http.StatusInternalServerError || strings.Contains(resp.Body, "<script") || strings.Contains(resp.Body, "root:") {
+				t.Errorf("GET = %d %.200q, want 500 without the page", resp.StatusCode, resp.Body)
+			}
+		})
 	}
 }
 
@@ -258,6 +318,7 @@ func TestSidecarDisplayNeverShowsAPageOfTheSidecar(t *testing.T) {
 	sid := boundScreen(e)
 	for name, path := range map[string]string{
 		"a file not in view.web":        "/display/evil.html",
+		"a script of view.web":          "/display/app/ui.js",
 		"a folder of view.web":          "/display/app/",
 		"the root of the display":       "/display/",
 		"a path out of view.web":        "/display/app/..%2F..%2F..%2Fetc%2Fpasswd",
@@ -442,7 +503,7 @@ func TestSidecarDisplayTakesAWebSocketOnlyWithTheUpgradeOfTheConnection(t *testi
 func TestSidecarDisplayRefusesAPageOverItsLimit(t *testing.T) {
 	t.Parallel()
 	web := t.TempDir()
-	if err := os.WriteFile(filepath.Join(web, "huge.html"), bytes.Repeat([]byte("a"), maxDisplayPage+1), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(web, "huge.html"), bytes.Repeat([]byte("a"), maxDisplayFile+1), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	e := newViewEnv(t, `{`+screenKind(web)+`}`)
