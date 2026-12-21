@@ -356,6 +356,8 @@ func TestTheProxyTakesOnlyItsSecretAndALoopbackHost(t *testing.T) {
 		{"127.0.0.1:8770", "/", http.StatusNotFound},
 		{"attacker.example:8770", "/s3cret/app/mcp", http.StatusMisdirectedRequest},
 		{"127.0.0.1.attacker.example", "/s3cret/app/mcp", http.StatusMisdirectedRequest},
+		{"127.0.0.1:8770", "/s3cret/app/../../hw/mcp", http.StatusBadRequest},
+		{"127.0.0.1:8770", "/s3cret/./app/mcp", http.StatusBadRequest},
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, c.path, nil)
 		req.Host = c.host
