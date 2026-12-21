@@ -142,7 +142,7 @@ func (a *Authz) Held(host string) map[string][]string {
 	return held
 }
 
-// stamp is the time of a change, to the second.
+// stamp is the time of a change as the owner sees it, to the second.
 func (a *Authz) stamp() time.Time { return a.cfg.Now().UTC().Truncate(time.Second) }
 
 // Create checks a new scope and stores it with a new key. It gives the key, which the hub does not keep.
@@ -174,7 +174,7 @@ func (a *Authz) add(ctx context.Context, sc *Scope) (string, error) {
 	}
 	sc.Hash, sc.Created, sc.Added = hash, a.stamp(), map[string]time.Time{}
 	for _, m := range sc.Members {
-		sc.Added[m.String()] = sc.Created
+		sc.Added[m.String()] = a.cfg.Now().UTC()
 	}
 	return key, a.book.change(ctx, func(scopes map[string]*Scope) error {
 		if _, ok := scopes[sc.Name]; ok {
@@ -193,50 +193,55 @@ type Edit struct {
 	OAuthOnly *bool
 }
 
-// Update changes a scope. It gives the scope as it checked it, or none when the check failed.
-func (a *Authz) Update(ctx context.Context, name string, e Edit) (Scope, error) {
-	old, err := a.book.get(name)
-	if err != nil {
-		return Scope{}, err
-	}
-	next := *old.clone()
+// apply sets the fields that the edit names.
+func (e Edit) apply(sc *Scope) {
 	if e.Members != nil {
-		next.Members = *e.Members
+		sc.Members = *e.Members
 	}
 	if e.Profiles != nil {
-		next.Profiles = *e.Profiles
+		sc.Profiles = *e.Profiles
 	}
 	if e.Users != nil {
-		next.Users = *e.Users
+		sc.Users = *e.Users
 	}
 	if e.OAuthOnly != nil {
-		next.OAuthOnly = *e.OAuthOnly
+		sc.OAuthOnly = *e.OAuthOnly
 	}
-	if next.Members, next.Profiles, err = a.validate(next.Members, next.Profiles); err != nil {
-		return Scope{}, err
-	}
-	if next.Users, err = validUsers(next.Users); err != nil {
-		return Scope{}, err
-	}
-	if next.OAuthOnly && len(next.Users) == 0 {
-		return Scope{}, invalidUsers("a scope that refuses its key needs at least one user")
-	}
-	return next, a.book.change(ctx, func(scopes map[string]*Scope) error {
+}
+
+// Update changes a scope. It gives the scope as it checked it, or none when the check failed. It checks the scope
+// under the lock of the book, so that two changes at the same time cannot undo each other. Hosts never calls Authz.
+func (a *Authz) Update(ctx context.Context, name string, e Edit) (Scope, error) {
+	var next Scope
+	err := a.book.change(ctx, func(scopes map[string]*Scope) error {
 		sc := scopes[name]
 		if sc == nil {
 			return ErrNoScope
 		}
-		for _, m := range next.Members {
-			if !slices.Contains(sc.Members, m) {
-				if sc.Added == nil {
-					sc.Added = map[string]time.Time{}
-				}
-				sc.Added[m.String()] = a.stamp()
+		had := sc.Members
+		e.apply(sc)
+		var err error
+		if sc.Members, sc.Profiles, err = a.validate(sc.Members, sc.Profiles); err != nil {
+			return err
+		}
+		if sc.Users, err = validUsers(sc.Users); err != nil {
+			return err
+		}
+		if sc.OAuthOnly && len(sc.Users) == 0 {
+			return invalidUsers("a scope that refuses its key needs at least one user")
+		}
+		if sc.Added == nil {
+			sc.Added = map[string]time.Time{}
+		}
+		for _, m := range sc.Members {
+			if !slices.Contains(had, m) {
+				sc.Added[m.String()] = a.cfg.Now().UTC()
 			}
 		}
-		sc.Members, sc.Profiles, sc.Users, sc.OAuthOnly = next.Members, next.Profiles, next.Users, next.OAuthOnly
+		next = *sc.clone()
 		return nil
 	})
+	return next, err
 }
 
 // Rotate gives a scope a new key. The old key stops at once.

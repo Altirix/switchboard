@@ -57,12 +57,12 @@ func (l *failLimiter) allow(now time.Time) bool {
 }
 
 // cleanPath gives the path of the edge's original URI without its query, or "" when it is not a clean path. The
-// check refuses a path with a dot segment, an empty segment, a backslash or a NUL: a server behind the edge may
-// read it as another path.
+// check refuses a path with a dot segment, an empty segment, a backslash, a NUL or a bare "#": a server behind the
+// edge may read it as another path. nginx cuts a path at "#", but sends the whole path to the check.
 func cleanPath(raw string) string {
 	raw, _, _ = strings.Cut(raw, "?")
 	path, err := url.PathUnescape(raw)
-	if err != nil || strings.Contains(path, "//") || strings.ContainsAny(path, "\\\x00") {
+	if err != nil || strings.Contains(raw, "#") || strings.Contains(path, "//") || strings.ContainsAny(path, "\\\x00") {
 		return ""
 	}
 	for seg := range strings.SplitSeq(path, "/") {
@@ -186,7 +186,8 @@ func (a *Authz) serveToken(w http.ResponseWriter, r *http.Request, token, path s
 	case errors.Is(err, errToken):
 		a.failed(w, errToken.Error(), now)
 	case err != nil:
-		if r.Context().Err() == nil {
+		// The limit bounds the log only: the token may be a good one, so its answer stays the same.
+		if r.Context().Err() == nil && a.fails.allow(now) {
 			a.cfg.Identity.Log.Error("the identity provider gave no answer about a token", "error", err.Error())
 		}
 		answer(w, http.StatusServiceUnavailable, map[string]string{"error": "the identity provider gave no answer: try again later"})

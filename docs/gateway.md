@@ -843,7 +843,7 @@ For each agent request, the edge asks the hub with a subrequest. It sends the ke
 |---|---|
 | 200, with `X-Switchboard-Scope: <name>` | The scope opens the path: `<prefix>/<project>/` and below for each project, or a path of a granted profile. Thus a project's endpoints (`<prefix>/<project>/<endpoint>/mcp`, section 3.2) open with it. |
 | 401 | No key, or a key that the hub does not know. The answer is the same for each path, so it does not tell whether a project exists. |
-| 403 | A good key on a path that its scope does not open. A path with a `.` or `..` part, `//`, a backslash, a NUL or a bad escape is refused too. |
+| 403 | A good key on a path that its scope does not open. A path with a `.` or `..` part, `//`, a backslash, a NUL, a `#` or a bad escape is refused too. |
 | 429 | More than 200 failed checks at once, then more than 20 each second. A good key or token is never limited. |
 
 The prefix of the hub's own host is the path of its `portal.mcpBase`, or `/<host>` without one. The prefix of a peer comes from the hub's config: `portal.peers.<host>.prefix`, or `/<host>`. A host added on the Hosts page has `/<host>`. The hub does not use the `mcpBase` that a peer reports. A peer runs hostile samples, and could claim any path behind the edge. The hub also does not trust a peer's project names alone. Some paths are held by another host's project, or by the fixed start of a profile's path. A peer's project does not open such a path, and a path that holds one. The hub's own projects and profiles win. The check finds the scope by a map read of the key's SHA-256. It starts no session and writes no file.
@@ -853,7 +853,7 @@ The check is on the portal listener. The edge can already reach it, and the scop
 An nginx example. It caches each answer for 30 seconds, by key and path. Thus a new key or a removed scope stops the old key within 30 seconds.
 
 ```nginx
-proxy_cache_path /var/cache/nginx/scope keys_zone=scope:1m max_size=10m inactive=1m;
+proxy_cache_path /run/nginx/scope keys_zone=scope:1m max_size=10m inactive=1m;
 
 location /lab/ {
     auth_request /_scope;
@@ -861,6 +861,7 @@ location /lab/ {
     auth_request_set $sb_user $upstream_http_x_switchboard_user;
     proxy_set_header X-Switchboard-Scope $scope;
     proxy_set_header X-Switchboard-User $sb_user;
+    proxy_set_header Authorization "";
     proxy_pass http://192.0.2.10:8411/;
 }
 
@@ -880,6 +881,12 @@ Set the edge's own `proxy_set_header X-Switchboard-Scope` on each MCP location, 
 Do the same for `X-Switchboard-User`. The check sends it empty for a key, so the edge replaces an agent's own copy.
 Without it, an agent with a key can name any user in the audit. It can also fill another user's session limit.
 This one path serves keys and OAuth tokens. It needs no secret.
+
+| Part of the example | Why |
+|---|---|
+| `proxy_set_header Authorization ""` | A key or a token can open projects of other hosts too. Without this line, each peer and each server of a profile gets it, and a peer runs hostile samples. The gateway does not need it. |
+| `proxy_cache_key` | It must hold each header that the check reads. With another `portal.keyHeader`, such as `X-Key`, add `$http_x_key` to it and clear `X-Key` on each MCP location. Else a request with no key gets the cached answer of a good key. |
+| `proxy_cache_path` | nginx writes the cache key, with the key or the token in it, to the cache files in clear text. Use a folder in memory, such as one below `/run`, that only nginx can read. |
 
 #### An OAuth token in place of a key
 
@@ -937,13 +944,16 @@ extAuthz:
       includeResponseHeaders:
       - x-switchboard-scope
       - x-switchboard-user
+requestHeaderModifier:
+  remove:
+  - authorization
 ```
 
 By default the HTTP protocol sends only `Authorization` to the check, which is what the check needs. The check sets
 `X-Switchboard-Scope` and `X-Switchboard-User` on each 200, the user also when it is empty.
-`includeResponseHeaders` then replaces an agent's own copies. Do not remove these headers with
-`requestHeaderModifier`: agentgateway 1.8.1 removes them after `extAuthz`, so the scope from the check goes too, and
-the gateway refuses each request.
+`includeResponseHeaders` then replaces an agent's own copies. agentgateway 1.8.1 runs `requestHeaderModifier` after
+`extAuthz`. So it can remove `Authorization`, which else reaches each server with the key or the token in it. Do not
+remove the two `X-Switchboard` headers with it: the scope from the check goes too, and the gateway refuses each request.
 `make extauthz` runs this setup with agentgateway 1.8.1, a stub identity provider and a stub upstream. CI runs it for
 each pull request.
 

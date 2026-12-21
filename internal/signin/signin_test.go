@@ -219,6 +219,32 @@ func TestTheBrowserSignInUsesPKCEAndTheState(t *testing.T) {
 	}
 }
 
+func TestTheBrowserSignInKeepsTheEndpointsQueryAndShowsPlainText(t *testing.T) {
+	t.Parallel()
+	p := newProvider(t)
+	now, waits := time.Now(), []time.Duration{}
+	c := p.client(t, &now, &waits)
+	c.Provider.AuthorizationEndpoint = p.URL + "/\u009bauthorize?policy=lab"
+	var shown string
+
+	_, err := c.Browser(t.Context(), "127.0.0.1:0", func(authURL string) {
+		shown = authURL
+		u, _ := url.Parse(authURL)
+		answer := url.Values{"error": {"no\x1b[2J"}, "state": {u.Query().Get("state")}}
+		if resp, err := get(p.Client(), u.Query().Get("redirect_uri")+"?"+answer.Encode()); err == nil {
+			_ = resp.Body.Close()
+		}
+	})
+
+	u, _ := url.Parse(shown)
+	if q := u.Query(); q.Get("policy") != "lab" || q.Get("response_type") != "code" || printable(shown) != shown {
+		t.Errorf("address = %q, want the endpoint's query and the sign-in's, in plain text", shown)
+	}
+	if !errors.Is(err, ErrSignIn) || !strings.HasSuffix(err.Error(), "refused: no?[2J") {
+		t.Errorf("err = %q", err)
+	}
+}
+
 // get is a GET with a context of its own, as from a browser.
 func get(hc *http.Client, u string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, u, nil)
@@ -301,6 +327,38 @@ func TestRequestsAtTheSameTimeRefreshOnce(t *testing.T) {
 
 	if n := len(p.forms) - before; n != 1 || slices.ContainsFunc(tokens, func(tok string) bool { return tok != "access-1" }) {
 		t.Errorf("%d refreshes gave %q, want one refresh for all", n, tokens)
+	}
+}
+
+// leaving is a transport whose caller leaves when a request starts.
+type leaving struct {
+	http.RoundTripper
+	leave func()
+}
+
+func (l leaving) RoundTrip(r *http.Request) (*http.Response, error) {
+	l.leave()
+	return l.RoundTripper.RoundTrip(r)
+}
+
+// The provider has used up the old refresh token by then, so the new one must reach the file.
+func TestARefreshIsSavedWhenItsCallerLeaves(t *testing.T) {
+	t.Parallel()
+	p := newProvider(t)
+	now, waits := time.Now(), []time.Duration{}
+	c := p.client(t, &now, &waits)
+	st := Store{Dir: filepath.Join(t.TempDir(), "auth")}
+	if err := st.Save("lab", Profile{Provider: c.Provider, ClientID: "cli", Token: Token{AccessToken: "old", RefreshToken: "r0", Expiry: now}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c.HTTP = &http.Client{Transport: leaving{p.Client().Transport, cancel}}
+
+	_, err := st.Fresh(ctx, c, "lab")
+
+	if saved, _ := st.Load("lab"); err != nil || saved.Token.RefreshToken != "refresh-1" {
+		t.Errorf("saved %+v, %v, want the new refresh token", saved.Token, err)
 	}
 }
 
@@ -428,6 +486,55 @@ func TestTheProxySecretIsMadeOnceAndKept(t *testing.T) {
 
 	if err1 != nil || err2 != nil || len(first) < 40 || again != first {
 		t.Errorf("secrets %q %q, %v %v; want one long secret, kept", first, again, err1, err2)
+	}
+}
+
+func TestProxiesThatStartTogetherGetOneSecret(t *testing.T) {
+	t.Parallel()
+	s := Store{Dir: filepath.Join(t.TempDir(), "auth")}
+	if err := s.Save("lab", Profile{ClientID: "cli"}); err != nil {
+		t.Fatal(err)
+	}
+
+	secrets := make([]string, 16)
+	var wg sync.WaitGroup
+	for i := range secrets {
+		wg.Go(func() { secrets[i], _ = s.ProxySecret("lab") })
+	}
+	wg.Wait()
+
+	if slices.Sort(secrets); secrets[0] == "" || len(slices.Compact(secrets)) != 1 {
+		t.Errorf("secrets = %q, want one for all", secrets)
+	}
+}
+
+func TestANewSignInOutlivesARefreshOfTheOldOne(t *testing.T) {
+	t.Parallel()
+	s := Store{Dir: filepath.Join(t.TempDir(), "auth")}
+	if err := s.Save("lab", Profile{ClientID: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		// The test holds the lock and writes, as a refresh does.
+		unlock, err := s.lock("lab")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if err := s.Save("lab", Profile{ClientID: "new"}); err != nil {
+				t.Error(err)
+			}
+		})
+		if err := s.write("lab", Profile{ClientID: "old"}); err != nil {
+			t.Error(err)
+		}
+		unlock()
+		wg.Wait()
+
+		if p, err := s.Load("lab"); err != nil || p.ClientID != "new" {
+			t.Fatalf("profile = %+v, %v, want the new sign-in", p, err)
+		}
 	}
 }
 
