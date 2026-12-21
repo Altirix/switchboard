@@ -38,8 +38,9 @@
     let stale = null;
     const connect = () => {
       es = new EventSource(document.body.dataset.events || "/api/v1/events");
-      es.onopen = () => { setLive("live"); clearTimeout(stale); document.body.classList.remove("stale"); };
-      es.onerror = () => { setLive("reconnecting"); stale = setTimeout(() => document.body.classList.add("stale"), 10000); };
+      es.onopen = () => { setLive("live"); clearTimeout(stale); stale = null; document.body.classList.remove("stale"); };
+      // Each failed try gives an error. The first one starts the time.
+      es.onerror = () => { setLive("reconnecting"); stale ??= setTimeout(() => document.body.classList.add("stale"), 10000); };
       ["session_start", "session_end", "branch_updated", "branch_pushed", "push_refused", "project_added"].forEach((t) => es.addEventListener(t, schedule));
     };
     connect();

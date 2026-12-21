@@ -83,7 +83,7 @@ func fields(b *strings.Builder, t reflect.Type, indent string, seen []reflect.Ty
 		f := t.Field(i)
 		name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
 		switch {
-		case !f.IsExported() || name == "-":
+		case !f.IsExported() && !f.Anonymous || name == "-":
 			continue
 		case f.Anonymous && name == "" && f.Type.Kind() == reflect.Struct:
 			fields(b, f.Type, indent, seen)

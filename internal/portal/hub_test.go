@@ -3,6 +3,7 @@ package portal
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -57,8 +58,8 @@ func TestHub(t *testing.T) {
 	contains(t, hub.get("/local/api/v1/version", http.StatusOK), `"host":"local"`)
 	contains(t, hub.get("/rea/api/v1/host", http.StatusOK), `"host":"rea"`, `"kinds":[`)
 
-	// A form through the hub carries the hub's own token, and the peer audits the owner.
-	values := url.Values{"confirm": {"rea"}, "csrf": {hub.portal.token(hub.user)}}
+	// A form through the hub carries the hub's token for the peer's pages, and the peer audits the owner.
+	values := url.Values{"confirm": {"rea"}, "csrf": {hub.portal.peerToken(hub.user, hub.portal.peers()["rea"])}}
 	resp := hub.do(http.MethodPost, "/rea/drain", strings.NewReader(values.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Origin": hub.web.URL})
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/rea/drain?msg=draining" {
 		t.Fatalf("drain through the hub = %d %s", resp.StatusCode, resp.Header.Get("Location"))
@@ -306,5 +307,29 @@ func TestHostAPIGivesTheFailedReadinessChecks(t *testing.T) {
 
 	if info.Ready == nil || len(info.Ready.Warnings) != 1 || info.Ready.Warnings[0].Name != gateway.CheckRelay || info.Ready.Warnings[0].OK {
 		t.Fatalf("ready = %+v", info.Ready)
+	}
+}
+
+func TestAnUploadFormReachesAPeerThroughAHubWithoutSamples(t *testing.T) {
+	t.Parallel()
+	got := make(chan string, 1)
+	far := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got <- string(b)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(far.Close)
+	hub := newBareEnv(t, `{"notes":{`+server()+`}}`)
+	pe := hub.portal.newPeer("rea", far.URL, "", []byte("a-hub-token-of-enough-characters"))
+	hub.portal.hosts.peers.Store(&map[string]*peer{"rea": pe})
+
+	resp := hub.do(http.MethodPost, "/rea/samples?project=fw&csrf="+hub.portal.peerToken(hub.user, pe), strings.NewReader("--b\r\nfile"),
+		map[string]string{"Content-Type": "multipart/form-data; boundary=b", "Origin": hub.web.URL})
+
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("upload to a peer = %d %s", resp.StatusCode, resp.Body)
+	}
+	if body := <-got; body != "--b\r\nfile" {
+		t.Errorf("the peer got %q", body)
 	}
 }

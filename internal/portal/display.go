@@ -67,40 +67,42 @@ func (p *Portal) displaySocket(w http.ResponseWriter, r *http.Request, session, 
 		http.Error(w, "Refused: "+err.Error(), http.StatusForbidden)
 		return
 	}
-	proxy := &httputil.ReverseProxy{
+	proxy := sidecarProxy(func(ctx context.Context) (net.Conn, error) {
+		// The sidecar's socket is on the gateway's host, or on a remote runner's host over its stream.
+		return p.srv.DialSidecar(ctx, session, sidecar)
+	}, func(err error) {
+		p.opt.Log.Warn("portal display", "session", session, "sidecar", sidecar, "error", err.Error())
+	})
+	proxy.ServeHTTP(finalAnswer{w}, r)
+}
+
+// sidecarProxy passes a WebSocket on to the sidecar that dial reaches. It gives the sidecar nothing of who the owner
+// is, or of the hub, and takes only the headers of the WebSocket from it. warn gets each failure.
+func sidecarProxy(dial func(context.Context) (net.Conn, error), warn func(error)) *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.URL.Path, pr.Out.URL.RawPath = "http", "display", "/websockify", ""
 			pr.Out.Host = "localhost"
-			// The sidecar needs nothing of who the owner is, or of the hub.
-			for _, h := range []string{"Cookie", "Authorization", HeaderUser, HeaderHub, HeaderHosts, HeaderRequest} {
-				pr.Out.Header.Del(h)
-			}
+			pr.Out.Header = onlyHeaders(pr.Out.Header, toSocketHeaders)
 		},
 		Transport: &http.Transport{
 			DisableKeepAlives: true,
-			// The sidecar's socket is on the gateway's host, or on a remote runner's host over its stream.
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return p.srv.DialSidecar(ctx, session, sidecar)
-			},
+			DialContext:       func(ctx context.Context, _, _ string) (net.Conn, error) { return dial(ctx) },
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			if resp.StatusCode != http.StatusSwitchingProtocols {
 				return errNotUpgraded
 			}
-			// The portal sets the headers that protect its origin. A sidecar sets no cookie on it.
-			for _, h := range []string{"Content-Security-Policy", "X-Frame-Options", "X-Content-Type-Options", "Referrer-Policy", "Set-Cookie"} {
-				resp.Header.Del(h)
-			}
+			resp.Header = onlyHeaders(resp.Header, socketHeaders)
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			if !errors.Is(err, context.Canceled) {
-				p.opt.Log.Warn("portal display", "session", session, "sidecar", sidecar, "error", err.Error())
+				warn(err)
 			}
 			http.Error(w, "The display does not answer. Its sidecar may not run yet.", http.StatusBadGateway)
 		},
 	}
-	proxy.ServeHTTP(w, r)
 }
 
 // displayFile serves the page of a display, from view.web. rest is the escaped path under the display's folder. The
