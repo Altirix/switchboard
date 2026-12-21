@@ -851,6 +851,9 @@ in
             # The servers' files are in the group of the units.
             SupplementaryGroups = lib.optional cfg.runner.enable unitGroup;
             ExecStartPre = lib.optional cfg.runner.enable "+${shareProjects}";
+            # The first start sets the ACL of each file of the projects. On a slow disk that can take more than the 90
+            # seconds that systemd gives a start by default.
+            TimeoutStartSec = lib.mkIf cfg.runner.enable "infinity";
             StateDirectory =
               lib.optional (cfg.gateway.settings.stateDir == "/var/lib/switchboard") "switchboard"
               ++ lib.optional (

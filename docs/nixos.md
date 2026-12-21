@@ -176,7 +176,7 @@ The gateway trusts the edge by its address, such as `127.0.0.1`. The servers run
 
 The module copies the commands of each kind from `gateway.settings.kinds` into the runner's config. These are the server, the servers of the endpoints, the sidecars, the cache's builder and a render view's builder. The runner starts only these commands, with only their `env` and the gateway's `SWITCHBOARD_` variables. You write each command once, in the gateway's settings. A kind of a remote runner is not in the local runner's config.
 
-The units have the group `switchboard-units`. The gateway is in that group too, but its own group is `switchboard`. Thus no unit can open a file of the gateway through its group. The gateway shares only the folder `projects` of its state folder. At its first start, it gives that folder an ACL for `switchboard-units`. Each new file in it gets the ACL too.
+The units have the group `switchboard-units`. The gateway is in that group too, but its own group is `switchboard`. Thus no unit can open a file of the gateway through its group. The gateway shares only the folder `projects` of its state folder. At its first start, it gives that folder an ACL for `switchboard-units`. With many files on a slow disk, this can take minutes. Each new file in it gets the ACL too.
 
 The file system of the state folder must support POSIX ACLs. ext4, XFS and Btrfs do. On ZFS, set `acltype=posixacl` on the dataset first. Without ACLs, the gateway does not start, and its log says why.
 
