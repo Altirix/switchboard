@@ -49,11 +49,12 @@ func TestADanglingLinkLeadsToItsTarget(t *testing.T) {
 	e := newEnv(t)
 	a, b := e.open(), e.open()
 	e.mcp.OK("app", b, "claim_unit", `{"unit":"board:io"}`)
+	work := e.workdir(a)
 	links := map[string]string{
-		"new": "boards/io/new.kicad_pcb", "again": "new", "out": filepath.Join(t.TempDir(), "new"), "loop": "loop", "back": "boards/io",
+		"abs": work + "/boards/io/abs.kicad_pcb", "up": "boards/../../x", "new": "boards/io/new.kicad_pcb", "again": "new", "out": filepath.Join(t.TempDir(), "new"), "loop": "loop", "back": "boards/io",
 	}
 	for name, target := range links {
-		if err := os.Symlink(target, filepath.Join(e.workdir(a), name)); err != nil {
+		if err := os.Symlink(target, filepath.Join(work, name)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -61,6 +62,8 @@ func TestADanglingLinkLeadsToItsTarget(t *testing.T) {
 	for path, want := range map[string]string{
 		"new": "board:io is held", "again": "board:io is held", "out": "outside the workspace", "loop": "more than 40 links",
 		"back/../README": "goes back over a link", "boards/../new": "board:io is held", "../x": "outside the workspace",
+		"abs": "board:io is held", "up": "outside the workspace", work + "/new": "board:io is held", work + "-other/new": "outside the workspace",
+		"../" + filepath.Base(work) + "/new": "outside the workspace", work + "/../x": "outside the workspace",
 	} {
 		e.refused(a, "write", `{"path":"`+path+`","content":"x"}`, want)
 	}

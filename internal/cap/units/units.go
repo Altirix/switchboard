@@ -426,60 +426,110 @@ func unitOf(s *gateway.Session, kind, value string, list []units.Unit) (units.Un
 // server may drop "name/.." from a path before it opens it, or may leave that to the kernel. When name is a link, the
 // two are not the same file, so such a path is refused.
 func inWorkspace(work, value string) (string, error) {
-	p := value
-	if !filepath.IsAbs(p) {
-		p = work + "/" + p
+	t := tree{names: [][]string{pathParts(work)}}
+	base, err := filepath.EvalSymlinks(work)
+	if err == nil {
+		t.names = append(t.names, pathParts(base))
+		t.dir, err = os.OpenRoot(base)
 	}
-	base, err := realPath(work)
+	switch {
+	case err == nil:
+		defer func() { _ = t.dir.Close() }()
+	case !errors.Is(err, fs.ErrNotExist): // The first call of a session comes before its work tree.
+		return "", err
+	}
+	followed, err := t.follow(value)
+	if errors.Is(err, errOutside) {
+		return "", fmt.Errorf("%s is %w", value, err)
+	}
 	if err != nil {
 		return "", err
 	}
-	followed, err := realPath(p)
-	if err != nil {
-		return "", err
-	}
-	if cleaned, err := realPath(filepath.Clean(p)); err != nil || cleaned != followed {
+	if cleaned, err := t.follow(filepath.Clean(value)); err != nil || cleaned != followed {
 		return "", errors.Join(fmt.Errorf("%s goes back over a link with ../, so give the path without it", value), err)
 	}
-	rel, err := filepath.Rel(base, followed)
-	if err != nil {
-		return "", err
-	}
-	if rel = filepath.ToSlash(rel); rel == ".." || strings.HasPrefix(rel, "../") {
-		return "", fmt.Errorf("%s is outside the workspace", value)
-	}
-	return rel, nil
+	return filepath.ToSlash(followed), nil
 }
 
 // maxLinks is the most symbolic links in one path, as in the kernel.
 const maxLinks = 40
 
-// realPath follows the symbolic links of an absolute path as the kernel does when it makes a file there. So it also
-// follows a link to a file that does not exist yet: a write through that link makes the file. A part that does not
-// exist is no link. A part that the gateway cannot read is an error: it could be one.
-func realPath(p string) (string, error) {
-	resolved, links := "/", 0
-	for rest := strings.Split(p, "/"); len(rest) > 0; {
-		part := rest[0]
-		rest = rest[1:]
-		next := filepath.Join(resolved, part) // "" and "." stay, and ".." goes to the parent.
-		target, err := os.Readlink(next)
-		switch {
-		case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.EINVAL), errors.Is(err, syscall.ENOTDIR):
-			resolved = next
-			continue
-		case err != nil:
-			return "", err
+var errOutside = errors.New("outside the workspace")
+
+// tree is a work tree. dir is nil when the tree is not there yet, so it has no links. names are the parts of its absolute paths: as the config gives it, and without links.
+type tree struct {
+	dir   *os.Root
+	names [][]string
+}
+
+// pathParts splits a path, without its empty and "." parts.
+func pathParts(p string) []string {
+	return slices.DeleteFunc(strings.Split(p, "/"), func(part string) bool { return part == "" || part == "." })
+}
+
+// enter gives the parts of an absolute path under the work tree.
+func (t tree) enter(p string) ([]string, error) {
+	parts := pathParts(p)
+	for _, name := range t.names {
+		if len(parts) >= len(name) && slices.Equal(parts[:len(name)], name) {
+			return parts[len(name):], nil
 		}
-		if links++; links > maxLinks {
+	}
+	return nil, errOutside
+}
+
+// follow follows the symbolic links of a path as the kernel does when it makes a file there. So it also follows a
+// link to a file that does not exist yet: a write through that link makes the file. A part that does not exist is no
+// link. A part that the gateway cannot read is an error: it could be one. It reads nothing outside the work tree: a
+// path that leaves the tree is refused there, even if it comes back.
+func (t tree) follow(p string) (string, error) {
+	resolved, links := ".", 0
+	var rest []string
+	for next := p; ; links++ {
+		if links > maxLinks {
 			return "", fmt.Errorf("%s has more than %d links", p, maxLinks)
 		}
-		if filepath.IsAbs(target) {
-			resolved = "/"
+		parts := pathParts(next)
+		if filepath.IsAbs(next) {
+			var err error
+			if parts, err = t.enter(next); err != nil {
+				return "", err
+			}
+			resolved = "."
 		}
-		rest = append(strings.Split(target, "/"), rest...)
+		var err error
+		if resolved, next, rest, err = t.walk(resolved, append(parts, rest...)); err != nil || next == "" {
+			return resolved, err
+		}
 	}
-	return resolved, nil
+}
+
+// walk goes down the parts from a folder of the tree to the first link. It gives the place that it reached, the
+// link's target, or "" when there was no link, and the parts after the link.
+func (t tree) walk(at string, parts []string) (reached, target string, rest []string, err error) {
+	for i, part := range parts {
+		if part == ".." {
+			if at == "." {
+				return "", "", nil, errOutside
+			}
+			at = filepath.Dir(at)
+			continue
+		}
+		next := filepath.Join(at, part)
+		target, err := "", fs.ErrNotExist
+		if t.dir != nil {
+			target, err = t.dir.Readlink(next)
+		}
+		switch {
+		case err == nil:
+			return at, target, parts[i+1:], nil
+		case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.EINVAL), errors.Is(err, syscall.ENOTDIR):
+			at = next
+		default:
+			return "", "", nil, err
+		}
+	}
+	return at, "", nil, nil
 }
 
 // claimBranch gives the branch that the session's claims cover: the branch that it writes, or "" when it writes none.
