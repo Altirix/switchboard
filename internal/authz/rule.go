@@ -3,6 +3,7 @@ package authz
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -31,9 +32,11 @@ func (e usersError) Is(target error) bool { return target == ErrInvalid || targe
 func invalidUsers(format string, a ...any) error { return usersError{text: fmt.Sprintf(format, a...)} }
 
 // Problem gives why a scope with these members and profiles breaks the rule, or "". A member that the hub does not
-// know counts as one that holds data: the hub cannot show that it does not.
+// know counts as one that holds data: the hub cannot show that it does not. A member of an undeclared kind may read
+// the web or hold data, so it goes with neither, and not with another undeclared kind.
 func (a *Authz) Problem(members []Member, profiles []string) string {
-	var web, risky []string
+	var web, risky, undeclared []string
+	undeclaredKinds := map[string]bool{}
 	for _, name := range profiles {
 		pr := a.cfg.Profiles[name]
 		if pr.Web {
@@ -49,6 +52,9 @@ func (a *Authz) Problem(members []Member, profiles []string) string {
 		switch {
 		case !f.Known || !ok:
 			risky = append(risky, "project "+m.String()+" is not known to the hub")
+		case pr.Undeclared:
+			undeclared = append(undeclared, "project "+m.String())
+			undeclaredKinds["portal.peers."+m.Host+".kinds."+pr.Kind] = true
 		case pr.Web && (pr.Pushes || pr.Data):
 			// A peer can report such a kind. It breaks the rule alone.
 			web = append(web, "project "+m.String())
@@ -60,6 +66,10 @@ func (a *Authz) Problem(members []Member, profiles []string) string {
 		case pr.Data:
 			risky = append(risky, "project "+m.String()+" holds your data")
 		}
+	}
+	if len(undeclaredKinds) > 1 || len(undeclaredKinds) == 1 && len(web)+len(risky) > 0 {
+		return fmt.Sprintf("the hub's config does not say whether %s reads the web or holds your data, so a scope cannot mix it with others: set %s",
+			strings.Join(undeclared, ", "), strings.Join(slices.Sorted(maps.Keys(undeclaredKinds)), ", "))
 	}
 	if len(web) == 0 || len(risky) == 0 {
 		return ""

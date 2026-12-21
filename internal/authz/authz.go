@@ -23,6 +23,9 @@ type Project struct {
 	Pushes, Data bool
 	// Web is true when the project's kind reads the web, as a web profile does.
 	Web bool
+	// Undeclared is true for a project of a peer whose kind the hub's config does not describe. The rule then knows
+	// none of the other fields, and keeps the project apart from all that the rule is about.
+	Undeclared bool
 }
 
 // Facts is what the hub knows of one host.

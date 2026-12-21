@@ -127,12 +127,14 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `portal.trustedProxies` | Required | The addresses or CIDR prefixes of the edge |
 | `portal.host` | `local` | The name of this gateway in the portal's paths. It cannot be `api`, `static`, `hosts` or `endpoints`, because the portal uses these paths. |
 | `portal.mcpBase` | None | The address that agents use for this gateway. The portal shows `<mcpBase>/<project>/mcp`. |
+| `portal.publicNames` | None | The host names that browsers use for the portal at the edge, such as `["portal.example"]`. The portal also answers to the name in `mcpBase`, to `localhost` and to an IP address. See section 10. |
 | `portal.signOutURL` | None | The edge's sign-out address |
 | `portal.hub.address` | None | On a peer: the hub's IP address. See section 10.1. |
 | `portal.hub.tokenFile` | None | On a peer: an absolute path. The file holds the hub's token, at least 16 characters. |
 | `portal.peers.<host>.url` | None | On the hub: the address of a peer's portal, such as `http://192.0.2.14:8102`. The name is the peer's `portal.host`. |
 | `portal.peers.<host>.tokenFile` | None | On the hub: an absolute path. The file holds the token that the peer expects. |
 | `portal.peers.<host>.prefix` | `/<host>` | On the hub: the path of the peer's MCP addresses at the edge, such as `/lab`. The scope check uses it, not the peer's `mcpBase`. |
+| `portal.peers.<host>.kinds.<kind>` | None | On the hub: what a kind of the peer reads and holds, with `web`, `data` and `pushes`. The rule of scopes uses it, not the peer's report. See section 10.4. |
 | `portal.hostTokenDir` | `<stateDir>/host-tokens` | On the hub: an absolute path outside the Nix store. It holds a token file for each host that the Hosts page adds. See section 10.1. |
 | `portal.profiles.<name>` | None | On the hub: a server outside Switchboard that a scope's key may also open. It has `description`, `paths`, `web` and `data`. See section 10.4. |
 | `portal.keyHeader` | `Authorization` | On the hub: the header of the edge's check that carries the scope key. With `Authorization`, the value is `Bearer <key>`. |
@@ -549,6 +551,7 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | Rule | Detail |
 |---|---|
 | The edge | The portal answers only requests from `portal.trustedProxies`. Other requests get HTTP 403. |
+| The host name | The portal answers only to its own names: `portal.publicNames`, the name in `portal.mcpBase`, `localhost` and an IP address. Another name gets HTTP 421. Thus a site that points its own name at the portal cannot act as it. The edge must pass the browser's `Host` header on. The edge's check and a request with the hub's token need no name. |
 | The user | The edge sends the signed-in user in `X-Forwarded-User`. A request without it gets HTTP 401. |
 | Changes from the API | A change needs the `X-Portal-Request: 1` header. Its `Origin` or `Referer` must name the portal's host. |
 | Changes from a page | A form sends a token for the user. Its `Origin` or `Referer` must name the portal's host. |
@@ -635,7 +638,7 @@ openssl rand -hex 32 > /var/lib/switchboard-host-tokens/tools
 | A bad file | The add or the change is refused with the reason. A file that goes bad later shows "Token file" and the reason on the Hosts page and the overview. The hub then does not call the host. |
 | The name | The peer's `portal.host`. Not the name of a Nix peer, not this host's own, and not `api`, `static`, `hosts` or `endpoints`. |
 | The address | `http` or `https` with a host, and no user, path or query. `portal.peers` has the same rule. |
-| Change | A new address, a new token file, or both. An empty field keeps the old value. The token file must be good, also the old one. |
+| Change | A new address, a new token file, or both. An empty field keeps the old value. But a new address needs the token file named again, because the hub sends its token there. The token file must be good, also the old one. |
 | Nix peers | They show "Managed by Nix" and have no forms. Their tokens come from `portal.peers.<host>.tokenFile`, as before. A saved host with the name of a later Nix peer is left out, with a warning in the log. |
 
 The API is `GET` and `POST /api/v1/hosts`, then `PUT` and `DELETE /api/v1/hosts/<host>`. The body of `POST` is `{"name", "url", "tokenFile"}`, and of `PUT` is `{"url", "tokenFile"}`. `GET` gives the token file of each host that the portal added. The audit records `host.create`, `host.replace` and `host.remove`. A replace names what changed, `new url` or `new token file`.
@@ -798,6 +801,25 @@ kind has `web` set reads the web as a `web` profile does (0.8). Thus the rule co
 | A `data` profile | An agent could send private data to the web |
 | A project whose kind uses the `relay` capability | An agent could push untrusted web content to git |
 | A project whose kind has `data` set | An agent could send private data to the web |
+
+A peer runs hostile samples, so the hub does not take these facts from it. The hub's own config says what each kind of a peer reads and holds:
+
+```json
+"peers": {
+  "tools": {
+    "url": "http://192.0.2.14:8102",
+    "tokenFile": "/run/secrets/portal-peer-tools",
+    "kinds": {"browser": {"web": true}, "notes": {"data": true}, "firmware": {"pushes": true}, "calc": {}}
+  }
+}
+```
+
+| A kind of a peer | In the rule |
+|---|---|
+| In `portal.peers.<host>.kinds` | Has what the hub's config says. `{}` means none of the three. |
+| Not there, such as each kind of a host from the Hosts page | Can be in a scope alone, or with projects and profiles that the rule is not about. It cannot be with web reading, private data, git, or another such kind. |
+
+The peer still names its projects and the kind of each one.
 
 The portal refuses such a scope and says why. A config change can break the rule for a scope that exists. Then the check opens none of the scope's profiles, but still its projects. When its projects alone break the rule, as after a kind becomes `web`, the check opens nothing of the scope. The scope's page and the overview show the problem. A profile that left the config is not opened either.
 
