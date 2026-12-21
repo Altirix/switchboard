@@ -54,7 +54,6 @@ type Scope struct {
 	Hash     string    `json:"hash"`
 	Created  time.Time `json:"created"`
 	LastUsed time.Time `json:"lastUsed,omitzero"`
-	sum      [sha256.Size]byte
 }
 
 // clone gives a copy of sc that shares no slice or map with it.
@@ -130,8 +129,7 @@ func (b *book) index() error {
 		if err != nil || len(sum) != sha256.Size {
 			return fmt.Errorf("scopes: scope %s has a bad hash", sc.Name)
 		}
-		sc.sum = [sha256.Size]byte(sum)
-		b.byHash[sc.sum] = sc
+		b.byHash[[sha256.Size]byte(sum)] = sc
 	}
 	return nil
 }
