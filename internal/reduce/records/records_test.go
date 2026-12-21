@@ -76,3 +76,16 @@ func TestParseAndLines(t *testing.T) {
 		t.Errorf("a bad line = %v", err)
 	}
 }
+
+// A value is as long as a tool call allows, and Parse must read each line that Lines writes. Else one record stops
+// every merge.
+func TestParseReadsALongRecord(t *testing.T) {
+	t.Parallel()
+	list := []Record{rec("a/1", "0x10", strings.Repeat("x", 2<<20), "a", "u", 1)}
+
+	got, err := Parse("f", Lines(list))
+
+	if err != nil || len(got) != 1 || got[0].Value != list[0].Value {
+		t.Errorf("Parse = %d records, %v", len(got), err)
+	}
+}

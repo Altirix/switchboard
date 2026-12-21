@@ -339,21 +339,43 @@ func TestWriteStaysInTheWorkTree(t *testing.T) {
 	}
 }
 
+func TestAVersionThatGitCannotReadLeavesTheWorkTree(t *testing.T) {
+	t.Parallel()
+	dir, work := t.TempDir(), t.TempDir()
+	gittest.Run(t, dir, "init", "--quiet", "--bare", "c.git")
+	cache := filepath.Join(dir, "c.git")
+	id := strings.TrimSpace(gittest.Run(t, dir, "--git-dir", cache, "hash-object", "-w", "--stdin"))
+	if err := os.WriteFile(filepath.Join(work, "a.yaml"), []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	files := map[string]entry{"a.yaml": {id: id}, "b.yaml": {id: strings.Repeat("1", 40)}}
+
+	err = write(t.Context(), gitx.Git{}, cache, root, []string{"a.yaml", "b.yaml"}, files)
+
+	if b, readErr := root.ReadFile("a.yaml"); err == nil || readErr != nil || string(b) != "mine" {
+		t.Errorf("write = %v; the file of the session is now %q, %v", err, b, readErr)
+	}
+}
+
 func TestPublishKeepsGoneFiles(t *testing.T) {
 	t.Parallel()
 	c := &Capability{Now: time.Now}
 	st := &State{Format: 1, Next: 1}
-	u := units.Unit{ID: "iface:a", Paths: []string{"i/"}}
-	base := func(units.Unit) map[string]entry { return map[string]entry{"i/a": {id: "1"}, "i/b": {id: "2"}} }
+	base := map[string]string{"i/a": "1", "i/b": "2"}
 	ev := gateway.Event{Branch: "agent/x", Commit: strings.Repeat("f", 40)}
-	if _, ok := c.publish(st, u, map[string]entry{"i/a": {id: "1"}, "i/b": {id: "2"}}, ev, base); ok {
+	if _, ok := c.publish(st, "iface:a", map[string]string{"i/a": "1", "i/b": "2"}, ev, base); ok {
 		t.Error("the base branch's files are no new version")
 	}
-	n, ok := c.publish(st, u, map[string]entry{"i/a": {id: "3"}}, ev, base)
+	n, ok := c.publish(st, "iface:a", map[string]string{"i/a": "3"}, ev, base)
 	if !ok || n != (Stale{Shared: "iface:a", From: 0, To: 1}) || !slices.Equal(st.Units["iface:a"].Gone, []string{"i/b"}) {
 		t.Errorf("version 1 = %+v, %+v", n, st.Units["iface:a"])
 	}
-	n, ok = c.publish(st, u, map[string]entry{"i/b": {id: "4"}}, ev, base)
+	n, ok = c.publish(st, "iface:a", map[string]string{"i/b": "4"}, ev, base)
 	if !ok || n.To != 2 || !slices.Equal(st.Units["iface:a"].Gone, []string{"i/a"}) {
 		t.Errorf("version 2 = %+v, %+v", n, st.Units["iface:a"])
 	}
@@ -447,5 +469,21 @@ func TestTheNextHolderOfASharedUnitCannotUndoItsVersion(t *testing.T) {
 	e.mcp.OK("app", b, "workspace_save", `{"message":"v2"}`)
 	if v := e.saved().Units["iface:a"]; v == nil || v.Number != 2 {
 		t.Errorf("after sync_shared = %+v", v)
+	}
+}
+
+// A new version can come while sync_shared writes the one before it. The unit then still needs the new one.
+func TestASyncOfAnOldVersionKeepsTheStaleMark(t *testing.T) {
+	t.Parallel()
+	st := &State{Units: map[string]*Version{"iface:a": {Number: 2}}}
+	st.mark("board:io", "iface:a", 0, 2)
+
+	changed := st.took([]string{"board:io"}, "iface:a", 1, "agent/x")
+
+	if changed || len(st.Stale["board:io"]) != 1 || len(st.Units["iface:a"].Branches) != 0 {
+		t.Errorf("after a sync of version 1, changed %v: %+v, %+v", changed, st.Stale, st.Units["iface:a"])
+	}
+	if !st.took([]string{"board:io"}, "iface:a", 2, "agent/x") || len(st.Stale) != 0 {
+		t.Errorf("after a sync of version 2 = %+v", st.Stale)
 	}
 }
