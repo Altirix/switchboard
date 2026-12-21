@@ -453,3 +453,21 @@ func TestTheLogHasAFailureOfTheProviderButNotAnAgentThatLeft(t *testing.T) {
 		})
 	}
 }
+
+func TestAFloodDuringAnOutageOfTheProviderDoesNotFillTheLog(t *testing.T) {
+	t.Parallel()
+	r := newIdentityRig(t, hosts())
+	r.idp.status = http.StatusInternalServerError
+	var log bytes.Buffer
+	r.cfg.Identity.Log = slog.New(slog.NewTextHandler(&log, nil))
+
+	for range failBurst + 10 {
+		if w := r.checkToken("t", "/lab/app/mcp"); w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("check = %d", w.Code)
+		}
+	}
+
+	if n := strings.Count(log.String(), "gave no answer"); n != failBurst {
+		t.Errorf("%d lines in the log, want %d", n, failBurst)
+	}
+}

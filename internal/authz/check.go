@@ -186,7 +186,8 @@ func (a *Authz) serveToken(w http.ResponseWriter, r *http.Request, token, path s
 	case errors.Is(err, errToken):
 		a.failed(w, errToken.Error(), now)
 	case err != nil:
-		if r.Context().Err() == nil {
+		// The limit bounds the log only: the token may be a good one, so its answer stays the same.
+		if r.Context().Err() == nil && a.fails.allow(now) {
 			a.cfg.Identity.Log.Error("the identity provider gave no answer about a token", "error", err.Error())
 		}
 		answer(w, http.StatusServiceUnavailable, map[string]string{"error": "the identity provider gave no answer: try again later"})
