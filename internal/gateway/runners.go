@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/child"
+	"github.com/Altirix/switchboard/internal/jsonrpc"
 	"github.com/Altirix/switchboard/internal/logtext"
 	"github.com/Altirix/switchboard/internal/remote"
 	"github.com/Altirix/switchboard/internal/runner"
@@ -340,7 +341,7 @@ func (s *Server) probeRemote(ctx context.Context, h remote.Hello, c *remote.Clie
 				continue
 			}
 			pctx, cancel := context.WithTimeout(ctx, remoteProbeTimeout)
-			r, err := remoteProbe(pctx, c, k, epName)
+			r, err := s.remoteProbe(pctx, c, k, epName)
 			cancel()
 			if err != nil {
 				s.opt.Log.Error("probe", "kind", kind, "endpoint", epName, "runner", h.Name, "error", err.Error())
@@ -356,14 +357,20 @@ func (s *Server) probeRemote(ctx context.Context, h remote.Hello, c *remote.Clie
 // remoteProbeTimeout bounds the probe of one remote kind.
 const remoteProbeTimeout = 2 * time.Minute
 
-func remoteProbe(ctx context.Context, c *remote.Client, k *kindState, endpoint string) (probeResult, error) {
+func (s *Server) remoteProbe(ctx context.Context, c *remote.Client, k *kindState, endpoint string) (probeResult, error) {
 	grace := time.Duration(k.StopGrace)
-	proc, err := c.Start(ctx, remote.StartRequest{Kind: k.name, Probe: true, Endpoint: endpoint, Grace: grace}, child.Spec{})
+	proc, err := startServer(s.answerServer, func(onMessage func(jsonrpc.Message)) (*child.Process, error) {
+		srv, err := c.Start(ctx, remote.StartRequest{Kind: k.name, Probe: true, Endpoint: endpoint, Grace: grace}, child.Spec{OnMessage: onMessage})
+		if err != nil {
+			return nil, err
+		}
+		return srv.Process, nil
+	})
 	if err != nil {
 		return probeResult{}, err
 	}
 	defer proc.Stop(grace)
-	return probeCalls(ctx, proc.Process)
+	return probeCalls(ctx, proc)
 }
 
 // ownServer reports whether the kind's endpoint runs a server of its own on the kind's runner, as the runner said when

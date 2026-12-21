@@ -95,7 +95,9 @@ func (s *Server) probeEndpoint(ctx context.Context, k *kindState, ep *endpoint) 
 		}()
 	}
 	argv, env := pl.Expand(ep.server.Command, ep.server.Env)
-	proc, err := child.Start(child.Spec{Path: argv[0], Args: argv[1:], Dir: work, Env: env, Stderr: stderr})
+	proc, err := startServer(s.answerServer, func(onMessage func(jsonrpc.Message)) (*child.Process, error) {
+		return child.Start(child.Spec{Path: argv[0], Args: argv[1:], Dir: work, Env: env, Stderr: stderr, OnMessage: onMessage})
+	})
 	if err != nil {
 		return probeResult{}, err
 	}

@@ -383,3 +383,21 @@ func TestEndRunsOnce(t *testing.T) {
 		t.Errorf("%d end entries, want 1:\n%s", n, log.String())
 	}
 }
+
+// MCP lets a server ping its client before the handshake ends. The gateway is that client, at the probe and in a
+// session.
+func TestAServerThatPingsBeforeTheHandshakeStarts(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *Config, _ *Options) {
+		editKind(c, func(k *Kind) {
+			k.Server.Env = map[string]string{testmcp.EnvVar: testmcp.ModePingInit}
+			k.CallTimeout = conf.Duration(wait)
+		})
+	})
+
+	m := e.tool(e.open(), "whoami")
+
+	if m.Error != nil {
+		t.Fatalf("whoami = %+v", m)
+	}
+}
