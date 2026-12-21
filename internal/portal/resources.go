@@ -247,10 +247,12 @@ func buildChart(v resourceView, since, now time.Time, cpu bool) chart {
 	for i, name := range names {
 		line := chartLine{Name: name, Class: "s" + strconv.Itoa(i+1)}
 		c.class[name] = line.Class
+		var points strings.Builder
 		for _, pt := range lines[name] {
-			line.Points += fmt.Sprintf("%.1f,%.1f ", x(pt.At), y(value(pt)))
+			fmt.Fprintf(&points, "%.1f,%.1f ", x(pt.At), y(value(pt)))
 			line.LabelX, line.LabelY = x(pt.At)+6, y(value(pt))
 		}
+		line.Points = points.String()
 		c.Lines = append(c.Lines, line)
 	}
 	c.EndLabels = len(c.Lines) <= 4
