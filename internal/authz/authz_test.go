@@ -221,7 +221,7 @@ func TestCleanPath(t *testing.T) {
 	for raw, want := range map[string]string{
 		"/lab/app/mcp": "/lab/app/mcp", "/lab/app/mcp?a=b": "/lab/app/mcp", "/lab/a%20b": "/lab/a b",
 		"/lab//app": "", "/lab/./app": "", "/lab/../app": "", "/lab/%2e%2e/app": "", `/lab\app`: "", "/lab/%00": "", "/lab/%zz": "",
-		"/lab/..app/x": "/lab/..app/x",
+		"/lab/..app/x": "/lab/..app/x", "/docs/secret#/read": "", "/lab/a%23b": "/lab/a#b", "/lab/app?a#b": "/lab/app",
 	} {
 		if got := cleanPath(raw); got != want {
 			t.Errorf("cleanPath(%q) = %q, want %q", raw, got, want)

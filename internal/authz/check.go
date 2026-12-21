@@ -57,12 +57,12 @@ func (l *failLimiter) allow(now time.Time) bool {
 }
 
 // cleanPath gives the path of the edge's original URI without its query, or "" when it is not a clean path. The
-// check refuses a path with a dot segment, an empty segment, a backslash or a NUL: a server behind the edge may
-// read it as another path.
+// check refuses a path with a dot segment, an empty segment, a backslash, a NUL or a bare "#": a server behind the
+// edge may read it as another path. nginx cuts a path at "#", but sends the whole path to the check.
 func cleanPath(raw string) string {
 	raw, _, _ = strings.Cut(raw, "?")
 	path, err := url.PathUnescape(raw)
-	if err != nil || strings.Contains(path, "//") || strings.ContainsAny(path, "\\\x00") {
+	if err != nil || strings.Contains(raw, "#") || strings.Contains(path, "//") || strings.ContainsAny(path, "\\\x00") {
 		return ""
 	}
 	for seg := range strings.SplitSeq(path, "/") {
