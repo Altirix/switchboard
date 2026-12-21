@@ -1,0 +1,47 @@
+package portal
+
+import (
+	"net/http"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestTheDownloadsOfAPeersPagesGiveThePeersFiles(t *testing.T) {
+	t.Parallel()
+	token := hubToken(t, strings.Repeat("t", 32))
+	hub, rea := hubAndPeer(t, token, token)
+	for e, content := range map[*env]string{hub: "of the hub", rea: "of the peer"} {
+		e.addProject("app", "eda")
+		if _, _, err := e.portal.store.Put("app", "fw.bin", "owner", strings.NewReader(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	x, err := rea.portal.store.Get("app", "fw.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rea.seedRepo("app", map[string]string{"notes/" + x.SHA256[:8] + "/clock.md": "the peer's note"}, nil)
+
+	sample := "/rea/samples/" + x.SHA256 + "?project=app&name=fw.bin"
+	evidence := "/rea/evidence?project=app&name=fw.bin&sample=" + x.SHA256
+
+	if got := hub.get(hrefOf(t, hub.get(sample, http.StatusOK), "Download"), http.StatusOK); got != "of the peer" {
+		t.Errorf("the download on the peer's sample page = %q", got)
+	}
+	page := hub.get(evidence, http.StatusOK)
+	if got := hub.get(hrefOf(t, page, "Download"), http.StatusOK); got != "the peer's note" {
+		t.Errorf("the download on the peer's evidence page = %q", got)
+	}
+	contains(t, hub.get(hrefOf(t, page, "Download JSON"), http.StatusOK), "/clock.md")
+}
+
+// hrefOf gives the address of the link with a text.
+func hrefOf(t *testing.T, page, text string) string {
+	t.Helper()
+	m := regexp.MustCompile(`<a [^>]*href="([^"]*)"[^>]*>` + text + `</a>`).FindStringSubmatch(page)
+	if m == nil {
+		t.Fatalf("the page has no link %q", text)
+	}
+	return strings.ReplaceAll(m[1], "&amp;", "&")
+}

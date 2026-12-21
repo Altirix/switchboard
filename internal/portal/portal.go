@@ -381,7 +381,8 @@ func (p *Portal) recordAs(actor string, e gateway.AuditEntry, result string, err
 	return err
 }
 
-// link is a path of a page under the portal's host.
+// link is a path under the portal's host: of a page, or of the API that a page links to. The hub passes it on to the
+// right peer.
 func (p *Portal) link(path string) string {
 	return "/" + p.cfg.Host + path
 }
