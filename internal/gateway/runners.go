@@ -16,6 +16,7 @@ import (
 	"github.com/Altirix/switchboard/internal/logtext"
 	"github.com/Altirix/switchboard/internal/remote"
 	"github.com/Altirix/switchboard/internal/runner"
+	"github.com/Altirix/switchboard/internal/sidecar"
 )
 
 // This file is the gateway's side of the remote runners (docs/design.md, section 6.6): the listener that they dial,
@@ -562,26 +563,25 @@ func (r *remoteRunners) readiness() []Check {
 
 // DialSidecar connects to the socket of a sidecar of a live session: on the gateway's host, or over a stream of the
 // session's remote runner. The portal carries a display's WebSocket on it.
-func (s *Server) DialSidecar(ctx context.Context, session, sidecar string) (net.Conn, error) {
+func (s *Server) DialSidecar(ctx context.Context, session, name string) (net.Conn, error) {
 	sess := s.session(session)
 	if sess == nil {
 		return nil, ErrNoSession
 	}
-	if !runner.ShortName(sidecar) {
+	if !runner.ShortName(name) {
 		// The name builds a socket's path: it must not leave the session's folder of sockets.
-		return nil, fmt.Errorf("sidecar %q: not a sidecar's name", sidecar)
+		return nil, fmt.Errorf("sidecar %q: not a sidecar's name", name)
 	}
 	k := sess.project.kind
 	if k.runner == "" {
 		// The gateway's own sidecars, and those of the runner of its host, have their sockets in its state folder.
-		var d net.Dialer
-		return d.DialContext(ctx, "unix", runner.SocketPath(runner.SocketDir(s.cfg.StateDir, session), sidecar))
+		return sidecar.Dial(ctx, runner.SocketPath(runner.SocketDir(s.cfg.StateDir, session), name))
 	}
 	c, err := s.runners.client(k.runner)
 	if err != nil {
 		return nil, err
 	}
-	return c.View(ctx, session, sidecar)
+	return c.View(ctx, session, name)
 }
 
 // BuildRunner runs a build on the runner of the gateway's host, and gives the builder's exit code.
