@@ -171,6 +171,7 @@ func (r *Relay) Run(ctx context.Context) error {
 		}
 		for _, c := range cmds {
 			if !r.handle(ctx, c) {
+				r.wait(ctx, "the command stays in the outbox", fmt.Errorf("command %d has no report", c.ID))
 				after = 0
 				break
 			}
@@ -371,13 +372,15 @@ func (r *Relay) commands(ctx context.Context, after int64) ([]relayapi.Command, 
 	return c.Commands, err
 }
 
-// report sends a report to the gateway. It tells whether the gateway took it.
+// report sends a report to the gateway. It tells whether the relay is done with it: the gateway took it, or answered
+// 404. Then the project does not use the relay any more, so no report can ever answer, and the next commands go on.
 func (r *Relay) report(ctx context.Context, rep relayapi.Report) bool {
 	b, _ := json.Marshal(rep) // A Report holds only strings and numbers, so it always encodes.
 	resp, err := r.do(ctx, http.MethodPost, "/v1/reports", bytes.NewReader(b))
 	if err != nil {
 		r.log.Warn("cannot report to the gateway", "type", rep.Type, "project", rep.Project, "error", err.Error())
-		return false
+		se, ok := errors.AsType[*StatusError](err)
+		return ok && se.Status == http.StatusNotFound
 	}
 	_ = resp.Body.Close()
 	return true
