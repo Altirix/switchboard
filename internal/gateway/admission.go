@@ -225,16 +225,22 @@ func (s *Server) Drained(project string) DrainStatus {
 	if project == "" {
 		return DrainStatus{Draining: s.draining, Live: len(s.sessions), Parked: len(s.parked)}
 	}
-	d := DrainStatus{Draining: s.draining || s.drainingProjects[project], HostDrains: s.draining}
+	live, parked := s.countIn(project)
+	return DrainStatus{Draining: s.draining || s.drainingProjects[project], HostDrains: s.draining, Live: live, Parked: parked}
+}
+
+// countIn counts the live and the parked sessions of a project. It needs s.mu. It compares names, not pointers: a
+// session keeps the project as it was when the session started, and an edit puts a new one in the table.
+func (s *Server) countIn(project string) (live, parked int) {
 	for _, sess := range s.sessions {
 		if sess.project.Name == project {
-			d.Live++
+			live++
 		}
 	}
 	for _, info := range s.parked {
 		if info.Project == project {
-			d.Parked++
+			parked++
 		}
 	}
-	return d
+	return live, parked
 }

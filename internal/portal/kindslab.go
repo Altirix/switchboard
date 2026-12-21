@@ -87,13 +87,7 @@ func labViews(hosts []hostRow) []labView {
 			}
 			row := labView{viewRow: viewRow{Kind: k.Name, ViewConfig: k.View}, Host: h.Name, Down: h.Down != ""}
 			for _, s := range h.Info.Sessions {
-				if s.Kind != k.Name {
-					continue
-				}
-				row.Sessions = append(row.Sessions, s.SessionInfo)
-				if k.View.PerSession() && hasDisplay(s.SessionInfo) {
-					row.Live = append(row.Live, s.SessionInfo)
-				}
+				row.add(s.SessionInfo)
 			}
 			rows = append(rows, row)
 		}

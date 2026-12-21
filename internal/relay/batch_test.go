@@ -1,35 +1,42 @@
 package relay
 
 import (
+	"bufio"
+	"io"
+	"slices"
 	"strings"
 	"testing"
-
-	"github.com/Altirix/switchboard/internal/gate"
 )
 
-// splitBatch reads only what cat-file --batch gave for the asked objects, and refuses output that does not match the
-// sizes that git gave before.
-func TestSplitBatch(t *testing.T) {
+// readBatch takes only what cat-file --batch gives for the asked objects, whole.
+func TestReadBatch(t *testing.T) {
 	t.Parallel()
-	maxTarget := strings.Repeat("t", gate.MaxSymlinkTarget)
 	for name, tc := range map[string]struct {
 		out  string
-		size int64
-		want string
-		ok   bool
+		want []string
+		err  string
 	}{
-		"a target":            {"a blob 3\nabc\n", 3, "abc", true},
-		"an empty target":     {"a blob 0\n\n", 0, "", true},
-		"the longest target":  {"a blob 4096\n" + maxTarget + "\n", gate.MaxSymlinkTarget, maxTarget, true},
-		"another object":      {"b blob 3\nabc\n", 3, "", false},
-		"a negative size":     {"a blob 3\nabc\n", -1, "", false},
-		"a target too long":   {"a blob 4097\n" + maxTarget + "t\n", gate.MaxSymlinkTarget + 1, "", false},
-		"no new line at last": {"a blob 3\nabc", 3, "", false},
-		"output cut short":    {"a blob 3\nab", 3, "", false},
+		"two objects":         {"a blob 3\nabc\nb blob 0\n\n", []string{"abc", ""}, ""},
+		"content with lines":  {"a blob 9\nb blob 1\n\nb blob 1\nx\n", []string{"b blob 1\n", "x"}, ""},
+		"another object":      {"b blob 3\nabc\n", nil, "unexpected"},
+		"a missing object":    {"a missing\n", nil, "unexpected"},
+		"a size of no number": {"a blob x\nabc\n", nil, "invalid syntax"},
+		"no new line at last": {"a blob 3\nabc", nil, "does not have 3 bytes"},
+		"output cut short":    {"a blob 3\nab", nil, "does not have 3 bytes"},
+		"longer than said":    {"a blob 3\nabcd\n", nil, "does not have 3 bytes"},
+		"no second object":    {"a blob 3\nabc\n", nil, "EOF"},
 	} {
-		got, err := splitBatch(tc.out, []string{"a"}, map[string]int64{"a": tc.size})
-		if (err == nil) != tc.ok || got["a"] != tc.want {
-			t.Errorf("%s: got %q, %v", name, got["a"], err)
+		var got []string
+		err := readBatch(bufio.NewReader(strings.NewReader(tc.out)), []string{"a", "b"}, func(_ int, content io.Reader) error {
+			b, err := io.ReadAll(content)
+			got = append(got, string(b))
+			return err
+		})
+		switch {
+		case tc.err == "" && (err != nil || !slices.Equal(got, tc.want)):
+			t.Errorf("%s: got %q, %v", name, got, err)
+		case tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)):
+			t.Errorf("%s: err = %v, want %q", name, err, tc.err)
 		}
 	}
 }

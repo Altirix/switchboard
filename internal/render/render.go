@@ -29,14 +29,6 @@ import (
 	"github.com/Altirix/switchboard/internal/runner"
 )
 
-// The states of a render.
-const (
-	StateNone     = build.StateNone
-	StateBuilding = build.StateBuilding
-	StateReady    = build.StateReady
-	StateFailed   = build.StateFailed
-)
-
 // Render is the state of one commit's images.
 type Render struct {
 	Commit string `json:"commit"`
@@ -57,9 +49,6 @@ type Manifest struct {
 	Files   map[string]string `json:"files"`
 	Bytes   int64             `json:"bytes"`
 }
-
-// ManifestFile is the name of a render's manifest.
-const ManifestFile = build.ManifestFile
 
 // Types gives the Content-Type of each image file that a render view shows, by extension.
 var Types = map[string]string{
@@ -177,7 +166,7 @@ func (m *Manager) Image(ctx context.Context, p gateway.Project, commit, name str
 	dir := m.dir(p, v, commit)
 	st := m.State(dir)
 	ctype := Types[strings.ToLower(path.Ext(name))]
-	if _, listed := st.Files[name]; st.State != StateReady || !listed || ctype == "" {
+	if _, listed := st.Files[name]; st.State != build.StateReady || !listed || ctype == "" {
 		return "", "", fmt.Errorf("%w: no image %q in the render of %s", ErrNotFound, name, commit)
 	}
 	return filepath.Join(dir, filepath.FromSlash(name)), ctype, nil

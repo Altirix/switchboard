@@ -128,9 +128,10 @@ func (g Git) RunInput(ctx context.Context, dir string, extra []string, stdin io.
 	return out.String(), err
 }
 
-// Stream runs git in dir and writes its standard output to stdout, for output too large to hold, such as a blob.
-func (g Git) Stream(ctx context.Context, dir string, stdout io.Writer, args ...string) error {
-	return g.run(ctx, dir, nil, nil, stdout, args)
+// Stream runs git in dir with standard input, and writes its standard output to stdout, for output too large to hold,
+// such as blobs.
+func (g Git) Stream(ctx context.Context, dir string, stdin io.Reader, stdout io.Writer, args ...string) error {
+	return g.run(ctx, dir, nil, stdin, stdout, args)
 }
 
 // run runs one git command. git runs in its own process group: when ctx ends, the whole group is killed, so a child

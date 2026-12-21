@@ -1,6 +1,7 @@
 package units
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,12 +37,8 @@ func (c *Capability) plan(ctx context.Context, s *gateway.Session, raw json.RawM
 	if err != nil {
 		return "", err
 	}
-	lead := false
-	if err := c.m.read(ctx, s.Project().Name, func(t *Table) { lead = t.IsLead(s.ID()) }); err != nil {
-		return "", err
-	}
-	if !lead {
-		return "", errNotLead
+	if lead, err := c.m.IsLead(ctx, s); err != nil || !lead {
+		return "", cmp.Or(err, errNotLead)
 	}
 	list, err := c.m.Units(ctx, s.Project())
 	if err != nil {

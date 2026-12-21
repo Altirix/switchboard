@@ -373,6 +373,8 @@ The gateway adds these variables to the kind's `env`:
 | `SWITCHBOARD_SAMPLES` | The project's samples folder. Its files are read-only. |
 | `SWITCHBOARD_ENDPOINT` | The session's endpoint. A session at `/<project>/mcp` does not get it. See section 3.2. |
 
+A variable in the kind's own `env` wins over the gateway's variable of the same name.
+
 ### 6.1 Scratch
 
 The work directory is empty at the start. The end path deletes it.
@@ -457,6 +459,7 @@ To stop a server, the gateway closes its input and waits for `stopGrace`. Then i
 | -32008 | The replies of the POST passed 16 MiB, so this request did not run |
 | -32009 | The client has `maxSessionsPerClient` sessions |
 | -32010 | The kind's remote runner is not connected, or its probe has not finished. Try again later. Also each call of a session while its runner is away (section 16.2). |
+| -32011 | The scope does not hold the project (section 10.4), or the request has no scope and needs one. The HTTP status is 403. |
 
 ## 9. Samples
 
@@ -827,7 +830,9 @@ proxy_cache_path /var/cache/nginx/scope keys_zone=scope:1m max_size=10m inactive
 location /lab/ {
     auth_request /_scope;
     auth_request_set $scope $upstream_http_x_switchboard_scope;
+    auth_request_set $sb_user $upstream_http_x_switchboard_user;
     proxy_set_header X-Switchboard-Scope $scope;
+    proxy_set_header X-Switchboard-User $sb_user;
     proxy_pass http://192.0.2.10:8411/;
 }
 
@@ -845,17 +850,7 @@ location = /_scope {
 
 Set the edge's own `proxy_set_header X-Switchboard-Scope` on each MCP location, so that an agent cannot send its own.
 Do the same for `X-Switchboard-User`. The check sends it empty for a key, so the edge replaces an agent's own copy.
-
-```nginx
-location /lab/ {
-    auth_request /_scope;
-    auth_request_set $scope $upstream_http_x_switchboard_scope;
-    auth_request_set $sb_user $upstream_http_x_switchboard_user;
-    proxy_set_header X-Switchboard-Scope $scope;
-    proxy_set_header X-Switchboard-User $sb_user;
-    proxy_pass http://192.0.2.10:8411/;
-}
-```
+Without it, an agent with a key can name any user in the audit. It can also fill another user's session limit.
 
 In the `/_scope` location, also clear the identity headers. Then an agent cannot send them to the check:
 
@@ -886,12 +881,22 @@ as before. Thus an edge path that passes an agent's headers on cannot let the ag
 | 200, with `X-Switchboard-Scope` and `X-Switchboard-User` | The grant holds `sb`, and a scope of the user opens the path. With one `sb:<name>` in the grant, only that scope can open it. Of several scopes, the first by name wins. |
 | 401, with `WWW-Authenticate: Bearer scope="sb"` | No valid user, a user header that comes twice, or a grant without `sb`. A key of an `oauthOnly` scope gets 401 too. |
 | 403 | No scope of the user opens the path, or the grant names more than one `sb:<name>`. |
+| 403 | The grant names no `sb:<name>`, and the user's scopes together mix web reading with data or git. |
 
-Each request has one scope only. So the rule of scopes holds for each request, also for a user of several scopes.
+Each request has one scope only. But a token that names no scope reaches each scope of its user, one for each request.
+So one agent could read the web with one request and reach your data with the next. Thus the rule of scopes also
+holds for all the scopes of a user together. When they break it, the token must name one scope with `sb:<name>`.
+Give the provider a scope map for each such `sb:<name>`, or give the agent a key.
 
 agentgateway can do the check with its HTTP `extAuthz` policy. Check that your version has these fields:
 
 ```yaml
+jwtAuth:
+  mode: strict
+  issuer: https://idp.example/oauth2/openid/switchboard
+  audiences: [switchboard]
+  jwks:
+    url: https://idp.example/oauth2/openid/switchboard/public_key.jwk
 extAuthz:
   host: 192.0.2.10:8413
   protocol:
@@ -907,6 +912,8 @@ extAuthz:
       - x-switchboard-user
 ```
 
+Set `mode: strict`, the issuer and the audience of the client. The check trusts the subject that the edge sends, and
+it does not know the issuer. So a token of another client or another provider must not reach it.
 By default the HTTP protocol sends only `Authorization` to the check. Thus an agent's own identity headers do not
 reach it. The check sets `X-Switchboard-Scope` and `X-Switchboard-User` on each 200, the user also when it is empty.
 `includeResponseHeaders` then replaces an agent's own copies. Do not remove these headers with
@@ -925,12 +932,12 @@ Each gateway checks again, in case the edge is wrong. The hub sends each gateway
 |---|---|
 | `X-Switchboard-Scope` from `trustedProxies`, for a scope that holds the project | The session's client is `scope:<name>`. It counts for `maxSessionsPerClient`, and the audit names the actor `scope:<name>`. |
 | `X-Switchboard-User` with a scope, from `trustedProxies` | The audit names the user in `user`, beside the actor. With `sessionsPerClientBy` `user`, the user's sessions count together for `maxSessionsPerClient`. Without a scope, the gateway ignores it. |
-| `X-Switchboard-Scope` from `trustedProxies`, for a scope without the project, at its address or an endpoint | HTTP 403 with code -32010 |
+| `X-Switchboard-Scope` from `trustedProxies`, for a scope without the project, at its address or an endpoint | HTTP 403 with code -32011 |
 | No `X-Switchboard-Scope` from `trustedProxies`, with `scopes` `optional` | As without scopes |
-| Any request from another address, when `trustedProxies` is set | HTTP 403 with code -32010, also with `scopes` `optional` |
-| No `X-Switchboard-Scope`, with `scopes` `required` | HTTP 403 with code -32010 |
+| Any request from another address, when `trustedProxies` is set | HTTP 403 with code -32011, also with `scopes` `optional` |
+| No `X-Switchboard-Scope`, with `scopes` `required` | HTTP 403 with code -32011 |
 | `X-Switchboard-Scope` from another address, when `trustedProxies` is empty | Ignored, as `X-MCP-Client` is |
-| A request for a session with another scope, or with none | HTTP 403 with code -32010 |
+| A request for a session with another scope, or with none | HTTP 403 with code -32011 |
 
 When a scope no longer holds a project, its sessions of that project end with the reason `scope changed`. A removed project leaves its scopes on its gateway at once.
 
@@ -955,6 +962,7 @@ not only Kanidm. The client then reaches the edge with the token, as in section 
 | `-browser` | `false` | Sign in in a browser, also when the provider has the device grant |
 | `-listen` | `127.0.0.1:8765` | The loopback address of the browser sign-in's redirect. Register `http://127.0.0.1:8765/callback` at the provider. |
 
+The sign-in follows no redirect of the provider, and prints the provider's text with each control character as `?`.
 The tokens stay in `$XDG_CONFIG_HOME/switchboard/auth/<profile>.json`, or under `~/.config`. The folder has mode 0700
 and each file 0600. The provider must accept a public client: one without a secret.
 
@@ -973,7 +981,8 @@ The proxy listens on a loopback address only, because it adds your token to each
 
 Other users of the machine can reach a loopback address too. So can a web page, through DNS rebinding. So the path must
 start with the profile's secret, and the `Host` must be a loopback name. Else it
-answers 404 or 421. The secret is in the profile file, which only you can read. A new `login` keeps it. Give the
+answers 404 or 421. A path with a `.` or `..` part gets 400. Thus a client cannot reach other paths of the edge
+with your token. The secret is in the profile file, which only you can read. A new `login` keeps it. Give the
 address with the secret to your client only.
 
 ## 11. Units

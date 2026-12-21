@@ -1,8 +1,6 @@
 package gateway
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -166,10 +164,8 @@ func (c *Config) Warnings() []string {
 // the config itself, not the host: it reads no file and opens no port. The error joins every problem that it finds,
 // one for each part of the config, so a fix of one problem does not only show the next.
 func ParseConfig(b []byte) (Config, error) {
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
 	var c Config
-	if err := d.Decode(&c); err != nil {
+	if err := conf.Decode(b, &c); err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
 	}
 	if problems := c.completeAll(); len(problems) > 0 {
@@ -180,9 +176,6 @@ func ParseConfig(b []byte) (Config, error) {
 	}
 	return c, nil
 }
-
-// complete checks and completes the config. Its error joins every problem of completeAll.
-func (c *Config) complete() error { return errors.Join(c.completeAll()...) }
 
 // completeAll checks and completes each part of the config, and gives the problem of each part that has one.
 func (c *Config) completeAll() []error {

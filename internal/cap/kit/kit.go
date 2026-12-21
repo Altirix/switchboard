@@ -2,7 +2,6 @@
 package kit
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,6 +9,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/state"
 )
 
@@ -17,17 +17,10 @@ import (
 // read as a missing value.
 func Args[T any](raw json.RawMessage) (T, error) {
 	var v T
-	if err := decode(raw, &v); err != nil {
+	if err := conf.Decode(raw, &v); err != nil {
 		return v, fmt.Errorf("arguments: %w", err)
 	}
 	return v, nil
-}
-
-// decode reads JSON into v and refuses a key that v does not have.
-func decode(b []byte, v any) error {
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
-	return d.Decode(v)
 }
 
 // Clip cuts a text from an agent or a server to at most n characters, for a notice or an error.
@@ -82,7 +75,7 @@ func (s *States[T]) Prepare(ctx context.Context, project string) (bool, error) {
 	}
 	err := s.Store.Import(ctx, s.Dir, filepath.Join("projects", project, s.File), func(tx *state.Tx, b []byte) error {
 		st := new(T)
-		if err := decode(b, st); err != nil {
+		if err := conf.Decode(b, st); err != nil {
 			return err
 		}
 		if s.Check != nil {

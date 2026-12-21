@@ -56,10 +56,10 @@ type Readiness struct {
 	Warnings []Check `json:"warnings,omitempty"`
 }
 
-// Failed gives the names of the checks that failed.
+// Failed gives the names of the checks that failed. The Hosts page template calls it.
 func (r Readiness) Failed() []string { return failed(r.Checks) }
 
-// Warned gives the names of the warnings that failed.
+// Warned gives the names of the warnings that failed. The Hosts page template calls it.
 func (r Readiness) Warned() []string { return failed(r.Warnings) }
 
 func failed(checks []Check) []string {
@@ -104,15 +104,6 @@ type readyBook struct {
 	running chan struct{}
 }
 
-// newReadyBook makes the slow checks that the config needs.
-func (s *Server) newReadyBook() *readyBook {
-	b := &readyBook{checks: []*slowCheck{
-		{name: CheckState, run: s.checkState},
-		{name: CheckSpace, run: s.checkSpace},
-	}}
-	return b
-}
-
 // Ready runs the readiness checks. The slow checks come from the last run when it is newer than a few seconds. The
 // relay and drain checks are read each time, so a drain shows at once. The relay is a warning: without it, a new
 // session still starts, and its work waits in the end path. The runners check is read each time too: it reads only
@@ -131,7 +122,7 @@ func (s *Server) Ready() Readiness {
 	if s.runners != nil {
 		checks = append(checks, s.runners.readiness()...)
 	}
-	return Readiness{Ready: len(failed(checks)) == 0, Checks: checks, Warnings: warnings}
+	return Readiness{Ready: !slices.ContainsFunc(checks, func(c Check) bool { return !c.OK }), Checks: checks, Warnings: warnings}
 }
 
 // results gives the results of the slow checks, from the cache or from a new run.

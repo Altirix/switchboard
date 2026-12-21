@@ -46,6 +46,11 @@ func Proxy(upstream *url.URL, secret string, token func(context.Context) (string
 			http.NotFound(w, r)
 			return
 		}
+		if !cleanRest(rest) {
+			// The edge could read ".." as another path than the client's upstream, with the user's token.
+			http.Error(w, "switchboard auth proxy: the path has a . or .. part", http.StatusBadRequest)
+			return
+		}
 		r.URL.Path, r.URL.RawPath = rest, ""
 		t, err := token(r.Context())
 		if err != nil {
@@ -74,4 +79,14 @@ func loopbackHost(host string) bool {
 	}
 	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 	return isLoopback(host)
+}
+
+// cleanRest reports whether a path has no "." or ".." part.
+func cleanRest(path string) bool {
+	for seg := range strings.SplitSeq(path, "/") {
+		if seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
 }

@@ -20,9 +20,6 @@ import (
 	"github.com/Altirix/switchboard/internal/runner"
 )
 
-// Dir is the folder of a build. The runner checks that a build's folder is this one.
-func Dir(projectDir, id string) string { return runner.BuildDir(projectDir, id) }
-
 // Exec runs the job's builder for the build id, in its folder work. With a runner, the job names the builder and its
 // vars, and the runner takes the command from its own config. Without one, the builder is a child of the gateway.
 func Exec(ctx context.Context, run gateway.BuildRunner, j *Job, id, work string) error {

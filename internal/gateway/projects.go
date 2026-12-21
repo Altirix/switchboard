@@ -264,38 +264,31 @@ var ErrProjectBusy = errors.New("the project has sessions: end them first")
 // RemoveProject removes a project of a kind with projects, with what the store keeps of it. Its folder stays in the
 // state folder. Its commands for the relay go too. The relay deletes its deploy key at its next look at the projects.
 func (s *Server) RemoveProject(ctx context.Context, name string) error {
+	if err := s.dropProject(ctx, name); err != nil {
+		return fmt.Errorf("project %s: %w", name, err)
+	}
+	s.writeProjectsFile()
+	return nil
+}
+
+// dropProject removes a project from the store and the table. It holds s.mu, so no session of it starts meanwhile.
+func (s *Server) dropProject(ctx context.Context, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := s.projects[name]
 	if p == nil || !p.kind.Projects {
-		return fmt.Errorf("project %s: not found", name)
+		return errors.New("not found")
 	}
-	if s.liveIn(name) {
-		return fmt.Errorf("project %s: %w", name, ErrProjectBusy)
+	if live, _ := s.countIn(name); live > 0 {
+		return ErrProjectBusy
 	}
-	err := s.opt.State.Update(ctx, func(tx *state.Tx) error {
-		return tx.DropProject(name) // The capabilities' state goes with it.
-	})
-	if err != nil {
+	// The capabilities' state goes with it.
+	if err := s.opt.State.Update(ctx, func(tx *state.Tx) error { return tx.DropProject(name) }); err != nil {
 		return err
 	}
 	delete(s.projects, name)
 	delete(s.drainingProjects, name)
-	s.mu.Unlock()
-	s.writeProjectsFile()
-	s.mu.Lock() // For the deferred unlock.
 	return nil
-}
-
-// liveIn reports whether a live session of the project is in the table. It needs s.mu. It compares names, not
-// pointers: a session keeps the project as it was when the session started, and an edit puts a new one in the table.
-func (s *Server) liveIn(project string) bool {
-	for _, sess := range s.sessions {
-		if sess.project.Name == project {
-			return true
-		}
-	}
-	return false
 }
 
 // Projects gives every project, sorted by name.
@@ -308,6 +301,14 @@ func (s *Server) Projects() []Project {
 	}
 	slices.SortFunc(out, byName)
 	return out
+}
+
+// Project gives a project by its name.
+func (s *Server) Project(name string) (Project, bool) {
+	if p := s.project(name); p != nil {
+		return p.Project, true
+	}
+	return Project{}, false
 }
 
 func (s *Server) project(name string) *project {

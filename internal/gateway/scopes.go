@@ -49,7 +49,6 @@ const ScopePrefix = "scope:"
 // errScope is the refusal of a request whose scope does not hold the project.
 var errScope = errors.New("this project needs a scope from the edge that holds it")
 
-// scopeBook holds which scopes hold each project of this gateway, as the hub last sent it.
 // heldScopes holds the scopes that hold each project, by project name, as the hub last sent them.
 var heldScopes state.Coll[[]string] = state.ProjectScope + "held-scopes"
 
@@ -110,7 +109,6 @@ func (s *Server) SetHeldScopes(ctx context.Context, held map[string][]string) er
 	return nil
 }
 
-// holds reports whether a scope holds a project.
 // cleanHeld checks the names of held scopes, and sorts each list without repeats. A project with no scope is left
 // out.
 func cleanHeld(held map[string][]string) (map[string][]string, error) {

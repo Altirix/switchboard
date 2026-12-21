@@ -52,7 +52,9 @@ const (
 	CodeDraining      = -32007
 	CodeReplyTooLarge = -32008
 	CodeClientLimit   = -32009
-	CodeNoScope       = -32010
+	// CodeRunnerAway answers a request for a kind whose runner is not connected. The client may try again later.
+	CodeRunnerAway = -32010
+	CodeNoScope    = -32011
 )
 
 // maxBatch is the most messages in one POST.
@@ -143,7 +145,7 @@ func New(cfg Config, opt Options) (*Server, error) {
 	if err := errors.Join(loadLimits(s.base, opt.State, cfg.StateDir), loadScopes(s.base, opt.State, cfg.StateDir)); err != nil {
 		return nil, err
 	}
-	s.ready = s.newReadyBook()
+	s.ready = &readyBook{checks: []*slowCheck{{name: CheckState, run: s.checkState}, {name: CheckSpace, run: s.checkSpace}}}
 	if s.runners, err = newRemoteRunners(s); err != nil {
 		return nil, err
 	}
@@ -195,7 +197,7 @@ func (s *Server) newKind(name string, k Kind) (*kindState, error) {
 		if f == nil {
 			return nil, fmt.Errorf("kind %s: capability %s is not built into this gateway", name, c)
 		}
-		capability, err := f(CapabilityEnv{KindName: name, Kind: k, Config: &s.cfg, State: s.opt.State, Log: s.opt.Log.With("kind", name, "capability", c), Builds: s.BuildRunner()})
+		capability, err := f(CapabilityEnv{KindName: name, Kind: k, Config: &s.cfg, Builds: s.BuildRunner()})
 		if err != nil {
 			return nil, fmt.Errorf("kind %s: capability %s: %w", name, c, err)
 		}

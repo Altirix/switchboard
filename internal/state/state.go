@@ -91,7 +91,6 @@ func (s *Store) Close() error { return s.db.Close() }
 
 // Tx is one transaction. It is valid only in the function that Update or View gives it to.
 type Tx struct {
-	tx       *sql.Tx
 	readOnly bool
 	// query, row and write run a statement with the context of the transaction.
 	query func(q string, args ...any) (*sql.Rows, error)
@@ -115,15 +114,15 @@ func (s *Store) run(ctx context.Context, f func(*Tx) error, readOnly bool) error
 	if err := s.ready(ctx); err != nil {
 		return err
 	}
-	sqlTx, err := s.db.BeginTx(ctx, nil)
+	sqlTx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: readOnly}) // A read does not take the write lock.
 	if err != nil {
 		return fmt.Errorf("state: %w", err)
 	}
 	tx := &Tx{
-		tx: sqlTx, readOnly: readOnly,
-		query: func(q string, args ...any) (*sql.Rows, error) { return sqlTx.QueryContext(ctx, q, args...) },
-		row:   func(q string, args ...any) *sql.Row { return sqlTx.QueryRowContext(ctx, q, args...) },
-		write: func(q string, args ...any) (sql.Result, error) { return sqlTx.ExecContext(ctx, q, args...) },
+		readOnly: readOnly,
+		query:    func(q string, args ...any) (*sql.Rows, error) { return sqlTx.QueryContext(ctx, q, args...) },
+		row:      func(q string, args ...any) *sql.Row { return sqlTx.QueryRowContext(ctx, q, args...) },
+		write:    func(q string, args ...any) (sql.Result, error) { return sqlTx.ExecContext(ctx, q, args...) },
 	}
 	if err := f(tx); err != nil {
 		return errors.Join(err, ignoreDone(sqlTx.Rollback()))
@@ -225,15 +224,19 @@ func (c Coll[T]) Delete(tx *Tx, key string) error {
 	return err
 }
 
+// hasPrefix selects the keys that start with a prefix, which it takes twice. It is a range, so the primary key finds
+// them and SQLite does not read the rest of the collection. No key holds U+10FFFF.
+const hasPrefix = "key >= ? AND key < ? || char(0x10FFFF)"
+
 // DeletePrefix removes every document whose key starts with prefix.
 func (c Coll[T]) DeletePrefix(tx *Tx, prefix string) error {
-	_, err := tx.exec("DELETE FROM docs WHERE coll = ? AND substr(key, 1, ?) = ?", string(c), len(prefix), prefix)
+	_, err := tx.exec("DELETE FROM docs WHERE coll = ? AND "+hasPrefix, string(c), prefix, prefix)
 	return err
 }
 
 // Each calls f for each document whose key starts with prefix, in the order of the keys. An error of f stops it.
 func (c Coll[T]) Each(tx *Tx, prefix string, f func(key string, v T) error) error {
-	rows, err := tx.query("SELECT key, body FROM docs WHERE coll = ? AND substr(key, 1, ?) = ? ORDER BY key", string(c), len(prefix), prefix)
+	rows, err := tx.query("SELECT key, body FROM docs WHERE coll = ? AND "+hasPrefix+" ORDER BY key", string(c), prefix, prefix)
 	if err != nil {
 		return fmt.Errorf("state %s: %w", c, err)
 	}
@@ -266,33 +269,19 @@ func (c Coll[T]) Each(tx *Tx, prefix string, f func(key string, v T) error) erro
 	return nil
 }
 
+// Count gives the number of documents whose key starts with prefix.
+func (c Coll[T]) Count(tx *Tx, prefix string) (int, error) {
+	var n int
+	if err := tx.row("SELECT count(*) FROM docs WHERE coll = ? AND "+hasPrefix, string(c), prefix, prefix).Scan(&n); err != nil {
+		return 0, fmt.Errorf("state %s: %w", c, err)
+	}
+	return n, nil
+}
+
 // All gives the documents whose key starts with prefix, by key.
 func (c Coll[T]) All(tx *Tx, prefix string) (map[string]T, error) {
 	out := map[string]T{}
 	err := c.Each(tx, prefix, func(k string, v T) error { out[k] = v; return nil })
-	return out, err
-}
-
-// Change reads the document of key, lets change edit it, and writes it when change reports true, in one
-// transaction. found is false when there was no document: v is then the zero value. It gives the document as it is
-// after the transaction.
-func (c Coll[T]) Change(ctx context.Context, s *Store, key string, change func(v *T, found bool) (bool, error)) (T, error) {
-	var out T
-	err := s.Update(ctx, func(tx *Tx) error {
-		v, found, err := c.Get(tx, key)
-		if err != nil {
-			return err
-		}
-		write, err := change(&v, found)
-		if err != nil {
-			return err
-		}
-		out = v
-		if !write {
-			return nil
-		}
-		return c.Put(tx, key, v)
-	})
 	return out, err
 }
 

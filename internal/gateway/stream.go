@@ -28,7 +28,7 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request, p *project, ep *end
 	ch := make(chan []byte, streamBuffer)
 	sess.mu.Lock()
 	switch {
-	case sess.state == StateEnding || sess.state == StateEnded || sess.state == StateParked:
+	case sess.state.leaving():
 		sess.mu.Unlock()
 		badStatus(w, http.StatusNotFound)
 		return

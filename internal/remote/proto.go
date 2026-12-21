@@ -11,17 +11,14 @@
 package remote
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/logtext"
 	"github.com/Altirix/switchboard/internal/runner"
 )
@@ -72,7 +69,6 @@ const maxLine = 1 << 16
 var (
 	nameRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 	sessionRE = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
-	sidecarRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 )
 
 // ValidName reports whether s may name a runner or a kind: 1 to 63 of a-z, 0-9 and -, not starting with -.
@@ -188,7 +184,7 @@ type ViewRequest struct {
 // ParseView reads a ViewRequest. Unknown fields are refused, as for a start.
 func ParseView(b []byte) (ViewRequest, error) {
 	var r ViewRequest
-	if err := decodeStrict(bytes.NewReader(b), &r); err != nil {
+	if err := conf.Decode(b, &r); err != nil {
 		return ViewRequest{}, fmt.Errorf("view: %w", err)
 	}
 	if !sessionRE.MatchString(r.Session) || !ValidName(r.Sidecar) {
@@ -215,17 +211,10 @@ const maxClient = 128
 // ParseStart reads a StartRequest strictly: a field that it does not know, such as a command, is an error.
 func ParseStart(b []byte) (StartRequest, error) {
 	var r StartRequest
-	if err := decodeStrict(bytes.NewReader(b), &r); err != nil {
+	if err := conf.Decode(b, &r); err != nil {
 		return StartRequest{}, fmt.Errorf("start request: %w", err)
 	}
 	return r, r.check()
-}
-
-// decodeStrict reads one JSON value from r into v. A field that v does not have, such as a command, is an error.
-func decodeStrict(r io.Reader, v any) error {
-	d := json.NewDecoder(r)
-	d.DisallowUnknownFields()
-	return d.Decode(v)
 }
 
 // check refuses a start that is not well formed.
@@ -233,7 +222,7 @@ func (r *StartRequest) check() error {
 	switch {
 	case !ValidName(r.Kind):
 		return fmt.Errorf("kind %q is not a name", r.Kind)
-	case r.Endpoint != "" && !sidecarRE.MatchString(r.Endpoint):
+	case r.Endpoint != "" && !runner.ShortName(r.Endpoint):
 		return fmt.Errorf("endpoint %q is not a name", r.Endpoint)
 	case r.Probe && (r.Project != "" || r.Session != ""):
 		return errors.New("a probe has no project and no session")
@@ -245,11 +234,11 @@ func (r *StartRequest) check() error {
 		return errors.New("the client's name holds a control character")
 	case r.Grace < 0:
 		return errors.New("grace is below zero")
-	case r.Workdir != "" && !cleanPath(r.Workdir):
+	case r.Workdir != "" && !runner.Clean(r.Workdir):
 		return errors.New("the working folder is not a clean absolute path")
 	}
 	for _, p := range r.Locked {
-		if !cleanPath(p) {
+		if !runner.Clean(p) {
 			return fmt.Errorf("locked path %q is not a clean absolute path", p)
 		}
 	}
@@ -270,9 +259,4 @@ func atMost(v, capValue int64) int64 {
 		return min(v, capValue)
 	}
 	return v
-}
-
-// cleanPath reports whether p is an absolute path in its shortest form, on one line.
-func cleanPath(p string) bool {
-	return filepath.IsAbs(p) && filepath.Clean(p) == p && !strings.ContainsAny(p, "\n\x00")
 }

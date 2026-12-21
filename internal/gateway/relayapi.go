@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gitx"
 
@@ -150,9 +151,7 @@ func (p *project) policy(ctx context.Context, branch string, pol *gate.Policy) e
 
 func (a *RelayAPI) report(w http.ResponseWriter, r *http.Request) {
 	var rep relayapi.Report
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&rep); err != nil {
+	if err := conf.DecodeFrom(http.MaxBytesReader(w, r.Body, 64<<10), &rep); err != nil {
 		http.Error(w, "report: "+err.Error(), http.StatusBadRequest)
 		return
 	}

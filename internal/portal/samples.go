@@ -21,45 +21,45 @@ func (p *Portal) apiSamples(w http.ResponseWriter, r *http.Request) {
 	answer(w, http.StatusOK, orEmpty(list), err)
 }
 
-// storeProject checks that a project exists and that its kind has the store capability. It gives the project's
-// stored name: a caller uses it in place of the request's, so that no request value builds a path.
-func (p *Portal) storeProject(name string) (string, error) {
+// storeProject gives a project whose kind has the store capability. A caller uses its name in place of the
+// request's, so that no request value builds a path.
+func (p *Portal) storeProject(name string) (gateway.Project, error) {
 	pr, err := p.project(name)
-	if err == nil && !p.stores[pr.Kind] {
+	if err == nil && !p.kind(pr.Kind).Has("store") {
 		err = fmt.Errorf("%w with samples: the kind %s has no store", errNoProject, pr.Kind)
 	}
-	return pr.Name, err
+	return pr, err
 }
 
 func (p *Portal) samplesOf(project string) ([]store.Sample, error) {
-	project, err := p.storeProject(project)
+	pr, err := p.storeProject(project)
 	if err != nil {
 		return nil, err
 	}
-	return p.store.List(project)
+	return p.store.List(pr.Name)
 }
 
 // sampleChange runs fn on a sample of a known project, and audits it.
 // fn gets the project's stored name.
 func (p *Portal) sampleChange(r *http.Request, project, action, name string, fn func(project string) error) error {
-	project, err := p.storeProject(project)
+	pr, err := p.storeProject(project)
 	if err != nil {
 		return err
 	}
-	return p.record(r, gateway.AuditEntry{Project: project, Action: action, Target: name}, "refused", fn(project))
+	return p.record(r, gateway.AuditEntry{Project: pr.Name, Action: action, Target: name}, "refused", fn(pr.Name))
 }
 
 // upload streams a body into the store and audits it.
 func (p *Portal) upload(r *http.Request, project, name string, body io.Reader) (store.Sample, []string, error) {
-	project, err := p.storeProject(project)
+	pr, err := p.storeProject(project)
 	if err != nil {
 		return store.Sample{}, nil, err
 	}
-	x, same, err := p.store.Put(project, name, user(r.Context()), body)
-	e := gateway.AuditEntry{Project: project, Action: "sample.upload", Target: name}
+	x, same, err := p.store.Put(pr.Name, name, user(r.Context()), body)
+	e := gateway.AuditEntry{Project: pr.Name, Action: "sample.upload", Target: name}
 	if err == nil {
 		e.Detail = fmt.Sprintf("sha256 %s, %d bytes", x.SHA256, x.Size)
-		defer p.buildOnUpload(project, name)
+		defer p.buildOnUpload(pr, name)
 	}
 	return x, same, p.record(r, e, "refused", err)
 }
@@ -96,12 +96,12 @@ func (p *Portal) apiDeleteSample(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Portal) verify(r *http.Request, project, name string) (bool, error) {
-	project, err := p.storeProject(project)
+	pr, err := p.storeProject(project)
 	if err != nil {
 		return false, err
 	}
-	ok, err := p.store.Verify(project, name)
-	e := gateway.AuditEntry{Project: project, Action: "sample.verify", Target: name}
+	ok, err := p.store.Verify(pr.Name, name)
+	e := gateway.AuditEntry{Project: pr.Name, Action: "sample.verify", Target: name}
 	if err == nil && !ok {
 		e.Result, e.Detail = "mismatch", "the file no longer matches its sha256"
 	}
@@ -116,19 +116,19 @@ func (p *Portal) apiVerify(w http.ResponseWriter, r *http.Request) {
 // download sends a sample's content. A sample tagged no-download is refused (docs/design.md, section 17,
 // question 14). Each download is in the audit.
 func (p *Portal) download(w http.ResponseWriter, r *http.Request) {
-	project, name := r.PathValue("project"), r.PathValue("name")
-	project, err := p.storeProject(project)
+	name := r.PathValue("name")
+	pr, err := p.storeProject(r.PathValue("project"))
 	if err != nil {
 		apiError(w, err)
 		return
 	}
-	f, x, err := p.store.Open(project, name)
+	f, x, err := p.store.Open(pr.Name, name)
 	if err != nil {
 		apiError(w, err)
 		return
 	}
 	defer func() { _ = f.Close() }()
-	e := gateway.AuditEntry{Project: project, Action: "sample.download", Target: name}
+	e := gateway.AuditEntry{Project: pr.Name, Action: "sample.download", Target: name}
 	if slices.Contains(x.Tags, "no-download") {
 		e.Result, e.Detail = "refused", "the sample is tagged no-download"
 		p.audit(r, e)
@@ -153,34 +153,27 @@ type samplesPage struct {
 }
 
 func (p *Portal) samplesPage(w http.ResponseWriter, r *http.Request) {
-	projects, project := p.pickProject(r, func(kind string) bool { return p.stores[kind] })
+	projects, project := p.pickProject(r, func(kind string) bool { return p.kind(kind).Has("store") })
 	data := samplesPage{Projects: projects, Project: project, MaxFile: p.store.MaxFile, Quota: p.store.Quota}
 	if project != "" {
-		stored, err := p.storeProject(project)
-		list, _ := p.samplesOf(stored)
+		pr, err := p.storeProject(project)
 		if err != nil {
-			p.render(w, r, http.StatusNotFound, "notfound", "Not found", "samples", "That project does not exist.")
+			p.missing(w, r, http.StatusNotFound, "samples", "That project does not exist.")
 			return
 		}
-		used, _ := p.store.Used(stored)
-		data.Samples, data.Used, data.Caches = list, used, p.cacheStates(stored, list)
+		list, _ := p.store.List(pr.Name)
+		used, _ := p.store.Used(pr.Name)
+		data.Samples, data.Used, data.Caches = list, used, p.cacheStates(pr, list)
 	}
 	p.render(w, r, http.StatusOK, "samples", "Samples", "samples", data)
 }
 
 // cacheStates gives the state of each sample's analysis cache by name, or nil when the project's kind has no cache.
-func (p *Portal) cacheStates(project string, list []store.Sample) map[string]string {
-	pr, err := p.cacheProject(project)
-	if err != nil {
+func (p *Portal) cacheStates(pr gateway.Project, list []store.Sample) map[string]string {
+	if p.opt.Cache == nil {
 		return nil
 	}
-	out := make(map[string]string, len(list))
-	for _, x := range list {
-		if e, err := p.opt.Cache.Entry(pr, x.Name); err == nil {
-			out[x.Name] = e.State
-		}
-	}
-	return out
+	return p.opt.Cache.States(pr, list)
 }
 
 // uploadForm takes a multipart upload from the page without JavaScript. It streams the file part; the form token is
@@ -223,31 +216,31 @@ func (p *Portal) sampleLink(project string, x store.Sample) string {
 	return p.link("/samples/" + x.SHA256 + "?project=" + url.QueryEscape(project) + "&name=" + url.QueryEscape(x.Name))
 }
 
-// sampleByHash finds a project's sample by its sha256, and by name when two have the same content. It also gives
-// the project's samples.
-func (p *Portal) sampleByHash(r *http.Request) (string, store.Sample, []store.Sample, error) {
-	project, err := p.storeProject(r.URL.Query().Get("project"))
-	if err != nil {
-		return r.URL.Query().Get("project"), store.Sample{}, nil, err
-	}
+// findSample finds a project's sample by its sha256, and by name when two have the same content. It also gives the
+// project's samples.
+func (p *Portal) findSample(project, sha, name string) (store.Sample, []store.Sample, error) {
 	list, err := p.samplesOf(project)
 	if err != nil {
-		return project, store.Sample{}, nil, err
+		return store.Sample{}, nil, err
 	}
-	name := r.URL.Query().Get("name")
-	i := slices.IndexFunc(list, func(x store.Sample) bool {
-		return x.SHA256 == r.PathValue("sha") && (name == "" || x.Name == name)
-	})
+	i := slices.IndexFunc(list, func(x store.Sample) bool { return x.SHA256 == sha && (name == "" || x.Name == name) })
 	if i < 0 {
-		return project, store.Sample{}, nil, store.ErrNotFound
+		return store.Sample{}, nil, store.ErrNotFound
 	}
-	return project, list[i], list, nil
+	return list[i], list, nil
+}
+
+// pageSample finds the sample that the address of its page names, with its project and the project's samples.
+func (p *Portal) pageSample(r *http.Request) (string, store.Sample, []store.Sample, error) {
+	project := r.URL.Query().Get("project")
+	x, list, err := p.findSample(project, r.PathValue("sha"), r.URL.Query().Get("name"))
+	return project, x, list, err
 }
 
 func (p *Portal) samplePage(w http.ResponseWriter, r *http.Request) {
-	project, x, list, err := p.sampleByHash(r)
+	project, x, list, err := p.pageSample(r)
 	if err != nil {
-		p.render(w, r, http.StatusNotFound, "notfound", "Not found", "samples", "That sample is not in this project.")
+		p.missing(w, r, http.StatusNotFound, "samples", "That sample is not in this project.")
 		return
 	}
 	var same []string
@@ -277,7 +270,7 @@ type samplePage struct {
 }
 
 func (p *Portal) sampleAction(w http.ResponseWriter, r *http.Request) {
-	project, x, _, err := p.sampleByHash(r)
+	project, x, _, err := p.pageSample(r)
 	if err != nil {
 		p.redirect(w, r, p.samplesLink(project), "not-found")
 		return

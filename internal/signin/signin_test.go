@@ -273,6 +273,37 @@ func TestFreshRefreshesOnlyNearTheEndAndSaves(t *testing.T) {
 	}
 }
 
+// A provider that takes a refresh token once could end the sign-in when two requests send the same one.
+func TestRequestsAtTheSameTimeRefreshOnce(t *testing.T) {
+	t.Parallel()
+	p := newProvider(t)
+	now, waits := time.Now(), []time.Duration{}
+	c := p.client(t, &now, &waits)
+	st := Store{Dir: filepath.Join(t.TempDir(), "auth")}
+	if err := st.Save("lab", Profile{Provider: c.Provider, ClientID: "cli", Token: Token{AccessToken: "old", RefreshToken: "r0", Expiry: now}}); err != nil {
+		t.Fatal(err)
+	}
+	before := len(p.forms)
+
+	var wg sync.WaitGroup
+	tokens := make([]string, 8)
+	for i := range tokens {
+		wg.Go(func() {
+			own := *c
+			tok, err := st.Fresh(t.Context(), &own, "lab")
+			if err != nil {
+				t.Errorf("fresh: %v", err)
+			}
+			tokens[i] = tok
+		})
+	}
+	wg.Wait()
+
+	if n := len(p.forms) - before; n != 1 || slices.ContainsFunc(tokens, func(tok string) bool { return tok != "access-1" }) {
+		t.Errorf("%d refreshes gave %q, want one refresh for all", n, tokens)
+	}
+}
+
 func TestARefusedRefreshAsksForANewSignIn(t *testing.T) {
 	t.Parallel()
 	p := newProvider(t)
@@ -356,6 +387,8 @@ func TestTheProxyTakesOnlyItsSecretAndALoopbackHost(t *testing.T) {
 		{"127.0.0.1:8770", "/", http.StatusNotFound},
 		{"attacker.example:8770", "/s3cret/app/mcp", http.StatusMisdirectedRequest},
 		{"127.0.0.1.attacker.example", "/s3cret/app/mcp", http.StatusMisdirectedRequest},
+		{"127.0.0.1:8770", "/s3cret/app/../../hw/mcp", http.StatusBadRequest},
+		{"127.0.0.1:8770", "/s3cret/./app/mcp", http.StatusBadRequest},
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, c.path, nil)
 		req.Host = c.host

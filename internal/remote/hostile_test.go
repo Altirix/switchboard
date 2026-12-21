@@ -13,6 +13,7 @@ import (
 
 	"github.com/Altirix/switchboard/internal/child"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
+	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/testcmd"
 )
 
@@ -117,7 +118,7 @@ func TestLogStreamKeepsASidecarLineOfControlCharacters(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, func(c *Config) {
 		k := c.Kinds["web"]
-		k.Sidecars = map[string]Sidecar{"noise": {
+		k.Sidecars = map[string]runner.Sidecar{"noise": {
 			Command: testcmd.Command(t, "exit", "0", strings.Repeat("\x01", maxSidecarLine)+"\nafter"),
 			Ready:   "start",
 		}}

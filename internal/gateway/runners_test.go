@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/remote"
 	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/runnertest"
@@ -80,7 +81,7 @@ func (e *remoteEnv) runnerConfig(t *testing.T) remote.Config {
 	writeFile(t, tokenFile, runnerToken)
 	return remote.Config{
 		Gateway: "http://" + e.ln.Addr().String(), Name: "web", TokenFile: tokenFile, Insecure: true,
-		StateDir: filepath.Join(dir, "state"), Group: "switchboard", ReconnectGrace: remote.Duration(time.Minute),
+		StateDir: filepath.Join(dir, "state"), Group: "switchboard", ReconnectGrace: conf.Duration(time.Minute),
 		SystemdRun: runnertest.Link(t, fake, "systemd-run"), Systemctl: runnertest.Link(t, fake, "systemctl"),
 		Kinds: map[string]remote.Kind{"p": {User: "p-user", MemoryMax: "1G", Server: remote.Command{
 			Command: []string{os.Args[0]}, Env: map[string]string{testmcp.EnvVar: testmcp.ModeServe},
@@ -280,7 +281,7 @@ func TestRunnerWhoseSidecarsDoNotMatchTheViewIsRefused(t *testing.T) {
 	e := newRemoteEnv(t, `{"capabilities":["sidecars","view"],"view":{"type":"vnc","sidecar":"display","web":`+quote(t.TempDir())+`}}`)
 	rc := e.runnerConfig(t)
 	k := rc.Kinds["p"]
-	k.Sidecars = map[string]remote.Sidecar{"audio": {Command: []string{os.Args[0]}, Ready: "start"}}
+	k.Sidecars = map[string]runner.Sidecar{"audio": {Command: []string{os.Args[0]}, Ready: "start"}}
 	rc.Kinds["p"] = k
 
 	startRunner(t, rc)
@@ -295,7 +296,7 @@ func TestRunnerWithSidecarsForAKindWithoutTheCapabilityIsRefused(t *testing.T) {
 	e := newRemoteEnv(t, remoteKind)
 	rc := e.runnerConfig(t)
 	k := rc.Kinds["p"]
-	k.Sidecars = map[string]remote.Sidecar{"audio": {Command: []string{os.Args[0]}, Ready: "start"}}
+	k.Sidecars = map[string]runner.Sidecar{"audio": {Command: []string{os.Args[0]}, Ready: "start"}}
 	rc.Kinds["p"] = k
 
 	startRunner(t, rc)
@@ -310,7 +311,7 @@ func TestRemoteSidecarLinesReachTheGatewaysLog(t *testing.T) {
 	e := newRemoteEnv(t, `{"capabilities":["sidecars"],"stopGrace":"5s"}`)
 	rc := e.runnerConfig(t)
 	k := rc.Kinds["p"]
-	k.Sidecars = map[string]remote.Sidecar{"engine": {
+	k.Sidecars = map[string]runner.Sidecar{"engine": {
 		Command: []string{os.Args[0]},
 		Env:     map[string]string{testmcp.EnvVar: testmcp.ModeSidecar, testmcp.SocketVar: "{sidecar.engine.socket}"},
 	}}
@@ -514,7 +515,7 @@ func (e *remoteEnv) startRunnerThrough(t *testing.T, grace time.Duration) (*cutL
 	l := newCutLink(t, e.ln.Addr().String())
 	rc := e.runnerConfig(t)
 	rc.Gateway = "http://" + l.ln.Addr().String()
-	rc.ReconnectGrace = remote.Duration(grace)
+	rc.ReconnectGrace = conf.Duration(grace)
 	_ = startRunner(t, rc)
 	return l, rc
 }

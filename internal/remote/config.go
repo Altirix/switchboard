@@ -1,8 +1,6 @@
 package remote
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -13,17 +11,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/runner"
 )
 
 // DefaultGrace is the default Config.ReconnectGrace.
 const DefaultGrace = 2 * time.Minute
-
-// defaultSidecarTimeout is the default Sidecar.StartTimeout.
-const defaultSidecarTimeout = 60 * time.Second
-
-// maxSocketPath is the longest path of a unix socket on Linux, without its final zero byte.
-const maxSocketPath = 107
 
 // SharedName is the name of the shared runner: the gateway knows it by this name.
 const SharedName = "local"
@@ -52,7 +45,7 @@ type Config struct {
 	// Group is the group of each unit and of the sessions' folders.
 	Group string `json:"group"`
 	// ReconnectGrace is how long the runner keeps its sessions when the connection drops. The default is 2m.
-	ReconnectGrace Duration `json:"reconnectGrace,omitempty"`
+	ReconnectGrace conf.Duration `json:"reconnectGrace,omitempty"`
 	// SystemdRun and Systemctl are the paths of the systemd tools. The defaults find them on PATH.
 	SystemdRun string `json:"systemdRun,omitempty"`
 	Systemctl  string `json:"systemctl,omitempty"`
@@ -71,7 +64,7 @@ type Kind struct {
 	// {workspace}, {home} and {sidecar.<name>.socket}.
 	Server Command `json:"server"`
 	// Sidecars start before the server, in the order of their names, and stop when the session ends.
-	Sidecars map[string]Sidecar `json:"sidecars,omitempty"`
+	Sidecars map[string]runner.Sidecar `json:"sidecars,omitempty"`
 	// SharedTmp gives a session's server and sidecars one private /tmp.
 	SharedTmp bool `json:"sharedTmp,omitempty"`
 	// Endpoints are the kind's endpoints that run a server of their own, by the endpoint's name in the gateway's
@@ -102,37 +95,6 @@ func (k *Kind) endpointOf(name string) (string, Command, bool) {
 // Command is a program and its environment, as in the local runner's config.
 type Command = runner.Command
 
-// Sidecar is one sidecar of a kind.
-type Sidecar struct {
-	Command []string          `json:"command"`
-	Env     map[string]string `json:"env,omitempty"`
-	// Ready is "socket" (the default): the server starts when the sidecar takes a connection on its socket. With
-	// "start", the server starts as soon as the sidecar has started.
-	Ready string `json:"ready,omitempty"`
-	// StartTimeout bounds the wait for the socket. The default is 60s.
-	StartTimeout Duration `json:"startTimeout,omitempty"`
-}
-
-// Duration is a time.Duration that reads as a Go duration string, such as "2m".
-type Duration time.Duration
-
-// UnmarshalJSON reads a duration string.
-func (d *Duration) UnmarshalJSON(b []byte) error {
-	var s string
-	if err := json.Unmarshal(b, &s); err != nil {
-		return fmt.Errorf("duration: %w", err)
-	}
-	v, err := time.ParseDuration(s)
-	if err != nil {
-		return fmt.Errorf("duration: %w", err)
-	}
-	*d = Duration(v)
-	return nil
-}
-
-// MarshalJSON writes a duration string.
-func (d Duration) MarshalJSON() ([]byte, error) { return json.Marshal(time.Duration(d).String()) }
-
 // LoadConfig reads and checks a config file. It does not read the token file: Run does.
 func LoadConfig(path string) (Config, error) {
 	b, err := os.ReadFile(path) //nolint:gosec // G304: the path comes from the command line of the service.
@@ -145,7 +107,7 @@ func LoadConfig(path string) (Config, error) {
 // ParseConfig reads and checks a config. Unknown fields are errors.
 func ParseConfig(b []byte) (Config, error) {
 	var c Config
-	if err := decodeStrict(bytes.NewReader(b), &c); err != nil {
+	if err := conf.Decode(b, &c); err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
 	}
 	if problems := c.completeAll(); len(problems) > 0 {
@@ -203,7 +165,7 @@ func (c *Config) completeTop() error {
 		return errors.New("no kinds")
 	}
 	if c.ReconnectGrace == 0 {
-		c.ReconnectGrace = Duration(DefaultGrace)
+		c.ReconnectGrace = conf.Duration(DefaultGrace)
 	}
 	if c.SystemdRun == "" {
 		c.SystemdRun = "systemd-run"
@@ -219,7 +181,7 @@ func (c *Config) checkLink() error {
 	if c.Shared {
 		path, ok := strings.CutPrefix(c.Gateway, "unix:")
 		switch {
-		case !ok || !cleanPath(path):
+		case !ok || !runner.Clean(path):
 			return fmt.Errorf("gateway %q: a shared runner dials unix:/path", c.Gateway)
 		case c.Insecure || c.CertSHA256 != "" || c.CAFile != "":
 			return errors.New("a shared runner has no TLS: remove insecure, certSha256 and caFile")
@@ -271,63 +233,27 @@ func (k *Kind) complete(name, stateDir string) error {
 	if k.SharedTmp && len(k.Sidecars) == 0 {
 		return errors.New("sharedTmp needs sidecars: it shares /tmp between the server and its sidecars")
 	}
-	for sname, sc := range k.Sidecars {
-		if err := sc.complete(sname); err != nil {
-			return err
-		}
-		for _, id := range probeIDs(name, k.Endpoints) {
-			if p := socketPath(runner.SocketDir(stateDir, id), sname); len(p) > maxSocketPath {
-				return fmt.Errorf("sidecar %s: its socket path %s is longer than %d bytes: use a shorter stateDir", sname, p, maxSocketPath)
-			}
-		}
-		k.Sidecars[sname] = sc
-	}
-	return nil
+	// The gateway's session ids are short. A probe's id has the kind's name, so it can be long.
+	return runner.CompleteSidecars(k.Sidecars, stateDir, longestProbeID(name, k.Endpoints))
 }
 
 // checkCommands checks the commands of the kind's server, endpoints and builders.
 func (k *Kind) checkCommands() error {
-	if !absCommand(k.Server.Command) {
+	if !runner.AbsCommand(k.Server.Command) {
 		return errors.New("server.command must start with an absolute path")
 	}
 	for ename, e := range k.Endpoints {
 		switch {
-		case !sidecarRE.MatchString(ename):
+		case !runner.ShortName(ename):
 			return fmt.Errorf("endpoint %q: use 1 to 32 of a-z, 0-9 and -", ename)
-		case !absCommand(e.Server.Command):
+		case !runner.AbsCommand(e.Server.Command):
 			return fmt.Errorf("endpoint %s: server.command must start with an absolute path", ename)
 		}
 	}
 	for what, b := range map[string]*Command{"cache": k.Cache, "view": k.View} {
-		if b != nil && !absCommand(b.Command) {
+		if b != nil && !runner.AbsCommand(b.Command) {
 			return fmt.Errorf("%s.command must start with an absolute path", what)
 		}
-	}
-	return nil
-}
-
-// absCommand reports whether a command starts with an absolute path.
-func absCommand(c []string) bool { return len(c) > 0 && filepath.IsAbs(c[0]) }
-
-func (sc *Sidecar) complete(name string) error {
-	if !sidecarRE.MatchString(name) {
-		return fmt.Errorf("sidecar %q: use 1 to 32 of a-z, 0-9 and -", name)
-	}
-	if !absCommand(sc.Command) {
-		return fmt.Errorf("sidecar %s: command must start with an absolute path", name)
-	}
-	switch sc.Ready {
-	case "":
-		sc.Ready = "socket"
-	case "socket", "start":
-	default:
-		return fmt.Errorf("sidecar %s: ready %q: use socket or start", name, sc.Ready)
-	}
-	if sc.StartTimeout < 0 {
-		return fmt.Errorf("sidecar %s: startTimeout is below zero", name)
-	}
-	if sc.StartTimeout == 0 {
-		sc.StartTimeout = Duration(defaultSidecarTimeout)
 	}
 	return nil
 }
@@ -354,12 +280,13 @@ func probeID(kind, endpoint string) string {
 	return "probe-" + kind + "_" + endpoint
 }
 
-// probeIDs are the ids of each probe of a kind: its own, and one for each endpoint with a server of its own.
-func probeIDs(kind string, endpoints map[string]Endpoint) []string {
-	names := slices.Sorted(maps.Keys(endpoints))
-	ids := make([]string, len(names))
-	for i, e := range names {
-		ids[i] = probeID(kind, e)
+// longestProbeID is the longest id of the kind's probes: its own, and one for each endpoint with a server of its own.
+func longestProbeID(kind string, endpoints map[string]Endpoint) string {
+	longest := ""
+	for e := range endpoints {
+		if len(e) > len(longest) {
+			longest = e
+		}
 	}
-	return append([]string{probeID(kind, "")}, ids...)
+	return probeID(kind, longest)
 }

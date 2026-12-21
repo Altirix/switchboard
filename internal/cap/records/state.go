@@ -56,7 +56,6 @@ func (b *Book) State(ctx context.Context, project string) (State, error) {
 	var out State
 	err := b.with(ctx, project, func(st *State) bool {
 		out = *st
-		out.Conflicts, out.Picks = slices.Clone(st.Conflicts), slices.Clone(st.Picks)
 		return false
 	})
 	return out, err

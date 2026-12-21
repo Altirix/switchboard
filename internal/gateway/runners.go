@@ -20,9 +20,6 @@ import (
 // This file is the gateway's side of the remote runners (docs/design.md, section 6.6): the listener that they dial,
 // the check of each one, and the sessions that they run.
 
-// CodeRunnerAway answers a request for a kind whose remote runner is not connected. The client may try again later.
-const CodeRunnerAway = -32010
-
 // errRunnerAway is the cause of a request that needs a remote runner that is not connected.
 var errRunnerAway = errors.New("the kind's remote runner is not connected; try again later")
 
@@ -425,18 +422,12 @@ func (s *Session) startRemote(ctx context.Context, spec child.Spec) (*child.Proc
 // once, before the first start, so no line is lost. The stream ends when the session ends on the runner, or the
 // connection ends: the next start opens it again.
 func (s *Session) followSidecars(ctx context.Context, c *remote.Client, req remote.StartRequest) {
-	s.mu.Lock()
-	following := s.following
-	s.following = true
-	s.mu.Unlock()
-	if following {
+	if s.following.Swap(true) {
 		return
 	}
 	lines, err := c.Logs(context.WithoutCancel(ctx), req)
 	if err != nil {
-		s.mu.Lock()
-		s.following = false
-		s.mu.Unlock()
+		s.following.Store(false)
 		s.Log().Warn("cannot follow the sidecars", "error", err.Error())
 		return
 	}
@@ -444,9 +435,7 @@ func (s *Session) followSidecars(ctx context.Context, c *remote.Client, req remo
 		for l := range lines {
 			s.Log().Info("sidecar", "sidecar", l.Sidecar, "line", logtext.Clean(l.Line))
 		}
-		s.mu.Lock()
-		s.following = false
-		s.mu.Unlock()
+		s.following.Store(false)
 	}()
 }
 
@@ -554,7 +543,7 @@ func (s *Server) DialSidecar(ctx context.Context, session, sidecar string) (net.
 	if sess == nil {
 		return nil, ErrNoSession
 	}
-	if !sidecarName.MatchString(sidecar) {
+	if !runner.ShortName(sidecar) {
 		// The name builds a socket's path: it must not leave the session's folder of sockets.
 		return nil, fmt.Errorf("sidecar %q: not a sidecar's name", sidecar)
 	}
@@ -562,7 +551,7 @@ func (s *Server) DialSidecar(ctx context.Context, session, sidecar string) (net.
 	if k.runner == "" {
 		// The gateway's own sidecars, and those of the runner of its host, have their sockets in its state folder.
 		var d net.Dialer
-		return d.DialContext(ctx, "unix", SidecarSocket(s.cfg.StateDir, session, sidecar))
+		return d.DialContext(ctx, "unix", runner.SocketPath(runner.SocketDir(s.cfg.StateDir, session), sidecar))
 	}
 	c, err := s.runners.client(k.runner)
 	if err != nil {

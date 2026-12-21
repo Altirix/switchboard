@@ -28,11 +28,8 @@ import (
 // Name is the capability's name.
 const Name = "workspace"
 
-// The modes.
-const (
-	ModeScratch = "scratch"
-	ModeGit     = "git"
-)
+// ModeGit is the workspace that is a clone of the project's repository. The other one is "scratch".
+const ModeGit = "git"
 
 const valueKey = "workspace"
 

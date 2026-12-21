@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/runner"
 )
 
 // This file carries a connection to a sidecar's socket over one stream, such as the WebSocket of a display. The
@@ -36,7 +38,7 @@ func (a *Agent) view(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), viewDialTimeout)
 	var d net.Dialer
-	sock, err := d.DialContext(ctx, "unix", socketPath(s.sockets, req.Sidecar))
+	sock, err := d.DialContext(ctx, "unix", runner.SocketPath(s.sockets, req.Sidecar))
 	cancel()
 	if err != nil {
 		a.refuse(w, http.StatusBadGateway, fmt.Errorf("sidecar %s of session %s: %w", req.Sidecar, req.Session, err))

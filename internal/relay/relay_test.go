@@ -450,7 +450,7 @@ func TestAPolicyRefusalAndANewProject(t *testing.T) {
 	w.startRelay()
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
-	ev, err := w.srv.WaitEvent(ctx, seq, func(e gateway.Event) bool { return e.Type == gateway.EventPushRefused && e.Project == "locked" })
+	ev, err := w.srv.WaitEvent(ctx, seq, func(e gateway.Event) bool { return e.Type == relayapi.ReportRefused && e.Project == "locked" })
 	if err != nil || !strings.Contains(ev.Detail, `no session may push "agent/locked"`) {
 		t.Errorf("refusal = %+v, %v", ev, err)
 	}

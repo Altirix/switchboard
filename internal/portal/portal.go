@@ -81,24 +81,17 @@ type Portal struct {
 	// stateDir and git read the projects' caches, for the branches and the evidence.
 	stateDir string
 	git      gitx.Git
-	// gitKinds holds the kinds with a git workspace.
-	gitKinds map[string]bool
-	// relayKinds holds the kinds that use the relay, whose projects have a deploy key.
-	relayKinds map[string]bool
 	// evidence holds where each kind with evidence keeps it.
 	evidence map[string]evidenceKind
-	// budget is the memory budget, and reserve the memory that each session of a kind reserves against it.
-	budget  int64
-	reserve map[string]int64
-	// stores holds the kinds with the store capability.
-	stores map[string]bool
-	// caches holds the cache config of each kind with the cache capability.
-	caches map[string]*gateway.CacheConfig
+	// budget is the memory budget.
+	budget int64
+	// kinds are the kinds of the config. hasStore, hasGit and hasViews are true when one of them has the store, a git
+	// workspace or a view.
+	kinds                      map[string]gateway.Kind
+	hasStore, hasGit, hasViews bool
 	// csp is the Content-Security-Policy of each answer. It lets a page frame the views' origins only: frames.
 	csp    string
 	frames []string
-	// views is true when a kind has a view.
-	views bool
 	// renders makes the images of the render views, or is nil when no kind has one.
 	renders *render.Manager
 	// hub is, on a peer, the hub that may call this portal. hosts are, on the hub, the gateways it shows.
@@ -149,33 +142,19 @@ func New(ctx context.Context, srv *gateway.Server, cfg gateway.Config, st *store
 		return nil, err
 	}
 	p := &Portal{
-		srv: srv, cfg: *cfg.Portal, store: st, opt: opt, trusted: trusted, key: key, pages: pg, stores: map[string]bool{}, caches: map[string]*gateway.CacheConfig{},
-		stateDir: cfg.StateDir, git: gitx.Git{Path: cfg.Git}, gitKinds: map[string]bool{}, relayKinds: map[string]bool{},
-		evidence: evidenceKinds(cfg), budget: cfg.MemoryBudget, reserve: map[string]int64{},
+		srv: srv, cfg: *cfg.Portal, store: st, opt: opt, trusted: trusted, key: key, pages: pg, kinds: cfg.Kinds,
+		stateDir: cfg.StateDir, git: gitx.Git{Path: cfg.Git}, evidence: evidenceKinds(cfg), budget: cfg.MemoryBudget,
 	}
-	for name, k := range cfg.Kinds {
-		p.reserve[name] = k.MemoryReserve
-		if k.Workspace == "git" {
-			p.gitKinds[name] = true
-		}
-		if k.Has("store") {
-			p.stores[name] = true
-		}
-		if k.Has("relay") && opt.Relay != nil {
-			p.relayKinds[name] = true
-		}
-		if k.Has("cache") {
-			p.caches[name] = k.Cache
-		}
-		if k.View != nil {
-			p.views = true
-		}
+	for _, k := range cfg.Kinds {
+		p.hasStore = p.hasStore || k.Has("store")
+		p.hasGit = p.hasGit || k.Workspace == "git"
+		p.hasViews = p.hasViews || k.View != nil
 		if k.View != nil && k.View.Type == gateway.ViewRender && p.renders == nil {
 			p.renders = render.New(&cfg, p.git, srv.BuildRunner())
 			p.renders.Log, p.renders.Now = opt.Log, opt.Now
 		}
 	}
-	p.frames = strings.Fields(frameSources(cfg))
+	p.frames = frameSources(cfg)
 	p.csp = pageCSP(p.frames)
 	if err := p.initScopes(ctx, cfg); err != nil {
 		return nil, err
@@ -402,17 +381,22 @@ func (p *Portal) mcpBase() string {
 // endpointAddresses gives the address of each named endpoint of a project's kind, by name (docs/gateway.md,
 // section 3.1). A kind without endpoints gives nil.
 func (p *Portal) endpointAddresses(pr gateway.Project) map[string]string {
-	var out map[string]string
-	for _, k := range p.srv.Kinds() {
-		if k.Name != pr.Kind {
-			continue
-		}
-		for name := range k.Endpoints {
-			if out == nil {
-				out = map[string]string{}
-			}
-			out[name] = p.mcpAddress(pr.Name + "/" + name)
-		}
+	k := p.kind(pr.Kind)
+	if len(k.Endpoints) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(k.Endpoints))
+	for name := range k.Endpoints {
+		out[name] = p.mcpAddress(pr.Name + "/" + name)
 	}
 	return out
 }
+
+// kind gives the config of a kind. A kind that is not in the config has nothing.
+func (p *Portal) kind(name string) *gateway.Kind {
+	k := p.kinds[name]
+	return &k
+}
+
+// usesRelay reports whether a kind uses the relay, so that its projects have a deploy key.
+func (p *Portal) usesRelay(kind string) bool { return p.opt.Relay != nil && p.kind(kind).Has("relay") }

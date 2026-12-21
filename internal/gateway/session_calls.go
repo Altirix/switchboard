@@ -78,13 +78,9 @@ func (s *Session) request(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 
 // callOf describes a tools/call and its reply for the portal.
 func callOf(m, reply jsonrpc.Message, start, end time.Time) Call {
-	var p struct {
-		Name string `json:"name"`
-	}
-	var args json.RawMessage
-	p.Name, args, _ = callParams(m.Params)
+	name, args, _ := callParams(m.Params)
 	c := Call{
-		Time: start.UTC(), Tool: bounded(p.Name, maxTool), Duration: end.Sub(start), Size: len(reply.Result), Result: "ok",
+		Time: start.UTC(), Tool: bounded(name, maxTool), Duration: end.Sub(start), Size: len(reply.Result), Result: "ok",
 		Args: bounded(string(args), maxArgs),
 	}
 	if reply.Error != nil {

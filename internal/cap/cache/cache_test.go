@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/Altirix/switchboard/internal/build"
 	"github.com/Altirix/switchboard/internal/cap/cache"
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -105,11 +106,11 @@ func good(t *testing.T) []string {
 func TestBuildMakesAReadyEntry(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, good(t), "")
-	if got, err := e.m.Entry(e.p, "fw.bin"); err != nil || got.State != cache.StateNone || got.Profile != "default" {
+	if got, err := e.m.Entry(e.p, "fw.bin"); err != nil || got.State != build.StateNone || got.Profile != "default" {
 		t.Fatalf("before = %+v, %v", got, err)
 	}
 	got := e.build(t)
-	if got.State != cache.StateReady || got.Files != 2 || got.Bytes == 0 || got.Built.IsZero() {
+	if got.State != build.StateReady || got.Files != 2 || got.Bytes == 0 || got.Built.IsZero() {
 		t.Fatalf("entry = %+v", got)
 	}
 	if !strings.HasPrefix(got.Path, filepath.Join(e.cfg.StateDir, "projects", "app", "cache", got.SHA256, "default-")) {
@@ -123,12 +124,12 @@ func TestBuildMakesAReadyEntry(t *testing.T) {
 		t.Errorf("info = %q, %v", info, err)
 	}
 	var man cache.Manifest
-	b, err := os.ReadFile(filepath.Join(got.Path, cache.ManifestFile))
+	b, err := os.ReadFile(filepath.Join(got.Path, build.ManifestFile))
 	if err != nil || json.Unmarshal(b, &man) != nil || len(man.Files["sub/copy"]) != 64 || man.Version != "tool 1" {
 		t.Errorf("manifest = %s, %v", b, err)
 	}
 	// A ready entry is not built again, and the build folder is gone.
-	if again, err := e.m.Build(e.p, "fw.bin", nil); err != nil || again.State != cache.StateReady {
+	if again, err := e.m.Build(e.p, "fw.bin", nil); err != nil || again.State != build.StateReady {
 		t.Errorf("again = %+v, %v", again, err)
 	}
 	if left, _ := os.ReadDir(filepath.Join(e.cfg.StateDir, "projects", "app", "cache", ".build")); len(left) != 0 {
@@ -137,7 +138,7 @@ func TestBuildMakesAReadyEntry(t *testing.T) {
 	if err := e.m.Purge(e.p, "fw.bin"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := e.m.Entry(e.p, "fw.bin"); got.State != cache.StateNone {
+	if got, _ := e.m.Entry(e.p, "fw.bin"); got.State != build.StateNone {
 		t.Errorf("after purge = %+v", got)
 	}
 }
@@ -157,7 +158,7 @@ func TestFailedBuilds(t *testing.T) {
 			t.Parallel()
 			e := newEnv(t, c.command, c.extra)
 			got := e.build(t)
-			if got.State != cache.StateFailed || !strings.Contains(got.Error, c.want) {
+			if got.State != build.StateFailed || !strings.Contains(got.Error, c.want) {
 				t.Fatalf("entry = %+v", got)
 			}
 			if _, err := os.Stat(filepath.Join(e.cfg.StateDir, "projects", "app", "cache", got.SHA256)); !os.IsNotExist(err) {
@@ -174,10 +175,10 @@ func TestPurgeWaitsForTheBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := newEnv(t, testcmd.Command(t, "release", fifo, "{out}"), "")
-	if got, err := e.m.Build(e.p, "fw.bin", nil); err != nil || got.State != cache.StateBuilding || got.Started.IsZero() {
+	if got, err := e.m.Build(e.p, "fw.bin", nil); err != nil || got.State != build.StateBuilding || got.Started.IsZero() {
 		t.Fatalf("build = %+v, %v", got, err)
 	}
-	if got, _ := e.m.Build(e.p, "fw.bin", nil); got.State != cache.StateBuilding {
+	if got, _ := e.m.Build(e.p, "fw.bin", nil); got.State != build.StateBuilding {
 		t.Errorf("second build = %+v", got)
 	}
 	if err := e.m.Purge(e.p, "fw.bin"); !errors.Is(err, cache.ErrBuilding) {
@@ -189,7 +190,7 @@ func TestPurgeWaitsForTheBuild(t *testing.T) {
 	}
 	_ = release.Close()
 	e.m.Wait()
-	if got, _ := e.m.Entry(e.p, "fw.bin"); got.State != cache.StateReady {
+	if got, _ := e.m.Entry(e.p, "fw.bin"); got.State != build.StateReady {
 		t.Fatalf("entry = %+v", got)
 	}
 }

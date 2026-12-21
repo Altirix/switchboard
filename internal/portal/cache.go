@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/Altirix/switchboard/internal/build"
 	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
 	"github.com/Altirix/switchboard/internal/gateway"
 
@@ -22,12 +23,8 @@ func (p *Portal) cacheRoutes(m *http.ServeMux) {
 
 // cacheProject gives a project whose kind has the store and the cache.
 func (p *Portal) cacheProject(name string) (gateway.Project, error) {
-	name, err := p.storeProject(name)
-	if err != nil {
-		return gateway.Project{}, err
-	}
-	pr, err := p.project(name)
-	if err == nil && (p.opt.Cache == nil || p.caches[pr.Kind] == nil) {
+	pr, err := p.storeProject(name)
+	if err == nil && (p.opt.Cache == nil || !p.kind(pr.Kind).Has("cache")) {
 		err = fmt.Errorf("%w with a cache: the kind %s has none", errNoProject, pr.Kind)
 	}
 	return pr, err
@@ -63,9 +60,8 @@ func (p *Portal) apiCache(w http.ResponseWriter, r *http.Request) {
 }
 
 // buildOnUpload starts the build of a new sample's cache, when its kind asks for it.
-func (p *Portal) buildOnUpload(project, name string) {
-	pr, err := p.cacheProject(project)
-	if err != nil || !p.caches[pr.Kind].OnUpload {
+func (p *Portal) buildOnUpload(pr gateway.Project, name string) {
+	if c := p.kind(pr.Kind).Cache; p.opt.Cache == nil || c == nil || !c.OnUpload {
 		return
 	}
 	if _, err := p.opt.Cache.Build(pr, name, p.srv.BuildRunner()); err != nil {
@@ -81,7 +77,7 @@ func (p *Portal) cacheEntry(project, name string) *cachecap.Entry {
 	}
 	e, err := p.opt.Cache.Entry(pr, name)
 	if err != nil {
-		e = cachecap.Entry{Sample: name, State: cachecap.StateFailed, Error: err.Error()}
+		e = cachecap.Entry{Sample: name, State: build.StateFailed, Error: err.Error()}
 	}
 	return &e
 }

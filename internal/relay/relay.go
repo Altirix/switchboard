@@ -70,10 +70,8 @@ func LoadConfig(path string) (Config, error) {
 // ParseConfig reads and checks a config. Unknown fields are errors. It checks the config only: it reads no file, so
 // the secret file and the state folder are checked when the relay starts. The error joins every problem that it finds.
 func ParseConfig(b []byte) (Config, error) {
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
 	var c Config
-	if err := d.Decode(&c); err != nil {
+	if err := conf.Decode(b, &c); err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
 	}
 	if err := c.check(); err != nil {
