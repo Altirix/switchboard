@@ -149,8 +149,10 @@ The runner starts each session's server in a transient systemd unit of its own. 
 | Option | Default | Meaning |
 |---|---|---|
 | `runner.enable` | `false` | Runs the `switchboard-runner` service as root. It dials a socket of the gateway. |
-| `runner.user` | `switchboard-server` | The user of each server. The module makes it, in the group `switchboard`. |
-| `runner.kinds.<name>.user` | `runner.user` | The user of this kind's servers. You make this user, in the group `switchboard`. It cannot be root or `switchboard`. |
+| `runner.user` | `switchboard-server` | The user of each server. The module makes it, in the group `switchboard-units`. |
+| `runner.kinds.<name>.user` | `runner.user` | The user of this kind's servers. You make this user, in the group `switchboard-units`. It cannot be root or `switchboard`. |
+| `runner.kinds.<name>.lan` | `false` for a kind with `web`, else `true` | The kind's servers may reach the local network and the services of this host. See "Kinds that read the web" below. |
+| `runner.localNetworks` | The private, link-local and multicast ranges | The networks that a kind without `lan` cannot reach |
 | `runner.kinds.<name>.memoryMax` | None | The cap of `MemoryMax` of each unit of the kind. The owner can set a lower limit in the portal. |
 | `runner.kinds.<name>.tasksMax` | None | The cap of `TasksMax` of each unit of the kind. The owner can set a lower limit in the portal. |
 | `runner.slice.memoryMax` | `80%` | The `MemoryMax` of `switchboard.slice`, for all the runner's units together. `null` sets no limit. |
@@ -170,17 +172,36 @@ The gateway listens on `/run/switchboard-gateway/runner.sock`. Only the user `sw
 
 Thus a server cannot read the relay's secret, other sessions, or the audit log. It cannot send signals to the gateway.
 
-The gateway trusts the edge by its address, such as `127.0.0.1`. The servers run on the same host, in the host's network. Without `runner.firewall`, a server could connect to the portal as the edge and act as the owner. With nftables, the module adds the table `switchboard-units`. Else it adds the iptables chain `switchboard-units` to the NixOS firewall. Each refuses the units' users the ports of `listen`, `portal.listen`, `relay.listen` and `runners.listen`.
+The gateway trusts the edge by its address, such as `127.0.0.1`. The servers run on the same host, in the host's network. Without `runner.firewall`, a server could connect to the portal as the edge and act as the owner. With nftables, the module adds the table `switchboard-units`. Else it adds the iptables chain `switchboard-units` to the NixOS firewall. Each refuses the units' users the ports of `listen`, `portal.listen`, `relay.listen` and `runners.listen`. The same table or chain holds the rules for the kinds that read the web.
 
 The module copies the commands of each kind from `gateway.settings.kinds` into the runner's config. These are the server, the servers of the endpoints, the sidecars, the cache's builder and a render view's builder. The runner starts only these commands, with only their `env` and the gateway's `SWITCHBOARD_` variables. You write each command once, in the gateway's settings. A kind of a remote runner is not in the local runner's config.
 
-The gateway sets `UMask` to `0007` with the runner. The gateway and the servers share the session folders through the group `switchboard`.
+The units have the group `switchboard-units`. The gateway is in that group too, but its own group is `switchboard`. Thus no unit can open a file of the gateway through its group. The gateway shares only the folder `projects` of its state folder. At its first start, it gives that folder an ACL for `switchboard-units`. Each new file in it gets the ACL too.
+
+The file system of the state folder must support POSIX ACLs. ext4, XFS and Btrfs do. On ZFS, set `acltype=posixacl` on the dataset first. Without ACLs, the gateway does not start, and its log says why.
+
+#### Kinds that read the web
+
+A browser opens pages that you do not trust. A hostile page could use it to attack the other machines of your network, such as the router. So a kind with `web = true` cannot reach these from the runner of the gateway's host:
+
+- The networks of `runner.localNetworks`
+- The ports of this host below 32768, on each of its addresses
+
+It can still use the DNS server, and the higher ports of this host for its own helper processes. The firewall knows a unit by its user. So such a kind runs as the user `switchboard-web`, not as `runner.user`. When you set its `user`, no kind that may reach the local network can have the same user.
+
+To allow a kind to reach the local network, set `lan`:
+
+```nix
+services.switchboard.runner.kinds.playwright.lan = true;
+```
+
+You can set `lan = false` for another kind too. If your network has public addresses, such as an IPv6 prefix of your provider, add them to `runner.localNetworks`. The option replaces the default list, so give the whole list. The rule is a part of `runner.firewall`. A remote runner has no such rule: use the firewall of its host.
 
 With the runner, each sidecar also runs in a unit of its own, as the servers' user. See docs/gateway.md, section 15.
 
 The limits of a kind apply to each unit. The limits of `runner.slice` apply to all the units together: servers, sidecars, the probe and the cache builds. Set the slice's `memoryMax` below the memory of the machine. Then the sessions cannot take memory from the gateway, the relay and the system. At the limit, the kernel kills a process in the slice. See docs/gateway.md, section 15.2.
 
-A sidecar can give a session's display to the portal on its socket (docs/gateway.md, section 10.3). The module needs nothing more for it. Set `view.web` to the noVNC folder, `"${pkgs.novnc}/share/webapps/novnc"`. The socket folder belongs to the group `switchboard`. Give websockify `--unix-listen-mode=0660`, so that the group can connect to the socket.
+A sidecar can give a session's display to the portal on its socket (docs/gateway.md, section 10.3). The module needs nothing more for it. Set `view.web` to the noVNC folder, `"${pkgs.novnc}/share/webapps/novnc"`. The socket folder belongs to the group `switchboard-units`. Give websockify `--unix-listen-mode=0660`, so that the group can connect to the socket.
 
 ### 4.1 A remote runner
 
@@ -339,7 +360,7 @@ A relay that does not call is only a warning in the body. It does not give HTTP 
 | 1 | The portal API adds a project. Then `GET /readyz` gives HTTP 200. |
 | 2 | The new project has a scope and a key. The edge's check answers 200 on its path, 403 on another project's path, and 401 with no key. A scope with a web profile and a project that pushes is refused. The gateway refuses a scope that does not hold the project. |
 | 3 | A save reaches the remote through the relay |
-| 4 | Only in `vm-runner`: the server runs as `switchboard-server`, and sees only its own session folder |
+| 4 | Only in `vm-runner`: the server runs as `switchboard-server` in the group `switchboard-units`, and sees only its own session folder. That group can open no file outside the shared folders. |
 | 5 | After a SIGKILL of the gateway, the restarted gateway pushes the orphan's work |
 | 6 | A drain ends the live session with a push, then says that the host is safe to reset. `GET /readyz` gives HTTP 503 during the drain, and HTTP 200 after the resume. |
 | 7 | The audit log has the owner's actions and the sessions |
@@ -361,8 +382,9 @@ A relay that does not call is only a warning in the body. It does not give HTTP 
 | Step | Check |
 |---|---|
 | 1 | The portal API adds a project of the kind |
-| 2 | Through MCP, the browser opens a local page, and its snapshot holds the page's text |
-| 3 | The portal passes the session's display WebSocket on to its sidecar: HTTP 101 |
-| 4 | Xvnc has no abstract X socket and no TCP port |
+| 2 | Through MCP, the browser opens a page of a second machine, and its snapshot holds the page's text |
+| 3 | The browser cannot open that page at an address of the local network, or a page of its own host |
+| 4 | The portal passes the session's display WebSocket on to its sidecar: HTTP 101 |
+| 5 | Xvnc has no abstract X socket and no TCP port |
 
 The test needs KVM. On a host without KVM, it is very slow.
