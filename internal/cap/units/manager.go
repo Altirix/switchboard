@@ -172,8 +172,14 @@ func (m *Manager) discover(ctx context.Context, p gateway.Project, rules []units
 	list := units.Discover(files, rules)
 	var planErr error
 	if slices.Contains(files, units.PlanFile) {
+		// A read that fails, such as at the end of a request, says nothing of the plan. Units without the plan would
+		// open its paths at the gate.
+		b, err := m.git.Run(ctx, cache, "cat-file", "blob", commit+":"+units.PlanFile)
+		if err != nil {
+			return nil, err
+		}
 		var plan units.Plan
-		plan, planErr = m.plan(ctx, cache, commit)
+		plan, planErr = parsePlan(b)
 		list = units.Merge(list, plan)
 	}
 	m.mu.Lock()
@@ -182,12 +188,8 @@ func (m *Manager) discover(ctx context.Context, p gateway.Project, rules []units
 	return list, nil
 }
 
-// plan reads the plan at a commit. A plan that is not valid is left out whole: the error says why.
-func (m *Manager) plan(ctx context.Context, cache, commit string) (units.Plan, error) {
-	b, err := m.git.Run(ctx, cache, "cat-file", "blob", commit+":"+units.PlanFile)
-	if err != nil {
-		return units.Plan{}, err
-	}
+// parsePlan reads a plan. A plan that is not valid is left out whole: the error says why.
+func parsePlan(b string) (units.Plan, error) {
 	if len(b) > maxPlanBytes {
 		return units.Plan{}, fmt.Errorf("%s is over %d KiB", units.PlanFile, maxPlanBytes>>10)
 	}

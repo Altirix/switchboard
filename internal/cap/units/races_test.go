@@ -1,8 +1,82 @@
 package units
 
-import "testing"
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/gittest"
+	"github.com/Altirix/switchboard/internal/gitx"
+	"github.com/Altirix/switchboard/internal/testcmd"
+	"github.com/Altirix/switchboard/internal/units"
+)
 
 // These tests hold what happens when two calls run at once, or when a step fails halfway.
+
+// gitWithoutBlobs is a git that cannot read a blob, as when the request ends in the middle of the read.
+func gitWithoutBlobs(args []string) int {
+	git, err := exec.LookPath("git")
+	if err != nil || slices.Contains(args, "blob") {
+		return 128
+	}
+	_ = syscall.Exec(git, append([]string{"git"}, args...), os.Environ()) //nolint:gosec // G204: the test's own arguments.
+	return 127
+}
+
+var app = gateway.Project{Name: "app", Kind: "eda", BaseBranch: "main"}
+
+func ids(list []units.Unit) []string {
+	var out []string
+	for _, u := range list {
+		out = append(out, u.ID)
+	}
+	return out
+}
+
+// pushPlan puts a plan on the base branch of the project's remote.
+func (e *env) pushPlan(content string) {
+	t := e.mcp.T
+	t.Helper()
+	dir := t.TempDir()
+	gittest.Run(t, dir, "clone", "--quiet", e.srv.Projects()[0].Repo, "c")
+	c := filepath.Join(dir, "c")
+	if err := os.MkdirAll(filepath.Join(c, ".sessions"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(c, units.PlanFile), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, c, "add", "-A")
+	gittest.Run(t, c, "commit", "--quiet", "-m", "plan")
+	gittest.Run(t, c, "push", "--quiet", "origin", "HEAD:main")
+}
+
+func TestAFailedReadOfThePlanIsNotKept(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.pushPlan(`{"units":[{"id":"sheet:power","paths":["boards/main/power.kicad_sch"]}]}`)
+	e.open()
+	m := manager(e, time.Now())
+	broken := filepath.Join(t.TempDir(), "git-without-blobs")
+	testcmd.Link(t, broken)
+	m.git = gitx.Git{Path: broken}
+
+	_, err := m.Units(t.Context(), app)
+	m.git = gitx.Git{}
+	list, again := m.Units(t.Context(), app)
+
+	if err == nil {
+		t.Error("the units without the plan were given as all units, so the gate would not deny the plan's paths")
+	}
+	if again != nil || !slices.Contains(ids(list), "sheet:power") {
+		t.Errorf("after git works again = %v, %v", ids(list), again)
+	}
+}
 
 func TestACallThatIsRefusedClaimsNothing(t *testing.T) {
 	t.Parallel()

@@ -33,7 +33,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	testcmd.Main(runnertest.Commands)
+	testcmd.Main(runnertest.Commands, testcmd.Commands{"git-without-blobs": gitWithoutBlobs})
 	testmcp.MainIfChild()
 	// No relay answers a sync in these tests, and a test that fails must not wait five minutes for a push report in
 	// its cleanup.
