@@ -27,7 +27,8 @@ export default defineConfig({
     { name: 'design', testMatch: 'design-match.spec.ts' },
     { name: 'layout', testMatch: 'layout.spec.ts' },
     { name: 'display', testMatch: 'display.spec.ts' },
-    { name: 'flows', testMatch: 'flows.spec.ts', dependencies: ['pages', 'fonts', 'design', 'layout', 'display'] },
+    { name: 'live', testMatch: 'live.spec.ts' },
+    { name: 'flows', testMatch: 'flows.spec.ts', dependencies: ['pages', 'fonts', 'design', 'layout', 'display', 'live'] },
   ],
   webServer: {
     command: `go run ./ci/cmd/portaldemo -listen 127.0.0.1:${port}${fixed}`,
