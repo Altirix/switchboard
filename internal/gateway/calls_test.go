@@ -401,3 +401,28 @@ func TestAServerThatPingsBeforeTheHandshakeStarts(t *testing.T) {
 		t.Fatalf("whoami = %+v", m)
 	}
 }
+
+// starterCap is a capability that must see each new server process before the agent's first call reaches it.
+type starterCap struct{}
+
+func (starterCap) Name() string                      { return "workspace" }
+func (starterCap) Started(context.Context, *Session) {}
+
+func TestTheClientCancelsACallWhoseServerStillStarts(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *Config, o *Options) {
+		editKind(c, func(k *Kind) {
+			k.Capabilities, k.Workspace = []string{"workspace"}, "scratch"
+			k.Server.Env = map[string]string{testmcp.EnvVar: testmcp.ModeHangInit}
+		})
+		o.Capabilities = map[string]Factory{"workspace": func(CapabilityEnv) (Capability, error) { return starterCap{}, nil }}
+	})
+	sid := e.open()
+	got := e.slowCall(t, sid)
+
+	e.do(http.MethodPost, sid, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"slow-1"}}`)
+
+	if r := receive(t, got); len(r.msgs) != 1 || r.msgs[0].Error == nil {
+		t.Fatalf("the cancelled call = %d %s, want an error", r.status, r.body)
+	}
+}

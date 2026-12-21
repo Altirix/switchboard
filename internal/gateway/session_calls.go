@@ -73,7 +73,7 @@ func (s *Session) request(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 		s.recordCall(callOf(m, reply, start, s.srv.opt.Now()))
 		return s.withNotices(reply)
 	}
-	return s.forward(ctx, m)
+	return s.forward(ctx, m, nil)
 }
 
 // callOf describes a tools/call and its reply for the portal.
@@ -124,8 +124,8 @@ func (s *Session) toChild(ctx context.Context, m jsonrpc.Message) {
 }
 
 // forward sends a request to the server, binding the session first when needed, and gives the response the
-// client's id.
-func (s *Session) forward(ctx context.Context, m jsonrpc.Message) jsonrpc.Message {
+// client's id. before, when set, runs between the bind and the request, inside the same time limit and cancellation.
+func (s *Session) forward(ctx context.Context, m jsonrpc.Message, before func(context.Context, *child.Process)) jsonrpc.Message {
 	ctx, stop := context.WithTimeout(ctx, time.Duration(s.project.kind.CallTimeout))
 	defer stop()
 	ctx, cancel := context.WithCancelCause(ctx)
@@ -157,6 +157,9 @@ func (s *Session) forward(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 			return jsonrpc.NewError(m.ID, CodeRunnerAway, err.Error())
 		}
 		return jsonrpc.NewError(m.ID, CodeServerStart, "the server did not start: "+err.Error())
+	}
+	if before != nil {
+		before(ctx, proc)
 	}
 	childID, ch, err := proc.Begin(ctx, m.Method, m.Params)
 	if err != nil {
