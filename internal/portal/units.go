@@ -131,7 +131,7 @@ type unitsPage struct {
 }
 
 func (p *Portal) unitsPage(w http.ResponseWriter, r *http.Request) {
-	projects, project := p.pickProject(r, p.hasUnits)
+	projects, project := p.pickProject(r, func(kind string) bool { return p.kind(kind).Has(unitscap.Name) })
 	data := unitsPage{Projects: projects, Project: project}
 	if project != "" {
 		pr, err := p.project(project)
@@ -140,7 +140,7 @@ func (p *Portal) unitsPage(w http.ResponseWriter, r *http.Request) {
 			rows, err = p.unitRows(r.Context(), pr.Name)
 		}
 		if err != nil {
-			p.render(w, r, statusOf(err), "notfound", "Not found", "units", "That project does not exist, or its units cannot be read.")
+			p.missing(w, r, statusOf(err), "units", "That project does not exist, or its units cannot be read.")
 			return
 		}
 		data.Units = rows
@@ -180,18 +180,10 @@ func (p *Portal) breakForm(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// hasUnits reports whether a kind has the units capability.
-func (p *Portal) hasUnits(kind string) bool { return p.hasCapability(kind, unitscap.Name) }
-
-// hasCapability reports whether a kind has a capability.
-func (p *Portal) hasCapability(kind, capability string) bool {
-	return slices.ContainsFunc(p.srv.Kinds(), func(k gateway.KindInfo) bool { return k.Name == kind && k.Has(capability) })
-}
-
 // setLead makes a live session the lead of its project, or clears the lead when it is this session (docs/design.md,
 // section 9.6). A token holder cannot make itself lead: only the portal can.
 func (p *Portal) setLead(ctx context.Context, s gateway.SessionInfo, on bool) error {
-	if p.opt.Units == nil || !p.hasUnits(s.Kind) {
+	if p.opt.Units == nil || !p.kind(s.Kind).Has(unitscap.Name) {
 		return badRequest("the session's kind has no units")
 	}
 	if !on {

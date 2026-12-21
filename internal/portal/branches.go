@@ -43,7 +43,7 @@ type branchRow struct {
 // gitProject gives a project whose kind has a git workspace, by its stored name.
 func (p *Portal) gitProject(name string) (gateway.Project, error) {
 	pr, err := p.project(name)
-	if err == nil && !p.gitKinds[pr.Kind] {
+	if err == nil && p.kind(pr.Kind).Workspace != "git" {
 		err = errNoProject
 	}
 	return pr, err
@@ -150,7 +150,7 @@ type branchesPage struct {
 }
 
 func (p *Portal) branchesPage(w http.ResponseWriter, r *http.Request) {
-	projects, project := p.pickProject(r, func(kind string) bool { return p.gitKinds[kind] })
+	projects, project := p.pickProject(r, func(kind string) bool { return p.kind(kind).Workspace == "git" })
 	filter := r.URL.Query().Get("filter")
 	if branchFilters[filter] == nil {
 		filter = ""
@@ -159,7 +159,7 @@ func (p *Portal) branchesPage(w http.ResponseWriter, r *http.Request) {
 	if project != "" {
 		rows, err := p.branchesOf(r.Context(), project)
 		if err != nil {
-			p.render(w, r, statusOf(err), "notfound", "Not found", "branches", "That project does not exist, or has no git workspace.")
+			p.missing(w, r, statusOf(err), "branches", "That project does not exist, or has no git workspace.")
 			return
 		}
 		chips := []branchFilter{{"", "All", len(rows)}, {"live", "Live", 0}, {"parked", "Parked", 0}, {"old", "Old", 0}}

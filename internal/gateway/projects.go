@@ -303,6 +303,14 @@ func (s *Server) Projects() []Project {
 	return out
 }
 
+// Project gives a project by its name.
+func (s *Server) Project(name string) (Project, bool) {
+	if p := s.project(name); p != nil {
+		return p.Project, true
+	}
+	return Project{}, false
+}
+
 func (s *Server) project(name string) *project {
 	return locked(&s.mu, func() *project { return s.projects[name] })
 }

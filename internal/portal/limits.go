@@ -48,7 +48,7 @@ func (p *Portal) limitsForm(w http.ResponseWriter, r *http.Request) {
 	_, err := p.setLimits(r, r.PathValue("kind"), c)
 	switch {
 	case errors.Is(err, gateway.ErrNoKind):
-		p.render(w, r, http.StatusNotFound, "notfound", "Not found", "kinds", "That kind does not exist.")
+		p.missing(w, r, http.StatusNotFound, "kinds", "That kind does not exist.")
 	case err != nil:
 		p.redirect(w, r, p.link("/kinds"), "limits-refused")
 	default:

@@ -10,7 +10,6 @@ import (
 	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 
 	"github.com/Altirix/switchboard/internal/authz"
-	"github.com/Altirix/switchboard/internal/gateway"
 )
 
 // This file is what the hub knows of each host's projects. The scopes read it for their rule and the edge's check
@@ -39,14 +38,11 @@ type HostProject struct {
 
 // localProjects gives this gateway's projects for the scope rule.
 func (p *Portal) localProjects() []HostProject {
-	pushes, data, web := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	for _, k := range p.srv.Kinds() {
-		pushes[k.Name], data[k.Name], web[k.Name] = k.Has("relay"), k.Data, k.Web
-	}
 	projects := p.srv.Projects()
 	out := make([]HostProject, 0, len(projects))
 	for _, pr := range projects {
-		out = append(out, HostProject{Name: pr.Name, Kind: pr.Kind, Pushes: pushes[pr.Kind], Data: data[pr.Kind], Web: web[pr.Kind]})
+		k := p.kind(pr.Kind)
+		out = append(out, HostProject{Name: pr.Name, Kind: pr.Kind, Pushes: k.Has("relay"), Data: k.Data, Web: k.Web, Max: pr.MaxSessions})
 	}
 	return out
 }
@@ -55,22 +51,13 @@ func (p *Portal) localProjects() []HostProject {
 // that the overview shows.
 func (p *Portal) hostProjects(ctx context.Context) []HostProject {
 	out := p.localProjects()
-	parked := map[string]int{}
-	for _, s := range p.srv.Sessions("") {
-		if s.State == gateway.StateParked {
-			parked[s.Project]++
-		}
-	}
-	limit := map[string]int{}
-	for _, pr := range p.srv.Projects() {
-		limit[pr.Name] = pr.MaxSessions
-	}
 	for i := range out {
 		hp := &out[i]
-		hp.Live, hp.Parked, hp.Max = p.srv.Live(hp.Name), parked[hp.Name], limit[hp.Name]
-		if p.relayKinds[hp.Kind] {
-			st, ok := p.opt.Relay.State(ctx, hp.Name)
-			hp.Relay, hp.RelayKnown = &st, ok
+		st := p.srv.Drained(hp.Name)
+		hp.Live, hp.Parked = st.Live, st.Parked
+		if p.usesRelay(hp.Kind) {
+			rs, ok := p.opt.Relay.State(ctx, hp.Name)
+			hp.Relay, hp.RelayKnown = &rs, ok
 		}
 	}
 	return out

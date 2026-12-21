@@ -109,26 +109,18 @@ func decodePage(raw []byte) (pageData, any, error) {
 }
 
 // pageHTML renders a peer's page with the hub's templates, as the hub's user sees it.
-func (p *Portal) pageHTML(r *http.Request, pd pageData, data any) ([]byte, error) {
+func (p *Portal) pageHTML(r *http.Request, pd pageData, data any) (*bytes.Buffer, error) {
 	if v := reflect.ValueOf(data); v.Kind() == reflect.Pointer {
 		data = v.Elem().Interface()
 	}
 	v := p.view(r, pd.Title, pd.Nav, data)
 	v.Host, v.Samples, v.Units, v.Changes, v.Branches = pd.Host, pd.Samples, pd.Units, pd.Changes, pd.Branches
 	v.Evidence, v.Views, v.Endpoints = pd.Evidence, pd.Views, pd.Endpoints
-	var buf bytes.Buffer
-	if err := p.pages.byName[pd.Name].ExecuteTemplate(&buf, "layout", v); err != nil {
+	page, err := p.html(pd.Name, v)
+	if err != nil {
 		return nil, refusedAnswerError{"page " + pd.Name + " that the hub cannot make: " + err.Error()}
 	}
-	return buf.Bytes(), nil
-}
-
-// writePage writes a page that the caller made, with the portal's headers of a page.
-func writePage(w http.ResponseWriter, status int, page []byte) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_, _ = w.Write(page)
+	return page, nil
 }
 
 // renderPeerPage renders a peer's page as data with the hub's templates, in place of the peer's answer. It reads at
@@ -153,8 +145,8 @@ func (p *Portal) renderPeerPage(resp *http.Response) error {
 	resp.StatusCode, resp.Status = pd.Status, ""
 	resp.Header.Set("Content-Type", "text/html; charset=utf-8")
 	resp.Header.Set("Cache-Control", "no-store")
-	resp.Header.Set("Content-Length", strconv.Itoa(len(page)))
-	resp.ContentLength = int64(len(page))
-	resp.Body = io.NopCloser(bytes.NewReader(page))
+	resp.Header.Set("Content-Length", strconv.Itoa(page.Len()))
+	resp.ContentLength = int64(page.Len())
+	resp.Body = io.NopCloser(page)
 	return nil
 }

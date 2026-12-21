@@ -115,6 +115,16 @@ func (a *Authz) Info(sc Scope) Info {
 	}
 }
 
+// Infos gives every scope as the API shows it, sorted by name.
+func (a *Authz) Infos() []Info {
+	all := a.All()
+	out := make([]Info, 0, len(all))
+	for _, sc := range all {
+		out = append(out, a.Info(sc))
+	}
+	return out
+}
+
 // All gives every scope, sorted by name.
 func (a *Authz) All() []Scope { return a.book.all() }
 

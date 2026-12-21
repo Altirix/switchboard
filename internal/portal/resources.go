@@ -62,7 +62,7 @@ func (p *Portal) resourcesOf(since time.Time) resourceView {
 	v := resourceView{Budget: p.budget, Sessions: orEmpty(p.srv.Use()), History: p.srv.UseHistory(since)}
 	byProject := map[string]*projectUse{}
 	for _, pr := range p.srv.Projects() {
-		reserve := p.reserve[pr.Kind]
+		reserve := p.kind(pr.Kind).MemoryReserve
 		u := projectUse{Name: pr.Name, Kind: pr.Kind, Sessions: p.srv.Live(pr.Name), MaxSessions: pr.MaxSessions, Cap: int64(pr.MaxSessions) * reserve}
 		u.Reserved = int64(u.Sessions) * reserve
 		v.Projects = append(v.Projects, u)

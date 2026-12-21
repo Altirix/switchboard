@@ -341,8 +341,8 @@ func (p *Portal) poll(ctx context.Context, pe *peer) {
 		return
 	}
 	asked := p.opt.Now()
-	info, err := p.readPeer(ctx, pe, token)
-	if err != nil {
+	var info HostInfo
+	if err := p.callPeerWith(ctx, pe, token, hubUser, http.MethodGet, "/api/v1/host", nil, &info, http.StatusOK); err != nil {
 		pe.failed(p.opt.Now(), err)
 		return
 	}
@@ -353,12 +353,6 @@ func (p *Portal) poll(ctx context.Context, pe *peer) {
 		p.pruneHost(ctx, pe.name, info.Projects, asked)
 		p.sendHeld(ctx, pe, token)
 	}
-}
-
-func (p *Portal) readPeer(ctx context.Context, pe *peer, token []byte) (HostInfo, error) {
-	var info HostInfo
-	err := p.callPeerWith(ctx, pe, token, hubUser, http.MethodGet, "/api/v1/host", nil, &info, http.StatusOK)
-	return info, err
 }
 
 // due reports whether the peer should be read now.
@@ -398,8 +392,8 @@ func (p *Portal) hostInfo(ctx context.Context) HostInfo {
 	for _, k := range info.KindDetails {
 		info.Kinds = append(info.Kinds, k.Name)
 	}
-	for _, pr := range p.srv.Projects() {
-		info.Max += pr.MaxSessions
+	for _, hp := range info.Projects {
+		info.Max += hp.Max
 	}
 	for _, u := range p.srv.Use() {
 		info.Memory += u.Memory
@@ -411,7 +405,7 @@ func (p *Portal) hostInfo(ctx context.Context) HostInfo {
 
 func (p *Portal) versionInfo() VersionInfo {
 	caps := map[string]bool{}
-	for _, k := range p.srv.Kinds() {
+	for _, k := range p.kinds {
 		for _, c := range k.Capabilities {
 			caps[c] = true
 		}
@@ -495,12 +489,9 @@ func semver(v string) ([]int, bool) {
 }
 
 // hostNeeds are the overview's items for the peers: one that does not answer, and one with parked sessions.
-func (p *Portal) hostNeeds(ctx context.Context) []need {
-	if len(p.peers()) == 0 {
-		return nil
-	}
+func hostNeeds(rows []hostRow) []need {
 	var needs []need
-	for _, row := range p.hostRows(ctx) {
+	for _, row := range rows {
 		switch {
 		case row.Self:
 		case row.BadToken:
@@ -633,19 +624,9 @@ func (p *Portal) peerFrames(pe *peer) []string {
 	kinds := pe.info.KindDetails
 	pe.mu.Unlock()
 	for _, k := range kinds {
-		v := k.View
-		if v == nil || v.Type != gateway.ViewVNC {
-			continue
+		if o := viewOrigin(k.View); o == selfOrigin || safeOrigin.MatchString(o) {
+			frames = append(frames, o)
 		}
-		o := "'self'"
-		if v.Sidecar == "" {
-			u, err := url.Parse(v.SessionURL("p", "s"))
-			if err != nil || !safeOrigin.MatchString(u.Scheme+"://"+u.Host) {
-				continue
-			}
-			o = u.Scheme + "://" + u.Host
-		}
-		frames = append(frames, o)
 	}
 	slices.Sort(frames)
 	return slices.Compact(frames)

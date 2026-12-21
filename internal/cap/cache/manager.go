@@ -82,6 +82,20 @@ func (m *Manager) Entry(p gateway.Project, name string) (Entry, error) {
 	return entry(c, s, dir, m.State(dir)), nil
 }
 
+// States gives the state of the entry of each sample in list, by the sample's name, or nil when the project's kind
+// has no cache.
+func (m *Manager) States(p gateway.Project, list []store.Sample) map[string]string {
+	c := m.cfg.Kinds[p.Kind].Cache
+	if c == nil {
+		return nil
+	}
+	out := make(map[string]string, len(list))
+	for _, s := range list {
+		out[s.Name] = m.State(m.key(p, c, s.SHA256)).State
+	}
+	return out
+}
+
 func entry(c *gateway.CacheConfig, s store.Sample, dir string, st build.State) Entry {
 	e := Entry{
 		Sample: s.Name, SHA256: s.SHA256, Profile: c.Profile, Version: c.Version, State: st.State,

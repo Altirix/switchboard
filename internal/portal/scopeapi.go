@@ -209,17 +209,13 @@ func (p *Portal) sendHeld(ctx context.Context, pe *peer, token []byte) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, peerTimeout)
 	defer cancel()
-	if err := p.putHeld(ctx, pe, token, want); err != nil {
+	if err := p.callPeerWith(ctx, pe, token, hubUser, http.MethodPut, "/api/v1/scopes/held", want, nil, http.StatusNoContent); err != nil {
 		p.opt.Log.Warn("scopes of a peer", "host", logtext.Clean(pe.name), "error", logtext.Clean(err.Error()))
 		return
 	}
 	pe.mu.Lock()
 	pe.info.Scopes = want
 	pe.mu.Unlock()
-}
-
-func (p *Portal) putHeld(ctx context.Context, pe *peer, token []byte, held map[string][]string) error {
-	return p.callPeerWith(ctx, pe, token, hubUser, http.MethodPut, "/api/v1/scopes/held", held, nil, http.StatusNoContent)
 }
 
 // apiSetHeld takes, on a peer, the scopes that hold its projects. Only the hub may send them.
@@ -244,12 +240,7 @@ func (p *Portal) flushScopes(ctx context.Context) {
 }
 
 func (p *Portal) apiScopes(w http.ResponseWriter, _ *http.Request) {
-	all := p.scopes.All()
-	out := make([]authz.Info, 0, len(all))
-	for _, sc := range all {
-		out = append(out, p.scopes.Info(sc))
-	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, p.scopes.Infos())
 }
 
 func (p *Portal) apiScope(w http.ResponseWriter, r *http.Request) {
