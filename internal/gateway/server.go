@@ -97,6 +97,8 @@ type Server struct {
 	ending sync.WaitGroup
 	// meter keeps what the servers use (docs/gateway.md, section 12).
 	meter meter
+	// projectsFile orders the writes of projects.json.
+	projectsFile sync.Mutex
 
 	mu       sync.Mutex
 	projects map[string]*project
