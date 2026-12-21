@@ -89,7 +89,7 @@ const claimTables state.Coll[claimsFile] = state.ProjectScope + "claims"
 // NewManager makes the manager of a gateway, its store, its sample store and the relay's book. Main makes one, for
 // every kind and the portal.
 func NewManager(cfg *gateway.Config, st *state.Store, samples *store.Store, relay *relaycap.Book) *Manager {
-	return &Manager{
+	m := &Manager{
 		cfg: cfg, git: gitx.Git{Path: cfg.Git}, store: samples, relay: relay, Now: time.Now,
 		found: map[string]discovered{}, checks: map[string]map[string]SubmitCheck{},
 		tables: &kit.States[claimsFile]{
@@ -103,6 +103,15 @@ func NewManager(cfg *gateway.Config, st *state.Store, samples *store.Store, rela
 			},
 		},
 	}
+	// No session lives through a gateway restart in this version, so the first use after a start parks every claim.
+	m.tables.First = func(f *claimsFile) bool {
+		changed := false
+		for _, c := range f.Claims {
+			changed = f.Park(c.Session, m.Now().UTC()) || changed
+		}
+		return changed
+	}
+	return m
 }
 
 // gitTimeout bounds the git calls of unit discovery.
@@ -206,25 +215,18 @@ type claimsFile struct {
 }
 
 // with runs f on a project's claim table in one transaction. When f reports a change, with saves the table. When f
-// fails, nothing is saved. The first use after a start parks every claim: no session lives through a gateway restart
-// in this version.
+// fails, nothing is saved.
 func (m *Manager) with(ctx context.Context, project string, f func(t *Table) (bool, error)) error {
-	return m.tables.With(ctx, project, func(cf *claimsFile, loaded bool) (bool, error) {
-		t, now, changed := &cf.Table, m.Now().UTC(), false
-		if loaded {
-			for _, c := range t.Claims {
-				changed = t.Park(c.Session, now) || changed
-			}
-		}
-		changed = t.Expire(now) || changed
-		did, err := f(t)
-		return changed || did, err
+	return m.tables.With(ctx, project, func(cf *claimsFile) (bool, error) {
+		expired := cf.Expire(m.Now().UTC())
+		did, err := f(&cf.Table)
+		return expired || did, err
 	})
 }
 
 // Prepare readies a project's claim table for TableIn. It parks the claims at the first use after a start.
 func (m *Manager) Prepare(ctx context.Context, project string) error {
-	return m.read(ctx, project, func(*Table) {})
+	return m.tables.Prepare(ctx, project)
 }
 
 // TableIn reads a project's claim table in a transaction of another capability, so that the capability can check a
