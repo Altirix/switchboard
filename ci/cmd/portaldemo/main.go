@@ -46,6 +46,11 @@ import (
 //go:embed display.html
 var display []byte
 
+// displayScript is the script of the page when it is a sidecar's display.
+//
+//go:embed display.js
+var displayScript []byte
+
 func main() {
 	renderIfChild()
 	testmcp.MainIfChild()
@@ -154,11 +159,15 @@ func run(ctx context.Context, d demo, ready func(addr string)) error {
 	if err != nil {
 		return err
 	}
+	files := filepath.Join(state, "display")
+	if err := writeDisplay(files); err != nil {
+		return err
+	}
 	// The remote runner "cloud" of the kind sandbox never connects: the Hosts page shows it as not connected.
 	if err := os.WriteFile(filepath.Join(state, "runner-cloud"), []byte("a-demo-runner-token-of-enough-characters\n"), 0o600); err != nil {
 		return err
 	}
-	cfg, err := gateway.ParseConfig([]byte(config(state, self, d.listen, "http://"+screen+"/vnc.html")))
+	cfg, err := gateway.ParseConfig([]byte(config(state, self, d.listen, "http://"+screen+"/vnc.html", files)))
 	if err != nil {
 		return err
 	}
@@ -220,6 +229,18 @@ func run(ctx context.Context, d demo, ready func(addr string)) error {
 	ready(web)
 	<-ctx.Done()
 	return nil
+}
+
+// writeDisplay writes the files of a sidecar's display to the folder web: the stand-in page, with its script.
+func writeDisplay(web string) error {
+	if err := os.MkdirAll(web, 0o700); err != nil {
+		return err
+	}
+	page := bytes.Replace(display, []byte("</body>"), []byte(`<script type="module" src="display.js"></script></body>`), 1)
+	if err := os.WriteFile(filepath.Join(web, "vnc.html"), page, 0o600); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(web, "display.js"), displayScript, 0o600)
 }
 
 // demoVersion is the version that the demo's gateways report.
@@ -296,9 +317,9 @@ func demoMetrics() http.Handler {
 }
 
 // config is the gateway config of the demo: a scratch kind with samples and a second endpoint, a git kind with units
-// that holds data, a kind with a view at the display address, a kind with a display for each session, and a kind on the
+// that holds data, a kind with a view at the display address, a kind with a display for each session in a sidecar, and a kind on the
 // remote runner "cloud". Two profiles let a scope show the rule of web and data.
-func config(state, self, listen, display string) string {
+func config(state, self, listen, display, web string) string {
 	server := fmt.Sprintf(`"server":{"command":[%q],"env":{%q:"serve"}}`, self, testmcp.EnvVar)
 	return fmt.Sprintf(`{"listen":"127.0.0.1:0","stateDir":%q,
 		"portal":{"listen":%q,"trustedProxies":["127.0.0.1"],"mcpBase":"https://edge.example/local",
@@ -309,12 +330,13 @@ func config(state, self, listen, display string) string {
 				"units":{"samples":{"paths":["notes/{sha8}/"]}},
 				"view":{"type":"render","command":[%q,"{src}","{out}"],"env":{%q:"1"}},%s},
 			"browser":{"capabilities":["view"],"view":{"type":"vnc","url":%q},%s},
-			"screen":{"capabilities":["view"],"view":{"type":"vnc","url":%q},%s},
+			"screen":{"capabilities":["sidecars","view"],"view":{"type":"vnc","sidecar":"display","web":%q},
+				"sidecars":{"display":{"command":[%q],"env":{%q:%q,%q:"{sidecar.display.socket}"}}},%s},
 			"notes":{%s},
 			"sandbox":{}},
 		"runners":{"listen":"127.0.0.1:0","insecure":true,
 			"remote":{"cloud":{"tokenFile":%q,"kinds":["sandbox"]}}}}`, state, listen, server, self, renderEnv, server, display, server,
-		display+"?session={session}", server, server, filepath.Join(state, "runner-cloud"))
+		web, self, testmcp.EnvVar, testmcp.ModeDisplay, testmcp.SocketVar, server, server, filepath.Join(state, "runner-cloud"))
 }
 
 // selfCommand is how the demo runs itself as a fake server. /proc/self/exe is the same on each Linux host, so the

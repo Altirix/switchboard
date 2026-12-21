@@ -1,6 +1,6 @@
 {{define "content"}}{{$v := .}}{{$d := .Data}}{{$s := $d.S}}
 <p class="back"><a href="/{{.Host}}/views/{{$d.View.Kind}}">← {{$d.View.Kind}}</a></p>
 <div class="page-head"><div><h1>{{$d.View.Kind}} · {{$s.Client}}</h1><p class="sub">The display of session <a class="mono" href="/{{.Host}}/sessions/{{$s.Session}}">{{$s.Session}}</a> in {{$s.Project}}. It takes your keyboard and mouse, so the agent sees what you do.</p></div>
-  <div class="actions"><button class="btn" type="button" data-focus="display" title="Send your keys to the display">Keyboard</button><a class="btn" href="{{$d.URL}}" rel="noopener noreferrer" target="_blank">Open in new tab ↗</a></div></div>
-<iframe id="display" class="display" src="{{$d.URL}}" title="Display of {{$d.View.Kind}} for {{$s.Client}}" allow="clipboard-read; clipboard-write; fullscreen"></iframe>
+  <div class="actions"><button class="btn" type="button" data-focus="display" title="Send your keys to the display">Keyboard</button><a class="btn" href="{{if $d.View.Sidecar}}#display{{else}}{{$d.URL}}{{end}}" rel="noopener noreferrer" target="_blank">Open in new tab ↗</a></div></div>
+<iframe id="display" class="display"{{if $d.View.Sidecar}} sandbox="allow-scripts allow-forms" data-display{{end}} src="{{$d.URL}}" title="Display of {{$d.View.Kind}} for {{$s.Client}}" allow="clipboard-read; clipboard-write; fullscreen"></iframe>
 {{end}}
