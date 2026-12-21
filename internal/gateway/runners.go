@@ -20,9 +20,6 @@ import (
 // This file is the gateway's side of the remote runners (docs/design.md, section 6.6): the listener that they dial,
 // the check of each one, and the sessions that they run.
 
-// CodeRunnerAway answers a request for a kind whose remote runner is not connected. The client may try again later.
-const CodeRunnerAway = -32010
-
 // errRunnerAway is the cause of a request that needs a remote runner that is not connected.
 var errRunnerAway = errors.New("the kind's remote runner is not connected; try again later")
 
@@ -554,7 +551,7 @@ func (s *Server) DialSidecar(ctx context.Context, session, sidecar string) (net.
 	if sess == nil {
 		return nil, ErrNoSession
 	}
-	if !sidecarName.MatchString(sidecar) {
+	if !runner.ShortName(sidecar) {
 		// The name builds a socket's path: it must not leave the session's folder of sockets.
 		return nil, fmt.Errorf("sidecar %q: not a sidecar's name", sidecar)
 	}
@@ -562,7 +559,7 @@ func (s *Server) DialSidecar(ctx context.Context, session, sidecar string) (net.
 	if k.runner == "" {
 		// The gateway's own sidecars, and those of the runner of its host, have their sockets in its state folder.
 		var d net.Dialer
-		return d.DialContext(ctx, "unix", SidecarSocket(s.cfg.StateDir, session, sidecar))
+		return d.DialContext(ctx, "unix", runner.SocketPath(runner.SocketDir(s.cfg.StateDir, session), sidecar))
 	}
 	c, err := s.runners.client(k.runner)
 	if err != nil {

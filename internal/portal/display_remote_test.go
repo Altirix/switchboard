@@ -19,6 +19,7 @@ import (
 	"github.com/Altirix/switchboard/internal/gateway/gatewaytest"
 	"github.com/Altirix/switchboard/internal/mcptest"
 	"github.com/Altirix/switchboard/internal/remote"
+	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/runnertest"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
@@ -98,7 +99,7 @@ func startRemoteRunner(t *testing.T, dir, addr, tokenFile string) *remote.Agent 
 		Kinds: map[string]remote.Kind{"screen": {
 			User:   "screen",
 			Server: remote.Command{Command: []string{os.Args[0]}, Env: map[string]string{testmcp.EnvVar: testmcp.ModeServe}},
-			Sidecars: map[string]remote.Sidecar{"display": {
+			Sidecars: map[string]runner.Sidecar{"display": {
 				Command: []string{os.Args[0]},
 				Env:     map[string]string{testmcp.EnvVar: testmcp.ModeDisplay, testmcp.SocketVar: "{sidecar.display.socket}"},
 			}},

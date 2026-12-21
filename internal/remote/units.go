@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/child"
+	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/guard"
 	"github.com/Altirix/switchboard/internal/logtext"
 	"github.com/Altirix/switchboard/internal/runner"
@@ -152,7 +153,7 @@ func (a *Agent) start(w http.ResponseWriter, r *http.Request) {
 		a.refuse(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	argv, env := runner.Expand(s.server.Command, s.server.Env, s.values(), s.vars(req.Client, req.Probe))
+	argv, env := s.place(req.Client, req.Probe).Expand(s.server.Command, s.server.Env)
 	stdout, out := io.Pipe()
 	name := serverUnit(s, req.Probe)
 	u, stdin, err := a.startUnit(a.unitSpec(s, name, limits, req.Grace, argv, env, req.Locked), true, out,
@@ -322,5 +323,5 @@ const maxBody = 1 << 16
 
 // decodeBody reads a small JSON body strictly.
 func decodeBody(r *http.Request, v any) error {
-	return decodeStrict(io.LimitReader(r.Body, maxBody), v)
+	return conf.DecodeFrom(io.LimitReader(r.Body, maxBody), v)
 }

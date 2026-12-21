@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/child"
+	"github.com/Altirix/switchboard/internal/conf"
+	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/testcmd"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
@@ -23,7 +25,7 @@ func TestRunnerSaysWhoItIsAndWhatItOffers(t *testing.T) {
 
 	r := newRig(t, func(c *Config) {
 		k := c.Kinds["web"]
-		k.Sidecars = map[string]Sidecar{"display": {Command: []string{"/bin/display"}}, "audio": {Command: []string{"/bin/audio"}}}
+		k.Sidecars = map[string]runner.Sidecar{"display": {Command: []string{"/bin/display"}}, "audio": {Command: []string{"/bin/audio"}}}
 		c.Kinds["web"] = k
 	})
 
@@ -246,7 +248,7 @@ func sidecarRig(t *testing.T) *rig {
 		k := c.Kinds["web"]
 		k.SharedTmp = true
 		k.Server.Env["SWITCHBOARD_ENGINE"] = "{sidecar.engine.socket}"
-		k.Sidecars = map[string]Sidecar{"engine": {
+		k.Sidecars = map[string]runner.Sidecar{"engine": {
 			Command: []string{os.Args[0]},
 			Env:     map[string]string{testmcp.EnvVar: testmcp.ModeSidecar, testmcp.SocketVar: "{sidecar.engine.socket}"},
 		}}
@@ -336,7 +338,7 @@ func TestLogsOfAProbeAreRefused(t *testing.T) {
 
 func TestLostConnectionEndsTheRunnersSessionsAfterTheGrace(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, func(c *Config) { c.ReconnectGrace = Duration(50 * time.Millisecond) })
+	r := newRig(t, func(c *Config) { c.ReconnectGrace = conf.Duration(50 * time.Millisecond) })
 	p, err := r.start(sessionReq("web"))
 	must(t, err)
 	whoami(t, p)
@@ -467,8 +469,8 @@ func TestSidecarThatNeverOpensItsSocketFailsTheStart(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, func(c *Config) {
 		k := c.Kinds["web"]
-		k.Sidecars = map[string]Sidecar{"engine": {
-			Command: testcmd.Command(t, "wait"), Ready: "socket", StartTimeout: Duration(200 * time.Millisecond),
+		k.Sidecars = map[string]runner.Sidecar{"engine": {
+			Command: testcmd.Command(t, "wait"), Ready: "socket", StartTimeout: conf.Duration(200 * time.Millisecond),
 		}}
 		c.Kinds["web"] = k
 	})
@@ -566,7 +568,7 @@ func TestServerGoesOnWhenTheRunnersNextConnectionTakesItWithinTheGrace(t *testin
 
 func TestServerWhoseStreamBrokeStopsAfterTheGrace(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, func(c *Config) { c.ReconnectGrace = Duration(50 * time.Millisecond) })
+	r := newRig(t, func(c *Config) { c.ReconnectGrace = conf.Duration(50 * time.Millisecond) })
 	srv, err := r.client.Start(ctx(t), sessionReq("web"), child.Spec{})
 	must(t, err)
 	whoami(t, srv.Process)

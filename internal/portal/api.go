@@ -17,6 +17,7 @@ import (
 	recordscap "github.com/Altirix/switchboard/internal/cap/records"
 	sharedcap "github.com/Altirix/switchboard/internal/cap/shared"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
+	"github.com/Altirix/switchboard/internal/conf"
 
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/render"
@@ -130,9 +131,7 @@ func jsonAPI[T any](what string, status int, do func(r *http.Request, body T) (a
 
 // decodeJSON reads a small JSON body with known fields only into v.
 func decodeJSON(w http.ResponseWriter, r *http.Request, what string, v any) error {
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	d.DisallowUnknownFields()
-	if err := d.Decode(v); err != nil {
+	if err := conf.DecodeFrom(http.MaxBytesReader(w, r.Body, 64<<10), v); err != nil {
 		return badRequest("%s: %s", what, err.Error())
 	}
 	return nil

@@ -3,10 +3,13 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"testing"
+
+	"github.com/Altirix/switchboard/internal/runner"
 )
 
 // FuzzPost sends any body to a session whose server has stopped, so no process starts. The gateway must not panic,
@@ -23,8 +26,8 @@ func FuzzPost(f *testing.F) {
 		f.Add([]byte(s), true)
 		f.Add([]byte(s), false)
 	}
-	cfg := Config{Listen: "x", StateDir: f.TempDir(), Kinds: map[string]Kind{"p": {Server: ServerCommand{Command: []string{"/nonexistent"}}, MaxSessions: 1 << 30}}}
-	must(f, cfg.complete())
+	cfg := Config{Listen: "x", StateDir: f.TempDir(), Kinds: map[string]Kind{"p": {Server: runner.Command{Command: []string{"/nonexistent"}}, MaxSessions: 1 << 30}}}
+	must(f, errors.Join(cfg.completeAll()...))
 	srv := mustNew(f, cfg, Options{})
 	sess := newSession(srv, srv.projects["p"], "fuzz", "fuzzer", SupportedVersions[0], []byte(`{}`))
 	sess.state = StateBroken

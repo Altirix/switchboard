@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
@@ -17,7 +18,7 @@ func displayRig(t *testing.T) *rig {
 	t.Helper()
 	return newRig(t, func(c *Config) {
 		k := c.Kinds["web"]
-		k.Sidecars = map[string]Sidecar{"display": {
+		k.Sidecars = map[string]runner.Sidecar{"display": {
 			Command: []string{os.Args[0]},
 			Env:     map[string]string{testmcp.EnvVar: testmcp.ModeDisplay, testmcp.SocketVar: "{sidecar.display.socket}"},
 		}}

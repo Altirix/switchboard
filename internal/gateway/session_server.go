@@ -4,14 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 
 	"github.com/Altirix/switchboard/internal/child"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
+	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/state"
 )
 
@@ -129,11 +127,12 @@ func (s *Session) spawn(ctx context.Context, spec child.Spec) (*child.Process, e
 	if s.project.kind.runs != "" {
 		return s.startRemote(ctx, spec)
 	}
-	expand := templates(s.id, s.project.Name, s.Workdir(), s.Home(), s.project.kind.sockets(SocketDir(s.srv.cfg.StateDir, s.id)))
-	if err := s.startSidecars(ctx, expand); err != nil {
+	pl := s.place()
+	if err := s.startSidecars(ctx, pl); err != nil {
 		return nil, err
 	}
-	spec.Path, spec.Args, spec.Dir, spec.Env = s.endpoint.server.Command[0], expandAll(expand, s.endpoint.server.Command[1:]), s.Workdir(), s.env(expand)
+	argv, env := pl.Expand(s.endpoint.server.Command, s.endpoint.server.Env)
+	spec.Path, spec.Args, spec.Dir, spec.Env = argv[0], argv[1:], pl.Workdir, env
 	return child.Start(spec)
 }
 
@@ -148,60 +147,12 @@ func replayParams(init json.RawMessage, version string) (json.RawMessage, error)
 	return json.Marshal(p)
 }
 
-// templates replaces {session}, {project}, {workspace}, {home} and {sidecar.<name>.socket} (docs/design.md, section
-// 3, rule 3).
-func templates(session, project, work, home string, sockets map[string]string) func(string) string {
-	pairs := make([]string, 0, 8+2*len(sockets))
-	pairs = append(pairs, "{session}", session, "{project}", project, "{workspace}", work, "{home}", home)
-	for name, path := range sockets {
-		pairs = append(pairs, "{sidecar."+name+".socket}", path)
+// place is what the session's processes on the gateway's host learn about it.
+func (s *Session) place() *runner.Session {
+	return &runner.Session{
+		ID: s.id, Project: s.project.Name, Endpoint: s.endpoint.name, Client: s.client, Workdir: s.Workdir(), Home: s.Home(),
+		Samples: filepath.Join(s.ProjectDir(), "samples"), Sockets: runner.SocketDir(s.srv.cfg.StateDir, s.id), Sidecars: s.project.kind.Sidecars,
 	}
-	return strings.NewReplacer(pairs...).Replace
-}
-
-// expandAll gives each string of list with the templates replaced.
-func expandAll(expand func(string) string, list []string) []string {
-	out := make([]string, 0, len(list))
-	for _, a := range list {
-		out = append(out, expand(a))
-	}
-	return out
-}
-
-// env is the endpoint's environment, with templates replaced, and the session's variables, sorted so the order does
-// not change.
-func (s *Session) env(expand func(string) string) []string {
-	vars := map[string]string{}
-	for k, v := range s.endpoint.server.Env {
-		vars[k] = expand(v)
-	}
-	maps.Copy(vars, s.envVars())
-	return environ(vars)
-}
-
-// envVars are the session's SWITCHBOARD_ variables, with SWITCHBOARD_SIDECAR_<NAME> for the socket of each sidecar.
-func (s *Session) envVars() map[string]string {
-	vars := sidecarVars(s.project.kind.sockets(SocketDir(s.srv.cfg.StateDir, s.id)))
-	vars["SWITCHBOARD_SESSION"] = s.id
-	vars["SWITCHBOARD_PROJECT"] = s.project.Name
-	vars["SWITCHBOARD_CLIENT"] = s.client
-	vars["SWITCHBOARD_WORKDIR"] = s.Workdir()
-	vars["SWITCHBOARD_HOME"] = s.Home()
-	vars["SWITCHBOARD_SAMPLES"] = filepath.Join(s.ProjectDir(), "samples")
-	if s.endpoint.name != "" {
-		vars["SWITCHBOARD_ENDPOINT"] = s.endpoint.name
-	}
-	return vars
-}
-
-// environ gives vars as KEY=value lines, sorted so the order does not change.
-func environ(vars map[string]string) []string {
-	out := make([]string, 0, len(vars))
-	for k, v := range vars {
-		out = append(out, k+"="+v)
-	}
-	slices.Sort(out)
-	return out
 }
 
 // watch marks the session broken when its server process exits by itself (docs/design.md, section 5.6, step 4).

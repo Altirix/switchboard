@@ -373,6 +373,8 @@ The gateway adds these variables to the kind's `env`:
 | `SWITCHBOARD_SAMPLES` | The project's samples folder. Its files are read-only. |
 | `SWITCHBOARD_ENDPOINT` | The session's endpoint. A session at `/<project>/mcp` does not get it. See section 3.2. |
 
+A variable in the kind's own `env` wins over the gateway's variable of the same name.
+
 ### 6.1 Scratch
 
 The work directory is empty at the start. The end path deletes it.
@@ -457,6 +459,7 @@ To stop a server, the gateway closes its input and waits for `stopGrace`. Then i
 | -32008 | The replies of the POST passed 16 MiB, so this request did not run |
 | -32009 | The client has `maxSessionsPerClient` sessions |
 | -32010 | The kind's remote runner is not connected, or its probe has not finished. Try again later. Also each call of a session while its runner is away (section 16.2). |
+| -32011 | The scope does not hold the project (section The), or the request has no scope and needs one. The HTTP status is 403. |
 
 ## 9. Samples
 
@@ -929,12 +932,12 @@ Each gateway checks again, in case the edge is wrong. The hub sends each gateway
 |---|---|
 | `X-Switchboard-Scope` from `trustedProxies`, for a scope that holds the project | The session's client is `scope:<name>`. It counts for `maxSessionsPerClient`, and the audit names the actor `scope:<name>`. |
 | `X-Switchboard-User` with a scope, from `trustedProxies` | The audit names the user in `user`, beside the actor. With `sessionsPerClientBy` `user`, the user's sessions count together for `maxSessionsPerClient`. Without a scope, the gateway ignores it. |
-| `X-Switchboard-Scope` from `trustedProxies`, for a scope without the project, at its address or an endpoint | HTTP 403 with code -32010 |
+| `X-Switchboard-Scope` from `trustedProxies`, for a scope without the project, at its address or an endpoint | HTTP 403 with code -32011 |
 | No `X-Switchboard-Scope` from `trustedProxies`, with `scopes` `optional` | As without scopes |
-| Any request from another address, when `trustedProxies` is set | HTTP 403 with code -32010, also with `scopes` `optional` |
-| No `X-Switchboard-Scope`, with `scopes` `required` | HTTP 403 with code -32010 |
+| Any request from another address, when `trustedProxies` is set | HTTP 403 with code -32011, also with `scopes` `optional` |
+| No `X-Switchboard-Scope`, with `scopes` `required` | HTTP 403 with code -32011 |
 | `X-Switchboard-Scope` from another address, when `trustedProxies` is empty | Ignored, as `X-MCP-Client` is |
-| A request for a session with another scope, or with none | HTTP 403 with code -32010 |
+| A request for a session with another scope, or with none | HTTP 403 with code -32011 |
 
 When a scope no longer holds a project, its sessions of that project end with the reason `scope changed`. A removed project leaves its scopes on its gateway at once.
 

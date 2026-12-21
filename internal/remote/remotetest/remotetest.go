@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/remote"
 	"github.com/Altirix/switchboard/internal/runnertest"
 )
@@ -42,7 +43,7 @@ func New(tb testing.TB, stateDir string, kinds map[string]remote.Kind) *Shared {
 	}
 	s.Config = remote.Config{
 		Gateway: "unix:" + s.Socket, Shared: true, Name: "local", TokenFile: s.TokenFile, StateDir: stateDir,
-		Group: "switchboard", ReconnectGrace: remote.Duration(time.Minute), Kinds: kinds,
+		Group: "switchboard", ReconnectGrace: conf.Duration(time.Minute), Kinds: kinds,
 		SystemdRun: runnertest.Link(tb, s.Fake, "systemd-run"), Systemctl: runnertest.Link(tb, s.Fake, "systemctl"),
 	}
 	return s

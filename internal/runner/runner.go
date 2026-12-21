@@ -45,13 +45,9 @@ func SidecarUnit(session, name string) string {
 func BuildUnit(id string) string { return "switchboard-build-" + strings.ToLower(id) + ".service" }
 
 // SocketDir is the folder of a session's sidecar sockets in the state folder. The runner binds it into each unit of
-// the session, so the server and the sidecars reach the sockets.
+// the session, so the server and the sidecars reach the sockets. It is short, because a socket's path must fit in
+// maxSocketPath: a session's own folder holds the project's name and can be too long.
 func SocketDir(stateDir, session string) string { return filepath.Join(stateDir, "sock", session) }
-
-// TmpDir is the private /tmp that a session's server and sidecars share, in the session's socket folder.
-func TmpDir(stateDir, session string) string {
-	return filepath.Join(SocketDir(stateDir, session), "tmp")
-}
 
 // BuildDir is the folder of a build in a project's folder. Only the build unit may write it.
 func BuildDir(projectDir, id string) string { return filepath.Join(projectDir, "cache", ".build", id) }

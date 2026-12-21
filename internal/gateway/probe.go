@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +11,7 @@ import (
 
 	"github.com/Altirix/switchboard/internal/child"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
-	"github.com/Altirix/switchboard/internal/sidecar"
+	"github.com/Altirix/switchboard/internal/runner"
 )
 
 // maxToolPages stops a server that gives a next cursor for ever.
@@ -80,50 +79,28 @@ func (s *Server) probeEndpoint(ctx context.Context, k *kindState, ep *endpoint) 
 			return probeResult{}, fmt.Errorf("probe directory: %w", err)
 		}
 	}
-	sockDir := SocketDir(s.cfg.StateDir, "probe")
-	expand := templates("probe", k.name, work, home, k.sockets(sockDir))
-	vars := sidecarVars(k.sockets(sockDir))
-	maps.Copy(vars, map[string]string{"SWITCHBOARD_PROJECT": k.name, "SWITCHBOARD_PROBE": "1", "SWITCHBOARD_WORKDIR": work, "SWITCHBOARD_HOME": home})
-	if ep.name != "" {
-		vars["SWITCHBOARD_ENDPOINT"] = ep.name
+	pl := &runner.Session{
+		ID: "probe", Project: k.name, Endpoint: ep.name, Probe: true, Workdir: work, Home: home,
+		Sockets: runner.SocketDir(s.cfg.StateDir, "probe"), Sidecars: k.Sidecars,
 	}
+	grace, stderr := time.Duration(k.StopGrace), &logWriter{log: s.opt.Log, session: "probe-" + k.name}
 	if len(k.Sidecars) > 0 {
-		stop, err := s.probeSidecars(ctx, k, expand, sockDir, work, vars)
+		g, err := startSidecars(ctx, pl, grace, stderr)
 		if err != nil {
 			return probeResult{}, err
 		}
-		defer stop()
+		defer func() {
+			g.Stop(grace)
+			_ = os.RemoveAll(pl.Sockets)
+		}()
 	}
-	env := environ(vars)
-	for key, v := range ep.server.Env {
-		env = append(env, key+"="+expand(v))
-	}
-	proc, err := child.Start(child.Spec{
-		Path: ep.server.Command[0], Args: expandAll(expand, ep.server.Command[1:]), Dir: work, Env: env,
-		Stderr: &logWriter{log: s.opt.Log, session: "probe-" + k.name},
-	})
+	argv, env := pl.Expand(ep.server.Command, ep.server.Env)
+	proc, err := child.Start(child.Spec{Path: argv[0], Args: argv[1:], Dir: work, Env: env, Stderr: stderr})
 	if err != nil {
 		return probeResult{}, err
 	}
-	defer proc.Stop(time.Duration(k.StopGrace))
+	defer proc.Stop(grace)
 	return probeCalls(ctx, proc)
-}
-
-// probeSidecars starts the kind's sidecars for the probe. stop stops them and removes their sockets.
-func (s *Server) probeSidecars(ctx context.Context, k *kindState, expand func(string) string, sockDir, work string, vars map[string]string) (stop func(), err error) {
-	if err := makeSocketDir(sockDir); err != nil {
-		return nil, err
-	}
-	grace := time.Duration(k.StopGrace)
-	specs := k.sidecarSpecs(expand, sockDir, work, vars, &logWriter{log: s.opt.Log, session: "probe-" + k.name})
-	g, err := sidecar.Start(ctx, specs, grace, nil)
-	if err != nil {
-		return nil, err
-	}
-	return func() {
-		g.Stop(grace)
-		_ = os.RemoveAll(sockDir)
-	}, nil
 }
 
 // auditTarget is the target of the session's start and end in the audit: its endpoint, and the runner of a remote

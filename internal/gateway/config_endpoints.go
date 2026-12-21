@@ -4,9 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"path/filepath"
-	"regexp"
 	"slices"
+
+	"github.com/Altirix/switchboard/internal/runner"
 )
 
 // This file is the part of a kind's config that says which tools a client sees, and the kind's extra endpoints
@@ -65,12 +65,10 @@ func (f *ToolFilter) names() []string {
 type EndpointConfig struct {
 	// Server is how to start the endpoint's server. It takes the same templates as the kind's server. Without it,
 	// the endpoint runs the kind's server.
-	Server *ServerCommand `json:"server,omitempty"`
+	Server *runner.Command `json:"server,omitempty"`
 	// Tools filter the endpoint's server tools. The kind's Tools do not apply to the endpoint.
 	Tools *ToolFilter `json:"tools,omitempty"`
 }
-
-var endpointName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
 // reservedEndpoints are names that a transport or a check could need under a project's path, such as /<project>/sse.
 var reservedEndpoints = []string{"mcp", "sse", "message", "messages", "ws", "health", "healthz", "status"}
@@ -96,13 +94,13 @@ func (e EndpointConfig) check(name string, remote bool) error {
 	switch {
 	case remote && e.Server != nil:
 		return errors.New("server is set, but the kind runs on a remote runner: the runner's config holds the endpoint's server")
-	case !endpointName.MatchString(name):
+	case !runner.ShortName(name):
 		return errors.New("use 1 to 32 of a-z, 0-9 and -, starting with a letter or digit")
 	case slices.Contains(reservedEndpoints, name):
 		return fmt.Errorf("the name is kept for the gateway's own paths: do not use %v", reservedEndpoints)
 	case e.Server == nil && e.Tools == nil && !remote:
 		return errors.New("give a server, tools, or both: without them it is the same as the project's own endpoint")
-	case e.Server != nil && (len(e.Server.Command) == 0 || !filepath.IsAbs(e.Server.Command[0])):
+	case e.Server != nil && !runner.AbsCommand(e.Server.Command):
 		return errors.New("server.command must start with an absolute path")
 	case e.Tools != nil:
 		return e.Tools.complete()

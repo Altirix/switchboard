@@ -52,7 +52,9 @@ const (
 	CodeDraining      = -32007
 	CodeReplyTooLarge = -32008
 	CodeClientLimit   = -32009
-	CodeNoScope       = -32010
+	// CodeRunnerAway answers a request for a kind whose runner is not connected. The client may try again later.
+	CodeRunnerAway = -32010
+	CodeNoScope    = -32011
 )
 
 // maxBatch is the most messages in one POST.

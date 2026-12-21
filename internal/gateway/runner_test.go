@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -72,15 +73,12 @@ func startSharedRunner(tb testing.TB, srv *Server) {
 // runnerCommands gives the runner's kind k the commands of the gateway's kind, as the NixOS module does. So change
 // a kind's commands before withRunner.
 func runnerCommands(k remote.Kind, gk Kind) remote.Kind {
-	k.Server, k.SharedTmp = runner.Command(gk.Server), gk.SharedTmp
-	k.Endpoints, k.Sidecars = map[string]runner.Endpoint{}, map[string]remote.Sidecar{}
+	k.Server, k.SharedTmp = gk.Server, gk.SharedTmp
+	k.Endpoints, k.Sidecars = map[string]runner.Endpoint{}, maps.Clone(gk.Sidecars)
 	for name, e := range gk.Endpoints {
 		if e.Server != nil {
-			k.Endpoints[name] = runner.Endpoint{Server: runner.Command(*e.Server)}
+			k.Endpoints[name] = runner.Endpoint{Server: *e.Server}
 		}
-	}
-	for name, sc := range gk.Sidecars {
-		k.Sidecars[name] = remote.Sidecar{Command: sc.Command, Env: sc.Env, Ready: sc.Ready, StartTimeout: remote.Duration(sc.StartTimeout)}
 	}
 	return k
 }

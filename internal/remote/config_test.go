@@ -32,7 +32,7 @@ func TestConfigSetsDefaults(t *testing.T) {
 	must(t, err)
 	sc := c.Kinds["browser"].Sidecars["display"]
 	if time.Duration(c.ReconnectGrace) != DefaultGrace || c.SystemdRun != "systemd-run" || c.Systemctl != "systemctl" ||
-		sc.Ready != "socket" || time.Duration(sc.StartTimeout) != defaultSidecarTimeout {
+		sc.Ready != "socket" || time.Duration(sc.StartTimeout) != runner.DefaultSidecarStartTimeout {
 		t.Fatalf("config = %+v", c)
 	}
 }
