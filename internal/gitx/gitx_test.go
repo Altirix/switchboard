@@ -264,6 +264,25 @@ func TestAnErrorHidesTheTokenInAnAddress(t *testing.T) {
 	}
 }
 
+func TestAnErrorHidesATokenThatIsCutOrHoldsAnAt(t *testing.T) {
+	t.Parallel()
+	for name, parts := range map[string][2]string{
+		"the cut is in the token": {strings.Repeat("x", 1980) + " ", "s3cret-word"},
+		"an @ in the token":       {"", "a@s3cret-word"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := &Error{Stderr: parts[0] + "https://user:" + parts[1] + "@example.invalid/x.git", Err: errors.New("exit status 128")}
+
+			for _, text := range []string{err.Error(), Reason(err)} {
+				if strings.Contains(text, "user") || strings.Contains(text, "s3cret") {
+					t.Errorf("the error shows the token: %s", text)
+				}
+			}
+		})
+	}
+}
+
 func TestReasonIsTheErrorWhenGitWroteNothing(t *testing.T) {
 	t.Parallel()
 	err := errors.New("boom")

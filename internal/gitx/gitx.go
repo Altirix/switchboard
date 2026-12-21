@@ -86,26 +86,33 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	msg := strings.TrimSpace(e.Stderr)
-	if len(msg) > 2000 {
-		msg = msg[:2000] + "..."
-	}
-	return redact(fmt.Sprintf("git %s: %v: %s", strings.Join(e.Args, " "), e.Err, msg))
+	return fmt.Sprintf("git %s: %v: %s", redact(strings.Join(e.Args, " ")), e.Err, e.brief())
 }
 
 func (e *Error) Unwrap() error { return e.Err }
 
+// brief gives the start of what git wrote to standard error. It redacts before it cuts, so that a cut cannot part a
+// token from its address.
+func (e *Error) brief() string {
+	msg := redact(strings.TrimSpace(e.Stderr))
+	if len(msg) > 2000 {
+		msg = msg[:2000] + "..."
+	}
+	return msg
+}
+
 // Reason gives what git wrote to standard error for a failed command, such as a remote's own message, or the error
 // when git wrote nothing.
 func Reason(err error) string {
-	if ge, ok := errors.AsType[*Error](err); ok && strings.TrimSpace(ge.Stderr) != "" {
-		return redact(strings.TrimSpace(ge.Stderr))
+	if ge, ok := errors.AsType[*Error](err); ok && ge.brief() != "" {
+		return ge.brief()
 	}
 	return err.Error()
 }
 
-// userinfo matches the user and password of an http or https address, such as a token in a remote's address.
-var userinfo = regexp.MustCompile(`(?i)(https?://)[^/@\s]+@`)
+// userinfo matches the user and password of an http or https address, such as a token in a remote's address. A
+// password may hold an "@".
+var userinfo = regexp.MustCompile(`(?i)(https?://)[^/\s]+@`)
 
 // redact removes the user and password from each http or https address in s, so that an error does not show a
 // token to a log or a client.
