@@ -1,6 +1,8 @@
 package authz
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -396,5 +398,58 @@ func TestScopesThatKeepTheRuleTogetherNeedNoName(t *testing.T) {
 
 	if app.Code != http.StatusOK || app.Header().Get(gateway.HeaderScope) != "a" || web.Code != http.StatusOK || web.Header().Get(gateway.HeaderScope) != "w" {
 		t.Errorf("app = %d %v, web = %d %v", app.Code, app.Header(), web.Code, web.Header())
+	}
+}
+
+func TestATokenHasTheCharactersOfRFC6750Only(t *testing.T) {
+	t.Parallel()
+	r := newIdentityRig(t, hosts())
+	r.create(t, "s", []Member{app})
+	r.users(t, "s", false, "alice")
+	all := "azAZ09-._~+/="
+	longest := all + strings.Repeat("a", maxToken-len(all))
+	r.idp.answers[longest] = claims("alice", "sb", nil)
+
+	if w := r.checkToken(longest, "/lab/app/mcp"); w.Code != http.StatusOK {
+		t.Errorf("the longest token with every kind of character = %d", w.Code)
+	}
+
+	// These are the neighbours of the letters and digits, and some characters far from them.
+	for _, c := range "`{@[:!\"%é" {
+		bad := "a" + string(c)
+		r.idp.answers[bad] = claims("alice", "sb", nil)
+		if w := r.checkToken(bad, "/lab/app/mcp"); w.Code != http.StatusUnauthorized {
+			t.Errorf("a token with %q = %d", c, w.Code)
+		}
+	}
+}
+
+func TestTheLogHasAFailureOfTheProviderButNotAnAgentThatLeft(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ left, logged bool }{
+		"the provider failed": {left: false, logged: true},
+		"the agent left":      {left: true, logged: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newIdentityRig(t, hosts())
+			r.idp.status = http.StatusInternalServerError
+			var log bytes.Buffer
+			r.cfg.Identity.Log = slog.New(slog.NewTextHandler(&log, nil))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if c.left {
+				cancel()
+			}
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, CheckPath, nil)
+			req.Header.Set("Authorization", "Bearer the-token")
+			req.Header.Set(HeaderOriginalURI, "/lab/app/mcp")
+
+			r.ServeHTTP(httptest.NewRecorder(), req)
+
+			if got := strings.Contains(log.String(), "gave no answer"); got != c.logged || strings.Contains(log.String(), "the-token") {
+				t.Errorf("log = %q, want a line: %v, and never the token", log.String(), c.logged)
+			}
+		})
 	}
 }
