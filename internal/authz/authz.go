@@ -50,17 +50,9 @@ type Config struct {
 	Profiles map[string]gateway.Profile
 	// KeyHeader is the request header of the key at the check. The default is Authorization.
 	KeyHeader string
-	// Identity, when not nil, lets the check take a user that the edge verified (check.go).
+	// Identity, when not nil, lets the check take an OAuth token of the provider (introspect.go).
 	Identity *Identity
 	Now      func() time.Time
-}
-
-// Identity is how the edge tells the check which user signed in.
-type Identity struct {
-	// Token is the secret that the edge sends in X-Switchboard-Identity.
-	Token []byte
-	// Scope is the OAuth scope that a token must hold, such as "sb".
-	Scope string
 }
 
 // Info is a scope as the API and the pages show it. It never holds the key or its hash.

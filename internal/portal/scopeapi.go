@@ -34,7 +34,7 @@ type scopeEdit struct {
 	Name     string          `json:"name,omitempty"`
 	Members  *[]authz.Member `json:"members,omitempty"`
 	Profiles *[]string       `json:"profiles,omitempty"`
-	// Users may use the scope with a sign-in that the edge verified. OAuthOnly refuses the scope's key.
+	// Users may use the scope with an OAuth token of their own. OAuthOnly refuses the scope's key.
 	Users     *[]string `json:"users,omitempty"`
 	OAuthOnly *bool     `json:"oauthOnly,omitempty"`
 }
@@ -49,11 +49,9 @@ func (p *Portal) initScopes(ctx context.Context, cfg gateway.Config) error {
 	}
 	var identity *authz.Identity
 	if id := p.cfg.Identity; id != nil {
-		token, err := gateway.ReadSecret(id.TokenFile, "portal identity token")
-		if err != nil {
-			return err
+		identity = &authz.Identity{
+			URL: id.IntrospectionURL, Issuer: id.Issuer, Audience: id.Audience, Scope: id.Scope, Client: p.opt.Client, Log: p.opt.Log,
 		}
-		identity = &authz.Identity{Token: token, Scope: id.Scope}
 	}
 	var err error
 	p.scopes, err = authz.Open(ctx, p.srv.State(), cfg.StateDir, authz.Config{

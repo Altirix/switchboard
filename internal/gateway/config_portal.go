@@ -45,8 +45,8 @@ type PortalListener struct {
 	// KeyHeader, on the hub, is the header of the edge's check request that carries the scope's key. The default
 	// is Authorization.
 	KeyHeader string `json:"keyHeader,omitempty"`
-	// Identity, on the hub, lets the edge's check take a user that the edge verified, such as the subject of an
-	// OAuth token, in place of a scope's key (docs/design.md, section 12.3). Without it, the check takes keys only.
+	// Identity, on the hub, lets the edge's check take an OAuth access token in place of a scope's key
+	// (docs/design.md, section 12.3). Without it, the check takes keys only.
 	Identity *PortalIdentity `json:"identity,omitempty"`
 	// ViewWeb, on the hub, holds noVNC's files for the displays of the peers' sessions. The hub serves them itself,
 	// so a peer runs no script on the portal's origin. Without it, the hub uses the view.web of its first kind.
@@ -65,11 +65,15 @@ type Profile struct {
 	Data bool `json:"data,omitempty"`
 }
 
-// PortalIdentity is how the edge tells the check which user signed in.
+// PortalIdentity is the identity provider whose access tokens the check takes.
 type PortalIdentity struct {
-	// TokenFile holds a secret that the edge's token check sends in X-Switchboard-Identity. The check takes
-	// X-Switchboard-User and X-Switchboard-Grant only from a request with this secret. It is not in the Nix store.
-	TokenFile string `json:"tokenFile"`
+	// Issuer is the issuer that a token must have, exactly as the provider writes it.
+	Issuer string `json:"issuer"`
+	// Audience is the OAuth client that a token must be for.
+	Audience string `json:"audience"`
+	// IntrospectionURL is the provider's token introspection endpoint (RFC 7662). The hub asks it about each token,
+	// so the hub must reach it. It must answer without a client secret, as Kanidm's does.
+	IntrospectionURL string `json:"introspectionUrl"`
 	// Scope is the OAuth scope that a token must hold to reach Switchboard. The default is "sb". A token may also
 	// hold one "<scope>:<name>" to ask for the Switchboard scope of that name.
 	Scope string `json:"scope,omitempty"`
@@ -208,8 +212,11 @@ func (p *PortalListener) checkIdentity() error {
 	if id == nil {
 		return nil
 	}
-	if !filepath.IsAbs(id.TokenFile) || strings.HasPrefix(filepath.Clean(id.TokenFile), "/nix/store/") {
-		return fmt.Errorf("portal: identity.tokenFile %q must be an absolute path outside the Nix store", id.TokenFile)
+	if id.Issuer == "" || id.Audience == "" {
+		return errors.New("portal: identity needs the issuer and the audience of the tokens")
+	}
+	if !tokenURL(id.IntrospectionURL) {
+		return errors.New("portal: identity.introspectionUrl must be an https address, or http on a loopback address")
 	}
 	if id.Scope == "" {
 		id.Scope = "sb"
@@ -218,6 +225,16 @@ func (p *PortalListener) checkIdentity() error {
 		return fmt.Errorf("portal: identity.scope %q is not an OAuth scope without a colon", id.Scope)
 	}
 	return nil
+}
+
+// tokenURL reports whether an address may get a user's token: only over TLS, or on this host.
+func tokenURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" {
+		return false
+	}
+	ip, _ := netip.ParseAddr(u.Hostname())
+	return u.Scheme == "https" || (u.Scheme == "http" && ip.IsLoopback())
 }
 
 // checkHub checks the hub of a peer and the peers of a hub (docs/design.md, section 12.7).

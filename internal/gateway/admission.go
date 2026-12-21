@@ -90,7 +90,7 @@ func (s *Session) sameClient(other *Session) bool {
 	return s.edge.named() && other.edge.named() && s.limitName() == other.limitName()
 }
 
-// limitName is the name that maxSessionsPerClient counts: the user that the edge verified, with
+// limitName is the name that maxSessionsPerClient counts: the user of the OAuth token, with
 // sessionsPerClientBy "user", or else the client.
 func (s *Session) limitName() string {
 	if s.srv.cfg.SessionsPerClientBy == ClientByUser && s.edge.user != "" {

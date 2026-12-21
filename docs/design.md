@@ -1064,10 +1064,10 @@ scope closes that gap and keeps the setup without a deploy: scopes, keys and mem
    working. Set `required` when the edge does the check for every project.
 8. Code (0.7): the package `internal/authz` holds the scopes, the keys, the rule and the check. It renders no page and
    writes no audit. The portal shows and changes scopes through it, and writes the audit.
-9. Users (0.8): the edge can verify an OAuth token and send its user to the check, in place of a key. The identity
-   provider grants one coarse scope (`sb`). The portal keeps the users of each scope, so a new scope needs no deploy.
-   The check reads a user only with the edge's secret. A request has one scope, so the rule holds. The audit names the
-   user, and `maxSessionsPerClient` can count by user. A scope can refuse its key (`oauthOnly`).
+9. Users (0.8, 0.9): the check takes an OAuth access token in place of a key, and finds its user. The hub asks the
+   identity provider about the token (RFC 7662). The provider grants one coarse scope (`sb`). The portal keeps the
+   users of each scope, so a new scope needs no deploy. A request has one scope, so the rule holds. The audit names
+   the user, and `maxSessionsPerClient` can count by user. A scope can refuse its key (`oauthOnly`).
 
 Decisions in this design, and why:
 
@@ -1082,7 +1082,8 @@ Decisions in this design, and why:
 | A failed check is limited, a good one is not | A key has 256 bits, so guessing fails anyway. The limit bounds the work and the log of a flood. |
 | `scopes` is a gateway setting, not one for each kind | The edge checks each host as a whole. One setting is simpler to reason about during an upgrade. |
 | Scope users are in the portal, not in the identity provider (0.8) | A group for each scope would need a deploy of the identity provider for each new scope. |
-| The check reads a user only with the edge's secret (0.8) | nginx's `auth_request` passes an agent's headers on. An address check cannot tell two edge paths on one host apart. |
+| The hub checks the token, not the edge (0.9) | In 0.8 the edge verified it, and named the user with a shared secret. Now the edge has one path for keys and tokens, and no secret. |
+| The hub asks the provider, and does not read the token (0.9) | The next Kanidm (1.13) encrypts the access tokens of OpenID clients, so a check with its public keys would stop. The provider also knows when a sign-in ended early. |
 | One scope for each request, also for a user (0.8) | A token with two scopes could otherwise join a web scope with a data scope, and break the rule. |
 
 ### 12.4 Audit log
