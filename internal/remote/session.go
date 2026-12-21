@@ -299,16 +299,20 @@ func (s *session) stop(grace time.Duration) {
 	}
 }
 
-// endSession stops a session's sidecars. With remove, it also deletes its folders and forgets it.
+// endSession stops a session's sidecars. With remove, it first stops the session's server, if it still runs, and then
+// deletes the session's folders and forgets it: no unit may write in a folder that the runner deletes or makes again.
 func (a *Agent) endSession(id string, remove bool, grace time.Duration) {
 	a.mu.Lock()
-	s := a.sessions[id]
+	s, server := a.sessions[id], a.servers[id]
 	if remove {
 		delete(a.sessions, id)
 	}
 	a.mu.Unlock()
 	if s == nil {
 		return
+	}
+	if remove && server != nil {
+		server.end()
 	}
 	s.stop(grace)
 	if !remove {
@@ -335,14 +339,16 @@ func (a *Agent) endSession(id string, remove bool, grace time.Duration) {
 	}
 }
 
-// dropAll ends every session: the gateway is gone.
+// dropAll ends every session at the same time: the gateway is gone, or the runner stops.
 func (a *Agent) dropAll() {
 	a.mu.Lock()
 	ids := slices.Collect(maps.Keys(a.sessions))
 	a.mu.Unlock()
+	var wg sync.WaitGroup
 	for _, id := range ids {
-		a.endSession(id, true, 0)
+		wg.Go(func() { a.endSession(id, true, 0) })
 	}
+	wg.Wait()
 }
 
 // lineWriter gives each whole line written to it to emit.
