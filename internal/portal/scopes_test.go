@@ -903,27 +903,19 @@ func TestABrokenScopesFileStopsThePortal(t *testing.T) {
 	}
 }
 
-// identitySecret is the token of the edge's identity check in the identity tests.
-const identitySecret = "edge-identity-secret-0123456789"
-
-// identityEnv is newEnv with the edge's identity check on.
+// identityEnv is newEnv with an identity provider, whose token "alices" belongs to alice.
 func identityEnv(t *testing.T) *env {
 	t.Helper()
-	file := filepath.Join(t.TempDir(), "identity")
-	if err := os.WriteFile(file, []byte(identitySecret+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return newEnvWith(t, func(c *gateway.PortalListener) { c.Identity = &gateway.PortalIdentity{TokenFile: file, Scope: "sb"} })
-}
-
-// checkUser asks the edge's check about a user that the edge verified.
-func (e *env) checkUser(secret, user, grant, path string) reply {
-	e.t.Helper()
-	saved := e.user
-	e.user = ""
-	defer func() { e.user = saved }()
-	return e.do(http.MethodGet, authz.CheckPath, nil, map[string]string{
-		authz.HeaderOriginalURI: path, authz.HeaderIdentity: secret, gateway.HeaderAgentUser: user, authz.HeaderGrant: grant,
+	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.PostFormValue("token") != "alices" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"active":true,"iss":"https://idp.example","aud":"switchboard","sub":"alice","scope":"openid sb"}`))
+	}))
+	t.Cleanup(idp.Close)
+	return newEnvWith(t, func(c *gateway.PortalListener) {
+		c.Identity = &gateway.PortalIdentity{Issuer: "https://idp.example", Audience: "switchboard", IntrospectionURL: idp.URL, Scope: "sb"}
 	})
 }
 
@@ -932,10 +924,10 @@ func TestTheOwnerGivesAScopeItsUsersAndTheCheckOpensItForThem(t *testing.T) {
 	e := identityEnv(t)
 	key := e.newProject("app", "code").Scope.Key
 
-	before := e.checkUser(identitySecret, "alice", "sb", "/lab/app/mcp")
+	before := e.check("alices", "/lab/app/mcp")
 	e.apiTo(http.StatusOK, http.MethodPatch, "/api/v1/scopes/app", `{"users":["alice"],"oauthOnly":true}`)
-	after := e.checkUser(identitySecret, "alice", "sb", "/lab/app/mcp")
-	spoofed := e.checkUser("wrong-secret-0123456789", "alice", "sb", "/lab/app/mcp")
+	after := e.check("alices", "/lab/app/mcp")
+	spoofed := e.check("mallorys", "/lab/app/mcp")
 
 	checkIs(t, before, http.StatusForbidden)
 	checkIs(t, after, http.StatusOK)
