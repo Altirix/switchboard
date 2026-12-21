@@ -176,9 +176,15 @@ func (a *Agent) makeFolders(s *session) error {
 }
 
 // groupDir makes a folder with mode, and gives it to the units' group. The mode is set again, as the umask may have
-// cleared bits.
+// cleared bits. A folder that is there already must not be a link, or go through one: a unit may have left it.
 func (a *Agent) groupDir(d string, mode os.FileMode) error {
-	err := errors.Join(os.MkdirAll(d, 0o700), os.Chmod(d, mode))
+	err := os.MkdirAll(d, 0o700)
+	if err == nil {
+		err = runner.RealDir(a.cfg.StateDir, d)
+	}
+	if err == nil {
+		err = os.Chmod(d, mode)
+	}
 	if err == nil && a.ChownGroup != nil {
 		err = a.ChownGroup(d)
 	}
