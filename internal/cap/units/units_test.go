@@ -185,7 +185,7 @@ func TestClaimOnTouch(t *testing.T) {
 	e.mcp.OK("app", b, "write", `{"path":"README","content":"free"}`)
 	e.refused(b, "write", `{"path":"../x"}`, "outside the workspace")
 	e.refused(b, "write", `{"path":"/etc/passwd"}`, "outside the workspace")
-	e.refused(a, "write", `{"path":"boards/io/a.txt"}`, "holds 1 units, the most it may")
+	e.refused(a, "write", `{"path":"boards/io/a.txt"}`, "hold more than 1 units, the most it may")
 	e.mcp.OK("app", a, "write", `{"path":"boards/main/a.txt","content":"again"}`)
 
 	var who testmcp.Whoami
