@@ -88,6 +88,25 @@ func TestEndWithRemoveStopsAServerThatStillRuns(t *testing.T) {
 	}
 }
 
+func TestAProbeWaitsForTheEndOfTheLastOne(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	probe := StartRequest{Kind: "web", Probe: true}
+	first, err := r.client.Start(ctx(t), probe, child.Spec{})
+	must(t, err)
+	whoami(t, first.Process)
+	pid := filepath.Join(r.fake, "switchboard-probe-web.service.pid")
+	must(t, os.Rename(pid, pid+".later")) // The first stop misses the unit, so it is still there for the next probe.
+	client := r.reconnect()
+	waitFor(t, "a stop that misses", func() bool { return strings.Contains(r.logs.String(), "cannot stop the unit") })
+	must(t, os.Rename(pid+".later", pid))
+
+	next, err := client.Start(ctx(t), probe, child.Spec{})
+
+	must(t, err)
+	whoami(t, next.Process)
+}
+
 // startBuild starts build B1 of project app, whose builder runs until a signal ends it, and waits for its unit. ended
 // gets a value when the gateway's call returns. cancel cancels that call.
 func startBuild(t *testing.T) (r *rig, ended <-chan struct{}, cancel func()) {

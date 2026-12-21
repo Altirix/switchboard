@@ -170,6 +170,15 @@ func (a *Agent) start(w http.ResponseWriter, r *http.Request) {
 		a.refuse(w, http.StatusBadRequest, err)
 		return
 	}
+	if req.Probe {
+		// One probe at a time: the unit and the folders of the last one are gone before the next one starts.
+		select {
+		case a.probing <- struct{}{}:
+			defer func() { <-a.probing }()
+		case <-r.Context().Done():
+			return
+		}
+	}
 	s, err := a.newSession(req)
 	if err != nil {
 		a.refuse(w, http.StatusBadRequest, err)

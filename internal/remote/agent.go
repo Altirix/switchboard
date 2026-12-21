@@ -50,6 +50,8 @@ type Agent struct {
 	stopping bool
 	// servers are the servers of the sessions and of the probe, by session, so a new stream can take one again.
 	servers map[string]*serverIO
+	// probing has one token: the right to run a probe.
+	probing chan struct{}
 	// lost ends every session when the gateway does not come back within the grace.
 	lost *time.Timer
 }
@@ -72,6 +74,7 @@ func New(cfg Config, version string, log *slog.Logger) (*Agent, error) {
 	return &Agent{
 		cfg: cfg, token: token, tls: tc, log: log, version: version, Retry: 2 * time.Second, CgroupRoot: runner.CgroupRoot,
 		sessions: map[string]*session{}, units: map[string]*unit{}, servers: map[string]*serverIO{},
+		probing: make(chan struct{}, 1),
 	}, nil
 }
 
