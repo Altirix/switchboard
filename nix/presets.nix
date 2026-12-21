@@ -92,7 +92,8 @@ in
   inherit display;
 
   # A browser that agents drive, such as Playwright's MCP server, with a live view of each session. It gives:
-  # - kind: the whole kind, for the gateway's own runner.
+  # - kind: the whole kind, for the gateway's own runner. It reads the web, so it cannot reach the local network
+  #   (docs/nixos.md, section 4).
   # - gateway and runner: its two halves, for a remote runner (docs/nixos.md, section 4.1).
   browser =
     {

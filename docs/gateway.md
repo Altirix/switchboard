@@ -1365,7 +1365,7 @@ With `-check`, the runner checks the config and exits, as the gateway does (sect
   "shared": true,
   "tokenFile": "/run/credentials/switchboard-runner.service/token",
   "stateDir": "/var/lib/switchboard",
-  "group": "switchboard",
+  "group": "switchboard-units",
   "kinds": {
     "firmware": {
       "user": "switchboard-server", "memoryMax": "2G", "tasksMax": "512",
@@ -1431,7 +1431,7 @@ The runner then runs `systemd-run --pipe`. The server's standard input and outpu
 | `BindReadOnlyPaths` | The project's samples and cache, when the folders are there |
 | `ReadOnlyPaths` | The locked paths of the session, such as the units that it does not hold |
 | Hardening | `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `ProtectProc=invisible`, `PrivatePIDs`, no capabilities, and more |
-| `UMask` | `0007`. The gateway reads and changes the files through the group. |
+| `UMask` | `0007`. The gateway is in `group`, so it reads and changes the files. The gateway's own group is another one. |
 | `TimeoutStopSec` | The kind's stop grace |
 
 To stop a server, the gateway first closes the server's input. After the grace, it asks the runner for SIGTERM, then SIGKILL. The runner sends a signal only to a unit that it started.
