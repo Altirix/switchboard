@@ -339,6 +339,29 @@ func TestWriteStaysInTheWorkTree(t *testing.T) {
 	}
 }
 
+func TestAVersionThatGitCannotReadLeavesTheWorkTree(t *testing.T) {
+	t.Parallel()
+	dir, work := t.TempDir(), t.TempDir()
+	gittest.Run(t, dir, "init", "--quiet", "--bare", "c.git")
+	cache := filepath.Join(dir, "c.git")
+	id := strings.TrimSpace(gittest.Run(t, dir, "--git-dir", cache, "hash-object", "-w", "--stdin"))
+	if err := os.WriteFile(filepath.Join(work, "a.yaml"), []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	files := map[string]entry{"a.yaml": {id: id}, "b.yaml": {id: strings.Repeat("1", 40)}}
+
+	err = write(t.Context(), gitx.Git{}, cache, root, []string{"a.yaml", "b.yaml"}, files)
+
+	if b, readErr := root.ReadFile("a.yaml"); err == nil || readErr != nil || string(b) != "mine" {
+		t.Errorf("write = %v; the file of the session is now %q, %v", err, b, readErr)
+	}
+}
+
 func TestPublishKeepsGoneFiles(t *testing.T) {
 	t.Parallel()
 	c := &Capability{Now: time.Now}
