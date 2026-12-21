@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/child"
+	"github.com/Altirix/switchboard/internal/jsonrpc"
 	"github.com/Altirix/switchboard/internal/logtext"
 	"github.com/Altirix/switchboard/internal/remote"
 	"github.com/Altirix/switchboard/internal/runner"
+	"github.com/Altirix/switchboard/internal/sidecar"
 )
 
 // This file is the gateway's side of the remote runners (docs/design.md, section 6.6): the listener that they dial,
@@ -43,6 +45,8 @@ type runnerState struct {
 	refused string
 	// servers are the servers that run on the runner, by session. They outlive a broken connection.
 	servers map[string]*remote.Server
+	// ended are the sessions that ended while the runner was away. The runner ends them when it comes back.
+	ended []string
 	// lost parks the runner's sessions when it does not come back within its grace.
 	lost *time.Timer
 }
@@ -209,7 +213,8 @@ func (r *remoteRunners) connected(ctx context.Context, h remote.Hello, c *remote
 		st.lost.Stop()
 		st.lost = nil
 	}
-	servers := maps.Clone(st.servers)
+	servers, ended := maps.Clone(st.servers), st.ended
+	st.ended = nil
 	r.mu.Unlock()
 	if old != nil {
 		_ = old.Close()
@@ -221,6 +226,9 @@ func (r *remoteRunners) connected(ctx context.Context, h remote.Hello, c *remote
 			r.srv.opt.Log.Warn("the runner did not give the server back", "runner", h.Name, "session", id, "error", err.Error())
 			srv.Lose()
 		}
+	}
+	for _, id := range ended {
+		go r.srv.endOn(c, id, true)
 	}
 }
 
@@ -260,7 +268,7 @@ func (r *remoteRunners) lose(name string) {
 	back := st.client != nil
 	servers := maps.Clone(st.servers)
 	if !back {
-		st.lost = nil
+		st.lost, st.ended = nil, nil
 	}
 	r.mu.Unlock()
 	if back {
@@ -340,7 +348,7 @@ func (s *Server) probeRemote(ctx context.Context, h remote.Hello, c *remote.Clie
 				continue
 			}
 			pctx, cancel := context.WithTimeout(ctx, remoteProbeTimeout)
-			r, err := remoteProbe(pctx, c, k, epName)
+			r, err := s.remoteProbe(pctx, c, k, epName)
 			cancel()
 			if err != nil {
 				s.opt.Log.Error("probe", "kind", kind, "endpoint", epName, "runner", h.Name, "error", err.Error())
@@ -356,14 +364,20 @@ func (s *Server) probeRemote(ctx context.Context, h remote.Hello, c *remote.Clie
 // remoteProbeTimeout bounds the probe of one remote kind.
 const remoteProbeTimeout = 2 * time.Minute
 
-func remoteProbe(ctx context.Context, c *remote.Client, k *kindState, endpoint string) (probeResult, error) {
+func (s *Server) remoteProbe(ctx context.Context, c *remote.Client, k *kindState, endpoint string) (probeResult, error) {
 	grace := time.Duration(k.StopGrace)
-	proc, err := c.Start(ctx, remote.StartRequest{Kind: k.name, Probe: true, Endpoint: endpoint, Grace: grace}, child.Spec{})
+	proc, err := startServer(s.answerServer, func(onMessage func(jsonrpc.Message)) (*child.Process, error) {
+		srv, err := c.Start(ctx, remote.StartRequest{Kind: k.name, Probe: true, Endpoint: endpoint, Grace: grace}, child.Spec{OnMessage: onMessage})
+		if err != nil {
+			return nil, err
+		}
+		return srv.Process, nil
+	})
 	if err != nil {
 		return probeResult{}, err
 	}
 	defer proc.Stop(grace)
-	return probeCalls(ctx, proc.Process)
+	return probeCalls(ctx, proc)
 }
 
 // ownServer reports whether the kind's endpoint runs a server of its own on the kind's runner, as the runner said when
@@ -440,18 +454,29 @@ func (s *Session) followSidecars(ctx context.Context, c *remote.Client, req remo
 }
 
 // endRemote stops the session's sidecars on its runner. With remove, the runner also deletes the session's folders.
-// A runner that is away ends its sessions itself. Like the end steps, it does not use the context of a request.
+// A runner that is away ends the session when it comes back, or all its sessions past its grace.
+func (s *Session) endRemote(remove bool) {
+	r := s.srv.runners
+	r.mu.Lock()
+	st := r.state[s.project.kind.runs]
+	c := st.client
+	if c == nil && remove {
+		st.ended = append(st.ended, s.id)
+	}
+	r.mu.Unlock()
+	if c != nil {
+		s.srv.endOn(c, s.id, remove)
+	}
+}
+
+// endOn ends a session on the runner of c. Like the end steps, it does not use the context of a request.
 //
 //nolint:contextcheck,nolintlint // contextcheck reads this to stop at the detached end path; nolintlint sees no issue here.
-func (s *Session) endRemote(remove bool) {
-	c, err := s.srv.runners.client(s.project.kind.runs)
-	if err != nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(s.srv.base, endTimeout)
+func (s *Server) endOn(c *remote.Client, session string, remove bool) {
+	ctx, cancel := context.WithTimeout(s.base, endTimeout)
 	defer cancel()
-	if err := c.End(ctx, s.id, remove); err != nil {
-		s.Log().Warn("the runner did not end the session", "error", err.Error())
+	if err := c.End(ctx, session, remove); err != nil {
+		s.opt.Log.Warn("the runner did not end the session", "session", session, "error", err.Error())
 	}
 }
 
@@ -538,26 +563,25 @@ func (r *remoteRunners) readiness() []Check {
 
 // DialSidecar connects to the socket of a sidecar of a live session: on the gateway's host, or over a stream of the
 // session's remote runner. The portal carries a display's WebSocket on it.
-func (s *Server) DialSidecar(ctx context.Context, session, sidecar string) (net.Conn, error) {
+func (s *Server) DialSidecar(ctx context.Context, session, name string) (net.Conn, error) {
 	sess := s.session(session)
 	if sess == nil {
 		return nil, ErrNoSession
 	}
-	if !runner.ShortName(sidecar) {
+	if !runner.ShortName(name) {
 		// The name builds a socket's path: it must not leave the session's folder of sockets.
-		return nil, fmt.Errorf("sidecar %q: not a sidecar's name", sidecar)
+		return nil, fmt.Errorf("sidecar %q: not a sidecar's name", name)
 	}
 	k := sess.project.kind
 	if k.runner == "" {
 		// The gateway's own sidecars, and those of the runner of its host, have their sockets in its state folder.
-		var d net.Dialer
-		return d.DialContext(ctx, "unix", runner.SocketPath(runner.SocketDir(s.cfg.StateDir, session), sidecar))
+		return sidecar.Dial(ctx, runner.SocketPath(runner.SocketDir(s.cfg.StateDir, session), name))
 	}
 	c, err := s.runners.client(k.runner)
 	if err != nil {
 		return nil, err
 	}
-	return c.View(ctx, session, sidecar)
+	return c.View(ctx, session, name)
 }
 
 // BuildRunner runs a build on the runner of the gateway's host, and gives the builder's exit code.

@@ -3,15 +3,21 @@ package relay_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Altirix/switchboard/internal/gittest"
+	"github.com/Altirix/switchboard/internal/mcptest"
 	"github.com/Altirix/switchboard/internal/relay"
 	"github.com/Altirix/switchboard/internal/wire/relayapi"
 )
@@ -125,5 +131,76 @@ func TestARepoOnTheRelaysHostOutsideItsStateFolderSyncs(t *testing.T) {
 
 	if tip := gittest.Run(t, remote, "rev-parse", "main"); len(reports) != 1 || reports[0].Commit != tip {
 		t.Errorf("reports = %+v, want a sync at %s", reports, tip)
+	}
+}
+
+// commandRun runs a relay against a fake gateway with two commands of an unknown type: 1 for the project "first" and
+// 2 for "second". answer gives the status of the nth report. The run ends when "second" has reported. It gives the log.
+func commandRun(t *testing.T, answer func(n int, rep relayapi.Report) int) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	var n atomic.Int64
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/v1/commands":
+			list := `{"id":1,"type":"x","project":"first"},{"id":2,"type":"x","project":"second"}`
+			_, _ = io.WriteString(w, `{"commands":[`+list+`]}`)
+		case "/v1/reports":
+			var rep relayapi.Report
+			if err := json.NewDecoder(req.Body).Decode(&rep); err != nil {
+				t.Error(err)
+			}
+			w.WriteHeader(answer(int(n.Add(1)), rep))
+			if rep.Project == "second" {
+				cancel()
+			}
+		default:
+			_, _ = io.WriteString(w, "[]")
+		}
+	}))
+	defer ts.Close()
+	secretFile := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(secretFile, []byte(secret), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log := &mcptest.LogBuffer{}
+	r, err := relay.New(relay.Config{Gateway: ts.URL, SecretFile: secretFile, StateDir: t.TempDir()}, slog.New(slog.NewTextHandler(log, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Retry = time.Millisecond
+	if err := r.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatal("the relay never came to the second command")
+	}
+	return log.String()
+}
+
+// The kind of a project can lose the relay while a command waits. The gateway then answers 404 to every report on it.
+func TestACommandOfAProjectWithoutTheRelayDoesNotStopTheNextOne(t *testing.T) {
+	t.Parallel()
+	commandRun(t, func(_ int, rep relayapi.Report) int {
+		if rep.Project == "first" {
+			return http.StatusNotFound
+		}
+		return http.StatusNoContent
+	})
+}
+
+func TestTheRelayWaitsBeforeItRepeatsAReport(t *testing.T) {
+	t.Parallel()
+
+	log := commandRun(t, func(n int, _ relayapi.Report) int {
+		if n == 1 {
+			return http.StatusBadRequest
+		}
+		return http.StatusNoContent
+	})
+
+	if !strings.Contains(log, "the command stays in the outbox") {
+		t.Errorf("log = %s", log)
 	}
 }

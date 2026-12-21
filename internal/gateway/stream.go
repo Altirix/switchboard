@@ -13,6 +13,11 @@ const streamBuffer = 64
 // streamMaxBytes bounds the bytes that wait for a slow GET stream. A message that would pass it closes the stream.
 const streamMaxBytes = 8 << 20
 
+// streamStallBeats is how many heartbeats one write to a GET stream may take: about two minutes. A client that reads
+// nothing for so long is gone. Without the limit, it would hold its connection after the session's end, and the
+// gateway's stop would wait for it.
+const streamStallBeats = 5
+
 // get serves the GET stream: notifications and requests from the server to the client (docs/design.md, section
 // 6.2). A session has at most one. The stream is not activity: it does not keep a session from going idle.
 func (s *Server) get(w http.ResponseWriter, r *http.Request, p *project, ep *endpoint, c caller) {
@@ -57,6 +62,8 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request, p *project, ep *end
 	}
 	beat := time.NewTicker(s.opt.Heartbeat)
 	defer beat.Stop()
+	// A later request on the connection has no write deadline.
+	defer func() { _ = rc.SetWriteDeadline(time.Time{}) }()
 	for {
 		var err error
 		select {
@@ -71,8 +78,10 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request, p *project, ep *end
 				sess.streamBytes -= len(b)
 			}
 			sess.mu.Unlock()
+			_ = rc.SetWriteDeadline(time.Now().Add(streamStallBeats * s.opt.Heartbeat))
 			_, err = fmt.Fprintf(w, "event: message\ndata: %s\n\n", b)
 		case <-beat.C:
+			_ = rc.SetWriteDeadline(time.Now().Add(streamStallBeats * s.opt.Heartbeat))
 			_, err = fmt.Fprint(w, ": keep-alive\n\n")
 		}
 		if err != nil || rc.Flush() != nil {

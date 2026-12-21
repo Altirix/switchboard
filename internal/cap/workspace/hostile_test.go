@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Altirix/switchboard/internal/cap/workspace"
+	"github.com/Altirix/switchboard/internal/gittest"
 )
 
 // These tests hold what a hostile agent sends or leaves in its work tree.
@@ -144,5 +145,43 @@ func TestWriteFileReplacesTheContent(t *testing.T) {
 
 	if b, rerr := fs.ReadFile(root.FS(), "file"); err != nil || rerr != nil || string(b) != "ab" {
 		t.Errorf("after the write = %q, %v", b, errors.Join(err, rerr))
+	}
+}
+
+// A session can make a git repository in a folder of its work tree. git runs a process in it when it is a submodule
+// of the index, and that process would run the filter of the session's config as the gateway's user.
+func TestAGitRepositoryInTheWorkTreeRunsNothing(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, remote(t))
+	sid := e.mcp.Open("app", "")
+	e.mcp.OK("app", sid, "write", `{"path":"a.txt","content":"one"}`)
+	work, marker := filepath.Join(e.sessionDir(sid), "work"), filepath.Join(t.TempDir(), "ran")
+	sub := filepath.Join(work, "sub")
+	put := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(work, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gittest.Run(t, work, "init", "--quiet", sub)
+	put("sub/f", "a")
+	gittest.Run(t, sub, "add", "f")
+	gittest.Run(t, sub, "commit", "--quiet", "-m", "x")
+	gittest.Run(t, sub, "config", "filter.x.clean", "touch "+marker+"; cat")
+	put("sub/.git/info/attributes", "* filter=x\n")
+	put(".gitmodules", "[submodule \"s\"]\n\tpath = sub\n\turl = ./s\n\tignore = none\n")
+	e.mcp.OK("app", sid, "workspace_save", `{"message":"the repository becomes a submodule"}`)
+	put("sub/f", "b") // The same size, so git must run the filter to compare it.
+	put("a.txt", "two")
+
+	changed := e.mcp.OK("app", sid, "workspace_save", `{"message":"a change"}`)
+	same := e.mcp.OK("app", sid, "workspace_save", `{"message":"no change"}`)
+	d, _ := e.inspect("app", sid)
+
+	if !strings.Contains(changed, "Saved") || !strings.Contains(same, "Nothing changed") || d.Changed != 0 {
+		t.Errorf("saves = %q, %q; changed files = %d", changed, same, d.Changed)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the filter of the session's repository ran: %v", err)
 	}
 }

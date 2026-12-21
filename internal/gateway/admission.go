@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/jsonrpc"
 )
 
 // This file is admission control and drain (docs/design.md, sections 11.2 and 5.7).
@@ -24,10 +26,14 @@ func (s *Server) admit(sess *Session) (int, error) {
 		s.mu.Unlock()
 		return CodeDraining, err
 	}
-	if cur := s.projects[sess.project.Name]; cur != nil && cur != sess.project && cur.kind == sess.project.kind {
-		// The owner changed the project after the request looked it up. The session starts with the change.
-		sess.project = cur
+	// The owner may have changed or removed the project after the request looked it up. The session starts with the
+	// project as it is now.
+	cur := s.projects[sess.project.Name]
+	if cur == nil || cur.kind != sess.project.kind {
+		s.mu.Unlock()
+		return jsonrpc.CodeInvalidRequest, fmt.Errorf("project %s: not found", sess.project.Name)
 	}
+	sess.project = cur
 	// A reserve above the whole budget never fits. Refuse before the loop, which would evict idle sessions for nothing.
 	if k := sess.project.kind; s.cfg.MemoryBudget > 0 && k.MemoryReserve > s.cfg.MemoryBudget {
 		s.mu.Unlock()

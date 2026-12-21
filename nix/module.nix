@@ -851,6 +851,9 @@ in
             # The servers' files are in the group of the units.
             SupplementaryGroups = lib.optional cfg.runner.enable unitGroup;
             ExecStartPre = lib.optional cfg.runner.enable "+${shareProjects}";
+            # The first start sets the ACL of each file of the projects. On a slow disk that can take more than the 90
+            # seconds that systemd gives a start by default.
+            TimeoutStartSec = lib.mkIf cfg.runner.enable "infinity";
             StateDirectory =
               lib.optional (cfg.gateway.settings.stateDir == "/var/lib/switchboard") "switchboard"
               ++ lib.optional (
@@ -907,6 +910,17 @@ in
           '';
         }
       ];
+
+      # A setting with a wrong name does nothing. With `lan = false`, the owner would trust a rule that is not there.
+      warnings =
+        let
+          unknown = lib.attrNames (removeAttrs cfg.runner.kinds (lib.attrNames localKinds));
+        in
+        lib.optional (unknown != [ ]) ''
+          services.switchboard.runner.kinds has no effect for: ${lib.concatStringsSep ", " unknown}. The runner of this
+          host runs no kind with that name. Check the name in gateway.settings.kinds, and set a kind of a remote
+          runner in runner.remote.kinds on its host.
+        '';
 
       system.checks = lib.optional cfg.checkConfig (checkConfig "runner" runnerConfig);
 
@@ -985,7 +999,8 @@ in
 
         # The runner runs as root, so it can start units as another user. It dials the gateway's socket, opens no port,
         # and sets each unit's user, limits and mounts from this config (docs/design.md, section 6.5). It starts after
-        # the gateway, so it stops after it: the gateway stops its sessions through the runner first.
+        # the gateway, as the gateway's start makes the state folder and the socket. So it stops first, and stops its
+        # units. The gateway then runs the end path of each session.
         services.${runnerUnit} = {
           description = "Switchboard runner";
           wantedBy = [ "multi-user.target" ];

@@ -1,7 +1,7 @@
 // Command extauthz checks the hub's scope check behind a real agentgateway, with its HTTP extAuthz policy, as
 // docs/gateway.md, section 10.4, shows it. It runs a stub identity provider that knows a few tokens, the check of
 // internal/authz, and a stub upstream that records the headers that reach it. Then it sends requests through
-// agentgateway, and fails when a scope or a user is wrong, or when a header that an agent forged gets through.
+// agentgateway, and fails when a scope or a user is wrong, or when a header that an agent forged or its token gets through.
 //
 //	extauthz -agentgateway <path of the agentgateway binary>
 //
@@ -215,6 +215,9 @@ routes:
           includeResponseHeaders:
           - x-switchboard-scope
           - x-switchboard-user
+    requestHeaderModifier:
+      remove:
+      - authorization
   backends:
   - host: %[7]s
 `, ports[1], ports[2], ports[3], host(ports[0]), port(ports[0]), checkAddr, upAddr)
@@ -255,6 +258,8 @@ func cases(ctx context.Context, edge string, rec *recorder) []string {
 			len(got.Values(gateway.HeaderScope)) != 1 || len(got.Values(gateway.HeaderAgentUser)) != 1):
 			fails = append(fails, fmt.Sprintf("%s: upstream got scope %q user %q, want %q %q", c.name,
 				got.Values(gateway.HeaderScope), got.Values(gateway.HeaderAgentUser), c.scope, c.user))
+		case got.Get("Authorization") != "":
+			fails = append(fails, c.name+": the token reached the upstream")
 		}
 	}
 	return fails

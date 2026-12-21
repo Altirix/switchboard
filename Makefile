@@ -2,7 +2,7 @@
 #
 #   make fast             the inner loop: build and short tests, a few seconds
 #   make fast-changed     the dev tier of CI: build, and short tests of the packages changed since BASE
-#   make check            every check that a pull request runs, except diff-cover, which compares with BASE
+#   make check            the Go, docs, workflow and shell checks of a pull request, except diff-cover, which needs BASE
 #   make release-check    check, then the slow and deep checks of a release
 
 GO       ?= go
@@ -99,7 +99,7 @@ design: ## Every board in design/screens.json has its picture, and each element 
 design-review: ## Review sheets of the design screens in design-review/: Before, After and Board (design/README.md).
 	$(GO) run ./ci/cmd/designreview $(ARGS)
 
-check: fmt-check tidy-check lint nolint cover deadcode vuln docs design workflows shell ## Every pull request check, except diff-cover.
+check: fmt-check tidy-check lint nolint cover deadcode vuln docs design workflows shell ## The Go, docs, workflow and shell checks of a pull request, except diff-cover.
 
 diff-cover: ## Coverage of the lines changed since BASE. Run after make test.
 	@$(GO) run ./ci/cmd/covercheck diff -profile $(COVER) -base $(BASE)
@@ -236,4 +236,4 @@ secrets: ## Secrets in every commit of the history and in the files of this tree
 osv: ## Known vulnerabilities of the Go, tools and npm dependencies and the pinned actions, from osv.dev.
 	osv-scanner scan source -r .
 
-release-check: check e2e-types audit e2e mutation lighthouse fuzz stress props load nix ## Everything a release runs.
+release-check: check e2e-types audit e2e extauthz mutation lighthouse fuzz stress props load bench-compare nix ## Everything a release runs, except CodeQL.

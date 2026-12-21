@@ -177,6 +177,21 @@ func TestFilesRefusesMoreThanItsLimit(t *testing.T) {
 	}
 }
 
+// A file with holes takes no room on the disk, but a read of it could take days.
+func TestFilesRefusesAHugeFileBeforeItReadsIt(t *testing.T) {
+	t.Parallel()
+	out := write(t, map[string]string{"a": "abc", "b": ""})
+	if err := os.Truncate(filepath.Join(out, "b"), 1<<40); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, err := Files(out, 5)
+
+	if err == nil || !strings.Contains(err.Error(), "more than 5 bytes") {
+		t.Errorf("err = %v", err)
+	}
+}
+
 func TestFilesAllowsExactlyItsLimit(t *testing.T) {
 	t.Parallel()
 	out := write(t, map[string]string{"a": "abc", "b": "def"})

@@ -203,7 +203,7 @@ func (p *Portal) peerNewProject(w http.ResponseWriter, r *http.Request, pe *peer
 	}
 	form.P, form.Mem, form.Problem = pr, mem, problemText(cause)
 	pd.Status = peerStatus(cause)
-	page, err := p.pageHTML(r, pd, *form)
+	page, err := p.pageHTML(r, pe, pd, *form)
 	if err != nil {
 		p.peerDown(w, r, pe, err)
 		return

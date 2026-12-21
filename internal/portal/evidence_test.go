@@ -116,7 +116,7 @@ func TestTheEvidencePageOffersItsJSON(t *testing.T) {
 	body := e.get("/local/evidence?project=rea", http.StatusOK)
 
 	// Assert
-	contains(t, body, `href="/api/v1/projects/rea/evidence?name=&amp;sample=" download>Download JSON</a>`, "Files per session")
+	contains(t, body, `href="/local/api/v1/projects/rea/evidence?name=&amp;sample=" download>Download JSON</a>`, "Files per session")
 	contains(t, e.get("/api/v1/projects/rea/evidence?name=&sample=", http.StatusOK), `"value":"init_clock"`)
 }
 

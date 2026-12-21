@@ -42,7 +42,7 @@ func TestEveryCasePassesBehindAGoodEdge(t *testing.T) {
 	}
 }
 
-// TestALeakyEdgeFails runs the cases behind a fake agentgateway that keeps the headers an agent sent.
+// TestALeakyEdgeFails runs the cases behind a fake agentgateway that keeps the headers an agent sent, its token too.
 func TestALeakyEdgeFails(t *testing.T) {
 	t.Parallel()
 	bin := filepath.Join(t.TempDir(), "agentgateway-leaky")
@@ -51,11 +51,12 @@ func TestALeakyEdgeFails(t *testing.T) {
 
 	err := run(t.Context(), bin, &out)
 
-	if err == nil || !strings.Contains(err.Error(), "1 cases failed") {
-		t.Fatalf("run: %v, want 1 cases failed\n%s", err, out.String())
+	if err == nil || !strings.Contains(err.Error(), "2 cases failed") {
+		t.Fatalf("run: %v, want 2 cases failed\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "FAIL: forged headers are replaced") || !strings.Contains(out.String(), "leaky edge") {
-		t.Errorf("output %q, want the failed case and the edge's log", out.String())
+	if !strings.Contains(out.String(), "FAIL: forged headers are replaced") ||
+		!strings.Contains(out.String(), "FAIL: alice opens her scope: the token reached the upstream") || !strings.Contains(out.String(), "leaky edge") {
+		t.Errorf("output %q, want the failed cases and the edge's log", out.String())
 	}
 }
 
@@ -133,6 +134,9 @@ func edgeHandler(cfg map[string]string, leaky bool) http.HandlerFunc {
 		target := &url.URL{Scheme: "http", Host: cfg["host"]}
 		proxy := &httputil.ReverseProxy{Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
+			if !leaky {
+				pr.Out.Header.Del("Authorization")
+			}
 			for _, h := range []string{"X-Switchboard-Scope", "X-Switchboard-User"} {
 				if leaky {
 					pr.Out.Header.Add(h, resp.Header.Get(h))

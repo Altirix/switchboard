@@ -157,7 +157,7 @@ func (p *Portal) evidenceOf(ctx context.Context, name, sha, sampleName string) (
 	q := url.Values{"sample": {sha}, "name": {sampleName}}
 	for i := range view.Files {
 		q.Set("path", view.Files[i].Path)
-		view.Files[i].Download = "/api/v1/projects/" + url.PathEscape(pr.Name) + "/evidence/file?" + q.Encode()
+		view.Files[i].Download = p.link("/api/v1/projects/" + url.PathEscape(pr.Name) + "/evidence/file?" + q.Encode())
 	}
 	if rec != "" {
 		err = p.readMerged(ctx, cache, &view)
@@ -279,7 +279,7 @@ func (p *Portal) evidencePage(w http.ResponseWriter, r *http.Request) {
 		data.Total, data.Kinds = len(view.Merged), recordKinds(view.Merged)
 		filterEvidence(&view, q, kind)
 		data.View, data.Q, data.Kind = &view, q, kind
-		data.JSON = "/api/v1/projects/" + url.PathEscape(project) + "/evidence?" + url.Values{"sample": {sha}, "name": {name}}.Encode()
+		data.JSON = p.link("/api/v1/projects/" + url.PathEscape(project) + "/evidence?" + url.Values{"sample": {sha}, "name": {name}}.Encode())
 		data.Samples, _ = p.samplesOf(project) // A kind may keep evidence and no samples.
 	}
 	p.render(w, r, http.StatusOK, "evidence", "Evidence", "evidence", data)

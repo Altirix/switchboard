@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -118,8 +119,8 @@ func TestANewKeyHasThePrefixAndOnlyItsHashIsKept(t *testing.T) {
 	if err != nil || !strings.HasPrefix(key, KeyPrefix) || len(key) != len(KeyPrefix)+43 || sc.Hash != hex.EncodeToString(sum[:]) {
 		t.Errorf("key %q, scope %+v, %v", key, sc, err)
 	}
-	if !sc.Created.Equal(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)) || !sc.Added[app.String()].Equal(sc.Created) {
-		t.Errorf("created %v, added %v, want the second of the clock", sc.Created, sc.Added)
+	if !sc.Created.Equal(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)) || !sc.Added[app.String()].Equal(r.now) {
+		t.Errorf("created %v, added %v, want the second of the clock and the exact time", sc.Created, sc.Added)
 	}
 }
 
@@ -220,7 +221,7 @@ func TestCleanPath(t *testing.T) {
 	for raw, want := range map[string]string{
 		"/lab/app/mcp": "/lab/app/mcp", "/lab/app/mcp?a=b": "/lab/app/mcp", "/lab/a%20b": "/lab/a b",
 		"/lab//app": "", "/lab/./app": "", "/lab/../app": "", "/lab/%2e%2e/app": "", `/lab\app`: "", "/lab/%00": "", "/lab/%zz": "",
-		"/lab/..app/x": "/lab/..app/x",
+		"/lab/..app/x": "/lab/..app/x", "/docs/secret#/read": "", "/lab/a%23b": "/lab/a#b", "/lab/app?a#b": "/lab/app",
 	} {
 		if got := cleanPath(raw); got != want {
 			t.Errorf("cleanPath(%q) = %q, want %q", raw, got, want)
@@ -428,7 +429,7 @@ func TestAnUpdateChangesOnlyWhatItNames(t *testing.T) {
 		!slices.Equal(sc.Profiles, profiles) {
 		t.Errorf("update = %v %v %v, scope %+v", members, profiles, err, sc)
 	}
-	if !sc.Added[site.String()].Equal(r.stamp()) || sc.Added[app.String()].Equal(r.stamp()) {
+	if !sc.Added[site.String()].Equal(r.now) || sc.Added[app.String()].Equal(r.now) {
 		t.Errorf("added = %v", sc.Added)
 	}
 	_, err = r.Update(t.Context(), "s", Edit{Profiles: &[]string{}})
@@ -448,6 +449,49 @@ func TestAnUpdateKeepsTheRule(t *testing.T) {
 
 	if !errors.Is(err, ErrInvalid) || members != nil || profiles != nil || !errors.Is(errNone, ErrNoScope) {
 		t.Errorf("update = %v %v %v, of no scope %v", members, profiles, err, errNone)
+	}
+}
+
+// onceHosts runs then in the first read of a host's facts.
+type onceHosts struct {
+	fakeHosts
+	then func()
+}
+
+func (h *onceHosts) Facts(host string) Facts {
+	if then := h.then; then != nil {
+		h.then = nil
+		then()
+	}
+	return h.fakeHosts.Facts(host)
+}
+
+func TestAChangeDuringAnUpdateIsNotLost(t *testing.T) {
+	t.Parallel()
+	r := newIdentityRig(t, hosts())
+	r.create(t, "s", []Member{app})
+	r.users(t, "s", false, "alice", "mallory")
+	var wg sync.WaitGroup
+	revoke := func() {
+		if _, err := r.Update(t.Context(), "s", Edit{Users: &[]string{"alice"}}); err != nil {
+			t.Error(err)
+		}
+	}
+	// The second change comes while the first is checked. It runs at once when it can, and else after the first.
+	r.cfg.Hosts = &onceHosts{hosts(), func() {
+		if r.book.mu.TryLock() {
+			r.book.mu.Unlock()
+			revoke()
+			return
+		}
+		wg.Go(revoke)
+	}}
+
+	_, err := r.Update(t.Context(), "s", Edit{Profiles: &[]string{"docs"}})
+	wg.Wait()
+
+	if sc, _ := r.Get("s"); err != nil || !slices.Equal(sc.Users, []string{"alice"}) || !slices.Equal(sc.Profiles, []string{"docs"}) {
+		t.Errorf("scope = %+v, %v, want the user removed and the profile added", sc, err)
 	}
 }
 
@@ -544,6 +588,27 @@ func TestADroppedProjectLeavesItsScopes(t *testing.T) {
 	}
 	if sc, _ := r.Get("later"); len(sc.Members) != 1 {
 		t.Errorf("a member added after the read left: %+v", sc)
+	}
+}
+
+func TestAProjectMadeInTheSecondOfAReadStays(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, hosts())
+	asked := r.now
+	r.now = r.now.Add(time.Millisecond)
+	site := Member{Host: "rea", Project: "site"}
+	if _, err := r.CreateOwn(t.Context(), "site", site); err != nil {
+		t.Fatal(err)
+	}
+	r.create(t, "s", []Member{app})
+	if _, err := r.Update(t.Context(), "s", Edit{Members: &[]Member{app, site}}); err != nil {
+		t.Fatal(err)
+	}
+
+	changed, removed, err := r.DropProject(t.Context(), site, asked)
+
+	if err != nil || len(changed)+len(removed) != 0 {
+		t.Errorf("drop = %v %v %v, want nothing: the project is newer than the read", changed, removed, err)
 	}
 }
 

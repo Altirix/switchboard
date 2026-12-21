@@ -21,9 +21,20 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	testcmd.Main(testcmd.Tools, runnertest.Commands)
+	testcmd.Main(testcmd.Tools, runnertest.Commands, testcmd.Commands{"flood": flood})
 	testmcp.MainIfChild()
 	os.Exit(m.Run())
+}
+
+// flood writes lines until its output closes or a signal ends it. It reads no input.
+func flood([]string) int {
+	line := bytes.Repeat([]byte("x"), 1<<10)
+	line[len(line)-1] = '\n'
+	for {
+		if _, err := os.Stdout.Write(line); err != nil {
+			return 1
+		}
+	}
 }
 
 const wait = 30 * time.Second
@@ -65,6 +76,8 @@ type rig struct {
 	hello  Hello
 	fake   string
 	logs   *syncBuffer
+	// stop stops the runner, and returns when its Run has returned.
+	stop func()
 }
 
 // serverKind is a kind whose server is the test MCP server.
@@ -128,16 +141,17 @@ func rigWith(t *testing.T, ln net.Listener, cfg Config) *rig {
 	a, err := New(cfg, "test", slog.New(slog.NewTextHandler(logs, nil)))
 	must(t, err)
 	a.Retry = 20 * time.Millisecond
-	runCtx, stop := context.WithCancel(context.Background())
+	runCtx, cancel := context.WithCancel(context.Background())
 	ran := make(chan struct{})
 	go func() {
 		_ = a.Run(runCtx)
 		close(ran)
 	}()
-	t.Cleanup(func() {
-		stop()
+	stop := func() {
+		cancel()
 		<-ran
-	})
+	}
+	t.Cleanup(stop)
 	check := func(h Hello) error {
 		if !SameToken(h.Token, []byte(token)) {
 			return errors.New("wrong token")
@@ -147,7 +161,7 @@ func rigWith(t *testing.T, ln net.Listener, cfg Config) *rig {
 	c, err := ln.Accept()
 	must(t, err)
 	client, hello, err := Accept(ctx(t), c, check)
-	r := &rig{t: t, ln: ln, check: check, cfg: cfg, agent: a, client: client, hello: hello, fake: filepath.Dir(cfg.SystemdRun), logs: logs}
+	r := &rig{t: t, ln: ln, check: check, cfg: cfg, agent: a, client: client, hello: hello, fake: filepath.Dir(cfg.SystemdRun), logs: logs, stop: stop}
 	if err == nil {
 		t.Cleanup(func() { _ = client.Close() })
 	}

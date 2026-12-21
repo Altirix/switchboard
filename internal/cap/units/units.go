@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/Altirix/switchboard/internal/cap/kit"
@@ -39,6 +40,8 @@ type Capability struct {
 	// relay keeps the relay's reports when the kind's pushes go through the relay, or is nil. release_unit then
 	// waits for the push.
 	relay *relaycap.Book
+	// servers holds the binds of each session's server, as *server by session id.
+	servers sync.Map
 }
 
 // New gives the capability's factory. Every kind shares the manager m.
@@ -174,22 +177,37 @@ func (c *Capability) claim(ctx context.Context, s *gateway.Session, args json.Ra
 	if _, ok := units.Find(list, id); !ok {
 		return "", fmt.Errorf("%s is not a unit of this project. %s", id, c.free(ctx, s, list))
 	}
-	if err := c.take(ctx, s, id, list); err != nil {
+	if err := c.take(ctx, s, []string{id}, list); err != nil {
 		return "", err
 	}
 	return "You hold " + id + " until the session ends or you call release_unit.", nil
 }
 
-// take claims a unit for a session, or says why it cannot.
-func (c *Capability) take(ctx context.Context, s *gateway.Session, id string, list []units.Unit) error {
-	branch := claimBranch(s)
-	claim := Claim{Unit: id, Session: s.ID(), Branch: branch, Client: s.Client(), Since: c.m.Now().UTC()}
+// errEnded refuses a claim to a session that ends. It frees its units once, so a claim after that would stay.
+var errEnded = errors.New("the session is ending")
+
+// take claims units for a session, all of them or none, or says why it cannot.
+func (c *Capability) take(ctx context.Context, s *gateway.Session, ids []string, list []units.Unit) error {
+	var id, branch string
 	var holder Claim
-	taken := false
+	var taken []string
 	err := c.m.with(ctx, s.Project().Name, func(t *Table) (bool, error) {
-		holder, _ = t.Holder(id)
-		taken = holder.Session != s.ID()
-		return taken, t.Take(claim, c.cfg.MaxPerSession)
+		// The state and the branch can change until the transaction starts. Release and Prepare then find this claim.
+		if slices.Contains([]gateway.State{gateway.StateEnding, gateway.StateParked, gateway.StateEnded}, s.State()) {
+			return false, errEnded
+		}
+		branch = claimBranch(s)
+		for _, id = range ids {
+			if holder, _ = t.Holder(id); holder.Session == s.ID() {
+				continue
+			}
+			claim := Claim{Unit: id, Session: s.ID(), Branch: branch, Client: s.Client(), Since: c.m.Now().UTC()}
+			if err := t.Take(claim, c.cfg.MaxPerSession); err != nil {
+				return false, err
+			}
+			taken = append(taken, id)
+		}
+		return len(taken) > 0, nil
 	})
 	switch {
 	case errors.Is(err, ErrHeld):
@@ -199,11 +217,11 @@ func (c *Capability) take(ctx context.Context, s *gateway.Session, id string, li
 	case errors.Is(err, ErrReserved):
 		return fmt.Errorf("%s is reserved for another client by the lead. %s", id, c.free(ctx, s, list))
 	case errors.Is(err, ErrTooMany):
-		return fmt.Errorf("this session holds %d units, the most it may. Call release_unit first", c.cfg.MaxPerSession)
+		return fmt.Errorf("this session would hold more than %d units, the most it may. Call release_unit first", c.cfg.MaxPerSession)
 	case err != nil:
 		return err
 	}
-	if taken {
+	for _, id := range taken {
 		s.Emit(gateway.Event{Type: EventClaimed, Branch: branch, Detail: id})
 	}
 	return nil
@@ -339,12 +357,10 @@ func (c *Capability) checkCall(ctx context.Context, s *gateway.Session, tool str
 			ids = append(ids, u.ID)
 		}
 	}
-	for _, id := range ids {
-		if err := c.take(ctx, s, id, list); err != nil {
-			return err
-		}
+	if len(ids) == 0 {
+		return nil
 	}
-	return nil
+	return c.take(ctx, s, ids, list)
 }
 
 // maxValues is the most values of a claimed argument in one call. Each value is checked against every unit.
@@ -559,6 +575,7 @@ func (c *Capability) Prepare(ctx context.Context, s *gateway.Session) error {
 // Release frees the session's units. A parked session keeps them for ParkedFor, so no one else changes its
 // files before its work is pushed.
 func (c *Capability) Release(s *gateway.Session) {
+	c.servers.Delete(s.ID())
 	ctx := s.Context()
 	parked := s.Parked()
 	err := c.m.with(ctx, s.Project().Name, func(t *Table) (bool, error) {

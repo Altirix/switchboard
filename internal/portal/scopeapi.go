@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/authz"
@@ -182,18 +183,23 @@ func (p *Portal) pruneHost(ctx context.Context, host string, projects []HostProj
 	}
 }
 
-// pushHeld sends each gateway the scopes that hold its projects: this gateway at once, and each peer whose last
-// answer shows other scopes. A peer that does not answer gets them at its next read.
+// pushHeld sends each gateway the scopes that hold its projects: this gateway at once, and at the same time each peer
+// whose last answer shows other scopes. A peer that does not answer gets them at its next read. The change is saved
+// already, so it goes out also when the owner closes the page.
 func (p *Portal) pushHeld(ctx context.Context) {
+	ctx = context.WithoutCancel(ctx)
 	if err := p.srv.SetHeldScopes(ctx, p.scopes.Held(p.cfg.Host)); err != nil {
 		p.opt.Log.Error("scopes of this host", "error", logtext.Clean(err.Error()))
 	}
+	var wg sync.WaitGroup
 	for _, pe := range p.peers() {
-		token, err := p.tokenOf(pe)
-		if err == nil {
-			p.sendHeld(ctx, pe, token)
-		}
+		wg.Go(func() {
+			if token, err := p.tokenOf(pe); err == nil {
+				p.sendHeld(ctx, pe, token)
+			}
+		})
 	}
+	wg.Wait()
 }
 
 // sendHeld sends a peer the scopes that hold its projects, when its last answer shows others.

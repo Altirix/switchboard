@@ -47,31 +47,34 @@ type States[T any] struct {
 	// valid, or is nil.
 	New   func() *T
 	Check func(*T) error
+	// First changes the state on the first use of a project in this process, before any other use, or is nil. It
+	// reports whether it changed the state.
+	First func(*T) bool
 
 	seen sync.Map
+	// first makes one first use at a time. The others wait, so none sees a state that is not ready.
+	first sync.Mutex
 }
 
-// With runs f on the state of a project in one transaction. loaded is true for the first use of the project in this
-// process. When f reports a change, With saves the state. When f gives an error, nothing is saved.
-func (s *States[T]) With(ctx context.Context, project string, f func(st *T, loaded bool) (bool, error)) error {
-	loaded, err := s.Prepare(ctx, project)
-	if err != nil {
+// With runs f on the state of a project in one transaction. When f reports a change, With saves the state. When f
+// gives an error, nothing is saved.
+func (s *States[T]) With(ctx context.Context, project string, f func(st *T) (bool, error)) error {
+	if err := s.Prepare(ctx, project); err != nil {
 		return err
 	}
-	err = s.Store.Update(ctx, func(tx *state.Tx) error {
-		return s.In(tx, project, func(st *T) (bool, error) { return f(st, loaded) })
-	})
-	if err != nil && loaded {
-		s.seen.Delete(project) // The next use loads it again.
-	}
-	return err
+	return s.Store.Update(ctx, func(tx *state.Tx) error { return s.In(tx, project, f) })
 }
 
-// Prepare moves the old file of a project into the store on its first use in this process, and reports whether
-// this call was that first use. Call it before a transaction that reads the state with Get.
-func (s *States[T]) Prepare(ctx context.Context, project string) (bool, error) {
+// Prepare moves the old file of a project into the store on its first use in this process, and runs First. Call it
+// before a transaction that reads the state with Get.
+func (s *States[T]) Prepare(ctx context.Context, project string) error {
 	if _, ok := s.seen.Load(project); ok {
-		return false, nil
+		return nil
+	}
+	s.first.Lock()
+	defer s.first.Unlock()
+	if _, ok := s.seen.Load(project); ok {
+		return nil
 	}
 	err := s.Store.Import(ctx, s.Dir, filepath.Join("projects", project, s.File), func(tx *state.Tx, b []byte) error {
 		st := new(T)
@@ -85,11 +88,15 @@ func (s *States[T]) Prepare(ctx context.Context, project string) (bool, error) {
 		}
 		return s.Coll.Put(tx, project, *st)
 	})
-	if err != nil {
-		return false, err
+	if err == nil && s.First != nil {
+		err = s.Store.Update(ctx, func(tx *state.Tx) error {
+			return s.In(tx, project, func(st *T) (bool, error) { return s.First(st), nil })
+		})
 	}
-	_, again := s.seen.LoadOrStore(project, struct{}{})
-	return !again, nil
+	if err == nil {
+		s.seen.Store(project, struct{}{})
+	}
+	return err
 }
 
 // In runs f on the state of a project in a transaction that the caller runs, so that one change can span the state

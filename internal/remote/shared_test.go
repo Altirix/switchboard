@@ -1,13 +1,18 @@
 package remote
 
 import (
+	"context"
+	"errors"
+	"io/fs"
 	"net"
 	"os"
 	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Altirix/switchboard/internal/child"
 	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/testcmd"
 )
@@ -291,5 +296,116 @@ func TestARunningSessionIsNotStartedForAnotherProject(t *testing.T) {
 
 	if _, err := r.start(other); err == nil || !strings.Contains(err.Error(), "session S1 runs already, for another kind, project or endpoint") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// freezes gives what the fake systemctl froze and thawed of a unit, such as "freeze thaw".
+func freezes(r *rig, unit string) string {
+	b, _ := fs.ReadFile(os.DirFS(r.fake), unit+".freezer")
+	return strings.Join(strings.Fields(string(b)), " ")
+}
+
+func TestThePausedUnitsStandStillOnlyWhileTheGatewayReads(t *testing.T) {
+	t.Parallel()
+	r := newSharedRig(t, nil)
+	sessionDir(t, r)
+	_, err := r.start(sessionReq("web"))
+	must(t, err)
+	during := ""
+
+	err = r.client.Paused(ctx(t), "S1", func(context.Context) error {
+		during = freezes(r, "switchboard-s1.service")
+		return nil
+	})
+
+	must(t, err)
+	if after := freezes(r, "switchboard-s1.service"); during != "freeze" || after != "freeze thaw" {
+		t.Errorf("during the pause %q, after it %q", during, after)
+	}
+}
+
+func TestAPauseOfASessionThatDoesNotFreezeReadsNothing(t *testing.T) {
+	t.Parallel()
+	r := newSharedRig(t, nil)
+	sessionDir(t, r)
+	_, err := r.start(sessionReq("web"))
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(r.fake, "switchboard-s1.service.freezer-state"), []byte("running"), 0o600))
+	short, cancel := context.WithTimeout(ctx(t), 100*time.Millisecond)
+	defer cancel()
+	ran := false
+
+	err = r.client.Paused(short, "S1", func(context.Context) error { ran = true; return nil })
+
+	if err == nil || ran {
+		t.Fatalf("the gateway read the files of a session that runs: err %v", err)
+	}
+	waitFor(t, "the unit to go on", func() bool { return strings.HasSuffix(freezes(r, "switchboard-s1.service"), "thaw") })
+}
+
+func TestThePauseBreaksWhenTheSessionEnds(t *testing.T) {
+	t.Parallel()
+	r := newSharedRig(t, nil)
+	sessionDir(t, r)
+	_, err := r.start(sessionReq("web"))
+	must(t, err)
+
+	err = r.client.Paused(ctx(t), "S1", func(paused context.Context) error {
+		must(t, r.client.End(context.WithoutCancel(paused), "S1", true))
+		<-paused.Done()
+		return nil
+	})
+
+	if !errors.Is(err, errPauseBroke) {
+		t.Fatalf("err = %v, want errPauseBroke", err)
+	}
+}
+
+func TestNoUnitStartsInAPause(t *testing.T) {
+	t.Parallel()
+	r := newSharedRig(t, nil)
+	sessionDir(t, r)
+	first, err := r.client.Start(ctx(t), sessionReq("web"), child.Spec{})
+	must(t, err)
+	whoami(t, first.Process)
+	first.Lose()
+	waitFor(t, "the first server to end", func() bool { return !runsServer(r.agent) })
+	started := make(chan error, 1)
+
+	err = r.client.Paused(ctx(t), "S1", func(paused context.Context) error {
+		go func() {
+			_, err := r.client.Start(context.WithoutCancel(paused), sessionReq("web"), child.Spec{})
+			started <- err
+		}()
+		select {
+		case err := <-started:
+			t.Errorf("a server started while the gateway read the files: %v", err)
+		case <-time.After(200 * time.Millisecond):
+		}
+		return nil
+	})
+
+	must(t, err)
+	must(t, <-started)
+}
+
+func TestAPauseOfASessionThatTheRunnerDoesNotHaveRuns(t *testing.T) {
+	t.Parallel()
+	r := newSharedRig(t, nil)
+	failed := errors.New("git failed")
+
+	err := r.client.Paused(ctx(t), "S9", func(context.Context) error { return failed })
+
+	if !errors.Is(err, failed) || errors.Is(err, errPauseBroke) {
+		t.Fatalf("err = %v, want only the error of the read", err)
+	}
+}
+
+func TestAPauseWithABadSessionIDIsRefused(t *testing.T) {
+	t.Parallel()
+	r := newSharedRig(t, nil)
+
+	if err := r.client.Paused(ctx(t), "../S1", func(context.Context) error { return nil }); err == nil {
+		t.Fatal("the runner took a pause of a bad session id")
 	}
 }

@@ -74,10 +74,9 @@ func (s Store) Load(name string) (Profile, error) {
 	return p, nil
 }
 
-// Save writes a profile, at once and whole.
+// Save writes a profile, after a refresh that runs. So the refresh of an old sign-in cannot replace a new one.
 func (s Store) Save(name string, p Profile) error {
-	base, err := file(name)
-	if err != nil {
+	if _, err := file(name); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
@@ -88,6 +87,20 @@ func (s Store) Save(name string, p Profile) error {
 		return err
 	} else if info.Mode().Perm()&0o077 != 0 {
 		return fmt.Errorf("the folder %s has mode %o: run chmod 700 on it", s.Dir, info.Mode().Perm())
+	}
+	unlock, err := s.lock(name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return s.write(name, p)
+}
+
+// write writes a profile, at once and whole. The caller holds its lock.
+func (s Store) write(name string, p Profile) error {
+	base, err := file(name)
+	if err != nil {
+		return err
 	}
 	b, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
@@ -114,7 +127,9 @@ const early = time.Minute
 // saves the new one.
 //
 // One caller refreshes at a time, in this process or another: a provider may take a refresh token only once, and may
-// end the whole sign-in when it sees the token again. The others then find the new token in the file.
+// end the whole sign-in when it sees the token again. The others then find the new token in the file. For the same
+// reason, a refresh goes on when ctx ends, such as when the proxy's client leaves: else the new token would be lost.
+// The timeout of c.HTTP bounds it.
 func (s Store) Fresh(ctx context.Context, c *Client, name string) (string, error) {
 	p, err := s.Load(name)
 	if err != nil || p.Token.lasts(c.Now()) {
@@ -129,10 +144,10 @@ func (s Store) Fresh(ctx context.Context, c *Client, name string) (string, error
 		return p.Token.AccessToken, err
 	}
 	c.Provider, c.ID, c.Scope = p.Provider, p.ClientID, p.Scope
-	if p.Token, err = c.Refresh(ctx, p.Token.RefreshToken); err != nil {
+	if p.Token, err = c.Refresh(context.WithoutCancel(ctx), p.Token.RefreshToken); err != nil {
 		return "", fmt.Errorf("profile %s: %w", name, err)
 	}
-	return p.Token.AccessToken, s.Save(name, p)
+	return p.Token.AccessToken, s.write(name, p)
 }
 
 // lasts reports whether the access token can serve a request that starts now.
@@ -140,7 +155,7 @@ func (t Token) lasts(now time.Time) bool {
 	return t.AccessToken != "" && (t.Expiry.IsZero() || now.Add(early).Before(t.Expiry))
 }
 
-// lock waits for the lock of a profile that exists, and holds it until unlock. The kernel frees the lock of a process
+// lock waits for the lock of a profile, by its valid name, and holds it until unlock. The kernel frees the lock of a process
 // that ends.
 func (s Store) lock(name string) (unlock func(), err error) {
 	root, err := os.OpenRoot(s.Dir)
@@ -160,10 +175,18 @@ func (s Store) lock(name string) (unlock func(), err error) {
 
 // ProxySecret gives the proxy secret of a profile. It makes one, and saves it, when the profile has none.
 func (s Store) ProxySecret(name string) (string, error) {
+	if _, err := s.Load(name); err != nil {
+		return "", err
+	}
+	unlock, err := s.lock(name)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	p, err := s.Load(name)
 	if err != nil || p.ProxySecret != "" {
 		return p.ProxySecret, err
 	}
 	p.ProxySecret = random()
-	return p.ProxySecret, s.Save(name, p)
+	return p.ProxySecret, s.write(name, p)
 }

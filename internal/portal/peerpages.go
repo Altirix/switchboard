@@ -26,7 +26,8 @@ const (
 )
 
 // pageData is a page as data: what render would show, without the parts of the hub's own (the user, the form token
-// and the host switch).
+// and the host switch). The hub does not read Host, as it knows the peer's name, or Endpoints, as that page is the
+// hub's own.
 type pageData struct {
 	Status    int             `json:"status"`
 	Name      string          `json:"name"`
@@ -108,14 +109,16 @@ func decodePage(raw []byte) (pageData, any, error) {
 	return pd, data, nil
 }
 
-// pageHTML renders a peer's page with the hub's templates, as the hub's user sees it.
-func (p *Portal) pageHTML(r *http.Request, pd pageData, data any) (*bytes.Buffer, error) {
+// pageHTML renders a page of the peer pe with the hub's templates, as the hub's user sees it. The host and the form
+// token of the page come from the hub, not from the peer.
+func (p *Portal) pageHTML(r *http.Request, pe *peer, pd pageData, data any) (*bytes.Buffer, error) {
 	if v := reflect.ValueOf(data); v.Kind() == reflect.Pointer {
 		data = v.Elem().Interface()
 	}
 	v := p.view(r, pd.Title, pd.Nav, data)
-	v.Host, v.Samples, v.Units, v.Changes, v.Branches = pd.Host, pd.Samples, pd.Units, pd.Changes, pd.Branches
-	v.Evidence, v.Views, v.Endpoints = pd.Evidence, pd.Views, pd.Endpoints
+	v.Host, v.CSRF = pe.name, p.peerToken(v.User, pe)
+	v.Samples, v.Units, v.Changes, v.Branches = pd.Samples, pd.Units, pd.Changes, pd.Branches
+	v.Evidence, v.Views = pd.Evidence, pd.Views
 	page, err := p.html(pd.Name, v)
 	if err != nil {
 		return nil, refusedAnswerError{"page " + pd.Name + " that the hub cannot make: " + err.Error()}
@@ -125,7 +128,7 @@ func (p *Portal) pageHTML(r *http.Request, pd pageData, data any) (*bytes.Buffer
 
 // renderPeerPage renders a peer's page as data with the hub's templates, in place of the peer's answer. It reads at
 // most maxPage bytes.
-func (p *Portal) renderPeerPage(resp *http.Response) error {
+func (p *Portal) renderPeerPage(pe *peer, resp *http.Response) error {
 	raw, err := guard.ReadAll(resp.Body, maxPage)
 	_ = resp.Body.Close()
 	if errors.Is(err, guard.ErrTooLarge) {
@@ -138,7 +141,7 @@ func (p *Portal) renderPeerPage(resp *http.Response) error {
 	if err != nil {
 		return err
 	}
-	page, err := p.pageHTML(resp.Request, pd, data)
+	page, err := p.pageHTML(resp.Request, pe, pd, data)
 	if err != nil {
 		return err
 	}

@@ -639,6 +639,28 @@ func TestDialSidecarRefusesANameThatLeavesTheSessionsSockets(t *testing.T) {
 	}
 }
 
+// A unit of the session can write in the folder of the sockets, so a link there must not lead to another socket.
+func TestDialSidecarDoesNotFollowALink(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, nil)
+	sid := e.open()
+	sockets := filepath.Join(e.cfg.StateDir, "sock", sid)
+	must(t, os.MkdirAll(sockets, 0o700))
+	other := filepath.Join(e.cfg.StateDir, "sock", "other.sock")
+	var lc net.ListenConfig
+	l, err := lc.Listen(t.Context(), "unix", other)
+	must(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	must(t, os.Symlink(other, runner.SocketPath(sockets, "display")))
+
+	c, err := e.srv.DialSidecar(t.Context(), sid, "display")
+
+	if err == nil {
+		_ = c.Close()
+		t.Fatal("DialSidecar followed a link to another socket")
+	}
+}
+
 func TestDialSidecarOfARemoteSessionWhoseRunnerIsAwayIsRefused(t *testing.T) {
 	t.Parallel()
 	e := newRemoteEnv(t, remoteKind)
@@ -695,4 +717,22 @@ func TestRunnerInfoCountsTheCPUOfItsSessionsBetweenSamples(t *testing.T) {
 	if got := e.srv.Runners()[0].CPU; got != 0.5 {
 		t.Fatalf("runner CPU = %v cores, want 0.5 (one second of CPU over two seconds)", got)
 	}
+}
+
+func TestASessionThatEndsWhileItsRunnerIsAwayEndsOnTheRunnerToo(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, `{"stopGrace":"100ms"}`)
+	l, rc := e.startRunnerThrough(t, time.Minute)
+	sid := e.openWhenReady(t)
+	e.tool(sid, "whoami")
+	l.cut()
+	waitFor(t, "the runner to go", func() bool { return !e.srv.Runners()[0].Connected })
+
+	e.srv.session(sid).end("test")
+	l.mend()
+
+	waitFor(t, "the runner's session folder to go", func() bool {
+		_, err := os.Stat(filepath.Join(rc.StateDir, "sessions", sid))
+		return os.IsNotExist(err)
+	})
 }

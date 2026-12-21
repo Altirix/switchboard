@@ -37,9 +37,16 @@ func (s *Session) inWorkdir(rel string) (string, bool) {
 
 // SetWritable makes paths of the work directory writable again for the server and the sidecars, or read only, while
 // they run. The paths are relative to the work directory. Without the runner, or before the server starts, it does
-// nothing: the Lockers give the paths at the start.
+// nothing: the Lockers give the paths at the start. A hook that runs at the start must not call it.
 func (s *Session) SetWritable(ctx context.Context, paths []string, writable bool) error {
-	if !s.LocksEnforced() || s.State() != StateBound {
+	if !s.LocksEnforced() {
+		return nil
+	}
+	// A start that runs has its locks already: wait for its end, so that the change is not lost.
+	s.bindLock.Lock()
+	bound := s.State() == StateBound
+	s.bindLock.Unlock()
+	if !bound {
 		return nil
 	}
 	c, err := s.srv.runners.client(LocalRunner)
@@ -53,6 +60,24 @@ func (s *Session) SetWritable(ctx context.Context, paths []string, writable bool
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// Paused runs fn while the server and the sidecars of the session stand still, so that they cannot swap a file for a
+// link while fn reads the work directory. fn must use the context that it gets, and must not call the server. Without
+// the runner it only runs fn: the server then has the gateway's user, and can read the same files itself. It does so
+// too when the session ends and the runner is away: the runner stops the server itself.
+func (s *Session) Paused(ctx context.Context, fn func(context.Context) error) error {
+	if !s.LocksEnforced() {
+		return fn(ctx)
+	}
+	c, err := s.srv.runners.client(LocalRunner)
+	switch {
+	case err == nil:
+		return c.Paused(ctx, s.id, fn)
+	case s.State() == StateBound:
+		return err
+	}
+	return fn(ctx)
 }
 
 // LocksEnforced reports whether the runner enforces the Lockers' paths for this session's server: the runner of the

@@ -93,12 +93,14 @@ func (s *Session) start(ctx context.Context) (*child.Process, error) {
 	if err := s.prepare(ctx); err != nil {
 		return nil, err
 	}
-	proc, err := s.spawn(ctx, child.Spec{
-		Stderr:    &logWriter{log: s.srv.opt.Log, session: s.id},
-		OnMessage: s.fromChild,
-		OnBadLine: func(line []byte) {
-			s.srv.opt.Log.Warn("server wrote a line that is not JSON-RPC", "session", s.id, "line", truncate(line))
-		},
+	proc, err := startServer(s.fromChild, func(onMessage func(jsonrpc.Message)) (*child.Process, error) {
+		return s.spawn(ctx, child.Spec{
+			Stderr:    &logWriter{log: s.srv.opt.Log, session: s.id},
+			OnMessage: onMessage,
+			OnBadLine: func(line []byte) {
+				s.srv.opt.Log.Warn("server wrote a line that is not JSON-RPC", "session", s.id, "line", truncate(line))
+			},
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -119,6 +121,32 @@ func (s *Session) start(ctx context.Context) (*child.Process, error) {
 		return nil, fmt.Errorf("initialize: %w", err)
 	}
 	return proc, nil
+}
+
+// startServer runs start with an OnMessage that gives each message of the new server to handle, with the server's
+// process, so that handle can answer a request. The server may send one before start returns: it waits for that.
+func startServer(handle func(*child.Process, jsonrpc.Message), start func(onMessage func(jsonrpc.Message)) (*child.Process, error)) (*child.Process, error) {
+	var proc *child.Process
+	started := make(chan struct{})
+	defer close(started)
+	var err error
+	proc, err = start(func(m jsonrpc.Message) {
+		<-started
+		handle(proc, m)
+	})
+	return proc, err
+}
+
+// answerServer answers a request of a server that no client can answer, so the server does not wait for ever. MCP
+// lets each side ping the other at any time, also before the handshake ends.
+func (s *Server) answerServer(proc *child.Process, m jsonrpc.Message) {
+	switch {
+	case m.Kind() != jsonrpc.Request:
+	case m.Method == "ping":
+		_ = proc.Send(s.base, result(m.ID, map[string]any{}))
+	default:
+		_ = proc.Send(s.base, jsonrpc.NewError(m.ID, jsonrpc.CodeMethodNotFound, "the client has no open stream for server requests"))
+	}
 }
 
 // spawn starts the session's sidecars and server, on the gateway's host or on the kind's remote runner. spec has the
@@ -170,8 +198,8 @@ func (s *Session) watch(proc *child.Process) {
 }
 
 // fromChild passes a notification or a request from the server to the client's GET stream. A request that cannot
-// reach the client gets an error at once, so the server does not wait for ever.
-func (s *Session) fromChild(m jsonrpc.Message) {
+// reach the client gets an answer at once, so the server does not wait for ever.
+func (s *Session) fromChild(proc *child.Process, m jsonrpc.Message) {
 	b, err := jsonrpc.Encode([]jsonrpc.Message{m}, false)
 	if err != nil {
 		// A message that the read loop parsed always encodes.
@@ -193,13 +221,12 @@ func (s *Session) fromChild(m jsonrpc.Message) {
 			}
 		}
 	}
-	proc := s.proc
 	s.mu.Unlock()
 	if dropped {
 		s.Log().Warn("GET stream closed: the client did not read it and its buffer is full", "limit", streamMaxBytes)
 	}
-	if !sent && m.Kind() == jsonrpc.Request && proc != nil {
-		_ = proc.Send(s.srv.base, jsonrpc.NewError(m.ID, jsonrpc.CodeMethodNotFound, "the client has no open stream for server requests"))
+	if !sent {
+		s.srv.answerServer(proc, m)
 	}
 }
 

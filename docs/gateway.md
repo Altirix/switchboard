@@ -51,7 +51,7 @@ switchboard gateway -config /etc/switchboard/gateway.json
 
 The gateway writes JSON log lines to standard error. SIGTERM or SIGINT ends every session, then the process.
 
-At start, the gateway runs the server of each kind once. It also runs each endpoint's own server, see section 3.2. It reads the server's capabilities and tools, then stops it. This is the probe. When a probe fails, the gateway does not start.
+At start, the gateway runs the server of each kind once. It also runs each endpoint's own server, see section 3.2. It reads the server's capabilities and tools, then stops it. This is the probe. When a probe fails, the gateway does not start. With a runner, the gateway starts first, and probes the kinds of the runner each time it connects. See section 16.1.
 
 ### 2.1 Check a config
 
@@ -312,7 +312,7 @@ The sockets are in `<stateDir>/sock/<session>`. A socket path can have at most 1
 
 Some programs find each other only through `/tmp`. For example, an X client finds the X server at `/tmp/.X11-unix/X<n>`. A headed browser and its Xvnc display need the same `/tmp`. With `"sharedTmp": true`, the units of one session share one `/tmp`:
 
-- The gateway makes `<stateDir>/sock/<session>/tmp` with mode `1770`, for the gateway's group.
+- The runner makes `<stateDir>/sock/<session>/tmp` with mode `1770`, for the units' group.
 - The runner binds it at `/tmp` and `/var/tmp` in the server's unit and in each sidecar's unit.
 - The units of other sessions do not see it.
 - The folder goes when the session ends.
@@ -735,7 +735,7 @@ In NixOS, set `view.web = "${pkgs.novnc}/share/webapps/novnc"`. The gateway chec
 websockify --unix-listen=<socket> --unix-listen-mode=0660 --unix-target=<Xvnc socket>
 ```
 
-websockify needs no `--web`, because the portal serves the files. Its socket mode is 0600 by default. Set 0660, so that the gateway's group can connect.
+websockify needs no `--web`, because the portal serves the files. Its socket mode is 0600 by default. Set 0660, so that the gateway can connect through the units' group.
 
 The portal serves the folder `/<host>/views/<kind>/<session>/display/` of each session:
 
@@ -761,7 +761,7 @@ section 12.7). The hub uses `portal.viewWeb`, else the `view.web` of its first k
 sets `portal.viewWeb` to the files of noVNC. Only the WebSocket goes on to the peer. Without a folder, a peer's
 display page says what to set.
 
-With the runner, the sidecar runs as the servers' user, in the group of the gateway. Without the runner, the sidecar runs as the gateway's user. When the sidecar does not answer, the WebSocket gets "Bad Gateway".
+With the runner, the sidecar runs as the servers' user, in the group of the units. Without the runner, the sidecar runs as the gateway's user. When the sidecar does not answer, the WebSocket gets "Bad Gateway".
 
 #### Render views
 
@@ -843,7 +843,7 @@ For each agent request, the edge asks the hub with a subrequest. It sends the ke
 |---|---|
 | 200, with `X-Switchboard-Scope: <name>` | The scope opens the path: `<prefix>/<project>/` and below for each project, or a path of a granted profile. Thus a project's endpoints (`<prefix>/<project>/<endpoint>/mcp`, section 3.2) open with it. |
 | 401 | No key, or a key that the hub does not know. The answer is the same for each path, so it does not tell whether a project exists. |
-| 403 | A good key on a path that its scope does not open. A path with a `.` or `..` part, `//`, a backslash, a NUL or a bad escape is refused too. |
+| 403 | A good key on a path that its scope does not open. A path with a `.` or `..` part, a `//` or a bad escape is refused too. So is a backslash, a NUL or a `#`. |
 | 429 | More than 200 failed checks at once, then more than 20 each second. A good key or token is never limited. |
 
 The prefix of the hub's own host is the path of its `portal.mcpBase`, or `/<host>` without one. The prefix of a peer comes from the hub's config: `portal.peers.<host>.prefix`, or `/<host>`. A host added on the Hosts page has `/<host>`. The hub does not use the `mcpBase` that a peer reports. A peer runs hostile samples, and could claim any path behind the edge. The hub also does not trust a peer's project names alone. Some paths are held by another host's project, or by the fixed start of a profile's path. A peer's project does not open such a path, and a path that holds one. The hub's own projects and profiles win. The check finds the scope by a map read of the key's SHA-256. It starts no session and writes no file.
@@ -853,7 +853,7 @@ The check is on the portal listener. The edge can already reach it, and the scop
 An nginx example. It caches each answer for 30 seconds, by key and path. Thus a new key or a removed scope stops the old key within 30 seconds.
 
 ```nginx
-proxy_cache_path /var/cache/nginx/scope keys_zone=scope:1m max_size=10m inactive=1m;
+proxy_cache_path /run/nginx/scope keys_zone=scope:1m max_size=10m inactive=1m;
 
 location /lab/ {
     auth_request /_scope;
@@ -861,6 +861,7 @@ location /lab/ {
     auth_request_set $sb_user $upstream_http_x_switchboard_user;
     proxy_set_header X-Switchboard-Scope $scope;
     proxy_set_header X-Switchboard-User $sb_user;
+    proxy_set_header Authorization "";
     proxy_pass http://192.0.2.10:8411/;
 }
 
@@ -880,6 +881,12 @@ Set the edge's own `proxy_set_header X-Switchboard-Scope` on each MCP location, 
 Do the same for `X-Switchboard-User`. The check sends it empty for a key, so the edge replaces an agent's own copy.
 Without it, an agent with a key can name any user in the audit. It can also fill another user's session limit.
 This one path serves keys and OAuth tokens. It needs no secret.
+
+| Part of the example | Why |
+|---|---|
+| `proxy_set_header Authorization ""` | A key or a token can open projects of other hosts too. Without this line, each peer and each server of a profile gets it, and a peer runs hostile samples. The gateway does not need it. |
+| `proxy_cache_key` | It must hold each header that the check reads. With another `portal.keyHeader`, such as `X-Key`, add `$http_x_key` to it and clear `X-Key` on each MCP location. Else a request with no key gets the cached answer of a good key. |
+| `proxy_cache_path` | nginx writes the cache key, with the key or the token in it, to the cache files in clear text. Use a folder in memory, such as one below `/run`, that only nginx can read. |
 
 #### An OAuth token in place of a key
 
@@ -937,13 +944,16 @@ extAuthz:
       includeResponseHeaders:
       - x-switchboard-scope
       - x-switchboard-user
+requestHeaderModifier:
+  remove:
+  - authorization
 ```
 
 By default the HTTP protocol sends only `Authorization` to the check, which is what the check needs. The check sets
 `X-Switchboard-Scope` and `X-Switchboard-User` on each 200, the user also when it is empty.
-`includeResponseHeaders` then replaces an agent's own copies. Do not remove these headers with
-`requestHeaderModifier`: agentgateway 1.8.1 removes them after `extAuthz`, so the scope from the check goes too, and
-the gateway refuses each request.
+`includeResponseHeaders` then replaces an agent's own copies. agentgateway 1.8.1 runs `requestHeaderModifier` after
+`extAuthz`. So it can remove `Authorization`, which else reaches each server with the key or the token in it. Do not
+remove the two `X-Switchboard` headers with it: the scope from the check goes too, and the gateway refuses each request.
 `make extauthz` runs this setup with agentgateway 1.8.1, a stub identity provider and a stub upstream. CI runs it for
 each pull request.
 
@@ -1172,7 +1182,9 @@ With the runner, a server cannot write the units that its session does not hold.
 
 A path that a held unit also covers stays open. The runner refuses a path outside the session's work folder. It does not bind a link, because systemd follows it. A path that is not there is not locked.
 
-Without the runner, the server runs as the gateway's user, and only the first and third layers apply.
+A save needs the server to stand still. git looks at each file, and then opens it by its name. A server could swap in a link in between, and git would read a file of the gateway's user. So the runner freezes the session's units while git reads the files, with `systemctl freeze`. The save fails when they do not freeze. No unit of the session starts in that time.
+
+Without the runner, the server runs as the gateway's user. Only the first and third layers apply, and a save does not stop the server.
 
 ### 11.5 Records
 
@@ -1409,7 +1421,7 @@ The fields are those of section 16, with these changes:
 | `name` | `local` | Only the shared runner has this name. The gateway's `runners.remote` cannot use it. |
 | `certSha256`, `caFile`, `insecure` | None | Not allowed. A unix socket has no TLS. |
 | `stateDir` | Required | The gateway's `stateDir` |
-| `group` | Required | The group of each server. Use the gateway's group. |
+| `group` | Required | The group of each server. Use a group of its own that the gateway's user is in, not the gateway's main group. |
 | `kinds.<name>.user` | Required | The user of this kind's servers. It cannot be root or the gateway's user. |
 | `kinds.<name>.cache`, `kinds.<name>.view` | None | The `command` and `env` of the cache's builder, and of a render view's builder. Only a shared runner has them. |
 
@@ -1508,7 +1520,7 @@ At the slice's `MemoryMax`, the kernel first takes back cache. When that is not 
 
 - A killed server makes its session broken. Calls get error -32002. `workspace_restart` starts a new server in a new unit.
 - A killed sidecar stays stopped until the session's server starts again. Then it starts again too.
-- A killed build gives a `failed` cache entry. A killed probe stops the gateway's start (section 2).
+- A killed build gives a `failed` cache entry. A killed probe leaves the kind without tools until the runner connects again.
 
 The journal has the kernel's message and the name of the unit, such as with `journalctl -k -g oom`.
 

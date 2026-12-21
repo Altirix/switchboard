@@ -265,6 +265,9 @@ func (a *RelayAPI) git(w http.ResponseWriter, r *http.Request) {
 		Stderr: &logWriter{log: a.srv.opt.Log, session: "relay-git"},
 		Logger: slog.NewLogLogger(a.srv.opt.Log.Handler(), slog.LevelError),
 	}
+	// Git sends a push of over 1 MiB in chunks. Package cgi refuses that encoding, but the server has decoded it: the
+	// body has no length, and http-backend reads it to its end.
+	r.TransferEncoding = nil
 	h.ServeHTTP(w, r)
 }
 

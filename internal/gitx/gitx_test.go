@@ -264,6 +264,37 @@ func TestAnErrorHidesTheTokenInAnAddress(t *testing.T) {
 	}
 }
 
+func TestAnErrorHidesATokenThatIsCutOrHoldsAnAt(t *testing.T) {
+	t.Parallel()
+	for name, parts := range map[string][2]string{
+		"the cut is in the token": {strings.Repeat("x", 1980) + " ", "s3cret-word"},
+		"an @ in the token":       {"", "a@s3cret-word"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := &Error{Stderr: parts[0] + "https://user:" + parts[1] + "@example.invalid/x.git", Err: errors.New("exit status 128")}
+
+			for _, text := range []string{err.Error(), Reason(err)} {
+				if strings.Contains(text, "user") || strings.Contains(text, "s3cret") {
+					t.Errorf("the error shows the token: %s", text)
+				}
+			}
+		})
+	}
+}
+
+func TestReasonIsWhatGitWrote(t *testing.T) {
+	t.Parallel()
+	failed := errors.New("exit status 128")
+
+	wrote := Reason(&Error{Args: []string{"fetch"}, Stderr: "fatal: no such ref\n", Err: failed})
+	silent := Reason(&Error{Args: []string{"fetch"}, Err: failed})
+
+	if wrote != "fatal: no such ref" || !strings.Contains(silent, "exit status 128") {
+		t.Errorf("Reason = %q, and %q when git wrote nothing", wrote, silent)
+	}
+}
+
 func TestReasonIsTheErrorWhenGitWroteNothing(t *testing.T) {
 	t.Parallel()
 	err := errors.New("boom")

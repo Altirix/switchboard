@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -42,10 +44,14 @@ type Agent struct {
 
 	mu       sync.Mutex
 	sessions map[string]*session
-	// units are the units that this runner started and that run now: the runner's own copy of each name, by name.
-	units map[string]string
-	// servers are the servers of the sessions, by session, so a new stream can take one again.
+	// units are the units that this runner started and that run now, by name.
+	units map[string]*unit
+	// stopping is set when the runner stops: no unit starts from then on.
+	stopping bool
+	// servers are the servers of the sessions and of the probe, by session, so a new stream can take one again.
 	servers map[string]*serverIO
+	// probing has one token: the right to run a probe.
+	probing chan struct{}
 	// lost ends every session when the gateway does not come back within the grace.
 	lost *time.Timer
 }
@@ -67,7 +73,8 @@ func New(cfg Config, version string, log *slog.Logger) (*Agent, error) {
 	}
 	return &Agent{
 		cfg: cfg, token: token, tls: tc, log: log, version: version, Retry: 2 * time.Second, CgroupRoot: runner.CgroupRoot,
-		sessions: map[string]*session{}, units: map[string]string{}, servers: map[string]*serverIO{},
+		sessions: map[string]*session{}, units: map[string]*unit{}, servers: map[string]*serverIO{},
+		probing: make(chan struct{}, 1),
 	}, nil
 }
 
@@ -88,7 +95,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		case <-time.After(a.Retry):
 		}
 	}
-	a.dropAll()
+	a.shutDown()
 	return nil
 }
 
@@ -128,8 +135,7 @@ func (a *Agent) connect(ctx context.Context) error {
 	link, cancelLink := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelLink()
 	ending := context.AfterFunc(ctx, func() {
-		a.stopServers()
-		a.dropAll()
+		a.shutDown()
 		cancelLink()
 	})
 	defer ending()
@@ -146,26 +152,20 @@ func (a *Agent) connect(ctx context.Context) error {
 	return err
 }
 
-// stopServers stops the unit of each server, and waits up to endGrace for them to end.
-func (a *Agent) stopServers() {
+// shutDown ends every session, then each unit that is left, such as a build. No unit starts from now on.
+func (a *Agent) shutDown() {
 	a.mu.Lock()
-	units := make([]*unit, 0, len(a.servers))
-	for _, sio := range a.servers {
-		units = append(units, sio.unit)
-	}
+	a.stopping = true
 	a.mu.Unlock()
-	for _, u := range units {
-		a.stopUnit(u.name)
+	a.dropAll()
+	a.mu.Lock()
+	left := slices.Collect(maps.Values(a.units))
+	a.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, u := range left {
+		wg.Go(u.kill)
 	}
-	timeout := time.NewTimer(endGrace)
-	defer timeout.Stop()
-	for _, u := range units {
-		select {
-		case <-u.done:
-		case <-timeout.C:
-			return
-		}
-	}
+	wg.Wait()
 }
 
 // found stops the wait for the gateway: it is back within the grace, and its sessions go on.
@@ -230,6 +230,7 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("POST "+PathView, a.view)
 	if a.cfg.Shared {
 		mux.HandleFunc("POST "+PathBind, a.bind)
+		mux.HandleFunc("POST "+PathPause, a.pause)
 		mux.HandleFunc("POST "+PathBuild, a.build)
 	}
 	return mux

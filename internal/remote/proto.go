@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -48,6 +49,10 @@ const (
 	PathView = "/v1/view"
 	// PathBind makes a path read only, or writable again, in each unit of a session. The body is a BindRequest.
 	PathBind = "/v1/bind"
+	// PathPause stops the processes of a session's units while the gateway reads the session's files. The header
+	// HeaderPause holds the PauseRequest. The answer starts once they are stopped, and they go on when the request's body
+	// ends. Then the body of the answer is pauseHeld: without it, they did not stand still to the end.
+	PathPause = "/v1/pause"
 	// PathBuild runs a build and answers when it ends, with a BuildResult. The body is a BuildRequest. When the
 	// gateway cancels the request, the runner kills the build.
 	PathBuild = "/v1/build"
@@ -58,6 +63,7 @@ const (
 	HeaderStart = "Switchboard-Start"
 	HeaderUnit  = "Switchboard-Unit"
 	HeaderView  = "Switchboard-View"
+	HeaderPause = "Switchboard-Pause"
 )
 
 // MinToken is the shortest token, in characters.
@@ -74,10 +80,14 @@ var (
 // ValidName reports whether s may name a runner or a kind: 1 to 63 of a-z, 0-9 and -, not starting with -.
 func ValidName(s string) bool { return nameRE.MatchString(s) }
 
+// services are the ids that are no session ids, in lower case: the unit of such a session would have the name of a
+// service of Switchboard, such as switchboard-relay.service, and a signal to the unit would reach the service.
+var services = []string{"gateway", "relay", "runner"}
+
 // sessionID gives s when it is a session id, for a path or a log line. The gateway sent it: the check is here again,
 // where it becomes a folder's name, and the cleaning keeps a log line whole whatever a later change lets through.
 func sessionID(s string) (string, bool) {
-	if !sessionRE.MatchString(s) {
+	if !sessionRE.MatchString(s) || slices.Contains(services, strings.ToLower(s)) {
 		return "", false
 	}
 	return logtext.Clean(s), true
@@ -152,6 +162,14 @@ type BindRequest struct {
 	Path     string `json:"path"`
 	ReadOnly bool   `json:"readOnly,omitempty"`
 }
+
+// PauseRequest names the session of PathPause. A shared runner only.
+type PauseRequest struct {
+	Session string `json:"session"`
+}
+
+// pauseHeld is the answer of PathPause after a pause that held until the gateway ended it.
+const pauseHeld = "held"
 
 // BuildRequest runs a builder of a kind for a project, in the build folder of ID. A shared runner only. The runner
 // takes the builder's command from its own config, and checks each var.

@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -22,6 +23,10 @@ const callbackPath = "/callback"
 // Browser signs the user in through a browser. It listens on listen, such as "127.0.0.1:8765", and calls show with the address
 // that the user must open. The provider must accept the redirect http://<listen>/callback for the client.
 func (c *Client) Browser(ctx context.Context, listen string, show func(authURL string)) (Token, error) {
+	page, err := url.Parse(c.Provider.AuthorizationEndpoint)
+	if err != nil {
+		return Token{}, err
+	}
 	verifier, state := random(), random()
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", listen)
 	if err != nil {
@@ -34,11 +39,14 @@ func (c *Client) Browser(ctx context.Context, listen string, show func(authURL s
 	defer func() { _ = srv.Close() }()
 
 	sum := sha256.Sum256([]byte(verifier))
-	q := url.Values{
+	// The endpoint may have a query of its own (RFC 6749, section 3.1).
+	q := page.Query()
+	maps.Copy(q, url.Values{
 		"response_type": {"code"}, "client_id": {c.ID}, "redirect_uri": {redirect}, "scope": {c.Scope}, "state": {state},
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"},
-	}
-	show(c.Provider.AuthorizationEndpoint + "?" + q.Encode())
+	})
+	page.RawQuery = q.Encode()
+	show(page.String())
 
 	var v url.Values
 	select {
@@ -47,7 +55,7 @@ func (c *Client) Browser(ctx context.Context, listen string, show func(authURL s
 	case v = <-got:
 	}
 	if e := v.Get("error"); e != "" {
-		return Token{}, fmt.Errorf("%w: the provider refused: %s", ErrSignIn, e)
+		return Token{}, fmt.Errorf("%w: the provider refused: %s", ErrSignIn, printable(e))
 	}
 	return c.exchange(ctx, url.Values{
 		"grant_type": {"authorization_code"}, "code": {v.Get("code")}, "redirect_uri": {redirect}, "code_verifier": {verifier},

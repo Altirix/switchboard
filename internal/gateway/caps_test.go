@@ -222,3 +222,35 @@ func TestKindErrors(t *testing.T) {
 		}
 	}
 }
+
+// slowEnder is a capability whose end step says that it runs, then waits for release, as a slow push does.
+type slowEnder struct{ running, release chan struct{} }
+
+func (slowEnder) Name() string { return "workspace" }
+
+func (e slowEnder) End(context.Context, *Session, string) error {
+	close(e.running)
+	<-e.release
+	return nil
+}
+
+func TestShutdownWaitsForTheEndStepsThatTheReaperStarted(t *testing.T) {
+	t.Parallel()
+	c := slowEnder{running: make(chan struct{}), release: make(chan struct{})}
+	e := newEnv(t, func(cfg *Config, o *Options) {
+		editKind(cfg, func(k *Kind) { k.Capabilities, k.Workspace = []string{"workspace"}, "scratch" })
+		o.Capabilities = workspaceFactory(c, nil)
+	})
+	sid := e.open()
+	e.tool(sid, "whoami")
+	e.clock.Add(DefaultIdleTimeout + time.Second)
+	go e.srv.Reap()
+	<-c.running
+	time.AfterFunc(50*time.Millisecond, func() { close(c.release) })
+
+	e.srv.Shutdown()
+
+	if e.srv.session(sid) != nil {
+		t.Error("Shutdown returned while the session's end step ran")
+	}
+}

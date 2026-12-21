@@ -67,3 +67,19 @@ func TestReconcileKeysDeletesEveryKeyWhenTheRelayMakesNone(t *testing.T) {
 		t.Errorf("keys = %v", got)
 	}
 }
+
+// A public key without its private key would be reported for ever, and no push could use it.
+func TestEnsureKeyWritesNoPublicKeyWithoutThePrivateKey(t *testing.T) {
+	t.Parallel()
+	r := &Relay{cfg: Config{StateDir: t.TempDir(), DeployKeys: true}, log: slog.New(slog.DiscardHandler)}
+	p := relayapi.Project{ID: "id1", Name: "app"}
+	if err := os.MkdirAll(r.keyPath(p), 0o700); err != nil { // A folder in its place makes the write fail.
+		t.Fatal(err)
+	}
+
+	_, err := r.ensureKey(p)
+
+	if got := keyFiles(t, r.keyDir()); err == nil || !slices.Equal(got, []string{"id1"}) {
+		t.Errorf("ensureKey = %v, files = %v", err, got)
+	}
+}

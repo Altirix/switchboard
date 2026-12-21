@@ -253,7 +253,7 @@ func (p *Portal) samplePage(w http.ResponseWriter, r *http.Request) {
 		Project: project, X: x, Same: same, NoDownload: slices.Contains(x.Tags, "no-download"),
 		Cache:    p.cacheEntry(project, x.Name),
 		Evidence: p.evidenceLink(project, x),
-		Download: "/api/v1/projects/" + url.PathEscape(project) + "/samples/" + url.PathEscape(x.Name) + "/content",
+		Download: p.link("/api/v1/projects/" + url.PathEscape(project) + "/samples/" + url.PathEscape(x.Name) + "/content"),
 	})
 }
 

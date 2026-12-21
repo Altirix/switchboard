@@ -44,7 +44,7 @@ type Scope struct {
 	// the scope holds nothing else.
 	Own *Member `json:"own,omitempty"`
 	// Added is when each member was added, by Member.String. A read of a peer that started before then does not
-	// remove the member.
+	// remove the member, so the time is exact, not to the second.
 	Added map[string]time.Time `json:"added,omitempty"`
 	// Users may use the scope with an OAuth token, by its subject.
 	Users []string `json:"users,omitempty"`
@@ -54,7 +54,6 @@ type Scope struct {
 	Hash     string    `json:"hash"`
 	Created  time.Time `json:"created"`
 	LastUsed time.Time `json:"lastUsed,omitzero"`
-	sum      [sha256.Size]byte
 }
 
 // clone gives a copy of sc that shares no slice or map with it.
@@ -130,8 +129,7 @@ func (b *book) index() error {
 		if err != nil || len(sum) != sha256.Size {
 			return fmt.Errorf("scopes: scope %s has a bad hash", sc.Name)
 		}
-		sc.sum = [sha256.Size]byte(sum)
-		b.byHash[sc.sum] = sc
+		b.byHash[[sha256.Size]byte(sum)] = sc
 	}
 	return nil
 }

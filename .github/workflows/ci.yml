@@ -12,7 +12,9 @@ name: CI
 # checks, so it skips the quick- jobs of the pr tier.
 
 on:
+  # Branches only: the tag of a release is on a commit that the Release workflow has checked.
   push:
+    branches: ['**']
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   # The release workflow runs this whole file (.github/workflows/release.yml).

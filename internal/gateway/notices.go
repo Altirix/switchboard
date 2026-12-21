@@ -22,7 +22,7 @@ func (s *Session) Notify(text string) {
 	}
 	s.mu.Unlock()
 	params, _ := json.Marshal(map[string]string{"level": "notice", "logger": "switchboard", "data": text}) // strings only: it cannot fail
-	s.fromChild(jsonrpc.NewNotification("notifications/message", params))
+	s.fromChild(nil, jsonrpc.NewNotification("notifications/message", params))
 }
 
 // NotifySession gives a notice to another live session of the same project. It reports whether that session lives.

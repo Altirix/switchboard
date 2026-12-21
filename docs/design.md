@@ -276,7 +276,7 @@ The git directory of a session clone is not in the work tree (decided after an a
 
 1. The clone is made with `--separate-git-dir`. The git directory is `<state>/projects/<p>/private/<id>/git`.
 2. The gateway deletes the `.git` file that clone writes in the work tree. The session sees files, not a repository.
-3. Every gateway command in the clone sets `GIT_DIR` and `GIT_WORK_TREE`. Git then reads no `.git` in the work tree.
+3. Every gateway command in the clone sets `GIT_DIR` and `GIT_WORK_TREE`. Git then takes no `.git` in the work tree for the repository of the session. A save also starts no git in a repository that the session makes in a folder.
 4. Before each command, the gateway checks that both folders are real folders, not symbolic links.
 5. The private directory is outside `sessions/<id>`, so the session unit does not see it (section 13.1).
 
@@ -1141,7 +1141,7 @@ No live desktop for REA or KiCad:
 A headed browser with a display for each session keeps the agents apart: one agent's window does not hide another's. The display is then one per session, in one of two ways:
 
 1. The view address holds `{session}`. The edge or another host serves each session's display at its own address.
-2. A sidecar of the session runs the display: Xvnc, and websockify on the sidecar's unix socket. The server, the browser, draws on that Xvnc. The portal passes the display's WebSocket on to the socket of the session. No TCP port is open, and the socket folder is shared only through the gateway's group.
+2. A sidecar of the session runs the display: Xvnc, and websockify on the sidecar's unix socket. The server, the browser, draws on that Xvnc. The portal passes the display's WebSocket on to the socket of the session. No TCP port is open, and the socket folder is shared only through the units' group.
 
 With a sidecar, the display comes from the portal's own address. But a session's server and its sidecar run as one user, and both can write the socket folder. Agent code in the server can thus replace the sidecar's socket. A page from that socket would run as the portal's site, with the owner's sign-in. It could call the portal's API. So the portal trusts only the bytes of the WebSocket from the sidecar. It serves noVNC's page and files itself, from a folder of the gateway's config (`view.web`). It checks the owner, the session, and the Origin of the WebSocket. It sets its own security headers on the display.
 

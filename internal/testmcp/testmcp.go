@@ -42,7 +42,7 @@ const EnvVar = "SWITCHBOARD_TEST_MCP"
 // Mode values for EnvVar. ModeNoise writes a line that is not JSON before it starts. ModeHuge answers whoami with a
 // line of 2 MiB. ModeStubborn ignores SIGTERM and does not exit when its input ends. ModePaged gives tools/list in
 // pages of two tools. ModeBadInit answers initialize with an error. ModeHangInit does not answer initialize, except
-// in the gateway's probe. ModeDeaf stops reading its input at the first tools/call, until SIGTERM. ModeDisplay is a
+// in the gateway's probe. ModePingInit pings the client, and answers initialize after the client's answer. ModeDeaf stops reading its input at the first tools/call, until SIGTERM. ModeDisplay is a
 // sidecar that serves a display over HTTP: see Display.
 const (
 	ModeServe    = "serve"
@@ -52,6 +52,7 @@ const (
 	ModePaged    = "paged"
 	ModeBadInit  = "badinit"
 	ModeHangInit = "hanginit"
+	ModePingInit = "pinginit"
 	ModeDeaf     = "deaf"
 	ModeSidecar  = "sidecar"
 	ModeDisplay  = "display"
@@ -88,6 +89,8 @@ type Server struct {
 	BadInit bool
 	// HangInit leaves initialize without an answer.
 	HangInit bool
+	// PingInit pings the client before it answers initialize.
+	PingInit bool
 	// Deaf, when set, runs on each tools/call before the fake reads its next line. The fake reads nothing until it
 	// returns.
 	Deaf func()
@@ -209,6 +212,10 @@ func (s *Server) request(m jsonrpc.Message) {
 			return
 		}
 		if s.HangInit {
+			return
+		}
+		if s.PingInit && s.askClient("ping").Error != nil {
+			s.send(jsonrpc.NewError(m.ID, jsonrpc.CodeInternalError, "the client did not answer the ping"))
 			return
 		}
 		s.mu.Lock()
@@ -468,9 +475,14 @@ func (s *Server) slowCall(id, token json.RawMessage) {
 }
 
 func (s *Server) ask(id json.RawMessage) {
+	s.reply(id, text(string(mustJSON(s.askClient("roots/list")))))
+}
+
+// askClient sends a request to the client and gives its response.
+func (s *Server) askClient(method string) jsonrpc.Message {
 	s.mu.Lock()
 	s.nextID++
-	req := jsonrpc.NewRequest(1000+s.nextID, "roots/list", nil)
+	req := jsonrpc.NewRequest(1000+s.nextID, method, nil)
 	ch := make(chan jsonrpc.Message, 1)
 	if s.inEnded {
 		ch <- jsonrpc.Message{}
@@ -479,6 +491,5 @@ func (s *Server) ask(id json.RawMessage) {
 	}
 	s.mu.Unlock()
 	s.send(req)
-	resp := <-ch
-	s.reply(id, text(string(mustJSON(resp))))
+	return <-ch
 }

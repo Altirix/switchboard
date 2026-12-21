@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -138,4 +140,58 @@ func TestBadViewRequestIsRefused(t *testing.T) {
 			}
 		})
 	}
+}
+
+// silentSidecar starts the session S1 and listens in the place of its sidecar display. It gives the listener.
+func silentSidecar(t *testing.T, r *rig) net.Listener {
+	t.Helper()
+	s, err := r.agent.newSession(sessionReq("web"))
+	must(t, err)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx(t), "unix", runner.SocketPath(s.sockets, "display"))
+	must(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	return ln
+}
+
+// A unit of the session can write in the folder of the sockets. The runner dials as root, so a link there must not
+// lead it to a socket of the host, such as systemd's.
+func TestViewDoesNotFollowALinkInPlaceOfTheSidecarsSocket(t *testing.T) {
+	t.Parallel()
+	r := displayRig(t)
+	s, err := r.agent.newSession(sessionReq("web"))
+	must(t, err)
+	host := filepath.Join(shortDir(t), "host.sock")
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx(t), "unix", host)
+	must(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	must(t, os.Symlink(host, runner.SocketPath(s.sockets, "display")))
+
+	conn, err := r.client.View(ctx(t), "S1", "display")
+
+	if err == nil {
+		_ = conn.Close()
+		t.Fatal("the runner dialled the socket of the host through a link")
+	}
+}
+
+func TestAViewThatTheGatewayClosesLeavesNoConnectionToASilentSidecar(t *testing.T) {
+	t.Parallel()
+	r := displayRig(t)
+	ln := silentSidecar(t, r)
+	conn, err := r.client.View(ctx(t), "S1", "display")
+	must(t, err)
+	sock, err := ln.Accept()
+	must(t, err)
+	t.Cleanup(func() { _ = sock.Close() })
+
+	must(t, conn.Close())
+
+	// The sidecar reads the end, but writes nothing and does not close. Only a full close of the runner's side fails an
+	// empty write: a half close does not.
+	waitFor(t, "the runner to close its connection to the sidecar", func() bool {
+		_, err := sock.Write(nil)
+		return err != nil
+	})
 }

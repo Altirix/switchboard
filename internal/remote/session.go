@@ -35,7 +35,12 @@ type session struct {
 	// A probe is never shared.
 	shared bool
 
+	// starting is held while a unit of the session starts, and while the session is paused: no unit starts in a pause.
+	starting chan struct{}
+
 	mu sync.Mutex
+	// endPause ends the pause of the session, or is nil.
+	endPause context.CancelFunc
 	// workdir is the working folder that the session's last start named, or "" for its folder's work.
 	workdir  string
 	sidecars *sidecar.Group
@@ -111,7 +116,7 @@ func (a *Agent) newSession(r StartRequest) (*session, error) {
 	s := &session{
 		id: id, project: project, kind: kind, k: k, endpoint: endpoint, server: server, dir: dir, sockets: runner.SocketDir(a.cfg.StateDir, id),
 		shared: shared, workdir: r.Workdir,
-		subs: map[chan SidecarLine]struct{}{}, ended: make(chan struct{}),
+		starting: make(chan struct{}, 1), subs: map[chan SidecarLine]struct{}{}, ended: make(chan struct{}),
 	}
 	if err := a.makeFolders(s); err != nil {
 		return nil, err
@@ -176,9 +181,15 @@ func (a *Agent) makeFolders(s *session) error {
 }
 
 // groupDir makes a folder with mode, and gives it to the units' group. The mode is set again, as the umask may have
-// cleared bits.
+// cleared bits. A folder that is there already must not be a link, or go through one: a unit may have left it.
 func (a *Agent) groupDir(d string, mode os.FileMode) error {
-	err := errors.Join(os.MkdirAll(d, 0o700), os.Chmod(d, mode))
+	err := os.MkdirAll(d, 0o700)
+	if err == nil {
+		err = runner.RealDir(a.cfg.StateDir, d)
+	}
+	if err == nil {
+		err = os.Chmod(d, mode)
+	}
 	if err == nil && a.ChownGroup != nil {
 		err = a.ChownGroup(d)
 	}
@@ -299,16 +310,21 @@ func (s *session) stop(grace time.Duration) {
 	}
 }
 
-// endSession stops a session's sidecars. With remove, it also deletes its folders and forgets it.
+// endSession stops a session's sidecars. With remove, it first stops the session's server, if it still runs, and then
+// deletes the session's folders and forgets it: no unit may write in a folder that the runner deletes or makes again.
 func (a *Agent) endSession(id string, remove bool, grace time.Duration) {
 	a.mu.Lock()
-	s := a.sessions[id]
+	s, server := a.sessions[id], a.servers[id]
 	if remove {
 		delete(a.sessions, id)
 	}
 	a.mu.Unlock()
 	if s == nil {
 		return
+	}
+	s.resume() // A unit that stands still cannot end.
+	if remove && server != nil {
+		server.end()
 	}
 	s.stop(grace)
 	if !remove {
@@ -335,14 +351,16 @@ func (a *Agent) endSession(id string, remove bool, grace time.Duration) {
 	}
 }
 
-// dropAll ends every session: the gateway is gone.
+// dropAll ends every session at the same time: the gateway is gone, or the runner stops.
 func (a *Agent) dropAll() {
 	a.mu.Lock()
 	ids := slices.Collect(maps.Keys(a.sessions))
 	a.mu.Unlock()
+	var wg sync.WaitGroup
 	for _, id := range ids {
-		a.endSession(id, true, 0)
+		wg.Go(func() { a.endSession(id, true, 0) })
 	}
+	wg.Wait()
 }
 
 // lineWriter gives each whole line written to it to emit.

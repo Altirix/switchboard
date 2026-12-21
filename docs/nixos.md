@@ -161,7 +161,7 @@ The runner starts each session's server in a transient systemd unit of its own. 
 | `runner.slice.cpuQuota` | None | The `CPUQuota` of `switchboard.slice`, such as `400%` for four CPUs |
 | `runner.firewall` | `true` | The units' users cannot connect to the gateway's ports on this host. It needs nftables or the NixOS firewall. |
 
-The gateway listens on `/run/switchboard-gateway/runner.sock`. Only the user `switchboard` and root may enter that folder. The runner dials the socket as root, so root listens on no socket. The unit `switchboard-runner-token` makes a new token for the runner at each boot. The gateway and the runner each get it as a credential. The runner starts after the gateway, and stops after it. The runner checks each request against its config. The config comes from the module, not from the gateway. The runner then starts the unit `switchboard-<session>.service`:
+The gateway listens on `/run/switchboard-gateway/runner.sock`. Only the user `switchboard` and root may enter that folder. The runner dials the socket as root, so root listens on no socket. The unit `switchboard-runner-token` makes a new token for the runner at each boot. The gateway and the runner each get it as a credential. The runner starts after the gateway, and stops before it. A stopping runner stops its units. The gateway then commits and pushes the work of each session. The runner checks each request against its config. The config comes from the module, not from the gateway. The runner then starts the unit `switchboard-<session>.service`:
 
 - The server runs as the user of its kind, not as the user `switchboard`.
 - The state directory is an empty tmpfs. The server sees only its own session folder and the samples, read only.
@@ -176,7 +176,7 @@ The gateway trusts the edge by its address, such as `127.0.0.1`. The servers run
 
 The module copies the commands of each kind from `gateway.settings.kinds` into the runner's config. These are the server, the servers of the endpoints, the sidecars, the cache's builder and a render view's builder. The runner starts only these commands, with only their `env` and the gateway's `SWITCHBOARD_` variables. You write each command once, in the gateway's settings. A kind of a remote runner is not in the local runner's config.
 
-The units have the group `switchboard-units`. The gateway is in that group too, but its own group is `switchboard`. Thus no unit can open a file of the gateway through its group. The gateway shares only the folder `projects` of its state folder. At its first start, it gives that folder an ACL for `switchboard-units`. Each new file in it gets the ACL too.
+The units have the group `switchboard-units`. The gateway is in that group too, but its own group is `switchboard`. Thus no unit can open a file of the gateway through its group. The gateway shares only the folder `projects` of its state folder. At its first start, it gives that folder an ACL for `switchboard-units`. With many files on a slow disk, this can take minutes. Each new file in it gets the ACL too.
 
 The file system of the state folder must support POSIX ACLs. ext4, XFS and Btrfs do. On ZFS, set `acltype=posixacl` on the dataset first. Without ACLs, the gateway does not start, and its log says why.
 
@@ -195,7 +195,7 @@ To allow a kind to reach the local network, set `lan`:
 services.switchboard.runner.kinds.playwright.lan = true;
 ```
 
-You can set `lan = false` for another kind too. If your network has public addresses, such as an IPv6 prefix of your provider, add them to `runner.localNetworks`. The option replaces the default list, so give the whole list. The rule is a part of `runner.firewall`. A remote runner has no such rule: use the firewall of its host.
+You can set `lan = false` for another kind too. The build warns when `runner.kinds` names a kind that this runner does not run, as the setting then does nothing. If your network has public addresses, such as an IPv6 prefix of your provider, add them to `runner.localNetworks`. The option replaces the default list, so give the whole list. The rule is a part of `runner.firewall`. A remote runner has no such rule: use the firewall of its host.
 
 With the runner, each sidecar also runs in a unit of its own, as the servers' user. See docs/gateway.md, section 15.
 
