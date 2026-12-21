@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -136,5 +138,27 @@ func TestBadViewRequestIsRefused(t *testing.T) {
 				t.Fatalf("ParseView(%s) gave no error", b)
 			}
 		})
+	}
+}
+
+// A unit of the session can write in the folder of the sockets. The runner dials as root, so a link there must not
+// lead it to a socket of the host, such as systemd's.
+func TestViewDoesNotFollowALinkInPlaceOfTheSidecarsSocket(t *testing.T) {
+	t.Parallel()
+	r := displayRig(t)
+	s, err := r.agent.newSession(sessionReq("web"))
+	must(t, err)
+	host := filepath.Join(shortDir(t), "host.sock")
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx(t), "unix", host)
+	must(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	must(t, os.Symlink(host, socketPath(s.sockets, "display")))
+
+	conn, err := r.client.View(ctx(t), "S1", "display")
+
+	if err == nil {
+		_ = conn.Close()
+		t.Fatal("the runner dialled the socket of the host through a link")
 	}
 }
