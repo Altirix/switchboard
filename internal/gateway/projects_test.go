@@ -286,3 +286,25 @@ func TestARemovedProjectTakesTheCapabilitiesStateWithIt(t *testing.T) {
 		t.Errorf("the claims of a removed project are kept: %v", err)
 	}
 }
+
+// The gateway makes the session's id after it looked the project up, so the removal here comes in between.
+func TestAProjectRemovedDuringInitializeGetsNoSession(t *testing.T) {
+	t.Parallel()
+	var e *env
+	e = newEnv(t, func(c *Config, o *Options) {
+		k := c.Kinds["p"]
+		k.Projects = true
+		c.Kinds["code"] = k
+		o.NewID = func() string {
+			must(t, e.srv.RemoveProject(t.Context(), "app"))
+			return "S0001"
+		}
+	})
+	e.addProject(Project{Name: "app", Kind: "code"})
+
+	r := e.inApp().do(http.MethodPost, "", initBody)
+
+	if r.status == http.StatusOK || e.srv.session("S0001") != nil {
+		t.Errorf("initialize = %d %s, want a refusal and no session", r.status, r.body)
+	}
+}
