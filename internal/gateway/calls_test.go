@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
@@ -203,7 +204,7 @@ func TestWorkspaceStatus(t *testing.T) {
 
 func TestStream(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, func(_ *Config, o *Options) { o.Heartbeat = 20 * time.Millisecond })
+	e := newEnv(t, func(_ *Config, o *Options) { o.Heartbeat = 100 * time.Millisecond })
 	sid := e.open()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -282,6 +283,38 @@ func TestStreamEndsWhenTheClientLeaves(t *testing.T) {
 	for range lines {
 	}
 	waitFor(t, "the stream to close", func() bool { return locked(&s.mu, func() bool { return s.stream == nil }) })
+}
+
+func TestAStreamThatTheClientDoesNotReadEndsWithItsSession(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(_ *Config, o *Options) { o.Heartbeat = 50 * time.Millisecond })
+	sid := e.open()
+	ended := make(chan struct{})
+	get := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.srv.ServeHTTP(w, r)
+		close(ended)
+	}))
+	t.Cleanup(get.Close)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, get.URL+"/p/mcp", nil)
+	must(t, err)
+	s := e.srv.session(sid)
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set(HeaderSession, s.secret)
+	resp, err := get.Client().Do(req)
+	must(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	// More than the sockets hold, so that the write of the stream waits for the client.
+	for range 7 {
+		s.Notify(strings.Repeat("x", 1<<20))
+	}
+
+	s.end("test")
+
+	select {
+	case <-ended:
+	case <-time.After(wait):
+		t.Error("the stream still waits for its client after the session's end")
+	}
 }
 
 func TestLogWriterAndTruncate(t *testing.T) {
