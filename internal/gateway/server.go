@@ -93,7 +93,7 @@ type Server struct {
 	events *eventLog
 	// base is the context of work that no request owns, such as the end steps of a session.
 	base context.Context //nolint:containedctx // Work that outlives a request, such as the end steps of a session, needs a context of its own.
-	// ending counts the end paths that run in the background, so that Shutdown waits for them too.
+	// ending counts the end paths that run, so that Shutdown waits for those that others started too.
 	ending sync.WaitGroup
 	// meter keeps what the servers use (docs/gateway.md, section 12).
 	meter meter
