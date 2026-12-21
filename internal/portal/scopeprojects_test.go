@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync/atomic"
 	"testing"
 
@@ -82,4 +83,18 @@ func TestAScopeChangeGoesToAllPeersAtTheSameTime(t *testing.T) {
 			t.Errorf("peer %s did not get the scope: %v", name, pe.info.Scopes)
 		}
 	}
+}
+
+func TestAKeyThatCouldNotBeStoppedIsNotSaidToBeGone(t *testing.T) {
+	t.Parallel()
+	e := scopeEnvWith(t, testProfiles)
+	e.newProject("app", "code")
+	e.formTo("/scopes?msg=not-found", "/scopes/none/remove", url.Values{"confirm": {"none"}})
+	// A closed store makes the save fail.
+	if err := e.srv.State().Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	e.formTo("/scopes?msg=refused", "/scopes/app/remove", url.Values{"confirm": {"app"}})
+	e.formTo("/scopes?msg=refused", "/scopes/app/rotate", url.Values{"confirm": {"app"}})
 }
