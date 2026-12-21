@@ -104,6 +104,23 @@ func TestEachCallerGetsAListOfItsOwn(t *testing.T) {
 	}
 }
 
+func TestAProjectOfAnotherKindHasTheUnitsOfItsKind(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.open()
+	if list, err := e.cap.m.Units(t.Context(), app); err != nil || !slices.Contains(ids(list), "board:main") {
+		t.Fatalf("units = %v, %v", ids(list), err)
+	}
+	e.cap.m.cfg.Kinds["docs"] = gateway.Kind{Units: &gateway.UnitsConfig{Discover: []units.Rule{{Match: "README", ID: "readme", Paths: []string{"README"}}}}}
+
+	// The owner removes the project and adds it again with another kind and the same repo.
+	list, err := e.cap.m.Units(t.Context(), gateway.Project{Name: "app", Kind: "docs", BaseBranch: "main"})
+
+	if err != nil || !slices.Equal(ids(list), []string{"readme"}) {
+		t.Errorf("units of the new kind = %v, %v", ids(list), err)
+	}
+}
+
 func TestACallThatIsRefusedClaimsNothing(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)

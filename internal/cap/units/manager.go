@@ -67,8 +67,9 @@ func (m *Manager) submitChecks(kind string) []SubmitCheck {
 	return out
 }
 
-// discovered is the units of a project's base branch at one commit.
+// discovered is the units of a project's base branch at one commit, by the rules of one kind.
 type discovered struct {
+	kind   string
 	commit string
 	units  []units.Unit
 	// planErr says why the plan on the base branch was left out, or is nil.
@@ -161,7 +162,7 @@ func (m *Manager) discover(ctx context.Context, p gateway.Project, rules []units
 	m.mu.Lock()
 	d, ok := m.found[p.Name]
 	m.mu.Unlock()
-	if ok && d.commit == commit {
+	if ok && d.commit == commit && d.kind == p.Kind {
 		return d.units, nil
 	}
 	out, err := m.git.Run(ctx, cache, "ls-tree", "-r", "-z", "--name-only", commit)
@@ -183,7 +184,7 @@ func (m *Manager) discover(ctx context.Context, p gateway.Project, rules []units
 		list = units.Merge(list, plan)
 	}
 	m.mu.Lock()
-	m.found[p.Name] = discovered{commit: commit, units: list, planErr: planErr}
+	m.found[p.Name] = discovered{kind: p.Kind, commit: commit, units: list, planErr: planErr}
 	m.mu.Unlock()
 	return list, nil
 }
