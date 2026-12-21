@@ -20,9 +20,8 @@ import (
 // trustedProxies.
 const HeaderScope = "X-Switchboard-Scope"
 
-// HeaderAgentUser is the user that the edge verified for the request, such as the subject of an OAuth token. The
-// hub's check names it, and the gateway reads it only from trustedProxies with a scope. It records the user in the
-// audit, and can count sessions by user (Config.SessionsPerClientBy).
+// HeaderAgentUser is the user of the request's OAuth token. The hub's check names it, and the gateway reads it only
+// from trustedProxies with a scope. It records the user in the audit, and can count sessions by user (Config.SessionsPerClientBy).
 const HeaderAgentUser = "X-Switchboard-User"
 
 // The values of Config.Scopes.

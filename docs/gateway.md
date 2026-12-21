@@ -108,7 +108,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `listen` | Required | The address of the MCP listener |
 | `trustedProxies` | None | The addresses or CIDR prefixes of the edge in front of the MCP listener. From them, `X-MCP-Client` names the client. See section 12.1. |
 | `maxSessionsPerClient` | None | The live sessions that one client, named by the edge, can hold in all projects. See section 12.1. |
-| `sessionsPerClientBy` | `client` | `client` or `user`. With `user`, `maxSessionsPerClient` counts the sessions of a user that the edge verified, in all scopes. See section 10.4. |
+| `sessionsPerClientBy` | `client` | `client` or `user`. With `user`, `maxSessionsPerClient` counts the sessions of a token's user, in all scopes. See section 10.4. |
 | `scopes` | `optional` | `optional` or `required`. With `required`, each request needs a scope from the edge that holds its project. See section 10.4. |
 | `stateDir` | Required | An absolute path. It holds projects, caches and session directories. |
 | `allowedOrigins` | None | Browser origins that may call the gateway. A request without an `Origin` header is always allowed. |
@@ -138,7 +138,9 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `portal.hostTokenDir` | `<stateDir>/host-tokens` | On the hub: an absolute path outside the Nix store. It holds a token file for each host that the Hosts page adds. See section 10.1. |
 | `portal.profiles.<name>` | None | On the hub: a server outside Switchboard that a scope's key may also open. It has `description`, `paths`, `web` and `data`. See section 10.4. |
 | `portal.keyHeader` | `Authorization` | On the hub: the header of the edge's check that carries the scope key. With `Authorization`, the value is `Bearer <key>`. |
-| `portal.identity.tokenFile` | None | On the hub: an absolute path outside the Nix store. The edge's token check sends this secret in `X-Switchboard-Identity`. With it, the check takes a verified user in place of a key. See section 10.4. |
+| `portal.identity.issuer` | Required with `identity` | On the hub: the issuer of the OAuth access tokens, exactly as the provider writes it. With `identity`, the check takes a token in place of a key. See section 10.4. |
+| `portal.identity.audience` | Required with `identity` | On the hub: the OAuth client that a token must be for |
+| `portal.identity.introspectionUrl` | Required with `identity` | On the hub: the provider's token introspection endpoint (RFC 7662). It must be `https`, or `http` on a loopback address. |
 | `portal.identity.scope` | `sb` | On the hub: the OAuth scope that a token must hold. A token can also hold one `sb:<name>` to ask for a scope. |
 | `portal.viewWeb` | None. The NixOS module sets noVNC. | On the hub: an absolute folder with the display files for the sessions of peers. See section 10.3. |
 | `portal.endpoints.metricsUrl` | None | The address of the metrics store's HTTP API. Without it, there is no Endpoints page. See section 10.2. |
@@ -831,6 +833,7 @@ For each agent request, the edge asks the hub with a subrequest. It sends the ke
 |---|---|
 | Path | `/_scope/check` on the hub's portal listener. Only `portal.trustedProxies` may call it. It needs no signed-in user. |
 | Key | In `portal.keyHeader`. A `Bearer ` in front is taken away. |
+| Token | With `portal.identity`: an OAuth access token in `Authorization`, as `Bearer <token>`. A key wins over a token. |
 | Path of the request | `X-Original-URI`, such as nginx's `$request_uri`. A query is ignored. |
 
 | Answer | When |
@@ -838,7 +841,7 @@ For each agent request, the edge asks the hub with a subrequest. It sends the ke
 | 200, with `X-Switchboard-Scope: <name>` | The scope opens the path: `<prefix>/<project>/` and below for each project, or a path of a granted profile. Thus a project's endpoints (`<prefix>/<project>/<endpoint>/mcp`, section 3.2) open with it. |
 | 401 | No key, or a key that the hub does not know. The answer is the same for each path, so it does not tell whether a project exists. |
 | 403 | A good key on a path that its scope does not open. A path with a `.` or `..` part, `//`, a backslash, a NUL or a bad escape is refused too. |
-| 429 | More than 200 failed checks at once, then more than 20 each second. A good key is never limited. |
+| 429 | More than 200 failed checks at once, then more than 20 each second. A good key or token is never limited. |
 
 The prefix of the hub's own host is the path of its `portal.mcpBase`, or `/<host>` without one. The prefix of a peer comes from the hub's config: `portal.peers.<host>.prefix`, or `/<host>`. A host added on the Hosts page has `/<host>`. The hub does not use the `mcpBase` that a peer reports. A peer runs hostile samples, and could claim any path behind the edge. The hub also does not trust a peer's project names alone. Some paths are held by another host's project, or by the fixed start of a profile's path. A peer's project does not open such a path, and a path that holds one. The hub's own projects and profiles win. The check finds the scope by a map read of the key's SHA-256. It starts no session and writes no file.
 
@@ -873,52 +876,54 @@ location = /_scope {
 Set the edge's own `proxy_set_header X-Switchboard-Scope` on each MCP location, so that an agent cannot send its own.
 Do the same for `X-Switchboard-User`. The check sends it empty for a key, so the edge replaces an agent's own copy.
 Without it, an agent with a key can name any user in the audit. It can also fill another user's session limit.
+This one path serves keys and OAuth tokens. It needs no secret.
 
-In the `/_scope` location, also clear the identity headers. Then an agent cannot send them to the check:
+#### An OAuth token in place of a key
 
-```nginx
-    proxy_set_header X-Switchboard-Identity "";
-    proxy_set_header X-Switchboard-User "";
-    proxy_set_header X-Switchboard-Grant "";
+The hub can check an OAuth access token itself (0.9). Then one short-lived token opens a scope, and the audit names
+the user. Keys still work for clients without OAuth. The edge passes the token on in `Authorization`, as it does a key.
+
+```json
+"identity": {
+  "issuer": "https://idp.example/oauth2/openid/switchboard",
+  "audience": "switchboard",
+  "introspectionUrl": "https://idp.example/oauth2/token/introspect"
+}
 ```
 
-#### A user in place of a key (0.8)
-
-The edge can verify an OAuth token, and send the token's user to the check. Then one short-lived token opens a
-scope, and the audit names the user. Keys still work for clients without OAuth.
+This example is for a Kanidm client with the name `switchboard`. The hub asks the provider about each token, with token
+introspection (RFC 7662). So it holds no key of the provider, and the format of the token does not matter. A provider
+can sign its tokens or encrypt them.
 
 | Part | Detail |
 |---|---|
+| Network | The hub must reach the introspection address. On a host with no egress, allow this one address. |
+| No client secret | The hub sends the token only. Kanidm answers that. A provider that asks for a client secret does not work. |
+| What the hub checks | The provider says that the token is active. The issuer, the audience and the expiry are right. |
 | Identity provider | Grants one OAuth scope, `sb` by default, to the group of Switchboard users. One scope map is enough: a new Switchboard scope needs no change there. |
-| Scope users | The owner lists the users of each scope in the portal: `users` in the API. A user is the token's subject (`sub`). |
+| Scope users | The owner lists the users of each scope in the portal: `users` in the API. A user is the token's subject (`sub`). In Kanidm, this is the UUID of the account. |
 | Key off | `oauthOnly` on a scope refuses its key. Only its users open it. A scope with `oauthOnly` needs at least one user. |
-| The edge | Verifies the token. It sends the secret of `portal.identity.tokenFile` in `X-Switchboard-Identity`. It sends the subject in `X-Switchboard-User`, and the token's scopes in `X-Switchboard-Grant`. |
-| Access tokens | Make them live for minutes. A user that the owner removes keeps access until the token expires. |
+| A session that ends early | When the owner ends a sign-in at Kanidm, its token stops too. With the edge's cache, it stops within the cache time. |
 
-The check reads `X-Switchboard-User` and `X-Switchboard-Grant` only with the right secret. Without it, it reads the key
-as before. Thus an edge path that passes an agent's headers on cannot let the agent name a user.
+The check reads no user from a header, so an agent cannot name one.
 
 | Answer | When |
 |---|---|
-| 200, with `X-Switchboard-Scope` and `X-Switchboard-User` | The grant holds `sb`, and a scope of the user opens the path. With one `sb:<name>` in the grant, only that scope can open it. Of several scopes, the first by name wins. |
-| 401, with `WWW-Authenticate: Bearer scope="sb"` | No valid user, a user header that comes twice, or a grant without `sb`. A key of an `oauthOnly` scope gets 401 too. |
-| 403 | No scope of the user opens the path, or the grant names more than one `sb:<name>`. |
-| 403 | The grant names no `sb:<name>`, and the user's scopes together mix web reading with data or git. |
+| 200, with `X-Switchboard-Scope` and `X-Switchboard-User` | The token holds `sb`, and a scope of its user opens the path. With one `sb:<name>` in the token, only that scope can open it. Of several scopes, the first by name wins. |
+| 401, with `WWW-Authenticate: Bearer scope="sb"` | The token is not valid, is for another client, or does not hold `sb`. A key of an `oauthOnly` scope gets 401 too. |
+| 403 | No scope of the user opens the path, or the token names more than one `sb:<name>`. |
+| 403 | The token names no `sb:<name>`, and the user's scopes together mix web reading with data or git. |
+| 503 | The provider gave no answer in 5 seconds, or an answer that the hub cannot read. The gateway's log has the reason. nginx turns it into 500. Keys still work. |
 
 Each request has one scope only. But a token that names no scope reaches each scope of its user, one for each request.
 So one agent could read the web with one request and reach your data with the next. Thus the rule of scopes also
 holds for all the scopes of a user together. When they break it, the token must name one scope with `sb:<name>`.
 Give the provider a scope map for each such `sb:<name>`, or give the agent a key.
 
-agentgateway can do the check with its HTTP `extAuthz` policy. Check that your version has these fields:
+An edge with agentgateway in front of the servers can ask the same check, with its HTTP `extAuthz` policy. Check that
+your version has these fields:
 
 ```yaml
-jwtAuth:
-  mode: strict
-  issuer: https://idp.example/oauth2/openid/switchboard
-  audiences: [switchboard]
-  jwks:
-    url: https://idp.example/oauth2/openid/switchboard/public_key.jwk
 extAuthz:
   host: 192.0.2.10:8413
   protocol:
@@ -926,25 +931,18 @@ extAuthz:
       path: '"/_scope/check"'
       addRequestHeaders:
         x-original-uri: request.path
-        x-switchboard-identity: '"<the secret>"'
-        x-switchboard-user: jwt.sub
-        x-switchboard-grant: jwt.scope
       includeResponseHeaders:
       - x-switchboard-scope
       - x-switchboard-user
 ```
 
-Set `mode: strict`, the issuer and the audience of the client. The check trusts the subject that the edge sends, and
-it does not know the issuer. So a token of another client or another provider must not reach it.
-By default the HTTP protocol sends only `Authorization` to the check. Thus an agent's own identity headers do not
-reach it. The check sets `X-Switchboard-Scope` and `X-Switchboard-User` on each 200, the user also when it is empty.
+By default the HTTP protocol sends only `Authorization` to the check, which is what the check needs. The check sets
+`X-Switchboard-Scope` and `X-Switchboard-User` on each 200, the user also when it is empty.
 `includeResponseHeaders` then replaces an agent's own copies. Do not remove these headers with
 `requestHeaderModifier`: agentgateway 1.8.1 removes them after `extAuthz`, so the scope from the check goes too, and
 the gateway refuses each request.
-`make extauthz` runs this setup with agentgateway 1.8.1, a signed token and a stub upstream. CI runs it for each pull
-request.
-Without HTTP `extAuthz`, let agentgateway verify the token. Then it passes the request to an internal nginx
-location. That location sends the identity headers and does the `auth_request` above.
+`make extauthz` runs this setup with agentgateway 1.8.1, a stub identity provider and a stub upstream. CI runs it for
+each pull request.
 
 #### The gateway's own check
 
@@ -999,7 +997,7 @@ On a machine without a browser, the device grant is the simplest. Without it, fo
 as with `ssh -L 8765:127.0.0.1:8765 <host>`. Then open the address that `login` prints on your own machine.
 
 The proxy listens on a loopback address only, because it adds your token to each request. It removes the client's own
-`Authorization`, cookies and identity headers. A refresh that the provider refuses ends in 401: run `login` again.
+`Authorization`, cookies, scope header and user header. A refresh that the provider refuses ends in 401: run `login` again.
 
 Other users of the machine can reach a loopback address too. So can a web page, through DNS rebinding. So the path must
 start with the profile's secret, and the `Host` must be a loopback name. Else it
