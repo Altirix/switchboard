@@ -254,6 +254,10 @@ with subtest("a crash: the restarted gateway pushes the orphan's work"):
     machine.wait_until_succeeds("systemctl is-active switchboard-gateway.service", timeout=60)
     machine.wait_until_succeeds("git --git-dir=/srv/remote.git show agent/vm:b.txt", timeout=120)
     machine.wait_until_succeeds("test ! -e /var/lib/switchboard/projects/app/sessions/" + handle(sid), timeout=60)
+    # A new session of a kind on the runner gets HTTP 503 until the restarted gateway has probed the kind.
+    machine.wait_until_succeeds(
+        f"curl -sf -H 'X-Forwarded-User: owner' {PORTAL}/api/v1/kinds | jq -e '.[] | select(.name == \"code\") | .tools > 0'", timeout=60
+    )
 
 with subtest("a drain ends live sessions with a push, then the host is safe to reset"):
     sid = open_session("agent/drain")
