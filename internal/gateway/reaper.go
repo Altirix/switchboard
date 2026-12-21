@@ -74,7 +74,8 @@ func tick(ctx context.Context, every time.Duration, f func()) {
 	}
 }
 
-// Shutdown ends every session and returns when they have ended, with the end paths that run in the background.
+// Shutdown ends every session and returns when they have ended, with the end paths that others started, such
+// as the reaper.
 func (s *Server) Shutdown() {
 	s.endAll("shutdown", func(*Session) bool { return true })
 	s.ending.Wait()

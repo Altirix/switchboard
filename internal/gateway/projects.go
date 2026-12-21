@@ -180,6 +180,8 @@ func readStateFile(stateDir, name string) ([]byte, error) {
 // writeProjectsFile writes projects.json from the projects of kinds with projects. The store has the change
 // already, so a failure is only logged.
 func (s *Server) writeProjectsFile() {
+	s.projectsFile.Lock() // The last writer has the newest projects.
+	defer s.projectsFile.Unlock()
 	f := projectsFile{Version: 1, Projects: slices.DeleteFunc(s.Projects(), func(p Project) bool { return !s.kinds[p.Kind].Projects })}
 	b, err := json.MarshalIndent(f, "", "  ")
 	if err == nil {

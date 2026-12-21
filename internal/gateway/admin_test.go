@@ -240,3 +240,18 @@ func TestBounded(t *testing.T) {
 		}
 	}
 }
+
+func TestAVeryLongAuditEntryDoesNotStopTheNextStart(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	before := mustNew(t, cfg, Options{})
+	before.Audit(AuditEntry{Action: "project.remove", Project: strings.Repeat("a", 2<<20)})
+	before.Audit(AuditEntry{Action: "drain"})
+
+	after, err := New(cfg, Options{State: before.State()})
+
+	must(t, err)
+	if got := after.AuditTail(10, nil); len(got) != 1 || got[0].Action != "drain" {
+		t.Errorf("%d entries after the start, want only the drain", len(got))
+	}
+}

@@ -109,32 +109,17 @@ func (s *Server) UpdateProject(ctx context.Context, name string, c ProjectChange
 	if len(changed) == 0 {
 		return next, nil, nil
 	}
-	swapped := &project{Project: next, kind: old.kind}
-	if err := s.swapProject(old, swapped); err != nil {
-		return Project{}, nil, err
-	}
-	err := s.opt.State.Update(ctx, func(tx *state.Tx) error {
-		if err := projectDocs.Put(tx, name, next); err != nil {
-			return err
-		}
-		return s.enqueue(tx, next, relayapi.CommandSync, "")
-	})
-	if err != nil {
-		s.mu.Lock()
-		if s.projects[name] == swapped {
-			s.projects[name] = old
-		}
-		s.mu.Unlock()
+	if err := s.saveEdit(ctx, old, next); err != nil {
 		return Project{}, nil, err
 	}
 	s.writeProjectsFile()
 	return next, changed, nil
 }
 
-// swapProject puts next in the table in place of old. When the remote or the base branch changes, it first checks
-// that the project has no session, and moves the cache aside for a new remote. The check and the swap hold s.mu,
-// so no session starts between them: admission gives a new session the project that is in the table.
-func (s *Server) swapProject(old, next *project) error {
+// saveEdit saves next in place of old, then puts it in the table. When the remote or the base branch changes, it first
+// checks that the project has no session, and moves the cache aside for a new remote. It holds s.mu, as dropProject
+// does: no session starts meanwhile, and the store gets the changes in the order of the table.
+func (s *Server) saveEdit(ctx context.Context, old *project, next Project) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.projects[old.Name] != old {
@@ -145,12 +130,19 @@ func (s *Server) swapProject(old, next *project) error {
 			return fmt.Errorf("project %s: %w; a new repo or base branch waits until no session is live or parked", old.Name, ErrProjectBusy)
 		}
 	}
-	if next.Repo != old.Repo {
-		if err := s.retireCache(old.Name); err != nil {
+	err := s.opt.State.Update(ctx, func(tx *state.Tx) error {
+		if err := errors.Join(projectDocs.Put(tx, old.Name, next), s.enqueue(tx, next, relayapi.CommandSync, "")); err != nil {
 			return err
 		}
+		if next.Repo == old.Repo {
+			return nil
+		}
+		return s.retireCache(old.Name) // Last, so that a change that cannot be saved moves nothing.
+	})
+	if err != nil {
+		return err
 	}
-	s.projects[old.Name] = next
+	s.projects[old.Name] = &project{Project: next, kind: old.kind}
 	return nil
 }
 

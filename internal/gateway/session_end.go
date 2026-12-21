@@ -18,11 +18,10 @@ const endTimeout = 10 * time.Minute
 // delete the session's directory. When an end step fails, the session is parked and its directory stays.
 func (s *Session) end(reason string) { s.endParked(reason, nil) }
 
-// endLater marks the session as ending at once, and runs the rest of its end path in the background. Shutdown waits
-// for it.
+// endLater marks the session as ending at once, and runs the rest of its end path in the background.
 func (s *Session) endLater(reason string) {
 	if proc, stream, ok := s.startEnd(reason); ok {
-		s.srv.ending.Go(func() { s.finishEnd(reason, proc, stream, nil) })
+		go s.finishEnd(reason, proc, stream, nil)
 	}
 }
 
@@ -35,6 +34,7 @@ func (s *Session) endParked(reason string, cause error) {
 }
 
 // startEnd marks the session as ending and takes its process. It reports false when the session already ends.
+// Shutdown waits from here to the end of finishEnd, whichever goroutine runs it, such as the reaper's.
 func (s *Session) startEnd(reason string) (*child.Process, chan []byte, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -42,6 +42,7 @@ func (s *Session) startEnd(reason string) (*child.Process, chan []byte, bool) {
 		return nil, nil, false
 	}
 	s.state = StateEnding
+	s.srv.ending.Add(1)
 	proc, stream := s.proc, s.stream
 	s.proc, s.stream, s.streamBytes = nil, nil, 0
 	cause := fmt.Errorf("%w: %s", errEnding, reason)
@@ -56,6 +57,7 @@ func (s *Session) startEnd(reason string) (*child.Process, chan []byte, bool) {
 
 // finishEnd stops the process and runs the rest of the end path. A park cause parks the session.
 func (s *Session) finishEnd(reason string, proc *child.Process, stream chan []byte, park error) {
+	defer s.srv.ending.Done()
 	if stream != nil {
 		close(stream)
 	}

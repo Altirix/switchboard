@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
@@ -203,7 +204,7 @@ func TestWorkspaceStatus(t *testing.T) {
 
 func TestStream(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, func(_ *Config, o *Options) { o.Heartbeat = 20 * time.Millisecond })
+	e := newEnv(t, func(_ *Config, o *Options) { o.Heartbeat = 100 * time.Millisecond })
 	sid := e.open()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -282,6 +283,38 @@ func TestStreamEndsWhenTheClientLeaves(t *testing.T) {
 	for range lines {
 	}
 	waitFor(t, "the stream to close", func() bool { return locked(&s.mu, func() bool { return s.stream == nil }) })
+}
+
+func TestAStreamThatTheClientDoesNotReadEndsWithItsSession(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(_ *Config, o *Options) { o.Heartbeat = 50 * time.Millisecond })
+	sid := e.open()
+	ended := make(chan struct{})
+	get := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.srv.ServeHTTP(w, r)
+		close(ended)
+	}))
+	t.Cleanup(get.Close)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, get.URL+"/p/mcp", nil)
+	must(t, err)
+	s := e.srv.session(sid)
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set(HeaderSession, s.secret)
+	resp, err := get.Client().Do(req)
+	must(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	// More than the sockets hold, so that the write of the stream waits for the client.
+	for range 7 {
+		s.Notify(strings.Repeat("x", 1<<20))
+	}
+
+	s.end("test")
+
+	select {
+	case <-ended:
+	case <-time.After(wait):
+		t.Error("the stream still waits for its client after the session's end")
+	}
 }
 
 func TestLogWriterAndTruncate(t *testing.T) {
@@ -381,5 +414,48 @@ func TestEndRunsOnce(t *testing.T) {
 	s.end("second")
 	if n := strings.Count(log.String(), "session end"); n != 1 {
 		t.Errorf("%d end entries, want 1:\n%s", n, log.String())
+	}
+}
+
+// MCP lets a server ping its client before the handshake ends. The gateway is that client, at the probe and in a
+// session.
+func TestAServerThatPingsBeforeTheHandshakeStarts(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *Config, _ *Options) {
+		editKind(c, func(k *Kind) {
+			k.Server.Env = map[string]string{testmcp.EnvVar: testmcp.ModePingInit}
+			k.CallTimeout = conf.Duration(wait)
+		})
+	})
+
+	m := e.tool(e.open(), "whoami")
+
+	if m.Error != nil {
+		t.Fatalf("whoami = %+v", m)
+	}
+}
+
+// starterCap is a capability that must see each new server process before the agent's first call reaches it.
+type starterCap struct{}
+
+func (starterCap) Name() string                      { return "workspace" }
+func (starterCap) Started(context.Context, *Session) {}
+
+func TestTheClientCancelsACallWhoseServerStillStarts(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *Config, o *Options) {
+		editKind(c, func(k *Kind) {
+			k.Capabilities, k.Workspace = []string{"workspace"}, "scratch"
+			k.Server.Env = map[string]string{testmcp.EnvVar: testmcp.ModeHangInit}
+		})
+		o.Capabilities = map[string]Factory{"workspace": func(CapabilityEnv) (Capability, error) { return starterCap{}, nil }}
+	})
+	sid := e.open()
+	got := e.slowCall(t, sid)
+
+	e.do(http.MethodPost, sid, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"slow-1"}}`)
+
+	if r := receive(t, got); len(r.msgs) != 1 || r.msgs[0].Error == nil {
+		t.Fatalf("the cancelled call = %d %s, want an error", r.status, r.body)
 	}
 }

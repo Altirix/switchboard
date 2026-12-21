@@ -49,6 +49,7 @@ func MainIfChild() {
 	s := &Server{
 		Out: os.Stdout, Getwd: os.Getwd, Environ: os.Environ, Exit: exit,
 		Huge: mode == ModeHuge, Paged: mode == ModePaged, BadInit: mode == ModeBadInit,
+		PingInit: mode == ModePingInit,
 		HangInit: mode == ModeHangInit && os.Getenv("SWITCHBOARD_PROBE") == "",
 	}
 	if mode == ModeDeaf {

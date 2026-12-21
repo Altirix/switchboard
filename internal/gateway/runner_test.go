@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"maps"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/Altirix/switchboard/internal/remote"
 	"github.com/Altirix/switchboard/internal/remote/remotetest"
@@ -201,4 +203,39 @@ func readFile(tb testing.TB, path string) string {
 	b, err := os.ReadFile(path) //nolint:gosec // G304: a test folder.
 	must(tb, err)
 	return string(b)
+}
+
+// slowLocker locks the file board of the work tree, then holds the start of the server until release.
+type slowLocker struct{ locked, release chan struct{} }
+
+func (slowLocker) Name() string { return "workspace" }
+
+func (l slowLocker) Locked(_ context.Context, s *Session) []string {
+	_ = os.WriteFile(filepath.Join(s.Workdir(), "board"), nil, 0o600)
+	close(l.locked)
+	<-l.release
+	return []string{"board"}
+}
+
+func TestAPathOpenedWhileTheServerStartsIsWritable(t *testing.T) {
+	t.Parallel()
+	l := slowLocker{locked: make(chan struct{}), release: make(chan struct{})}
+	var fake string
+	e := newEnv(t, func(c *Config, o *Options) {
+		c.StateDir = shortDir(t)
+		editKind(c, func(k *Kind) { k.Capabilities, k.Workspace = []string{"workspace"}, "scratch" })
+		o.Capabilities = workspaceFactory(l, nil)
+		fake = withRunner(t, c)
+	})
+	sid := e.open()
+	called := e.sendAsync(sid, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami"}}`)
+	<-l.locked
+	time.AfterFunc(50*time.Millisecond, func() { close(l.release) })
+
+	must(t, e.srv.session(sid).SetWritable(t.Context(), []string{"board"}, true))
+
+	receive(t, called)
+	if binds := readFile(t, filepath.Join(fake, runner.SessionUnit(sid)+".binds")); !strings.Contains(binds, "board") {
+		t.Errorf("binds = %q, want board opened in the server's unit", binds)
+	}
 }

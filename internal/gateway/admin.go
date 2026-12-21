@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -296,7 +297,11 @@ func (s *Server) AuditTail(n int, keep func(AuditEntry) bool) []AuditEntry {
 	return out
 }
 
-// load reads the newest entries of the audit file into memory.
+// maxAuditLine is the longest line that load reads. An entry holds texts of requests and errors, which can be longer.
+const maxAuditLine = 1 << 20
+
+// load reads the newest entries of the audit file into memory. A longer or a broken line stays in the file only: it
+// must not stop the start.
 func (a *auditLog) load() error {
 	f, err := os.Open(a.path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -306,13 +311,19 @@ func (a *auditLog) load() error {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	for sc.Scan() {
+	br := bufio.NewReaderSize(f, maxAuditLine)
+	for cut := false; ; {
+		line, more, err := br.ReadLine()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 		var e AuditEntry
-		if json.Unmarshal(sc.Bytes(), &e) == nil {
+		if !cut && !more && json.Unmarshal(line, &e) == nil {
 			a.entries = appendCapped(a.entries, e, maxAudit)
 		}
+		cut = more
 	}
-	return sc.Err()
 }

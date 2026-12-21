@@ -696,3 +696,21 @@ func TestRunnerInfoCountsTheCPUOfItsSessionsBetweenSamples(t *testing.T) {
 		t.Fatalf("runner CPU = %v cores, want 0.5 (one second of CPU over two seconds)", got)
 	}
 }
+
+func TestASessionThatEndsWhileItsRunnerIsAwayEndsOnTheRunnerToo(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, `{"stopGrace":"100ms"}`)
+	l, rc := e.startRunnerThrough(t, time.Minute)
+	sid := e.openWhenReady(t)
+	e.tool(sid, "whoami")
+	l.cut()
+	waitFor(t, "the runner to go", func() bool { return !e.srv.Runners()[0].Connected })
+
+	e.srv.session(sid).end("test")
+	l.mend()
+
+	waitFor(t, "the runner's session folder to go", func() bool {
+		_, err := os.Stat(filepath.Join(rc.StateDir, "sessions", sid))
+		return os.IsNotExist(err)
+	})
+}
