@@ -351,7 +351,7 @@ func TestThePauseBreaksWhenTheSessionEnds(t *testing.T) {
 	must(t, err)
 
 	err = r.client.Paused(ctx(t), "S1", func(paused context.Context) error {
-		must(t, r.client.End(paused, "S1", true))
+		must(t, r.client.End(context.WithoutCancel(paused), "S1", true))
 		<-paused.Done()
 		return nil
 	})
@@ -367,6 +367,7 @@ func TestNoUnitStartsInAPause(t *testing.T) {
 	sessionDir(t, r)
 	first, err := r.client.Start(ctx(t), sessionReq("web"), child.Spec{})
 	must(t, err)
+	whoami(t, first.Process)
 	first.Lose()
 	waitFor(t, "the first server to end", func() bool { return !runsServer(r.agent) })
 	started := make(chan error, 1)
