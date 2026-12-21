@@ -3,6 +3,7 @@ package portal
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -306,5 +307,29 @@ func TestHostAPIGivesTheFailedReadinessChecks(t *testing.T) {
 
 	if info.Ready == nil || len(info.Ready.Warnings) != 1 || info.Ready.Warnings[0].Name != gateway.CheckRelay || info.Ready.Warnings[0].OK {
 		t.Fatalf("ready = %+v", info.Ready)
+	}
+}
+
+func TestAnUploadFormReachesAPeerThroughAHubWithoutSamples(t *testing.T) {
+	t.Parallel()
+	got := make(chan string, 1)
+	far := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got <- string(b)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(far.Close)
+	hub := newBareEnv(t, `{"notes":{`+server()+`}}`)
+	pe := hub.portal.newPeer("rea", far.URL, "", []byte("a-hub-token-of-enough-characters"))
+	hub.portal.hosts.peers.Store(&map[string]*peer{"rea": pe})
+
+	resp := hub.do(http.MethodPost, "/rea/samples?project=fw&csrf="+hub.portal.peerToken(hub.user, pe), strings.NewReader("--b\r\nfile"),
+		map[string]string{"Content-Type": "multipart/form-data; boundary=b", "Origin": hub.web.URL})
+
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("upload to a peer = %d %s", resp.StatusCode, resp.Body)
+	}
+	if body := <-got; body != "--b\r\nfile" {
+		t.Errorf("the peer got %q", body)
 	}
 }

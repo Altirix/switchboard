@@ -284,7 +284,8 @@ func (p *Portal) checkChange(w http.ResponseWriter, r *http.Request, token strin
 		return 0, nil
 	}
 	tok := r.URL.Query().Get("csrf")
-	if _, pattern := p.mux.Handler(r); pattern != p.uploadPattern() {
+	// The upload of a sample is a file, not a form. A hub without samples of its own passes on an upload to a peer too.
+	if r.URL.Path != "/"+p.cfg.Host+"/samples" {
 		if ct := r.Header.Get("Content-Type"); ct != "" && !strings.HasPrefix(ct, "application/x-www-form-urlencoded") {
 			return http.StatusUnsupportedMediaType, errors.New("a page form must be URL-encoded")
 		}
@@ -338,9 +339,6 @@ func (p *Portal) checkPeerChange(w http.ResponseWriter, r *http.Request, token s
 	}
 	return status, err
 }
-
-// uploadPattern is the route of the page's upload of a sample, whose body is a file.
-func (p *Portal) uploadPattern() string { return "POST /" + p.cfg.Host + "/samples" }
 
 // sameSite checks that src, an Origin or a Referer, names the host of the request: the portal's own page.
 func sameSite(r *http.Request, src string) error {
