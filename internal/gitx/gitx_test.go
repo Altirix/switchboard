@@ -283,6 +283,18 @@ func TestAnErrorHidesATokenThatIsCutOrHoldsAnAt(t *testing.T) {
 	}
 }
 
+func TestReasonIsWhatGitWrote(t *testing.T) {
+	t.Parallel()
+	failed := errors.New("exit status 128")
+
+	wrote := Reason(&Error{Args: []string{"fetch"}, Stderr: "fatal: no such ref\n", Err: failed})
+	silent := Reason(&Error{Args: []string{"fetch"}, Err: failed})
+
+	if wrote != "fatal: no such ref" || !strings.Contains(silent, "exit status 128") {
+		t.Errorf("Reason = %q, and %q when git wrote nothing", wrote, silent)
+	}
+}
+
 func TestReasonIsTheErrorWhenGitWroteNothing(t *testing.T) {
 	t.Parallel()
 	err := errors.New("boom")

@@ -2,6 +2,10 @@ package remote
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,6 +34,27 @@ func TestAServerThatWritesWhileNoStreamTakesItEndsAfterTheGrace(t *testing.T) {
 	_ = r.client.Close()
 
 	waitFor(t, "the unit to be released", func() bool { return !runsServer(r.agent) })
+}
+
+func TestAServerWhoseStreamBrokeEndsAfterTheGrace(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, func(c *Config) { c.ReconnectGrace = conf.Duration(50 * time.Millisecond) })
+	hdr, err := json.Marshal(sessionReq("web"))
+	must(t, err)
+	bodyR, bodyW := io.Pipe()
+	req, err := http.NewRequestWithContext(ctx(t), http.MethodPost, "http://runner"+PathStart, bodyR)
+	must(t, err)
+	req.Header.Set(HeaderStart, string(hdr))
+	resp, err := r.client.cc.RoundTrip(req)
+	must(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	if !runsServer(r.agent) {
+		t.Fatal("the server does not run")
+	}
+
+	_ = bodyW.CloseWithError(errors.New("the stream breaks")) // The connection to the gateway stays.
+
+	waitFor(t, "the server to end", func() bool { return !runsServer(r.agent) })
 }
 
 func TestTheLostStreamOfAnEndedServerDoesNotStopTheNextServer(t *testing.T) {

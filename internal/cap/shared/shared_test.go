@@ -487,3 +487,77 @@ func TestASyncOfAnOldVersionKeepsTheStaleMark(t *testing.T) {
 		t.Errorf("after a sync of version 2 = %+v", st.Stale)
 	}
 }
+
+// The branch is noted already, so only the units decide whether the state changed. The last unit has no mark.
+func TestASyncClearsTheMarkOfEachHeldUnit(t *testing.T) {
+	t.Parallel()
+	st := &State{Units: map[string]*Version{"iface:a": {Number: 1, Branches: []string{"agent/x"}}}}
+	st.mark("board:io", "iface:a", 0, 1)
+	st.mark("board:main", "iface:a", 0, 1)
+
+	changed := st.took([]string{"board:io", "board:main", "iface:b"}, "iface:a", 1, "agent/x")
+
+	if !changed || len(st.Stale) != 0 {
+		t.Errorf("after the sync, changed %v, stale %+v", changed, st.Stale)
+	}
+}
+
+func TestAnEmptyFileOfAVersionIsWritten(t *testing.T) {
+	t.Parallel()
+	cache := gittest.Remote(t, map[string]string{"interfaces/a.yaml": "", "interfaces/b.yaml": "b\n"})
+	commit := strings.TrimSpace(gittest.Run(t, cache, "rev-parse", "refs/heads/main"))
+	files, err := tree(t.Context(), gitx.Git{}, cache, commit, []string{"interfaces/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	root, err := os.OpenRoot(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	err = write(t.Context(), gitx.Git{}, cache, root, []string{"interfaces/"}, files)
+
+	a, aErr := root.ReadFile("interfaces/a.yaml")
+	b, bErr := root.ReadFile("interfaces/b.yaml")
+	if err != nil || aErr != nil || bErr != nil || len(a) != 0 || string(b) != "b\n" {
+		t.Errorf("write = %v; the files are %q, %v and %q, %v", err, a, aErr, b, bErr)
+	}
+}
+
+func TestAnObjectThatIsNotAFileIsNotContent(t *testing.T) {
+	t.Parallel()
+	cache := gittest.Remote(t, gittest.Files("interfaces/a.yaml"))
+	folder := strings.TrimSpace(gittest.Run(t, cache, "rev-parse", "refs/heads/main:interfaces"))
+
+	got, err := contents(t.Context(), gitx.Git{}, cache, map[string]entry{"interfaces/a.yaml": {id: folder}})
+
+	if err == nil {
+		t.Errorf("a folder was read as a file: %q", got)
+	}
+}
+
+func TestASharedUnitThatIsAsOnTheBaseBranchIsNotAVersion(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	sid := e.open()
+	same, err := os.ReadFile(filepath.Join(e.workdir(sid), "interfaces", "a.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, err := json.Marshal(map[string]string{"path": "interfaces/a.yaml", "content": string(same)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.mcp.OK("app", sid, "write", string(args))
+	e.mcp.OK("app", sid, "write", `{"path":"notes.txt","content":"x"}`)
+	other := e.open()
+	e.mcp.OK("app", other, "write", `{"path":"boards/main/x.txt","content":"x"}`)
+
+	e.mcp.OK("app", sid, "workspace_save", `{"message":"a note"}`)
+
+	if notes := e.notices(other); hasNotice(notes, "iface:a changed") {
+		t.Errorf("a save without a change of iface:a published a version: %q", notes)
+	}
+}
