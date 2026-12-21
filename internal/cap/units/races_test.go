@@ -7,13 +7,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/gittest"
 	"github.com/Altirix/switchboard/internal/gitx"
+	"github.com/Altirix/switchboard/internal/guard"
 	"github.com/Altirix/switchboard/internal/testcmd"
 	"github.com/Altirix/switchboard/internal/units"
 )
@@ -26,8 +26,10 @@ func gitWithoutBlobs(args []string) int {
 	if err != nil || slices.Contains(args, "blob") {
 		return 128
 	}
-	_ = syscall.Exec(git, append([]string{"git"}, args...), os.Environ()) //nolint:gosec // G204: the test's own arguments.
-	return 127
+	cmd := guard.Detached(os.Environ(), git, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	_ = cmd.Run()
+	return cmd.ProcessState.ExitCode()
 }
 
 var app = gateway.Project{Name: "app", Kind: "eda", BaseBranch: "main"}
