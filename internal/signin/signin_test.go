@@ -219,6 +219,32 @@ func TestTheBrowserSignInUsesPKCEAndTheState(t *testing.T) {
 	}
 }
 
+func TestTheBrowserSignInKeepsTheEndpointsQueryAndShowsPlainText(t *testing.T) {
+	t.Parallel()
+	p := newProvider(t)
+	now, waits := time.Now(), []time.Duration{}
+	c := p.client(t, &now, &waits)
+	c.Provider.AuthorizationEndpoint = p.URL + "/\u009bauthorize?policy=lab"
+	var shown string
+
+	_, err := c.Browser(t.Context(), "127.0.0.1:0", func(authURL string) {
+		shown = authURL
+		u, _ := url.Parse(authURL)
+		answer := url.Values{"error": {"no\x1b[2J"}, "state": {u.Query().Get("state")}}
+		if resp, err := get(p.Client(), u.Query().Get("redirect_uri")+"?"+answer.Encode()); err == nil {
+			_ = resp.Body.Close()
+		}
+	})
+
+	u, _ := url.Parse(shown)
+	if q := u.Query(); q.Get("policy") != "lab" || q.Get("response_type") != "code" || printable(shown) != shown {
+		t.Errorf("address = %q, want the endpoint's query and the sign-in's, in plain text", shown)
+	}
+	if !errors.Is(err, ErrSignIn) || !strings.HasSuffix(err.Error(), "refused: no?[2J") {
+		t.Errorf("err = %q", err)
+	}
+}
+
 // get is a GET with a context of its own, as from a browser.
 func get(hc *http.Client, u string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, u, nil)
