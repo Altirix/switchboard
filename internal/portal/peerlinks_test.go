@@ -45,3 +45,17 @@ func hrefOf(t *testing.T, page, text string) string {
 	}
 	return strings.ReplaceAll(m[1], "&amp;", "&")
 }
+
+func TestAPeersResourcesPageKeepsTheColourOfEachProject(t *testing.T) {
+	t.Parallel()
+	hub := fakePeerHub(t, hostileAnswer(pageType, `{"status":200,"name":"resources","title":"Resources","data":{
+		"V":{"projects":[{"name":"app","kind":"code"},{"name":"idle","kind":"code"}]},
+		"Chart":{"Lines":[{"Name":"app","Class":"s1"}]}}}`))
+
+	page := hub.get("/rea/resources", http.StatusOK)
+
+	table := page[:strings.Index(page, "/rea/projects/idle")]
+	if strings.Count(table, `class="swatch s1"`) != 1 || strings.Count(table, `class="swatch`) != 1 {
+		t.Error("the table does not show the colour of app, or shows one for idle")
+	}
+}

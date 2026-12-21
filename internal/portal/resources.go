@@ -41,8 +41,6 @@ type projectUse struct {
 	// Reserved is what the live sessions reserve, and Cap what MaxSessions sessions would.
 	Reserved int64 `json:"reserved"`
 	Cap      int64 `json:"cap"`
-	// Class is the project's series colour on the chart.
-	Class string `json:"-"`
 }
 
 // resourceView is the use of the host and of each project.
@@ -109,15 +107,11 @@ func (p *Portal) resourcesPage(w http.ResponseWriter, r *http.Request) {
 	now := p.opt.Now()
 	v := p.resourcesOf(now.Add(-d))
 	cpu := r.URL.Query().Get("metric") == "cpu"
-	c := buildChart(v, now.Add(-d), now, cpu)
-	for i := range v.Projects {
-		v.Projects[i].Class = c.class[v.Projects[i].Name]
-	}
 	evictions := p.srv.AuditTail(maxMarks, func(e gateway.AuditEntry) bool {
 		return isEviction(e) && !e.Time.Before(now.Add(-evictionWindow))
 	})
 	p.render(w, r, http.StatusOK, "resources", "Resources", "resources", resourcesPage{
-		V: v, Chart: c, Range: name, Ranges: []string{"1h", "6h", "24h"}, CPU: cpu, Evictions: evictions,
+		V: v, Chart: buildChart(v, now.Add(-d), now, cpu), Range: name, Ranges: []string{"1h", "6h", "24h"}, CPU: cpu, Evictions: evictions,
 	})
 }
 
@@ -130,6 +124,16 @@ type resourcesPage struct {
 	Ranges    []string
 	CPU       bool
 	Evictions []gateway.AuditEntry
+}
+
+// Class is the colour of a project's line on the chart, or "" when it has no line of its own.
+func (d resourcesPage) Class(project string) string {
+	for _, line := range d.Chart.Lines {
+		if line.Name == project {
+			return line.Class
+		}
+	}
+	return ""
 }
 
 // evictionWindow is how far back the Evictions tile counts.
@@ -168,7 +172,6 @@ type chart struct {
 	Columns             []chartColumn
 	// EndLabels is true when the lines are few enough to name at their ends.
 	EndLabels bool
-	class     map[string]string
 }
 
 // series folds the history into at most chartSeries lines: the biggest by their peak, and the rest into "Other". The
@@ -230,7 +233,7 @@ func buildChart(v resourceView, since, now time.Time, cpu bool) chart {
 	}
 	c := chart{
 		W: chartW, H: chartH, Left: chartLeft, Right: chartW - chartRight, Top: chartTop, Bottom: chartH - chartBottom,
-		TickX: chartLeft - 8, TickY: chartH - chartBottom + 18, PlotH: chartH - chartBottom - chartTop, class: map[string]string{},
+		TickX: chartLeft - 8, TickY: chartH - chartBottom + 18, PlotH: chartH - chartBottom - chartTop,
 	}
 	names, lines := series(v.History, value)
 	top := 0.0
@@ -246,7 +249,6 @@ func buildChart(v resourceView, since, now time.Time, cpu bool) chart {
 	y := func(f float64) float64 { return c.Bottom - (c.Bottom-c.Top)*f/top }
 	for i, name := range names {
 		line := chartLine{Name: name, Class: "s" + strconv.Itoa(i+1)}
-		c.class[name] = line.Class
 		var points strings.Builder
 		for _, pt := range lines[name] {
 			fmt.Fprintf(&points, "%.1f,%.1f ", x(pt.At), y(value(pt)))
