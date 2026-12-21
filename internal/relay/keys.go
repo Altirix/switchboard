@@ -57,7 +57,11 @@ func (r *Relay) ensureKey(p relayapi.Project) (string, error) {
 		return "", err
 	}
 	// WriteFile makes the file with mode 0600.
-	if err := errors.Join(guard.WriteFile(path, priv), guard.WriteFile(path+".pub", []byte(pub+"\n"))); err != nil {
+	if err := guard.WriteFile(path, priv); err != nil {
+		return "", err
+	}
+	// The public key comes last: a public key file says that the pair is there.
+	if err := guard.WriteFile(path+".pub", []byte(pub+"\n")); err != nil {
 		return "", err
 	}
 	r.log.Info("made a deploy key", "project", p.Name)
