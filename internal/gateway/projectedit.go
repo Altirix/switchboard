@@ -141,7 +141,7 @@ func (s *Server) swapProject(old, next *project) error {
 		return fmt.Errorf("project %s: %w", old.Name, ErrProjectChanged)
 	}
 	if next.Repo != old.Repo || next.BaseBranch != old.BaseBranch {
-		if s.liveIn(old.Name) || s.parkedIn(old.Name) {
+		if live, parked := s.countIn(old.Name); live+parked > 0 {
 			return fmt.Errorf("project %s: %w; a new repo or base branch waits until no session is live or parked", old.Name, ErrProjectBusy)
 		}
 	}
@@ -152,16 +152,6 @@ func (s *Server) swapProject(old, next *project) error {
 	}
 	s.projects[old.Name] = next
 	return nil
-}
-
-// parkedIn reports whether a parked session of the project waits. It needs s.mu.
-func (s *Server) parkedIn(project string) bool {
-	for _, info := range s.parked {
-		if info.Project == project {
-			return true
-		}
-	}
-	return false
 }
 
 // RetiredCachePrefix starts the name of a cache that a new repo moved aside, in the project's folder.

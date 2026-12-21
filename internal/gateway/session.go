@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/child"
@@ -35,6 +36,9 @@ const (
 	// StateEnded is gone.
 	StateEnded State = "ended"
 )
+
+// leaving reports whether a session in this state has started its end path, or finished it.
+func (st State) leaving() bool { return st == StateEnding || st == StateEnded || st == StateParked }
 
 var errClientCancelled = errors.New("the client cancelled the request")
 
@@ -82,7 +86,7 @@ type Session struct {
 	// notices wait for the next tools/call result (notices.go).
 	notices []string
 	// following is set while the gateway reads the lines of the session's sidecars on a remote runner.
-	following bool
+	following atomic.Bool
 }
 
 func newSession(srv *Server, p *project, id, client, version string, init json.RawMessage) *Session {
@@ -212,8 +216,7 @@ func (s *Session) active(delta int) {
 // leaving reports whether the session has started its end path, or finished it. A session that ended stays in the
 // server's list until its end path takes the server's lock to remove it.
 func (s *Session) leaving() bool {
-	st := s.State()
-	return st == StateEnding || st == StateEnded || st == StateParked
+	return s.State().leaving()
 }
 
 // locked runs f with mu held and gives its result.

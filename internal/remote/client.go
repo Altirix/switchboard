@@ -105,8 +105,8 @@ func refusal(resp *http.Response) error {
 	return fmt.Errorf("runner: %s", logtext.Clean(strings.TrimSpace(string(b))))
 }
 
-// stream opens a stream at path, with the header key that holds v, a StartRequest or a ViewRequest, as JSON, and body as the request's body. ctx bounds
-// the open only: after it, the stream lives until cancel.
+// stream opens a stream at path. The header key holds v, a StartRequest or a ViewRequest, as JSON, and body is the
+// request's body. ctx bounds the open only: after it, the stream lives until cancel.
 func (c *Client) stream(ctx context.Context, path, key string, v any, body io.Reader) (*http.Response, context.CancelFunc, error) {
 	if err := context.Cause(ctx); err != nil {
 		return nil, nil, err
@@ -134,60 +134,50 @@ func (c *Client) stream(ctx context.Context, path, key string, v any, body io.Re
 	return resp, cancel, nil
 }
 
+// do sends a request, and reads the answer into out unless it is nil.
+func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
+	resp, err := c.call(ctx, method, path, body)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if out == nil {
+		return nil
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(out); err != nil {
+		return fmt.Errorf("runner: the answer of %s: %w", path, err)
+	}
+	return nil
+}
+
 // Signal sends TERM or KILL to a unit that the runner started.
 func (c *Client) Signal(ctx context.Context, unit, sig string) error {
-	resp, err := c.call(ctx, http.MethodPost, PathSignal, SignalRequest{Unit: unit, Signal: sig})
-	if err == nil {
-		_ = resp.Body.Close()
-	}
-	return err
+	return c.do(ctx, http.MethodPost, PathSignal, SignalRequest{Unit: unit, Signal: sig}, nil)
 }
 
 // End stops a session's sidecars. With remove, the runner also deletes the session's folders.
 func (c *Client) End(ctx context.Context, session string, remove bool) error {
-	resp, err := c.call(ctx, http.MethodPost, PathEnd, EndRequest{Session: session, Remove: remove})
-	if err == nil {
-		_ = resp.Body.Close()
-	}
-	return err
+	return c.do(ctx, http.MethodPost, PathEnd, EndRequest{Session: session, Remove: remove}, nil)
 }
 
 // Bind makes a path read only, or writable again, in each live unit of a session of a shared runner.
 func (c *Client) Bind(ctx context.Context, r BindRequest) error {
-	resp, err := c.call(ctx, http.MethodPost, PathBind, r)
-	if err == nil {
-		_ = resp.Body.Close()
-	}
-	return err
+	return c.do(ctx, http.MethodPost, PathBind, r, nil)
 }
 
 // Build runs a build on a shared runner, and gives the builder's exit code once it ends. When ctx ends first, the
 // runner kills the build.
 func (c *Client) Build(ctx context.Context, r BuildRequest) (int, error) {
-	resp, err := c.call(ctx, http.MethodPost, PathBuild, r)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = resp.Body.Close() }()
 	var res BuildResult
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(&res); err != nil {
-		return 0, fmt.Errorf("runner: the build's result: %w", err)
-	}
-	return res.Exit, nil
+	err := c.do(ctx, http.MethodPost, PathBuild, r, &res)
+	return res.Exit, err
 }
 
 // Usage reads the memory and CPU of a unit that the runner started.
 func (c *Client) Usage(ctx context.Context, unit string) (child.Usage, error) {
-	resp, err := c.call(ctx, http.MethodGet, PathUsage+"?unit="+url.QueryEscape(unit), nil)
-	if err != nil {
-		return child.Usage{}, err
-	}
-	defer func() { _ = resp.Body.Close() }()
 	var u Usage
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(&u); err != nil {
-		return child.Usage{}, fmt.Errorf("runner: usage: %w", err)
-	}
-	return child.Usage{Memory: u.Memory, CPU: u.CPU}, nil
+	err := c.do(ctx, http.MethodGet, PathUsage+"?unit="+url.QueryEscape(unit), nil, &u)
+	return child.Usage{Memory: u.Memory, CPU: u.CPU}, err
 }
 
 // Logs opens the stream of the lines of a session's sidecars, before its first start, so no line is lost. r names

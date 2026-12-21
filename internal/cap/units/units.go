@@ -434,14 +434,14 @@ func inWorkspace(work, value string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	real, err := realPath(p)
+	followed, err := realPath(p)
 	if err != nil {
 		return "", err
 	}
-	if cleaned, err := realPath(filepath.Clean(p)); err != nil || cleaned != real {
-		return "", errors.Join(fmt.Errorf("%s goes back over a link: give the path without ..", value), err)
+	if cleaned, err := realPath(filepath.Clean(p)); err != nil || cleaned != followed {
+		return "", errors.Join(fmt.Errorf("%s goes back over a link with ../, so give the path without it", value), err)
 	}
-	rel, err := filepath.Rel(base, real)
+	rel, err := filepath.Rel(base, followed)
 	if err != nil {
 		return "", err
 	}

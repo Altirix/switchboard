@@ -56,6 +56,22 @@ type Readiness struct {
 	Warnings []Check `json:"warnings,omitempty"`
 }
 
+// Failed gives the names of the checks that failed. The Hosts page template calls it.
+func (r Readiness) Failed() []string { return failed(r.Checks) }
+
+// Warned gives the names of the warnings that failed. The Hosts page template calls it.
+func (r Readiness) Warned() []string { return failed(r.Warnings) }
+
+func failed(checks []Check) []string {
+	var out []string
+	for _, c := range checks {
+		if !c.OK {
+			out = append(out, c.Name)
+		}
+	}
+	return out
+}
+
 // Brief gives the result without the reasons.
 func (r Readiness) Brief() Readiness {
 	return Readiness{Ready: r.Ready, Checks: withoutReasons(r.Checks), Warnings: withoutReasons(r.Warnings)}

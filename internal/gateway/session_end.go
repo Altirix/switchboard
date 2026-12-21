@@ -38,7 +38,7 @@ func (s *Session) endParked(reason string, cause error) {
 func (s *Session) startEnd(reason string) (*child.Process, chan []byte, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.state == StateEnding || s.state == StateEnded || s.state == StateParked {
+	if s.state.leaving() {
 		return nil, nil, false
 	}
 	s.state = StateEnding

@@ -345,9 +345,9 @@ func TestStreamWritesTheOutput(t *testing.T) {
 	}
 	var out strings.Builder
 
-	err = g.Stream(ctx, dir, &out, "cat-file", "blob", strings.TrimSpace(id))
+	err = g.Stream(ctx, dir, strings.NewReader(id), &out, "cat-file", "--batch=%(objecttype)")
 
-	if err != nil || out.String() != "content\n" {
+	if err != nil || out.String() != "blob\ncontent\n\n" {
 		t.Errorf("Stream = %q, %v", out.String(), err)
 	}
 }

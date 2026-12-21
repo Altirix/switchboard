@@ -422,18 +422,12 @@ func (s *Session) startRemote(ctx context.Context, spec child.Spec) (*child.Proc
 // once, before the first start, so no line is lost. The stream ends when the session ends on the runner, or the
 // connection ends: the next start opens it again.
 func (s *Session) followSidecars(ctx context.Context, c *remote.Client, req remote.StartRequest) {
-	s.mu.Lock()
-	following := s.following
-	s.following = true
-	s.mu.Unlock()
-	if following {
+	if s.following.Swap(true) {
 		return
 	}
 	lines, err := c.Logs(context.WithoutCancel(ctx), req)
 	if err != nil {
-		s.mu.Lock()
-		s.following = false
-		s.mu.Unlock()
+		s.following.Store(false)
 		s.Log().Warn("cannot follow the sidecars", "error", err.Error())
 		return
 	}
@@ -441,9 +435,7 @@ func (s *Session) followSidecars(ctx context.Context, c *remote.Client, req remo
 		for l := range lines {
 			s.Log().Info("sidecar", "sidecar", l.Sidecar, "line", logtext.Clean(l.Line))
 		}
-		s.mu.Lock()
-		s.following = false
-		s.mu.Unlock()
+		s.following.Store(false)
 	}()
 }
 

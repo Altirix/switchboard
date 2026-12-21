@@ -219,15 +219,7 @@ func (s *Server) Kinds() []KindInfo {
 }
 
 // Live gives the number of live sessions of a project.
-func (s *Server) Live(project string) int {
-	n := 0
-	for _, sess := range s.all() {
-		if sess.project.Name == project {
-			n++
-		}
-	}
-	return n
-}
+func (s *Server) Live(project string) int { return s.Drained(project).Live }
 
 // AuditEntry is one line of the audit log (docs/design.md, section 12.4).
 type AuditEntry struct {
