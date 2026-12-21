@@ -9,6 +9,7 @@ import (
 	"iter"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,7 +39,9 @@ const (
 )
 
 // leaving reports whether a session in this state has started its end path, or finished it.
-func (st State) leaving() bool { return st == StateEnding || st == StateEnded || st == StateParked }
+func (st State) leaving() bool {
+	return slices.Contains([]State{StateEnding, StateEnded, StateParked}, st)
+}
 
 var errClientCancelled = errors.New("the client cancelled the request")
 
