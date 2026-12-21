@@ -911,6 +911,17 @@ in
         }
       ];
 
+      # A setting with a wrong name does nothing. With `lan = false`, the owner would trust a rule that is not there.
+      warnings =
+        let
+          unknown = lib.attrNames (removeAttrs cfg.runner.kinds (lib.attrNames localKinds));
+        in
+        lib.optional (unknown != [ ]) ''
+          services.switchboard.runner.kinds has no effect for: ${lib.concatStringsSep ", " unknown}. The runner of this
+          host runs no kind with that name. Check the name in gateway.settings.kinds, and set a kind of a remote
+          runner in runner.remote.kinds on its host.
+        '';
+
       system.checks = lib.optional cfg.checkConfig (checkConfig "runner" runnerConfig);
 
       # The gateway trusts the edge by its address, often 127.0.0.1. A session's server runs on this host in the

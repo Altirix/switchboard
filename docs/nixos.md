@@ -195,7 +195,7 @@ To allow a kind to reach the local network, set `lan`:
 services.switchboard.runner.kinds.playwright.lan = true;
 ```
 
-You can set `lan = false` for another kind too. If your network has public addresses, such as an IPv6 prefix of your provider, add them to `runner.localNetworks`. The option replaces the default list, so give the whole list. The rule is a part of `runner.firewall`. A remote runner has no such rule: use the firewall of its host.
+You can set `lan = false` for another kind too. The build warns when `runner.kinds` names a kind that this runner does not run, as the setting then does nothing. If your network has public addresses, such as an IPv6 prefix of your provider, add them to `runner.localNetworks`. The option replaces the default list, so give the whole list. The rule is a part of `runner.firewall`. A remote runner has no such rule: use the firewall of its host.
 
 With the runner, each sidecar also runs in a unit of its own, as the servers' user. See docs/gateway.md, section 15.
 
