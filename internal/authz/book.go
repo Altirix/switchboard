@@ -44,7 +44,7 @@ type Scope struct {
 	// the scope holds nothing else.
 	Own *Member `json:"own,omitempty"`
 	// Added is when each member was added, by Member.String. A read of a peer that started before then does not
-	// remove the member.
+	// remove the member, so the time is exact, not to the second.
 	Added map[string]time.Time `json:"added,omitempty"`
 	// Users may use the scope with an OAuth token, by its subject.
 	Users []string `json:"users,omitempty"`

@@ -142,7 +142,7 @@ func (a *Authz) Held(host string) map[string][]string {
 	return held
 }
 
-// stamp is the time of a change, to the second.
+// stamp is the time of a change as the owner sees it, to the second.
 func (a *Authz) stamp() time.Time { return a.cfg.Now().UTC().Truncate(time.Second) }
 
 // Create checks a new scope and stores it with a new key. It gives the key, which the hub does not keep.
@@ -174,7 +174,7 @@ func (a *Authz) add(ctx context.Context, sc *Scope) (string, error) {
 	}
 	sc.Hash, sc.Created, sc.Added = hash, a.stamp(), map[string]time.Time{}
 	for _, m := range sc.Members {
-		sc.Added[m.String()] = sc.Created
+		sc.Added[m.String()] = a.cfg.Now().UTC()
 	}
 	return key, a.book.change(ctx, func(scopes map[string]*Scope) error {
 		if _, ok := scopes[sc.Name]; ok {
@@ -235,7 +235,7 @@ func (a *Authz) Update(ctx context.Context, name string, e Edit) (Scope, error) 
 		}
 		for _, m := range sc.Members {
 			if !slices.Contains(had, m) {
-				sc.Added[m.String()] = a.stamp()
+				sc.Added[m.String()] = a.cfg.Now().UTC()
 			}
 		}
 		next = *sc.clone()

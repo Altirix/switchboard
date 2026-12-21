@@ -119,8 +119,8 @@ func TestANewKeyHasThePrefixAndOnlyItsHashIsKept(t *testing.T) {
 	if err != nil || !strings.HasPrefix(key, KeyPrefix) || len(key) != len(KeyPrefix)+43 || sc.Hash != hex.EncodeToString(sum[:]) {
 		t.Errorf("key %q, scope %+v, %v", key, sc, err)
 	}
-	if !sc.Created.Equal(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)) || !sc.Added[app.String()].Equal(sc.Created) {
-		t.Errorf("created %v, added %v, want the second of the clock", sc.Created, sc.Added)
+	if !sc.Created.Equal(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)) || !sc.Added[app.String()].Equal(r.now) {
+		t.Errorf("created %v, added %v, want the second of the clock and the exact time", sc.Created, sc.Added)
 	}
 }
 
@@ -429,7 +429,7 @@ func TestAnUpdateChangesOnlyWhatItNames(t *testing.T) {
 		!slices.Equal(sc.Profiles, profiles) {
 		t.Errorf("update = %v %v %v, scope %+v", members, profiles, err, sc)
 	}
-	if !sc.Added[site.String()].Equal(r.stamp()) || sc.Added[app.String()].Equal(r.stamp()) {
+	if !sc.Added[site.String()].Equal(r.now) || sc.Added[app.String()].Equal(r.now) {
 		t.Errorf("added = %v", sc.Added)
 	}
 	_, err = r.Update(t.Context(), "s", Edit{Profiles: &[]string{}})
@@ -588,6 +588,27 @@ func TestADroppedProjectLeavesItsScopes(t *testing.T) {
 	}
 	if sc, _ := r.Get("later"); len(sc.Members) != 1 {
 		t.Errorf("a member added after the read left: %+v", sc)
+	}
+}
+
+func TestAProjectMadeInTheSecondOfAReadStays(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, hosts())
+	asked := r.now
+	r.now = r.now.Add(time.Millisecond)
+	site := Member{Host: "rea", Project: "site"}
+	if _, err := r.CreateOwn(t.Context(), "site", site); err != nil {
+		t.Fatal(err)
+	}
+	r.create(t, "s", []Member{app})
+	if _, err := r.Update(t.Context(), "s", Edit{Members: &[]Member{app, site}}); err != nil {
+		t.Fatal(err)
+	}
+
+	changed, removed, err := r.DropProject(t.Context(), site, asked)
+
+	if err != nil || len(changed)+len(removed) != 0 {
+		t.Errorf("drop = %v %v %v, want nothing: the project is newer than the read", changed, removed, err)
 	}
 }
 
