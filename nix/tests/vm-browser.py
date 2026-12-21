@@ -45,14 +45,14 @@ def open_session(mcp):
     raise Exception("no session id in: " + out)
 
 
-def call(mcp, sid, tool, args):
+def call(mcp, sid, tool, args, fails=False):
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}
     reply = mcp_json(
         machine.succeed(
             f"curl -sf --max-time 120 {HEADERS} -H 'Mcp-Session-Id: {sid}' -d {shlex.quote(json.dumps(body))} '{mcp}'"
         )
     )
-    assert "result" in reply and not reply["result"].get("isError"), reply
+    assert "result" in reply and bool(reply["result"].get("isError")) == fails, reply
     return "\n".join(c.get("text", "") for c in reply["result"]["content"])
 
 
@@ -65,16 +65,29 @@ with subtest("the gateway and the page start"):
     machine.wait_for_open_port(8411)
     machine.wait_for_open_port(8413)
     machine.wait_for_open_port(8099)
+    website.wait_for_open_port(8099)
     portal("POST", "/api/v1/projects", {"name": "web", "kind": "playwright"})
 
 mcp = f"{GATEWAY}/web/mcp"
 
 with subtest("the browser opens a page through MCP, on the session's display"):
     sid = open_session(mcp)
-    text = call(mcp, sid, "browser_navigate", {"url": "http://127.0.0.1:8099/"})
+    text = call(mcp, sid, "browser_navigate", {"url": "http://203.0.113.2:8099/"})
     assert "Switchboard smoke" in text, text
     snap = call(mcp, sid, "browser_snapshot", {})
     assert "Hello from the smoke page" in snap, snap
+
+with subtest("the browser cannot reach the local network or this host"):
+    lan = website.succeed("ip -4 -o addr show dev eth1 | grep -o '192\\.168\\.[0-9.]*' | head -n 1").strip()
+    lan6 = "[fd00::2]"
+    machine.succeed("ip addr add fd00::1/64 dev eth1 nodad")
+    website.succeed("ip addr add fd00::2/64 dev eth1 nodad")
+    for address in [lan, lan6, "127.0.0.1", "203.0.113.1"]:
+        # The page is there for another user of the host, but not for the browser.
+        machine.succeed(f"curl -sfg -m 10 -o /dev/null http://{address}:8099/")
+        call(mcp, sid, "browser_navigate", {"url": f"http://{address}:8099/"}, fails=True)
+    unit = f"switchboard-{sid.split('.')[0].lower()}.service"
+    assert machine.succeed(f"systemctl show -p User --value {unit}").strip() == "switchboard-web"
 
 with subtest("the portal passes the session's display WebSocket on"):
     handle = sid.split(".")[0]
