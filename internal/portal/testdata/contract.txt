@@ -1886,6 +1886,79 @@ map[string]string
 ## page views
 ?{
   Views: []{
+    Kind: string
+    ViewConfig: ?{
+      type: string
+      url (omitempty): string
+      sidecar (omitempty): string
+      web (omitempty): string
+      path (omitempty): string
+      command (omitempty): []string
+      env (omitempty): map[string]string
+      version (omitempty): string
+      timeout (omitempty): int64
+      maxBytes (omitempty): int64
+    }
+    Sessions: []{
+      session: string
+      project: string
+      kind: string
+      endpoint (omitempty): string
+      client: string
+      state: string
+      protocolVersion: string
+      created: time
+      lastActive: time
+      idleTimeout: string
+      sidecars (omitempty): []{
+        name: string
+        running: bool
+      }
+      capabilities (omitempty): map[string]any
+      reason (omitempty): string
+      error (omitempty): string
+      ended (omitzero): time
+      deleteAfter (omitzero): time
+      calls (omitempty): []{
+        time: time
+        tool: string
+        duration: int64
+        size: int
+        result: string
+        detail (omitempty): string
+      }
+      notices (omitempty): []string
+    }
+    Live: []{
+      session: string
+      project: string
+      kind: string
+      endpoint (omitempty): string
+      client: string
+      state: string
+      protocolVersion: string
+      created: time
+      lastActive: time
+      idleTimeout: string
+      sidecars (omitempty): []{
+        name: string
+        running: bool
+      }
+      capabilities (omitempty): map[string]any
+      reason (omitempty): string
+      error (omitempty): string
+      ended (omitzero): time
+      deleteAfter (omitzero): time
+      calls (omitempty): []{
+        time: time
+        tool: string
+        duration: int64
+        size: int
+        result: string
+        detail (omitempty): string
+      }
+      notices (omitempty): []string
+    }
     Host: string
     Down: bool
   }
