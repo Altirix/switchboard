@@ -366,17 +366,16 @@ func TestPublishKeepsGoneFiles(t *testing.T) {
 	t.Parallel()
 	c := &Capability{Now: time.Now}
 	st := &State{Format: 1, Next: 1}
-	u := units.Unit{ID: "iface:a", Paths: []string{"i/"}}
-	base := func(units.Unit) map[string]entry { return map[string]entry{"i/a": {id: "1"}, "i/b": {id: "2"}} }
+	base := map[string]string{"i/a": "1", "i/b": "2"}
 	ev := gateway.Event{Branch: "agent/x", Commit: strings.Repeat("f", 40)}
-	if _, ok := c.publish(st, u, map[string]entry{"i/a": {id: "1"}, "i/b": {id: "2"}}, ev, base); ok {
+	if _, ok := c.publish(st, "iface:a", map[string]string{"i/a": "1", "i/b": "2"}, ev, base); ok {
 		t.Error("the base branch's files are no new version")
 	}
-	n, ok := c.publish(st, u, map[string]entry{"i/a": {id: "3"}}, ev, base)
+	n, ok := c.publish(st, "iface:a", map[string]string{"i/a": "3"}, ev, base)
 	if !ok || n != (Stale{Shared: "iface:a", From: 0, To: 1}) || !slices.Equal(st.Units["iface:a"].Gone, []string{"i/b"}) {
 		t.Errorf("version 1 = %+v, %+v", n, st.Units["iface:a"])
 	}
-	n, ok = c.publish(st, u, map[string]entry{"i/b": {id: "4"}}, ev, base)
+	n, ok = c.publish(st, "iface:a", map[string]string{"i/b": "4"}, ev, base)
 	if !ok || n.To != 2 || !slices.Equal(st.Units["iface:a"].Gone, []string{"i/a"}) {
 		t.Errorf("version 2 = %+v, %+v", n, st.Units["iface:a"])
 	}

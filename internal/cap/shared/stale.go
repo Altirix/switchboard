@@ -108,12 +108,16 @@ func (c *Capability) Observe(s *gateway.Session, e gateway.Event) {
 	if len(trees) == 0 {
 		return
 	}
-	base, _ := c.git.RevParse(ctx, cache, "refs/heads/"+p.BaseBranch)
-	baseline := func(u units.Unit) map[string]entry {
-		files, _ := tree(ctx, c.git, cache, base, u.Paths) // no base branch, or too large: compare with nothing
-		return files
+	// git runs before the transaction: the store has one connection, so a slow git in it would stop the whole gateway.
+	base := map[string]map[string]string{}
+	baseCommit, _ := c.git.RevParse(ctx, cache, "refs/heads/"+p.BaseBranch)
+	for _, id := range held {
+		if u, _ := units.Find(list, id); trees[id] != nil {
+			files, _ := tree(ctx, c.git, cache, baseCommit, u.Paths) // no base branch, or too large: compare with nothing
+			base[id] = ids(files)
+		}
 	}
-	descends, err := c.descends(ctx, cache, p.Name, e.Commit, list, trees, baseline)
+	descends, err := c.descends(ctx, cache, p.Name, e.Commit, base)
 	if err != nil {
 		s.Log().Error("shared: cannot compare with the versions", "error", err.Error()) // Such a unit is not published.
 	}
@@ -123,7 +127,7 @@ func (c *Capability) Observe(s *gateway.Session, e gateway.Event) {
 		// A unit that the session let go since the lookup is not published.
 		still := slices.DeleteFunc(slices.Clone(held), func(id string) bool { h, ok := t.Holder(id); return !ok || h.Session != s.ID() })
 		var changed bool
-		news, behind, changed = c.record(st, list, still, trees, e, baseline, descends)
+		news, behind, changed = c.record(st, list, still, trees, e, base, descends)
 		return changed, nil
 	})
 	if err != nil {
@@ -139,15 +143,14 @@ func (c *Capability) Observe(s *gateway.Session, e gateway.Event) {
 	}
 }
 
-// descends gives, for each shared unit in trees that has a version, the version's commit when commit has that
-// version: it descends from the version's commit, or the base branch has the version's files, as after a squash
-// merge. A version may only follow the one before it: a branch that lacks it would undo it.
-func (c *Capability) descends(ctx context.Context, cache, project, commit string, list []units.Unit, trees map[string]map[string]entry,
-	baseline func(units.Unit) map[string]entry,
-) (map[string]string, error) {
+// descends gives, for each shared unit in base that has a version, the version's commit when commit has that version:
+// it descends from the version's commit, or the base branch has the version's files, as after a squash merge. A
+// version may only follow the one before it: a branch that lacks it would undo it. base is the files of the base
+// branch, by unit.
+func (c *Capability) descends(ctx context.Context, cache, project, commit string, base map[string]map[string]string) (map[string]string, error) {
 	versions := map[string]Version{}
 	if err := c.store.read(ctx, project, func(st *State) {
-		for id := range trees {
+		for id := range base {
 			if v := st.Units[id]; v != nil {
 				versions[id] = *v
 			}
@@ -159,10 +162,7 @@ func (c *Capability) descends(ctx context.Context, cache, project, commit string
 	var errs []error
 	for id, v := range versions {
 		ok, err := c.git.IsAncestor(ctx, cache, v.Commit, commit)
-		if u, found := units.Find(list, id); !ok && found {
-			ok = maps.Equal(ids(baseline(u)), v.Files)
-		}
-		if ok {
+		if ok || maps.Equal(base[id], v.Files) {
 			out[id] = v.Commit
 		}
 		errs = append(errs, err)
@@ -192,7 +192,7 @@ func (c *Capability) trees(ctx context.Context, s *gateway.Session, cache, commi
 // clears the marks of the session's other units that now have the latest version. A unit whose latest version is not
 // in descends is not published: it is behind.
 func (c *Capability) record(st *State, list []units.Unit, held []string, trees map[string]map[string]entry, e gateway.Event,
-	baseline func(units.Unit) map[string]entry, descends map[string]string,
+	base map[string]map[string]string, descends map[string]string,
 ) (news []Stale, behind []string, changed bool) {
 	for _, id := range held {
 		files, ok := trees[id]
@@ -204,8 +204,7 @@ func (c *Capability) record(st *State, list []units.Unit, held []string, trees m
 			behind = append(behind, id)
 			continue
 		}
-		u, _ := units.Find(list, id)
-		if n, ok := c.publish(st, u, files, e, baseline); ok {
+		if n, ok := c.publish(st, id, ids(files), e, base[id]); ok {
 			news, changed = append(news, n), true
 		}
 	}
@@ -230,17 +229,13 @@ func (st *State) clearHeld(unit string, trees map[string]map[string]entry) bool 
 	return changed
 }
 
-// publish records files as the next version of u, when they differ from the latest one, or from the base branch when
-// there is none.
-func (c *Capability) publish(st *State, u units.Unit, files map[string]entry, e gateway.Event, baseline func(units.Unit) map[string]entry) (Stale, bool) {
-	now := ids(files)
-	prev := st.Units[u.ID]
-	var before map[string]string
+// publish records now, the object id of each file, as the next version of a unit, when it differs from the latest one,
+// or from base, the files of the base branch, when there is none.
+func (c *Capability) publish(st *State, unit string, now map[string]string, e gateway.Event, base map[string]string) (Stale, bool) {
+	prev, before := st.Units[unit], base
 	var gone []string
 	if prev != nil {
 		before, gone = prev.Files, prev.Gone
-	} else {
-		before = ids(baseline(u))
 	}
 	if maps.Equal(now, before) {
 		return Stale{}, false
@@ -259,8 +254,8 @@ func (c *Capability) publish(st *State, u units.Unit, files map[string]entry, e 
 	if st.Units == nil {
 		st.Units = map[string]*Version{}
 	}
-	st.Units[u.ID] = &Version{Number: from + 1, Branch: e.Branch, Commit: e.Commit, Time: c.Now().UTC(), Files: now, Gone: gone}
-	return Stale{Shared: u.ID, From: from, To: from + 1}, true
+	st.Units[unit] = &Version{Number: from + 1, Branch: e.Branch, Commit: e.Commit, Time: c.Now().UTC(), Files: now, Gone: gone}
+	return Stale{Shared: unit, From: from, To: from + 1}, true
 }
 
 // announce emits the event of a new version and gives a notice to each live holder of a unit that needs it.
