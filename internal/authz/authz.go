@@ -85,6 +85,8 @@ type Authz struct {
 	book  *book
 	paths map[string][]*regexp.Regexp
 	fails failLimiter
+	// good are the tokens that the provider knew lately (check.go).
+	good goodTokens
 }
 
 // Open reads the scopes from the store. The first start of this version moves scopes.json of stateDir in.

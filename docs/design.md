@@ -1083,7 +1083,7 @@ Decisions in this design, and why:
 | The key header of the check is `portal.keyHeader` | An edge may use `Authorization` for its own token. This is the small part of a configurable client header. |
 | The gateway does not see the key | The edge checks the key. The gateway checks only the scope's name, from the edge's address. A peer thus holds no secret of a scope. |
 | Scopes are a package of their own | The rule and the check are the security boundary. Their tests run without the portal, and the portal cannot skip the rule. |
-| A failed check is limited, a good one is not | A key has 256 bits, so guessing fails anyway. The limit bounds the work and the log of a flood. |
+| A failed check is limited, a good one is not | A key has 256 bits, so guessing fails anyway. The limit bounds the work and the log of a flood. A token counts before the hub asks the provider, unless it was good in the last hour. |
 | `scopes` is a gateway setting, not one for each kind | The edge checks each host as a whole. One setting is simpler to reason about during an upgrade. |
 | Scope users are in the portal, not in the identity provider (0.8) | A group for each scope would need a deploy of the identity provider for each new scope. |
 | The hub checks the token, not the edge (0.9) | In 0.8 the edge verified it, and named the user with a shared secret. Now the edge has one path for keys and tokens, and no secret. |

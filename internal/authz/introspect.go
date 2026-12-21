@@ -2,6 +2,7 @@ package authz
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/guard"
@@ -25,6 +27,9 @@ const (
 	maxIntrospection = 64 << 10
 	// introspectTimeout limits one question to the provider, so that a request of an agent does not hang on it.
 	introspectTimeout = 5 * time.Second
+	// goodFor is how long the hub remembers that a token was good, and maxGood is how many it remembers.
+	goodFor = time.Hour
+	maxGood = 4096
 )
 
 // Identity is the identity provider whose access tokens open scopes.
@@ -109,6 +114,46 @@ func (id *Identity) introspect(ctx context.Context, token string, now time.Time)
 		return holder{}, errToken
 	}
 	return holder{user: in.Subject, grants: strings.Fields(in.Scope)}, nil
+}
+
+// goodTokens remembers the tokens that the provider knew lately, by their SHA-256. It only frees a token from the
+// limit of failed checks: the hub still asks the provider each time, so a token that ends early stops at once.
+type goodTokens struct {
+	mu    sync.Mutex
+	until map[[sha256.Size]byte]time.Time
+}
+
+func (g *goodTokens) has(token string, now time.Time) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return now.Before(g.until[sha256.Sum256([]byte(token))])
+}
+
+// add remembers a token. In a full memory, the token that is good for the shortest time makes room.
+func (g *goodTokens) add(token string, now time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.until == nil {
+		g.until = map[[sha256.Size]byte]time.Time{}
+	}
+	g.until[sha256.Sum256([]byte(token))] = now.Add(goodFor)
+	if len(g.until) <= maxGood {
+		return
+	}
+	var oldest [sha256.Size]byte
+	first := now.Add(goodFor)
+	for sum, until := range g.until {
+		if until.Before(first) {
+			oldest, first = sum, until
+		}
+	}
+	delete(g.until, oldest)
+}
+
+func (g *goodTokens) drop(token string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.until, sha256.Sum256([]byte(token)))
 }
 
 // bearer gives the OAuth token of a request, or "" when it has none that a provider could have made: one

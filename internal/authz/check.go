@@ -56,6 +56,13 @@ func (l *failLimiter) allow(now time.Time) bool {
 	return true
 }
 
+// giveBack returns what allow took, for a check that turned out good.
+func (l *failLimiter) giveBack() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.tokens = min(failBurst, l.tokens+1)
+}
+
 // cleanPath gives the path of the edge's original URI without its query, or "" when it is not a clean path. The
 // check refuses a path with a dot segment, an empty segment, a backslash, a NUL or a bare "#": a server behind the
 // edge may read it as another path. nginx cuts a path at "#", but sends the whole path to the check.
@@ -173,25 +180,43 @@ func (a *Authz) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // failed answers a caller that showed no valid key or token: 401, or 429 when too many checks failed.
 func (a *Authz) failed(w http.ResponseWriter, why string, now time.Time) {
 	if !a.fails.allow(now) {
-		answer(w, http.StatusTooManyRequests, map[string]string{"error": "too many failed checks: try again later"})
+		tooMany(w)
 		return
 	}
 	a.unauthorized(w, why)
 }
 
+func tooMany(w http.ResponseWriter) {
+	answer(w, http.StatusTooManyRequests, map[string]string{"error": "too many failed checks: try again later"})
+}
+
 // serveToken answers the check of an OAuth token. The identity provider names its user and its grants.
 func (a *Authz) serveToken(w http.ResponseWriter, r *http.Request, token, path string, now time.Time) {
+	// A token that was not good lately counts as a failed check before the question, so that a flood of made-up
+	// tokens does not reach the provider. A good answer gives the count back.
+	known := a.good.has(token, now)
+	if !known && !a.fails.allow(now) {
+		tooMany(w)
+		return
+	}
 	h, err := a.cfg.Identity.introspect(r.Context(), token, now)
 	switch {
-	case errors.Is(err, errToken):
+	case errors.Is(err, errToken) && known:
+		a.good.drop(token)
 		a.failed(w, errToken.Error(), now)
+	case errors.Is(err, errToken):
+		a.unauthorized(w, errToken.Error())
 	case err != nil:
-		// The limit bounds the log only: the token may be a good one, so its answer stays the same.
-		if r.Context().Err() == nil && a.fails.allow(now) {
+		// For a known token, the limit bounds the log only: its answer stays the same.
+		if r.Context().Err() == nil && (!known || a.fails.allow(now)) {
 			a.cfg.Identity.Log.Error("the identity provider gave no answer about a token", "error", err.Error())
 		}
 		answer(w, http.StatusServiceUnavailable, map[string]string{"error": "the identity provider gave no answer: try again later"})
 	default:
+		a.good.add(token, now)
+		if !known {
+			a.fails.giveBack()
+		}
 		a.serveUser(w, h, path, now)
 	}
 }
