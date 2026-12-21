@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -263,20 +264,85 @@ func TestATokenWorksBesideAKeyHeaderOfItsOwn(t *testing.T) {
 	}
 }
 
-func TestAFloodOfBadTokensIsLimitedAndAGoodOneIsNot(t *testing.T) {
+func TestAFloodOfBadTokensStopsBeforeTheProvider(t *testing.T) {
 	t.Parallel()
 	r := newIdentityRig(t, hosts())
 	r.create(t, "s", []Member{app})
 	r.users(t, "s", false, "alice")
+	r.idp.answers["new"] = claims("alice", "sb", nil)
+	r.idp.answers["old"] = claims("alice", "sb", nil)
+	r.checkToken("old", "/lab/app/mcp")
 	for range failBurst {
-		r.checkToken("bad", "/lab/app/mcp")
+		if w := r.checkToken("bad", "/lab/app/mcp"); w.Code != http.StatusUnauthorized {
+			t.Fatalf("a bad token within the limit = %d", w.Code)
+		}
+	}
+	asked := r.idp.asked
+
+	bad, unseen := r.checkToken("bad", "/lab/app/mcp"), r.checkToken("new", "/lab/app/mcp")
+	if bad.Code != http.StatusTooManyRequests || unseen.Code != http.StatusTooManyRequests || r.idp.asked != asked {
+		t.Errorf("past the limit: bad = %d, a token not seen before = %d, %d more questions", bad.Code, unseen.Code, r.idp.asked-asked)
+	}
+	if old := r.checkToken("old", "/lab/app/mcp"); old.Code != http.StatusOK || r.idp.asked != asked+1 {
+		t.Errorf("a token that was good = %d, with %d questions, want 200 with 1", old.Code, r.idp.asked-asked)
+	}
+	r.now = r.now.Add(time.Second)
+	if unseen := r.checkToken("new", "/lab/app/mcp"); unseen.Code != http.StatusOK {
+		t.Errorf("a new token a second later = %d", unseen.Code)
+	}
+}
+
+func TestGoodTokensDoNotUseTheLimitUp(t *testing.T) {
+	t.Parallel()
+	r := newIdentityRig(t, hosts())
+	r.create(t, "s", []Member{app})
+	r.users(t, "s", false, "alice")
+
+	for i := range failBurst + 10 {
+		token := "t" + strconv.Itoa(i)
+		r.idp.answers[token] = claims("alice", "sb", nil)
+		if w := r.checkToken(token, "/lab/app/mcp"); w.Code != http.StatusOK {
+			t.Fatalf("good token %d = %d", i, w.Code)
+		}
+	}
+}
+
+func TestATokenThatEndedIsRefusedAtOnceAndForgotten(t *testing.T) {
+	t.Parallel()
+	r := newIdentityRig(t, hosts())
+	r.create(t, "s", []Member{app})
+	r.users(t, "s", false, "alice")
+	r.idp.answers["t"] = claims("alice", "sb", nil)
+	r.checkToken("t", "/lab/app/mcp")
+	delete(r.idp.answers, "t")
+
+	first := r.checkToken("t", "/lab/app/mcp")
+	for range failBurst {
+		r.checkToken("t", "/lab/app/mcp")
 	}
 
-	bad := r.checkToken("bad", "/lab/app/mcp")
-	good := r.checkUser("alice", "sb", "/lab/app/mcp")
+	if first.Code != http.StatusUnauthorized {
+		t.Errorf("an ended token = %d", first.Code)
+	}
+	// One question found it good. Each other one used the limit.
+	if r.idp.asked != failBurst+1 {
+		t.Errorf("%d questions, want %d", r.idp.asked, failBurst+1)
+	}
+}
 
-	if bad.Code != http.StatusTooManyRequests || good.Code != http.StatusOK {
-		t.Errorf("bad = %d, good = %d", bad.Code, good.Code)
+func TestTheMemoryOfGoodTokensIsBounded(t *testing.T) {
+	t.Parallel()
+	var g goodTokens
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for i := range maxGood + 1 {
+		g.add("t"+strconv.Itoa(i), now.Add(time.Duration(i)*time.Millisecond))
+	}
+
+	if len(g.until) != maxGood || g.has("t0", now) || !g.has("t1", now) || !g.has("t"+strconv.Itoa(maxGood), now) {
+		t.Errorf("%d tokens, want %d without the oldest", len(g.until), maxGood)
+	}
+	if g.has("t1", now.Add(goodFor+time.Millisecond)) {
+		t.Error("a token is remembered past its time")
 	}
 }
 
@@ -461,12 +527,18 @@ func TestAFloodDuringAnOutageOfTheProviderDoesNotFillTheLog(t *testing.T) {
 	var log bytes.Buffer
 	r.cfg.Identity.Log = slog.New(slog.NewTextHandler(&log, nil))
 
-	for range failBurst + 10 {
+	r.good.add("known", r.now)
+	for range failBurst {
 		if w := r.checkToken("t", "/lab/app/mcp"); w.Code != http.StatusServiceUnavailable {
 			t.Fatalf("check = %d", w.Code)
 		}
 	}
+	past := r.checkToken("t", "/lab/app/mcp")
+	known := r.checkToken("known", "/lab/app/mcp")
 
+	if past.Code != http.StatusTooManyRequests || known.Code != http.StatusServiceUnavailable {
+		t.Errorf("past the limit: an unknown token = %d, a known one = %d", past.Code, known.Code)
+	}
 	if n := strings.Count(log.String(), "gave no answer"); n != failBurst {
 		t.Errorf("%d lines in the log, want %d", n, failBurst)
 	}
