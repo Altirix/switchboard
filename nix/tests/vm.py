@@ -295,3 +295,21 @@ with subtest("the audit log has the owner's actions and the sessions"):
     audit = portal("GET", "/api/v1/audit")
     for action in ["project.create", "scope.create", "session.start", "session.end", "drain", "drain.resume"]:
         assert f'"action":"{action}"' in audit, action
+
+if RUNNER:
+    with subtest("an upgrade: the first start shares the files of an older version, and no more than their modes give"):
+        projects = "/var/lib/switchboard/projects"
+        machine.succeed("systemctl stop switchboard-gateway.service")
+        # Version 0.8.1 left no ACL.
+        machine.succeed(
+            f"setfacl -Rb {projects}",
+            f"install -d -m 0770 -o switchboard -g switchboard {projects}/app/old",
+            f"install -m 0660 -o switchboard -g switchboard /dev/null {projects}/app/old/shared",
+            f"install -m 0600 -o switchboard -g switchboard /dev/null {projects}/app/old/private",
+        )
+        machine.succeed("systemctl start switchboard-gateway.service")
+        assert "default:group:switchboard-units:rwx" in machine.succeed(f"getfacl -cp {projects}")
+        shared = machine.succeed(f"getfacl -cpE {projects}/app/old/shared").splitlines()
+        assert "group:switchboard-units:rw-" in shared and "mask::rw-" in shared, shared
+        private = machine.succeed(f"getfacl -cpE {projects}/app/old/private").splitlines()
+        assert "mask::---" in private, private
