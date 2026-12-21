@@ -62,16 +62,7 @@ func (c *Capability) sync(ctx context.Context, s *gateway.Session, raw json.RawM
 	}
 	held := heldBy(claims, s.ID())
 	branch, _ := workspace.Branch(s)
-	err = c.store.with(ctx, s.Project().Name, func(st *State) (bool, error) {
-		changed := false
-		for _, unit := range held {
-			changed = st.clear(unit, u.ID) || changed
-		}
-		if cur := st.Units[u.ID]; cur != nil && cur.Number == v.Number && !slices.Contains(cur.Branches, branch) {
-			cur.Branches, changed = append(cur.Branches, branch), true
-		}
-		return changed, nil
-	})
+	err = c.store.with(ctx, s.Project().Name, func(st *State) (bool, error) { return st.took(held, u.ID, v.Number, branch), nil })
 	if err != nil {
 		return "", err
 	}

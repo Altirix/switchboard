@@ -103,6 +103,23 @@ func (st *State) clear(unit, shared string) bool {
 	return false
 }
 
+// took notes that a branch took a version of shared: the units that its session holds are no longer stale. It reports
+// whether the state changed. A version that is no longer the latest one changes nothing: the units need the next one.
+func (st *State) took(held []string, shared string, number int, branch string) bool {
+	cur := st.Units[shared]
+	if cur == nil || cur.Number != number {
+		return false
+	}
+	changed := false
+	for _, unit := range held {
+		changed = st.clear(unit, shared) || changed
+	}
+	if !slices.Contains(cur.Branches, branch) {
+		cur.Branches, changed = append(cur.Branches, branch), true
+	}
+	return changed
+}
+
 // sharedStates is the collection of the shared state, by project.
 const sharedStates state.Coll[State] = state.ProjectScope + "shared"
 

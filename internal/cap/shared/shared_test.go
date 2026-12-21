@@ -449,3 +449,19 @@ func TestTheNextHolderOfASharedUnitCannotUndoItsVersion(t *testing.T) {
 		t.Errorf("after sync_shared = %+v", v)
 	}
 }
+
+// A new version can come while sync_shared writes the one before it. The unit then still needs the new one.
+func TestASyncOfAnOldVersionKeepsTheStaleMark(t *testing.T) {
+	t.Parallel()
+	st := &State{Units: map[string]*Version{"iface:a": {Number: 2}}}
+	st.mark("board:io", "iface:a", 0, 2)
+
+	changed := st.took([]string{"board:io"}, "iface:a", 1, "agent/x")
+
+	if changed || len(st.Stale["board:io"]) != 1 || len(st.Units["iface:a"].Branches) != 0 {
+		t.Errorf("after a sync of version 1, changed %v: %+v, %+v", changed, st.Stale, st.Units["iface:a"])
+	}
+	if !st.took([]string{"board:io"}, "iface:a", 2, "agent/x") || len(st.Stale) != 0 {
+		t.Errorf("after a sync of version 2 = %+v", st.Stale)
+	}
+}
