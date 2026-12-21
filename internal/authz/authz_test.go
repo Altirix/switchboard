@@ -307,6 +307,10 @@ func TestTheRule(t *testing.T) {
 	repo, notes := Member{Host: "hub", Project: "repo"}, Member{Host: "hub", Project: "notes"}
 	browse := Member{Host: "hub", Project: "browse"}
 	gone := Member{Host: "nowhere", Project: "x"}
+	r.cfg.Hosts.(fakeHosts)["far"] = Facts{Known: true, Projects: map[string]Project{
+		"a": {Kind: "tool", Undeclared: true}, "b": {Kind: "tool", Undeclared: true}, "c": {Kind: "other", Undeclared: true},
+	}}
+	farA, farB, farC := Member{Host: "far", Project: "a"}, Member{Host: "far", Project: "b"}, Member{Host: "far", Project: "c"}
 	for name, c := range map[string]struct {
 		members  []Member
 		profiles []string
@@ -322,6 +326,11 @@ func TestTheRule(t *testing.T) {
 		"web kind and git":     {[]Member{browse, repo}, nil, "a scope cannot mix web reading (project hub/browse) with your data or git: project hub/repo pushes to git"},
 		"web kind and mail":    {[]Member{browse}, []string{"mail"}, "profile mail reaches your data"},
 		"web kind that pushes": {[]Member{{Host: "hub", Project: "odd"}}, nil, "project hub/odd also holds your data or pushes to git"},
+		"one undeclared kind":  {[]Member{farA, farB, app}, []string{"docs"}, ""},
+		"undeclared and web":   {[]Member{farA}, []string{"web"}, "does not say whether project far/a reads the web or holds your data, so a scope cannot mix it with others: set portal.peers.far.kinds.tool"},
+		"undeclared and data":  {[]Member{farA, notes}, nil, "set portal.peers.far.kinds.tool"},
+		"undeclared and git":   {[]Member{farA, repo}, nil, "set portal.peers.far.kinds.tool"},
+		"two undeclared kinds": {[]Member{farA, farC}, nil, "set portal.peers.far.kinds.other, portal.peers.far.kinds.tool"},
 		"web and the unknown":  {[]Member{gone, {Host: "hub", Project: "x"}}, []string{"web"}, "project nowhere/x is not known to the hub, project hub/x is not known to the hub"},
 	} {
 		got := r.Problem(c.members, c.profiles)

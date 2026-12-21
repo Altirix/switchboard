@@ -53,8 +53,8 @@
     <div class="field"><label for="{{$id}}-url">Address of {{.Name}}</label>
       <input type="url" id="{{$id}}-url" name="url" required value="{{if eq $d.Form.Host .Name}}{{$d.Form.URL}}{{else}}{{.URL}}{{end}}" autocomplete="off"></div>
     <div class="field"><label for="{{$id}}-token">Token file of {{.Name}}</label>
-      <input type="text" id="{{$id}}-token" name="tokenFile" required pattern="[a-z0-9_\-][a-z0-9._\-]{0,63}" maxlength="64" value="{{if eq $d.Form.Host .Name}}{{$d.Form.TokenFile}}{{else}}{{.TokenFile}}{{end}}" autocomplete="off" aria-describedby="{{$id}}-token-hint">
-      <p class="hint" id="{{$id}}-token-hint">A file in <code>{{$d.TokenDir}}</code> on the hub. The hub reads it again each time it calls the host.</p></div>
+      <input type="text" id="{{$id}}-token" name="tokenFile" pattern="[a-z0-9_\-][a-z0-9._\-]{0,63}" maxlength="64" value="{{if eq $d.Form.Host .Name}}{{$d.Form.TokenFile}}{{end}}" placeholder="{{.TokenFile}}" autocomplete="off" aria-describedby="{{$id}}-token-hint">
+      <p class="hint" id="{{$id}}-token-hint">A file in <code>{{$d.TokenDir}}</code> on the hub. The hub uses <code>{{.TokenFile}}</code> now, and reads it each time it calls the host. Type the name again when you change the address: the hub sends the token there.</p></div>
     <div class="form-actions"><button class="btn" type="submit">Save {{.Name}}</button></div>
   </form>
   <div class="danger-zone">

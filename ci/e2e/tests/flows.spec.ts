@@ -58,9 +58,13 @@ test('add a host with its token file, change its address, then remove it with it
   await page.getByLabel('Token file', { exact: true }).fill('lab4');
   await page.getByRole('button', { name: 'Add host' }).click();
   await expect(banner(page)).toContainText('The host was added.');
-  await expect(page.getByLabel('Token file of lab4')).toHaveValue('lab4');
+  await expect(page.getByLabel('Token file of lab4')).toHaveValue('');
 
+  // A new address gets the host's token, so the owner names the token file again.
   await page.getByLabel('Address of lab4').fill('http://127.0.0.1:7');
+  await page.getByRole('button', { name: 'Save lab4' }).click();
+  await expect(banner(page)).toContainText('a new address needs the token file too');
+  await page.getByLabel('Token file of lab4').fill('lab4');
   await page.getByRole('button', { name: 'Save lab4' }).click();
   await expect(banner(page)).toContainText('The host was changed.');
   await expect(page.getByLabel('Address of lab4')).toHaveValue('http://127.0.0.1:7');

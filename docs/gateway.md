@@ -127,12 +127,14 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `portal.trustedProxies` | Required | The addresses or CIDR prefixes of the edge |
 | `portal.host` | `local` | The name of this gateway in the portal's paths. It cannot be `api`, `static`, `hosts` or `endpoints`, because the portal uses these paths. |
 | `portal.mcpBase` | None | The address that agents use for this gateway. The portal shows `<mcpBase>/<project>/mcp`. |
+| `portal.publicNames` | None | The host names that browsers use for the portal at the edge, such as `["portal.example"]`. The portal also answers to the name in `mcpBase`, to `localhost` and to an IP address. See section 10. |
 | `portal.signOutURL` | None | The edge's sign-out address |
 | `portal.hub.address` | None | On a peer: the hub's IP address. See section 10.1. |
 | `portal.hub.tokenFile` | None | On a peer: an absolute path. The file holds the hub's token, at least 16 characters. |
 | `portal.peers.<host>.url` | None | On the hub: the address of a peer's portal, such as `http://192.0.2.14:8102`. The name is the peer's `portal.host`. |
 | `portal.peers.<host>.tokenFile` | None | On the hub: an absolute path. The file holds the token that the peer expects. |
 | `portal.peers.<host>.prefix` | `/<host>` | On the hub: the path of the peer's MCP addresses at the edge, such as `/lab`. The scope check uses it, not the peer's `mcpBase`. |
+| `portal.peers.<host>.kinds.<kind>` | None | On the hub: what a kind of the peer reads and holds, with `web`, `data` and `pushes`. The rule of scopes uses it, not the peer's report. See section 10.4. |
 | `portal.hostTokenDir` | `<stateDir>/host-tokens` | On the hub: an absolute path outside the Nix store. It holds a token file for each host that the Hosts page adds. See section 10.1. |
 | `portal.profiles.<name>` | None | On the hub: a server outside Switchboard that a scope's key may also open. It has `description`, `paths`, `web` and `data`. See section 10.4. |
 | `portal.keyHeader` | `Authorization` | On the hub: the header of the edge's check that carries the scope key. With `Authorization`, the value is `Bearer <key>`. |
@@ -551,6 +553,7 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | Rule | Detail |
 |---|---|
 | The edge | The portal answers only requests from `portal.trustedProxies`. Other requests get HTTP 403. |
+| The host name | The portal answers only to its own names: `portal.publicNames`, the name in `portal.mcpBase`, `localhost` and an IP address. Another name gets HTTP 421. Thus a site that points its own name at the portal cannot act as it. The edge must pass the browser's `Host` header on. The edge's check and a request with the hub's token need no name. |
 | The user | The edge sends the signed-in user in `X-Forwarded-User`. A request without it gets HTTP 401. |
 | Changes from the API | A change needs the `X-Portal-Request: 1` header. Its `Origin` or `Referer` must name the portal's host. |
 | Changes from a page | A form sends a token for the user. Its `Origin` or `Referer` must name the portal's host. |
@@ -637,7 +640,7 @@ openssl rand -hex 32 > /var/lib/switchboard-host-tokens/tools
 | A bad file | The add or the change is refused with the reason. A file that goes bad later shows "Token file" and the reason on the Hosts page and the overview. The hub then does not call the host. |
 | The name | The peer's `portal.host`. Not the name of a Nix peer, not this host's own, and not `api`, `static`, `hosts` or `endpoints`. |
 | The address | `http` or `https` with a host, and no user, path or query. `portal.peers` has the same rule. |
-| Change | A new address, a new token file, or both. An empty field keeps the old value. The token file must be good, also the old one. |
+| Change | A new address, a new token file, or both. An empty field keeps the old value. But a new address needs the token file named again, because the hub sends its token there. The token file must be good, also the old one. |
 | Nix peers | They show "Managed by Nix" and have no forms. Their tokens come from `portal.peers.<host>.tokenFile`, as before. A saved host with the name of a later Nix peer is left out, with a warning in the log. |
 
 The API is `GET` and `POST /api/v1/hosts`, then `PUT` and `DELETE /api/v1/hosts/<host>`. The body of `POST` is `{"name", "url", "tokenFile"}`, and of `PUT` is `{"url", "tokenFile"}`. `GET` gives the token file of each host that the portal added. The audit records `host.create`, `host.replace` and `host.remove`. A replace names what changed, `new url` or `new token file`.
@@ -691,7 +694,7 @@ A view shows the display of a kind's servers, such as a browser that an agent dr
 | `view.url` | `vnc` needs `url` or `sidecar` | The `http` or `https` address of the display page, such as noVNC. Its path and query can hold `{session}` and `{project}`. |
 | `view.sidecar` | `vnc` needs `url` or `sidecar` | The name of the kind's sidecar that serves the display's WebSocket. Do not set it with `url`. |
 | `view.web` | Required with `sidecar` | The absolute path of the folder of the display's page and files, such as noVNC's |
-| `view.path` | `vnc.html?autoconnect=1&resize=remote&path={display}/websockify` | The display page in `view.web`. Only with `sidecar`. |
+| `view.path` | `vnc.html?autoconnect=1&resize=remote&path={display}/websockify` | The display page in `view.web`, an `.html` file. Only with `sidecar`. |
 | `view.command` | Required for `render` | An absolute path, then the arguments. They can hold `{src}`, `{out}` and `{commit}`. |
 | `view.env` | None | The whole environment of the render command |
 | `view.version` | None | The versions of the render tools. A new version or command makes new renders. |
@@ -737,8 +740,10 @@ websockify needs no `--web`, because the portal serves the files. Its socket mod
 The portal serves the folder `/<host>/views/<kind>/<session>/display/` of each session:
 
 - `display/websockify` is the WebSocket. The portal passes it on to the socket of that session. A request to this path without `Upgrade: websocket` is not found.
-- Each other path is a file of `view.web`. A folder or a missing file is not found. The portal serves only `GET` and `HEAD`.
-- The page of the session embeds `view.path` in that folder. In `view.path`, `{display}` is the portal's path of the folder, without the first slash. noVNC needs it to find its WebSocket.
+- An `.html` page of `view.web` is one document: the portal puts its scripts, styles, images and sounds in it. No other file of `view.web` has an address. The portal serves only `GET` and `HEAD`.
+- One file can have 1 MiB, and all files of a page 8 MiB. A page with a missing or larger file gives HTTP 500, and the log names the problem.
+- The page loads nothing while it runs. Thus noVNC shows its texts in English, reads no `defaults.json` and does not remember its settings.
+- The page of the session embeds `view.path` in that folder. In `view.path`, `{display}` is the portal's path of the folder, without the first slash. noVNC needs an address there, but the portal picks the WebSocket of the session itself.
 
 The portal trusts only the bytes of the WebSocket from the sidecar. The server of a session runs as the same user as its sidecar, and both can write the socket folder. So the server can replace the sidecar's socket. A page from that socket would run as the portal's site, with the owner's sign-in. Thus the portal never shows a page or a header from the sidecar. The portal also protects the display like its own pages:
 
@@ -747,7 +752,8 @@ The portal trusts only the bytes of the WebSocket from the sidecar. The server o
 - A WebSocket must have the `Origin` header of the portal's own site.
 - The portal removes the owner's headers and cookies from the request. It removes the sidecar's cookies from the response.
 - When the sidecar does not switch to the WebSocket, the portal gives "Bad Gateway" with its own text.
-- The portal sets its own Content-Security-Policy on the files. Only the portal's pages can frame them. A page of `view.web` can run its own inline scripts, by their hashes, and no other inline script.
+- The page reads the bytes of a session that can be hostile. So it runs in a sandbox with an origin of its own. It cannot reach the portal's pages, its API or the sign-in. Its Content-Security-Policy lets it run its own scripts and connect to nothing. Only the portal's pages can frame it.
+- The portal's page around the display holds the WebSocket. It passes the bytes on and does not read them.
 
 On the hub, the display of a peer's session has the same paths under `/<peer>/`. The hub serves its page and files
 from its own `view.web`, never from the peer: a peer must not run its own script on the portal's site (docs/design.md,
@@ -800,6 +806,25 @@ kind has `web` set reads the web as a `web` profile does (0.8). Thus the rule co
 | A `data` profile | An agent could send private data to the web |
 | A project whose kind uses the `relay` capability | An agent could push untrusted web content to git |
 | A project whose kind has `data` set | An agent could send private data to the web |
+
+A peer runs hostile samples, so the hub does not take these facts from it. The hub's own config says what each kind of a peer reads and holds:
+
+```json
+"peers": {
+  "tools": {
+    "url": "http://192.0.2.14:8102",
+    "tokenFile": "/run/secrets/portal-peer-tools",
+    "kinds": {"browser": {"web": true}, "notes": {"data": true}, "firmware": {"pushes": true}, "calc": {}}
+  }
+}
+```
+
+| A kind of a peer | In the rule |
+|---|---|
+| In `portal.peers.<host>.kinds` | Has what the hub's config says. `{}` means none of the three. |
+| Not there, such as each kind of a host from the Hosts page | Can be in a scope alone, or with projects and profiles that the rule is not about. It cannot be with web reading, private data, git, or another such kind. |
+
+The peer still names its projects and the kind of each one.
 
 The portal refuses such a scope and says why. A config change can break the rule for a scope that exists. Then the check opens none of the scope's profiles, but still its projects. When its projects alone break the rule, as after a kind becomes `web`, the check opens nothing of the scope. The scope's page and the overview show the problem. A profile that left the config is not opened either.
 

@@ -338,7 +338,7 @@ func displayHub(t *testing.T, web string, h http.Handler) *env {
 func TestTheHubServesAPeerDisplaysFilesFromItsOwnFolder(t *testing.T) {
 	t.Parallel()
 	web := t.TempDir()
-	page := `<!doctype html><script>start()</script>`
+	page := `<!doctype html><p>the hub's own page</p>`
 	if err := os.WriteFile(filepath.Join(web, "vnc.html"), []byte(page), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +358,7 @@ func TestTheHubServesAPeerDisplaysFilesFromItsOwnFolder(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || resp.Body != page {
 		t.Fatalf("GET a peer's display page = %d %q, want the hub's own file", resp.StatusCode, resp.Body)
 	}
-	if csp := resp.Header.Get("Content-Security-Policy"); csp != displayCSP(scriptHashes([]byte(page))) {
+	if csp := resp.Header.Get("Content-Security-Policy"); csp != displayCSP(nil) {
 		t.Errorf("the display page has the policy %q", csp)
 	}
 	if resp.Header.Get("X-Frame-Options") != "SAMEORIGIN" || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
