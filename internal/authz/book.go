@@ -46,15 +46,15 @@ type Scope struct {
 	// Added is when each member was added, by Member.String. A read of a peer that started before then does not
 	// remove the member.
 	Added map[string]time.Time `json:"added,omitempty"`
-	// Hash is the hex SHA-256 of the whole key, the prefix too.
 	// Users may use the scope with a sign-in that the edge verified, by the subject of their token.
 	Users []string `json:"users,omitempty"`
 	// OAuthOnly refuses the key: only Users open the scope.
-	OAuthOnly bool      `json:"oauthOnly,omitempty"`
-	Hash      string    `json:"hash"`
-	Created   time.Time `json:"created"`
-	LastUsed  time.Time `json:"lastUsed,omitzero"`
-	sum       [sha256.Size]byte
+	OAuthOnly bool `json:"oauthOnly,omitempty"`
+	// Hash is the hex SHA-256 of the whole key, the prefix too.
+	Hash     string    `json:"hash"`
+	Created  time.Time `json:"created"`
+	LastUsed time.Time `json:"lastUsed,omitzero"`
+	sum      [sha256.Size]byte
 }
 
 // clone gives a copy of sc that shares no slice or map with it.

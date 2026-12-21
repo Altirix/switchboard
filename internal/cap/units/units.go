@@ -8,9 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/Altirix/switchboard/internal/cap/kit"
 	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
@@ -419,13 +422,26 @@ func unitOf(s *gateway.Session, kind, value string, list []units.Unit) (units.Un
 }
 
 // inWorkspace gives a path argument relative to the work tree. The server follows symbolic links, so the path is
-// read as the server reads it: a link in the work tree cannot lead the path into another unit or out of the tree.
+// read as the server reads it: a link in the work tree cannot lead the path into another unit or out of the tree. A
+// server may drop "name/.." from a path before it opens it, or may leave that to the kernel. When name is a link, the
+// two are not the same file, so such a path is refused.
 func inWorkspace(work, value string) (string, error) {
 	p := value
 	if !filepath.IsAbs(p) {
-		p = filepath.Join(work, p)
+		p = work + "/" + p
 	}
-	rel, err := filepath.Rel(realPath(work), realPath(p))
+	base, err := realPath(work)
+	if err != nil {
+		return "", err
+	}
+	real, err := realPath(p)
+	if err != nil {
+		return "", err
+	}
+	if cleaned, err := realPath(filepath.Clean(p)); err != nil || cleaned != real {
+		return "", errors.Join(fmt.Errorf("%s goes back over a link: give the path without ..", value), err)
+	}
+	rel, err := filepath.Rel(base, real)
 	if err != nil {
 		return "", err
 	}
@@ -435,20 +451,35 @@ func inWorkspace(work, value string) (string, error) {
 	return rel, nil
 }
 
-// realPath follows the symbolic links of the longest part of p that can be read. The rest does not exist yet, so it
-// has no links.
-func realPath(p string) string {
-	rest := ""
-	for {
-		if resolved, err := filepath.EvalSymlinks(p); err == nil {
-			return filepath.Join(resolved, rest)
+// maxLinks is the most symbolic links in one path, as in the kernel.
+const maxLinks = 40
+
+// realPath follows the symbolic links of an absolute path as the kernel does when it makes a file there. So it also
+// follows a link to a file that does not exist yet: a write through that link makes the file. A part that does not
+// exist is no link. A part that the gateway cannot read is an error: it could be one.
+func realPath(p string) (string, error) {
+	resolved, links := "/", 0
+	for rest := strings.Split(p, "/"); len(rest) > 0; {
+		part := rest[0]
+		rest = rest[1:]
+		next := filepath.Join(resolved, part) // "" and "." stay, and ".." goes to the parent.
+		target, err := os.Readlink(next)
+		switch {
+		case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.EINVAL), errors.Is(err, syscall.ENOTDIR):
+			resolved = next
+			continue
+		case err != nil:
+			return "", err
 		}
-		parent := filepath.Dir(p)
-		if parent == p {
-			return filepath.Join(p, rest)
+		if links++; links > maxLinks {
+			return "", fmt.Errorf("%s has more than %d links", p, maxLinks)
 		}
-		rest, p = filepath.Join(filepath.Base(p), rest), parent
+		if filepath.IsAbs(target) {
+			resolved = "/"
+		}
+		rest = append(strings.Split(target, "/"), rest...)
 	}
+	return resolved, nil
 }
 
 // claimBranch gives the branch that the session's claims cover: the branch that it writes, or "" when it writes none.

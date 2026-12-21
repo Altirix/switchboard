@@ -297,6 +297,13 @@ func (m *Manager) LeadOf(ctx context.Context, project string) (*Lead, error) {
 	return l, err
 }
 
+// IsLead reports whether a session is its project's lead.
+func (m *Manager) IsLead(ctx context.Context, s *gateway.Session) (bool, error) {
+	lead := false
+	err := m.read(ctx, s.Project().Name, func(t *Table) { lead = t.IsLead(s.ID()) })
+	return lead, err
+}
+
 // Reservations gives the project's reservations, for the portal.
 func (m *Manager) Reservations(ctx context.Context, project string) ([]Reservation, error) {
 	var out []Reservation

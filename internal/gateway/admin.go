@@ -91,10 +91,8 @@ func (s *Session) recordCall(c Call) {
 
 // appendCapped appends v, and drops the oldest entry when the slice holds limit entries.
 func appendCapped[T any](s []T, v T, limit int) []T {
-	if len(s) == limit {
-		s = slices.Delete(s, 0, 1)
-	}
-	return append(s, v)
+	s = append(s, v)
+	return s[max(0, len(s)-limit):] // The next growth of the slice drops the entries before it.
 }
 
 func (s *Session) info() SessionInfo {
@@ -306,7 +304,7 @@ func (s *Server) AuditTail(n int, keep func(AuditEntry) bool) []AuditEntry {
 	return out
 }
 
-// loadAudit reads the newest entries of the audit file into memory.
+// load reads the newest entries of the audit file into memory.
 func (a *auditLog) load() error {
 	f, err := os.Open(a.path)
 	if errors.Is(err, os.ErrNotExist) {

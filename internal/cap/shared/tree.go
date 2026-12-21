@@ -22,7 +22,6 @@ const (
 // entry is one file of a tree.
 type entry struct {
 	id   string
-	size int64
 	exec bool
 }
 
@@ -57,7 +56,7 @@ func tree(ctx context.Context, g gitx.Git, cache, commit string, paths []string)
 			return nil, fmt.Errorf("ls-tree %q: %w", line, err)
 		}
 		total += size
-		out[name] = entry{id: f[2], size: size, exec: f[0] == "100755"}
+		out[name] = entry{id: f[2], exec: f[0] == "100755"}
 		if len(out) > maxFiles || total > maxBytes {
 			return nil, errTooLarge
 		}

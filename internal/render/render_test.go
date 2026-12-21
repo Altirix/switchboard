@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Altirix/switchboard/internal/build"
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -88,7 +89,7 @@ func TestRender(t *testing.T) {
 	m, p, commit := setup(t, nil)
 	ctx := t.Context()
 	r, err := m.Get(ctx, p, commit)
-	if err != nil || r.State != StateNone {
+	if err != nil || r.State != build.StateNone {
 		t.Fatalf("before = %+v, %v", r, err)
 	}
 	if _, err := m.Start(ctx, p, commit); err != nil {
@@ -96,10 +97,10 @@ func TestRender(t *testing.T) {
 	}
 	m.Wait()
 	r, err = m.Get(ctx, p, commit)
-	if err != nil || r.State != StateReady || !slices.Equal(r.Images, []string{"top.svg"}) || r.Built.IsZero() {
+	if err != nil || r.State != build.StateReady || !slices.Equal(r.Images, []string{"top.svg"}) || r.Built.IsZero() {
 		t.Fatalf("after = %+v, %v", r, err)
 	}
-	if again, _ := m.Start(ctx, p, commit); again.State != StateReady {
+	if again, _ := m.Start(ctx, p, commit); again.State != build.StateReady {
 		t.Fatalf("a second start = %+v", again)
 	}
 	path, ctype, err := m.Image(ctx, p, commit, "top.svg")
@@ -158,11 +159,11 @@ func TestRenderFails(t *testing.T) {
 	}
 	m.Wait()
 	r, err := m.Get(ctx, p, commit)
-	if err != nil || r.State != StateFailed || !strings.Contains(r.Error, "the builder failed") {
+	if err != nil || r.State != build.StateFailed || !strings.Contains(r.Error, "the builder failed") {
 		t.Fatalf("failed = %+v, %v", r, err)
 	}
 	// A failed render starts again.
-	if r, _ := m.Start(ctx, p, commit); r.State != StateBuilding && r.State != StateFailed {
+	if r, _ := m.Start(ctx, p, commit); r.State != build.StateBuilding && r.State != build.StateFailed {
 		t.Fatalf("restart = %+v", r)
 	}
 	m.Wait()

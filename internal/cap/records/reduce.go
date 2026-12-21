@@ -43,7 +43,7 @@ func (c *Capability) reduce(ctx context.Context, s *gateway.Session, raw json.Ra
 	if err != nil {
 		return "", err
 	}
-	if l, err := c.units.LeadOf(ctx, s.Project().Name); err != nil || l == nil || l.Session != s.ID() {
+	if lead, err := c.units.IsLead(ctx, s); err != nil || !lead {
 		return "", errors.Join(err, errors.New("only the lead may merge records. The owner names the lead in the portal"))
 	}
 	if a.Pick != "" {
@@ -164,11 +164,10 @@ func (c *Capability) applyPicks(ctx context.Context, s *gateway.Session) error {
 // merged files before the save. For a worker, it writes nothing, and tells the agent of conflicts with its records.
 // A conflict does not fail the submit: the lead resolves it.
 func (c *Capability) submitted(ctx context.Context, s *gateway.Session, _ units.Unit) error {
-	l, err := c.units.LeadOf(ctx, s.Project().Name)
+	lead, err := c.units.IsLead(ctx, s)
 	if err != nil {
 		return err
 	}
-	lead := l != nil && l.Session == s.ID()
 	results, err := c.reduceAll(ctx, s, lead)
 	if err != nil {
 		return err

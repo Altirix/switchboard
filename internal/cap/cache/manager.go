@@ -13,14 +13,6 @@ import (
 	"github.com/Altirix/switchboard/internal/store"
 )
 
-// The states of an entry.
-const (
-	StateNone     = build.StateNone
-	StateBuilding = build.StateBuilding
-	StateReady    = build.StateReady
-	StateFailed   = build.StateFailed
-)
-
 // Entry is the cache of one sample for one profile and version.
 type Entry struct {
 	Sample  string `json:"sample"`
@@ -47,9 +39,6 @@ type Manifest struct {
 	Files   map[string]string `json:"files"`
 	Bytes   int64             `json:"bytes"`
 }
-
-// ManifestFile is the name of an entry's manifest.
-const ManifestFile = build.ManifestFile
 
 // Manager builds and finds the cache entries of every project of a gateway.
 type Manager struct {
@@ -98,7 +87,7 @@ func entry(c *gateway.CacheConfig, s store.Sample, dir string, st build.State) E
 		Sample: s.Name, SHA256: s.SHA256, Profile: c.Profile, Version: c.Version, State: st.State,
 		Files: len(st.Files), Bytes: st.Bytes, Built: st.Built, Started: st.Started, Error: st.Error,
 	}
-	if st.State == StateReady {
+	if st.State == build.StateReady {
 		e.Path = dir
 	}
 	return e

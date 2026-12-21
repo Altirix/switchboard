@@ -140,27 +140,22 @@ func resolveIn(ctx context.Context, st *store, project, id, status, note, by str
 ) (Change, error) {
 	var ch Change
 	err := st.withClaims(ctx, project, func(state *State, t *unitscap.Table) (bool, error) {
-		return resolveOne(state, &ch, id, status, note, by, now, func(c Change) error { return may(c, t) })
+		i := slices.IndexFunc(state.Changes, func(x Change) bool { return x.ID == id })
+		if i < 0 {
+			return false, fmt.Errorf("%w: there is no change %s: call list_changes", ErrNoChange, id)
+		}
+		ch = state.Changes[i]
+		if ch.Status != StatusOpen {
+			return false, fmt.Errorf("change %s is %s already", id, ch.Status)
+		}
+		if err := may(ch, t); err != nil {
+			return false, err
+		}
+		ch.Status, ch.Note, ch.Resolved, ch.ResolvedBy = status, note, now, by
+		state.Changes[i] = ch
+		return true, nil
 	})
 	return ch, err
-}
-
-// resolveOne resolves the open change id in state.
-func resolveOne(state *State, ch *Change, id, status, note, by string, now time.Time, may func(Change) error) (bool, error) {
-	i := slices.IndexFunc(state.Changes, func(x Change) bool { return x.ID == id })
-	if i < 0 {
-		return false, fmt.Errorf("%w: there is no change %s: call list_changes", ErrNoChange, id)
-	}
-	*ch = state.Changes[i]
-	if ch.Status != StatusOpen {
-		return false, fmt.Errorf("change %s is %s already", id, ch.Status)
-	}
-	if err := may(*ch); err != nil {
-		return false, err
-	}
-	ch.Status, ch.Note, ch.Resolved, ch.ResolvedBy = status, note, now, by
-	state.Changes[i] = *ch
-	return true, nil
 }
 
 // ErrNoChange says that a project has no change with the id.

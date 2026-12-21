@@ -42,7 +42,6 @@ func (k KindLimits) allowed() runner.Limits {
 	return l
 }
 
-// limitBook holds the limits that the owner set, by kind.
 // kindLimits holds the owner's limits of each kind, by kind name.
 var kindLimits state.Coll[runner.Limits] = "kind-limits"
 

@@ -43,6 +43,29 @@ func TestALinkOutOfTheWorkTreeIsRefused(t *testing.T) {
 	e.refused(a, "write", `{"path":"out/x","content":"x"}`, "outside the workspace")
 }
 
+// A write through a link to a file that does not exist yet makes that file, so the link leads there too.
+func TestADanglingLinkLeadsToItsTarget(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	a, b := e.open(), e.open()
+	e.mcp.OK("app", b, "claim_unit", `{"unit":"board:io"}`)
+	links := map[string]string{
+		"new": "boards/io/new.kicad_pcb", "again": "new", "out": filepath.Join(t.TempDir(), "new"), "loop": "loop", "back": "boards/io",
+	}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(e.workdir(a), name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for path, want := range map[string]string{
+		"new": "board:io is held", "again": "board:io is held", "out": "outside the workspace", "loop": "more than 40 links",
+		"back/../README": "goes back over a link", "boards/../new": "board:io is held", "../x": "outside the workspace",
+	} {
+		e.refused(a, "write", `{"path":"`+path+`","content":"x"}`, want)
+	}
+}
+
 func TestTooManyValuesInOneCallAreRefused(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)

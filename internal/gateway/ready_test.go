@@ -63,7 +63,7 @@ func TestReadyzPassesOnAHealthyGateway(t *testing.T) {
 
 	status, rd, _ := readyz(t, e, "")
 
-	if status != http.StatusOK || !rd.Ready || len(rd.Failed()) != 0 {
+	if status != http.StatusOK || !rd.Ready || len(failed(rd.Checks)) != 0 {
 		t.Fatalf("status %d, %+v", status, rd)
 	}
 	for _, name := range []string{CheckState, CheckSpace, CheckDrain} {
@@ -90,7 +90,7 @@ func TestReadyzFailsWhileTheHostDrains(t *testing.T) {
 
 	status, rd, _ := readyz(t, e, "")
 
-	if status != http.StatusServiceUnavailable || rd.Ready || !slices.Equal(rd.Failed(), []string{CheckDrain}) {
+	if status != http.StatusServiceUnavailable || rd.Ready || !slices.Equal(failed(rd.Checks), []string{CheckDrain}) {
 		t.Fatalf("status %d, %+v", status, rd)
 	}
 }
@@ -139,7 +139,7 @@ func TestReadyzFailsBelowTheFreeSpace(t *testing.T) {
 
 	status, rd, _ := readyz(t, e, "")
 
-	if status != http.StatusServiceUnavailable || !slices.Equal(rd.Failed(), []string{CheckSpace}) {
+	if status != http.StatusServiceUnavailable || !slices.Equal(failed(rd.Checks), []string{CheckSpace}) {
 		t.Fatalf("status %d, %+v", status, rd)
 	}
 }
@@ -215,7 +215,7 @@ func TestReadyzFailsWhileTheRunnerIsNotConnected(t *testing.T) {
 
 	status, rd, _ := readyz(t, e, "")
 
-	if status != http.StatusServiceUnavailable || !slices.Equal(rd.Failed(), []string{CheckRunner}) {
+	if status != http.StatusServiceUnavailable || !slices.Equal(failed(rd.Checks), []string{CheckRunner}) {
 		t.Fatalf("status %d, %+v", status, rd)
 	}
 }
@@ -226,7 +226,7 @@ func TestReadyzWarnsUntilTheRelayCalls(t *testing.T) {
 
 	_, rd, _ := readyz(t, e, "")
 
-	if !slices.Equal(rd.Warned(), []string{CheckRelay}) || slices.Contains(rd.Failed(), CheckRelay) {
+	if !slices.Equal(failed(rd.Warnings), []string{CheckRelay}) || slices.Contains(failed(rd.Checks), CheckRelay) {
 		t.Fatalf("%+v", rd)
 	}
 }
@@ -374,4 +374,15 @@ func TestReadyzPassesOnProbesThatFollowEachOtherAtOnce(t *testing.T) {
 			}
 		})
 	}
+}
+
+// failed gives the names of the checks that failed.
+func failed(checks []Check) []string {
+	var out []string
+	for _, c := range checks {
+		if !c.OK {
+			out = append(out, c.Name)
+		}
+	}
+	return out
 }

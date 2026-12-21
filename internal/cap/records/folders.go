@@ -13,6 +13,7 @@ import (
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/store"
 )
 
 // errNoSample says that a record needs a sample for its folder.
@@ -20,22 +21,26 @@ var errNoSample = errors.New("no unit of a sample is held")
 
 // folder gives the records folder of a sample. Without a template in the config, every sample shares one folder.
 func (c *Capability) folder(project, sample string) (string, error) {
-	base, templated := gateway.RecordsBase(c.cfg.Dir)
-	if !templated {
+	switch {
+	case c.store == nil:
 		return c.cfg.Dir, nil
-	}
-	if sample == "" {
+	case sample == "":
 		return "", errNoSample
 	}
-	name := sample
-	if strings.HasSuffix(c.cfg.Dir, gateway.SHA8Template+"/") {
-		smp, err := c.store.Get(project, sample)
-		if err != nil {
-			return "", err
-		}
-		name = smp.SHA256[:8]
+	smp, err := c.store.Get(project, sample)
+	if err != nil {
+		return "", err
 	}
-	return base + name + "/", nil
+	return c.folderOf(smp), nil
+}
+
+// folderOf gives the records folder of a sample, from the template of the config.
+func (c *Capability) folderOf(smp store.Sample) string {
+	base, _ := gateway.RecordsBase(c.cfg.Dir)
+	if strings.HasSuffix(c.cfg.Dir, gateway.SHA8Template+"/") {
+		return base + smp.SHA256[:8] + "/"
+	}
+	return base + smp.Name + "/"
 }
 
 // folders gives the records folders in a work tree. With withBase, the base folder of a template is in the list too,
@@ -83,9 +88,7 @@ func (c *Capability) Policy(ctx context.Context, p gateway.Project, branch strin
 		}
 		dirs = dirs[:0]
 		for _, smp := range samples {
-			if dir, err := c.folder(p.Name, smp.Name); err == nil {
-				dirs = append(dirs, dir)
-			}
+			dirs = append(dirs, c.folderOf(smp))
 		}
 	}
 	for _, dir := range dirs {

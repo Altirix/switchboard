@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/Altirix/switchboard/internal/build"
 	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
 	"github.com/Altirix/switchboard/internal/gateway"
 
@@ -81,7 +82,7 @@ func (p *Portal) cacheEntry(project, name string) *cachecap.Entry {
 	}
 	e, err := p.opt.Cache.Entry(pr, name)
 	if err != nil {
-		e = cachecap.Entry{Sample: name, State: cachecap.StateFailed, Error: err.Error()}
+		e = cachecap.Entry{Sample: name, State: build.StateFailed, Error: err.Error()}
 	}
 	return &e
 }

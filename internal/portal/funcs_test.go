@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/build"
 	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
 	"github.com/Altirix/switchboard/internal/gateway"
 )
@@ -299,7 +300,7 @@ func TestCache(t *testing.T) {
 	e.portal.opt.Cache.Wait()
 	var got cachecap.Entry
 	_, body := e.api(http.MethodGet, path+"/cache", "")
-	if err := json.Unmarshal([]byte(body), &got); err != nil || got.State != cachecap.StateReady || got.Files != 1 {
+	if err := json.Unmarshal([]byte(body), &got); err != nil || got.State != build.StateReady || got.Files != 1 {
 		t.Fatalf("entry = %s, %v", body, err)
 	}
 	x, err := e.portal.store.Get("fw", "a.bin")

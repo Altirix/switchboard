@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -305,7 +304,7 @@ func TestHostAPIGivesTheFailedReadinessChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if info.Ready == nil || !slices.Equal(info.Ready.Warned(), []string{gateway.CheckRelay}) || slices.Contains(info.Ready.Failed(), gateway.CheckRelay) {
+	if info.Ready == nil || len(info.Ready.Warnings) != 1 || info.Ready.Warnings[0].Name != gateway.CheckRelay || info.Ready.Warnings[0].OK {
 		t.Fatalf("ready = %+v", info.Ready)
 	}
 }

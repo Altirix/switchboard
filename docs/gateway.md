@@ -459,7 +459,7 @@ To stop a server, the gateway closes its input and waits for `stopGrace`. Then i
 | -32008 | The replies of the POST passed 16 MiB, so this request did not run |
 | -32009 | The client has `maxSessionsPerClient` sessions |
 | -32010 | The kind's remote runner is not connected, or its probe has not finished. Try again later. Also each call of a session while its runner is away (section 16.2). |
-| -32011 | The scope does not hold the project (section The), or the request has no scope and needs one. The HTTP status is 403. |
+| -32011 | The scope does not hold the project (section 10.4), or the request has no scope and needs one. The HTTP status is 403. |
 
 ## 9. Samples
 
