@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"time"
@@ -25,7 +24,6 @@ import (
 type unit struct {
 	a    *Agent
 	name string
-	cmd  *exec.Cmd
 	done chan struct{}
 	err  error
 }
@@ -33,14 +31,17 @@ type unit struct {
 // startUnit runs systemd-run for spec. With withStdin, it gives the unit's standard input; else the unit reads
 // nothing. The unit is the runner's until it ends.
 func (a *Agent) startUnit(spec runner.UnitSpec, withStdin bool, stdout, stderr io.Writer) (*unit, io.WriteCloser, error) {
-	if !a.claim(spec.Unit) {
-		return nil, nil, fmt.Errorf("unit %s runs already", spec.Unit)
+	u := &unit{a: a, name: spec.Unit, done: make(chan struct{})}
+	if err := a.claim(u); err != nil {
+		return nil, nil, err
 	}
 	// The arguments come from the runner's own config. The unit outlives the request, so no context ends it.
 	// systemd-run gets the agent's environment.
 	spec.Init = a.Init
 	cmd := guard.Detached(os.Environ(), a.cfg.SystemdRun, runner.UnitArgs(spec)...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
+	// A process of another unit may have got a copy of the output: Wait does not wait for it longer than this.
+	cmd.WaitDelay = time.Second
 	var stdin io.WriteCloser
 	var err error
 	if withStdin {
@@ -50,16 +51,14 @@ func (a *Agent) startUnit(spec runner.UnitSpec, withStdin bool, stdout, stderr i
 		err = cmd.Start()
 	}
 	if err != nil {
-		a.unclaim(spec.Unit)
+		a.unclaim(u)
 		return nil, nil, fmt.Errorf("systemd-run: %w", err)
 	}
-	u := &unit{a: a, name: spec.Unit, cmd: cmd, done: make(chan struct{})}
 	a.log.Info("unit start", "unit", spec.Unit)
 	go func() {
 		u.err = cmd.Wait()
-		a.unclaim(spec.Unit)
 		a.log.Info("unit end", "unit", spec.Unit, "result", fmt.Sprint(u.err))
-		close(u.done)
+		a.unclaim(u)
 	}()
 	return u, stdin, nil
 }
@@ -78,20 +77,60 @@ func (u *unit) Signal(kill bool) {
 	}
 }
 
-func (a *Agent) claim(unit string) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if _, ok := a.units[unit]; ok {
-		return false
+// retry is the wait between two tries to end a unit.
+const retry = time.Second
+
+// until runs try, again each second, until the unit has exited. The first try may come before systemd has made the
+// unit, and miss it.
+func (u *unit) until(try func()) {
+	for {
+		select {
+		case <-u.done:
+			return
+		default:
+		}
+		try()
+		select {
+		case <-u.done:
+			return
+		case <-time.After(retry):
+		}
 	}
-	a.units[unit] = unit
-	return true
 }
 
-func (a *Agent) unclaim(unit string) {
+// stop stops the unit, and waits for its end. systemd kills it when its grace is over, also without this runner.
+func (u *unit) stop() {
+	u.until(func() {
+		if err := runner.Systemctl(u.a.cfg.Systemctl, "stop", "--no-block", "--", u.name); err != nil {
+			u.a.log.Warn("cannot stop the unit", "unit", u.name, "error", err.Error())
+		}
+	})
+}
+
+// kill kills the unit, and waits for its end.
+func (u *unit) kill() { u.until(func() { u.Signal(true) }) }
+
+// claim makes a unit's name the unit's, until unclaim.
+func (a *Agent) claim(u *unit) error {
 	a.mu.Lock()
-	delete(a.units, unit)
-	a.mu.Unlock()
+	defer a.mu.Unlock()
+	if a.stopping {
+		return errors.New("the runner stops")
+	}
+	if a.units[u.name] != nil {
+		return fmt.Errorf("unit %s runs already", u.name)
+	}
+	a.units[u.name] = u
+	return nil
+}
+
+// unclaim frees the name of a unit that has ended, and marks the unit as done. Both happen at once, so no late signal to
+// the unit reaches the next one of its name.
+func (a *Agent) unclaim(u *unit) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.units, u.name)
+	close(u.done)
 }
 
 // own gives the runner's own name of a unit that runs now and that this runner started. A name that the gateway sent
@@ -99,8 +138,11 @@ func (a *Agent) unclaim(unit string) {
 func (a *Agent) own(unit string) (string, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	name, ok := a.units[unit]
-	return name, ok
+	u, ok := a.units[unit]
+	if !ok {
+		return "", false
+	}
+	return u.name, true
 }
 
 // kill sends a signal to a unit that this runner started.
@@ -110,17 +152,6 @@ func (a *Agent) kill(name, sig string) error {
 		return errNoUnit
 	}
 	return runner.Systemctl(a.cfg.Systemctl, "kill", "--signal=SIG"+sig, "--", unit)
-}
-
-// stopUnit stops a unit without waiting, such as when its stream ends before the unit.
-func (a *Agent) stopUnit(name string) {
-	unit, ok := a.own(name)
-	if !ok {
-		return
-	}
-	if err := runner.Systemctl(a.cfg.Systemctl, "stop", "--no-block", "--", unit); err != nil {
-		a.log.Warn("cannot stop the unit", "unit", unit, "error", err.Error())
-	}
 }
 
 // serverUnit is the unit of a session's server, or of a kind's probe. Its name comes from the runner's session, not
@@ -139,6 +170,15 @@ func (a *Agent) start(w http.ResponseWriter, r *http.Request) {
 		a.refuse(w, http.StatusBadRequest, err)
 		return
 	}
+	if req.Probe {
+		// One probe at a time: the unit and the folders of the last one are gone before the next one starts.
+		select {
+		case a.probing <- struct{}{}:
+			defer func() { <-a.probing }()
+		case <-r.Context().Done():
+			return
+		}
+	}
 	s, err := a.newSession(req)
 	if err != nil {
 		a.refuse(w, http.StatusBadRequest, err)
@@ -154,35 +194,41 @@ func (a *Agent) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	argv, env := s.place(req.Client, req.Probe).Expand(s.server.Command, s.server.Env)
-	stdout, out := io.Pipe()
+	// The unit writes to the pipe itself, so its end does not wait for a stream that takes its output.
+	stdout, out, err := os.Pipe()
+	if err != nil {
+		a.refuse(w, http.StatusServiceUnavailable, err)
+		return
+	}
 	name := serverUnit(s, req.Probe)
 	u, stdin, err := a.startUnit(a.unitSpec(s, name, limits, req.Grace, argv, env, req.Locked), true, out,
 		&lineWriter{emit: func(line string) { a.log.Info("unit stderr", "unit", name, "line", logtext.Clean(line)) }})
+	_ = out.Close() // The unit has its own copy now.
 	if err != nil {
+		_ = stdout.Close()
 		a.refuse(w, http.StatusConflict, err)
 		return
 	}
-	sio := &serverIO{unit: u, stdin: stdin, out: make(chan []byte, outLines)}
-	go readLines(stdout, sio.out)
+	sio := newServerIO(u, stdin)
+	a.mu.Lock()
+	a.servers[s.id] = sio
+	a.mu.Unlock()
 	go func() {
-		<-u.done // Wait has copied all of the output.
+		defer func() { _ = stdout.Close() }()
+		_ = eachLine(stdout, sio.put)
+		<-u.done
 		// The server goes first: once the gateway sees the output end, no stream can take the server again.
 		a.mu.Lock()
 		if a.servers[s.id] == sio {
 			delete(a.servers, s.id)
 		}
 		a.mu.Unlock()
-		_ = out.Close()
+		close(sio.out)
 	}()
 	grace := time.Duration(a.cfg.ReconnectGrace)
 	if req.Probe {
-		grace = 0 // Nobody takes a probe again.
-	} else {
-		a.mu.Lock()
-		a.servers[s.id] = sio
-		a.mu.Unlock()
+		grace = 0 // Nobody takes a probe again: endSession ends it.
 	}
-	sio.take()
 	a.serveIO(w, r, sio, grace)
 }
 
@@ -190,7 +236,7 @@ func (a *Agent) start(w http.ResponseWriter, r *http.Request) {
 func (a *Agent) serveIO(w http.ResponseWriter, r *http.Request, sio *serverIO, grace time.Duration) {
 	if sio.serve(w, r) {
 		a.log.Warn("a server's stream broke; the server waits for a new one", "unit", sio.unit.name, "grace", grace.String())
-		sio.release(grace, func() { a.stopUnit(sio.unit.name) })
+		sio.release(grace)
 		return
 	}
 	<-sio.unit.done

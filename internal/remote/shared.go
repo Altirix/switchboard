@@ -139,7 +139,7 @@ func (a *Agent) build(w http.ResponseWriter, r *http.Request) {
 		a.refuse(w, http.StatusConflict, err)
 		return
 	}
-	stop := context.AfterFunc(r.Context(), func() { u.Signal(true) })
+	stop := context.AfterFunc(r.Context(), u.kill)
 	<-u.done
 	stop()
 	w.Header().Set("Content-Type", "application/json")

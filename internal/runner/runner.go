@@ -96,7 +96,7 @@ func Lockable(log *slog.Logger, work string, paths []string) []string {
 		switch {
 		case !strings.HasPrefix(p, work+"/"):
 			log.Warn("a locked path is outside the working folder", "path", logtext.Clean(p))
-		case strings.ContainsAny(p, " \t:\"'\\"):
+		case strings.ContainsAny(p, " \t\r:\"'\\"):
 			log.Warn("a locked path has a character that systemd reads in a list of paths", "path", logtext.Clean(p))
 		default:
 			out = append(out, p)
@@ -144,10 +144,11 @@ var hardening = []string{
 }
 
 // UnitArgs gives the arguments of systemd-run for a unit. The state folder is an empty tmpfs in the unit, with the
-// session folder bound in, writable, and the read-only folders bound in when they exist.
+// session folder bound in, writable, and the read-only folders bound in when they exist. systemd leaves a $ in the
+// command as it is: a value of a template, such as a sample's name, may hold one.
 func UnitArgs(u UnitSpec) []string {
 	args := []string{
-		"--pipe", "--quiet", "--collect", "--service-type=exec", "--unit=" + u.Unit, "--slice=" + Slice,
+		"--pipe", "--quiet", "--collect", "--expand-environment=no", "--service-type=exec", "--unit=" + u.Unit, "--slice=" + Slice,
 		"--working-directory=" + u.Workdir,
 		"--property=User=" + u.User, "--property=Group=" + u.Group,
 		"--property=TemporaryFileSystem=" + u.StateDir, "--property=BindPaths=" + u.SessionDir,

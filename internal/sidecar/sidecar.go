@@ -148,9 +148,8 @@ func (p *proc) waitSocket(ctx context.Context, path string, timeout time.Duratio
 	defer cancel()
 	tick := time.NewTicker(pollEvery)
 	defer tick.Stop()
-	var d net.Dialer
 	for {
-		if c, err := d.DialContext(ctx, "unix", path); err == nil {
+		if c, err := Dial(ctx, path); err == nil {
 			_ = c.Close()
 			return nil
 		}
@@ -162,6 +161,29 @@ func (p *proc) waitSocket(ctx context.Context, path string, timeout time.Duratio
 		case <-tick.C:
 		}
 	}
+}
+
+// oPath is O_PATH of Linux: it opens the file itself, not what is behind it.
+const oPath = 0x200000
+
+// Dial connects to a sidecar's socket. The processes of the session can write in the socket's folder, and the caller
+// may be root. So Dial opens the file without following a link, checks that it is a socket, and connects to the file
+// that it opened: a link that takes its place, before or after the check, leads to no other socket of the host.
+func Dial(ctx context.Context, path string) (net.Conn, error) {
+	fd, err := syscall.Open(path, oPath|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	defer func() { _ = syscall.Close(fd) }()
+	var st syscall.Stat_t
+	if err := syscall.Fstat(fd, &st); err != nil {
+		return nil, err
+	}
+	if st.Mode&syscall.S_IFMT != syscall.S_IFSOCK {
+		return nil, fmt.Errorf("%s is not a socket", path)
+	}
+	var d net.Dialer
+	return d.DialContext(ctx, "unix", fmt.Sprintf("/proc/self/fd/%d", fd))
 }
 
 func exitErr(err error) error {
