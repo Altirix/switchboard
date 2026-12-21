@@ -43,21 +43,18 @@ func (c *Capability) folderOf(smp store.Sample) string {
 	return base + smp.Name + "/"
 }
 
-// folders gives the records folders in a work tree. With withBase, the base folder of a template is in the list too,
-// for the records without a sample.
-func (c *Capability) folders(root *os.Root, withBase bool) []string {
+// folders gives the records folders in a work tree. The base folder of a template is not one: it holds only the
+// records without a sample.
+func (c *Capability) folders(root *os.Root) []string {
 	base, templated := gateway.RecordsBase(c.cfg.Dir)
 	if !templated {
 		return []string{c.cfg.Dir}
 	}
-	var out []string
-	if withBase {
-		out = append(out, base)
-	}
 	entries, err := fs.ReadDir(root.FS(), cleanDir(base))
 	if err != nil {
-		return out
+		return nil
 	}
+	var out []string
 	for _, e := range entries {
 		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
 			out = append(out, base+e.Name()+"/")
@@ -108,7 +105,7 @@ func (c *Capability) Started(ctx context.Context, s *gateway.Session) {
 		return
 	}
 	defer root.Close()
-	for _, dir := range c.folders(root, false) {
+	for _, dir := range c.folders(root) {
 		if _, err := root.Stat(dir + MergedFile); err != nil {
 			continue
 		}

@@ -80,7 +80,7 @@ func (c *Capability) reduceAll(ctx context.Context, s *gateway.Session, write bo
 	}
 	defer root.Close()
 	var out []folderResult
-	for _, dir := range c.folders(root, false) {
+	for _, dir := range c.folders(root) {
 		f, err := reduceFolder(root, dir, ownerOf(unitList), known, write)
 		if err != nil {
 			return nil, err
@@ -252,7 +252,7 @@ func (c *Capability) pick(ctx context.Context, s *gateway.Session, id string) (f
 	defer root.Close()
 	var p *records.Record
 	dir := ""
-	for _, d := range c.folders(root, false) {
+	for _, d := range c.folders(root) {
 		list, _, err := read(root, d, known)
 		if err != nil {
 			return false, err
