@@ -142,7 +142,7 @@ func (m *Manager) Units(ctx context.Context, p gateway.Project) ([]units.Unit, e
 		for _, s := range samples {
 			in = append(in, units.Sample{Name: s.Name, SHA256: s.SHA256})
 		}
-		list = append(list, units.ForSamples(in, *k.Units.Samples)...)
+		list = slices.Concat(list, units.ForSamples(in, *k.Units.Samples)) // Every caller shares the discovered list.
 	}
 	return list, nil
 }

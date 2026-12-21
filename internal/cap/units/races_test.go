@@ -1,10 +1,12 @@
 package units
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -75,6 +77,30 @@ func TestAFailedReadOfThePlanIsNotKept(t *testing.T) {
 	}
 	if again != nil || !slices.Contains(ids(list), "sheet:power") {
 		t.Errorf("after git works again = %v, %v", ids(list), again)
+	}
+}
+
+func TestEachCallerGetsAListOfItsOwn(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.pushPlan(`{"units":[{"id":"sheet:power","paths":["boards/main/power.kicad_sch"]}]}`)
+	e.open()
+	first, err := e.cap.m.Units(t.Context(), app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ids(first)
+	_, _, err = e.cap.m.store.Put("app", "other.bin", "owner", strings.NewReader("other"))
+	if err := errors.Join(err, e.cap.m.store.Delete("app", "fw.bin")); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := e.cap.m.Units(t.Context(), app); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := ids(first); !slices.Equal(got, want) {
+		t.Errorf("a second call changed the first list from %v to %v", want, got)
 	}
 }
 
