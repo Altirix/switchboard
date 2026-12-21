@@ -49,6 +49,10 @@ const (
 	PathView = "/v1/view"
 	// PathBind makes a path read only, or writable again, in each unit of a session. The body is a BindRequest.
 	PathBind = "/v1/bind"
+	// PathPause stops the processes of a session's units while the gateway reads the session's files. The header
+	// HeaderPause holds the PauseRequest. The answer starts once they are stopped, and they go on when the request's body
+	// ends. Then the body of the answer is pauseHeld: without it, they did not stand still to the end.
+	PathPause = "/v1/pause"
 	// PathBuild runs a build and answers when it ends, with a BuildResult. The body is a BuildRequest. When the
 	// gateway cancels the request, the runner kills the build.
 	PathBuild = "/v1/build"
@@ -59,6 +63,7 @@ const (
 	HeaderStart = "Switchboard-Start"
 	HeaderUnit  = "Switchboard-Unit"
 	HeaderView  = "Switchboard-View"
+	HeaderPause = "Switchboard-Pause"
 )
 
 // MinToken is the shortest token, in characters.
@@ -157,6 +162,14 @@ type BindRequest struct {
 	Path     string `json:"path"`
 	ReadOnly bool   `json:"readOnly,omitempty"`
 }
+
+// PauseRequest names the session of PathPause. A shared runner only.
+type PauseRequest struct {
+	Session string `json:"session"`
+}
+
+// pauseHeld is the answer of PathPause after a pause that held until the gateway ended it.
+const pauseHeld = "held"
 
 // BuildRequest runs a builder of a kind for a project, in the build folder of ID. A shared runner only. The runner
 // takes the builder's command from its own config, and checks each var.

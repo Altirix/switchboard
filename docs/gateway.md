@@ -1182,7 +1182,9 @@ With the runner, a server cannot write the units that its session does not hold.
 
 A path that a held unit also covers stays open. The runner refuses a path outside the session's work folder. It does not bind a link, because systemd follows it. A path that is not there is not locked.
 
-Without the runner, the server runs as the gateway's user, and only the first and third layers apply.
+A save needs the server to stand still. git looks at each file, and then opens it by its name. A server could swap in a link in between, and git would read a file of the gateway's user. So the runner freezes the session's units while git reads the files, with `systemctl freeze`. The save fails when they do not freeze. No unit of the session starts in that time.
+
+Without the runner, the server runs as the gateway's user. Only the first and third layers apply, and a save does not stop the server.
 
 ### 11.5 Records
 

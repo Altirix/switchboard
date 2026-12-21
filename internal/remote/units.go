@@ -189,6 +189,11 @@ func (a *Agent) start(w http.ResponseWriter, r *http.Request) {
 		// A probe is one server: its sidecars and folders go when it ends.
 		defer a.endSession(s.id, true, req.Grace)
 	}
+	started, err := s.start(r.Context())
+	if err != nil {
+		return
+	}
+	defer started()
 	if err := a.startSidecars(r.Context(), s, req, limits); err != nil {
 		a.refuse(w, http.StatusServiceUnavailable, err)
 		return
@@ -204,6 +209,7 @@ func (a *Agent) start(w http.ResponseWriter, r *http.Request) {
 	u, stdin, err := a.startUnit(a.unitSpec(s, name, limits, req.Grace, argv, env, req.Locked), true, out,
 		&lineWriter{emit: func(line string) { a.log.Info("unit stderr", "unit", name, "line", logtext.Clean(line)) }})
 	_ = out.Close() // The unit has its own copy now.
+	started()
 	if err != nil {
 		_ = stdout.Close()
 		a.refuse(w, http.StatusConflict, err)

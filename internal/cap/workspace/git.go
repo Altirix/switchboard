@@ -215,7 +215,8 @@ func (c *Capability) clone(ctx context.Context, s *gateway.Session, cache string
 // repository when it is a submodule of the index, and that process reads the session's config, which can name a
 // command to run. So add leaves out the submodules of the index, and the other commands do not read the work tree. A
 // session cannot change a submodule: the gate refuses one too.
-func commit(ctx context.Context, g gitx.Git, work, ref, message string) (string, error) {
+func commit(ctx context.Context, s *gateway.Session, g gitx.Git, ref, message string) (string, error) {
+	work := s.Workdir()
 	index, err := g.Run(ctx, work, "ls-files", "--stage", "-z")
 	if err != nil {
 		return "", err
@@ -226,7 +227,11 @@ func commit(ctx context.Context, g gitx.Git, work, ref, message string) (string,
 			paths = append(paths, ":(top,exclude,literal)"+path)
 		}
 	}
-	if _, err := g.RunInput(ctx, work, nil, strings.NewReader(strings.Join(paths, "\x00")), "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+	// git looks at each file and then opens it by its name, so the session must not swap in a link in between.
+	if err := s.Paused(ctx, func(ctx context.Context) error {
+		_, err := g.RunInput(ctx, work, nil, strings.NewReader(strings.Join(paths, "\x00")), "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul")
+		return err
+	}); err != nil {
 		return "", err
 	}
 	head, err := g.RevParse(ctx, work, ref)
@@ -264,7 +269,7 @@ func (c *Capability) commitAndPublish(ctx context.Context, s *gateway.Session, m
 	branch, published := st.Branch, st.Published
 	st.mu.Unlock()
 	msg := fmt.Sprintf("%s\n\nSwitchboard-Session: %s\nSwitchboard-Client: %s\n", message, s.ID(), s.Client())
-	head, err := commit(ctx, c.repo(s), s.Workdir(), "refs/heads/"+branch, msg)
+	head, err := commit(ctx, s, c.repo(s), "refs/heads/"+branch, msg)
 	if err != nil {
 		return "", false, err
 	}

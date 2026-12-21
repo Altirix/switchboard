@@ -35,7 +35,12 @@ type session struct {
 	// A probe is never shared.
 	shared bool
 
+	// starting is held while a unit of the session starts, and while the session is paused: no unit starts in a pause.
+	starting chan struct{}
+
 	mu sync.Mutex
+	// endPause ends the pause of the session, or is nil.
+	endPause context.CancelFunc
 	// workdir is the working folder that the session's last start named, or "" for its folder's work.
 	workdir  string
 	sidecars *sidecar.Group
@@ -111,7 +116,7 @@ func (a *Agent) newSession(r StartRequest) (*session, error) {
 	s := &session{
 		id: id, project: project, kind: kind, k: k, endpoint: endpoint, server: server, dir: dir, sockets: runner.SocketDir(a.cfg.StateDir, id),
 		shared: shared, workdir: r.Workdir,
-		subs: map[chan SidecarLine]struct{}{}, ended: make(chan struct{}),
+		starting: make(chan struct{}, 1), subs: map[chan SidecarLine]struct{}{}, ended: make(chan struct{}),
 	}
 	if err := a.makeFolders(s); err != nil {
 		return nil, err
@@ -317,6 +322,7 @@ func (a *Agent) endSession(id string, remove bool, grace time.Duration) {
 	if s == nil {
 		return
 	}
+	s.resume() // A unit that stands still cannot end.
 	if remove && server != nil {
 		server.end()
 	}

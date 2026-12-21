@@ -276,7 +276,7 @@ The git directory of a session clone is not in the work tree (decided after an a
 
 1. The clone is made with `--separate-git-dir`. The git directory is `<state>/projects/<p>/private/<id>/git`.
 2. The gateway deletes the `.git` file that clone writes in the work tree. The session sees files, not a repository.
-3. Every gateway command in the clone sets `GIT_DIR` and `GIT_WORK_TREE`. Git then reads no `.git` in the work tree.
+3. Every gateway command in the clone sets `GIT_DIR` and `GIT_WORK_TREE`. Git then takes no `.git` in the work tree for the repository of the session. A save also starts no git in a repository that the session makes in a folder.
 4. Before each command, the gateway checks that both folders are real folders, not symbolic links.
 5. The private directory is outside `sessions/<id>`, so the session unit does not see it (section 13.1).
 

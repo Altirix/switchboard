@@ -230,6 +230,7 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("POST "+PathView, a.view)
 	if a.cfg.Shared {
 		mux.HandleFunc("POST "+PathBind, a.bind)
+		mux.HandleFunc("POST "+PathPause, a.pause)
 		mux.HandleFunc("POST "+PathBuild, a.build)
 	}
 	return mux

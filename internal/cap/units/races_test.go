@@ -176,3 +176,22 @@ func TestAClaimDuringTheStartOfTheServerOpensItsUnitLater(t *testing.T) {
 		t.Errorf("the gateway counts boards/main/ as open, but no bind ran: %v, %v", srv.have, err)
 	}
 }
+
+// The server of a session must not swap a file for a link while git reads it.
+func TestASaveStopsTheServerWhileGitReadsTheFiles(t *testing.T) {
+	t.Parallel()
+	e := newEnvWith(t, false, true)
+	sid := e.open()
+	e.mcp.OK("app", sid, "write", `{"path":"boards/io/x.txt","content":"x"}`)
+
+	out := e.mcp.OK("app", sid, "workspace_save", `{"message":"a board"}`)
+
+	files, err := filepath.Glob(filepath.Join(e.fake, "switchboard-*.service.freezer"))
+	if err != nil || len(files) != 1 || !strings.Contains(out, "Saved") {
+		t.Fatalf("save = %q; the units that stopped are %v, %v", out, files, err)
+	}
+	b, err := os.ReadFile(files[0])
+	if err != nil || strings.Join(strings.Fields(string(b)), " ") != "freeze thaw" {
+		t.Errorf("the server's unit got %q, %v", b, err)
+	}
+}
