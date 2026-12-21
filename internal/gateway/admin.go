@@ -225,7 +225,7 @@ func (s *Server) Live(project string) int { return s.Drained(project).Live }
 type AuditEntry struct {
 	Time  time.Time `json:"ts"`
 	Actor string    `json:"actor"`
-	// User is the user that the edge verified for the actor, such as the subject of an OAuth token.
+	// User is the user of the actor's OAuth token, as the hub's check found it.
 	User    string `json:"user,omitempty"`
 	Project string `json:"project,omitempty"`
 	Session string `json:"session,omitempty"`
