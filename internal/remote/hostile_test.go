@@ -155,3 +155,18 @@ func TestRunnersRefusalCannotForgeALogLine(t *testing.T) {
 		t.Fatalf("err = %q, want the refusal on one line", err)
 	}
 }
+
+// The unit of session "relay" would have the name of the relay's service. The runner must not take that name for a unit
+// of its own, or the gateway could stop the service through it.
+func TestASessionWhoseUnitWouldBeAServiceOfTheHostIsRefused(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	for _, id := range []string{"gateway", "Relay", "runner"} {
+		req := sessionReq("web")
+		req.Session = id
+
+		if _, err := r.start(req); err == nil || !strings.Contains(err.Error(), "is not valid") {
+			t.Errorf("session %s: err = %v", id, err)
+		}
+	}
+}

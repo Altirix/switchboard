@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -74,10 +75,14 @@ var (
 // ValidName reports whether s may name a runner or a kind: 1 to 63 of a-z, 0-9 and -, not starting with -.
 func ValidName(s string) bool { return nameRE.MatchString(s) }
 
+// services are the ids that are no session ids, in lower case: the unit of such a session would have the name of a
+// service of Switchboard, such as switchboard-relay.service, and a signal to the unit would reach the service.
+var services = []string{"gateway", "relay", "runner"}
+
 // sessionID gives s when it is a session id, for a path or a log line. The gateway sent it: the check is here again,
 // where it becomes a folder's name, and the cleaning keeps a log line whole whatever a later change lets through.
 func sessionID(s string) (string, bool) {
-	if !sessionRE.MatchString(s) {
+	if !sessionRE.MatchString(s) || slices.Contains(services, strings.ToLower(s)) {
 		return "", false
 	}
 	return logtext.Clean(s), true
