@@ -162,6 +162,12 @@ func TestCheck(t *testing.T) {
 		{name: "a .gitmodules is refused", policy: func(p *Policy) { p.AllPaths = true }, update: func(u *Update) { u.Paths = []string{".gitmodules"} }, want: InfraPath},
 		{name: "a GitLab CI file is refused", policy: func(p *Policy) { p.AllPaths = true }, update: func(u *Update) { u.Paths = []string{".gitlab-ci.yml"} }, want: InfraPath},
 		{
+			name:   "a link in place of .github is refused",
+			policy: func(p *Policy) { p.AllPaths = true },
+			update: func(u *Update) { u.Paths, u.Symlinks = []string{".github"}, []Symlink{{Path: ".github", Target: "ci"}} },
+			want:   InfraPath,
+		},
+		{
 			name:   "a folder that only starts like .github passes",
 			policy: func(p *Policy) { p.AllPaths = true },
 			update: func(u *Update) { u.Paths = []string{".github-notes/x", "docs/.github/x"} },
