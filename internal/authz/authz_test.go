@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -448,6 +449,49 @@ func TestAnUpdateKeepsTheRule(t *testing.T) {
 
 	if !errors.Is(err, ErrInvalid) || members != nil || profiles != nil || !errors.Is(errNone, ErrNoScope) {
 		t.Errorf("update = %v %v %v, of no scope %v", members, profiles, err, errNone)
+	}
+}
+
+// onceHosts runs then in the first read of a host's facts.
+type onceHosts struct {
+	fakeHosts
+	then func()
+}
+
+func (h *onceHosts) Facts(host string) Facts {
+	if then := h.then; then != nil {
+		h.then = nil
+		then()
+	}
+	return h.fakeHosts.Facts(host)
+}
+
+func TestAChangeDuringAnUpdateIsNotLost(t *testing.T) {
+	t.Parallel()
+	r := newIdentityRig(t, hosts())
+	r.create(t, "s", []Member{app})
+	r.users(t, "s", false, "alice", "mallory")
+	var wg sync.WaitGroup
+	revoke := func() {
+		if _, err := r.Update(t.Context(), "s", Edit{Users: &[]string{"alice"}}); err != nil {
+			t.Error(err)
+		}
+	}
+	// The second change comes while the first is checked. It runs at once when it can, and else after the first.
+	r.cfg.Hosts = &onceHosts{hosts(), func() {
+		if r.book.mu.TryLock() {
+			r.book.mu.Unlock()
+			revoke()
+			return
+		}
+		wg.Go(revoke)
+	}}
+
+	_, err := r.Update(t.Context(), "s", Edit{Profiles: &[]string{"docs"}})
+	wg.Wait()
+
+	if sc, _ := r.Get("s"); err != nil || !slices.Equal(sc.Users, []string{"alice"}) || !slices.Equal(sc.Profiles, []string{"docs"}) {
+		t.Errorf("scope = %+v, %v, want the user removed and the profile added", sc, err)
 	}
 }
 
