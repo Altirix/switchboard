@@ -6,31 +6,39 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/units"
 )
 
-// locksKey keeps the binds that a session's server sees now, as binds.
-const locksKey = "units.locks"
+// server is the binds that a session's server sees now. mu makes one change at a time: two calls of a session can run
+// at once, and a server can start meanwhile.
+type server struct {
+	mu   sync.Mutex
+	have binds
+}
 
 // Locked gives the paths of the units that the session does not hold. The runner binds them read only when the
 // server starts (docs/design.md, section 9.4, layer 2). A unit that the session holds inside one of them opens at
 // the first call.
 func (c *Capability) Locked(ctx context.Context, s *gateway.Session) []string {
+	v, _ := c.servers.LoadOrStore(s.ID(), &server{})
+	srv, _ := v.(*server)
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
 	want, err := c.wantBinds(ctx, s)
 	if err != nil {
 		s.Log().Error("units: cannot list the units to lock", "error", err.Error())
 	}
-	have := binds{}
+	srv.have = binds{}
 	for p, w := range want {
 		if !w {
-			have[p] = false
+			srv.have[p] = false
 		}
 	}
-	s.SetValue(locksKey, have)
-	return slices.Sorted(maps.Keys(have))
+	return slices.Sorted(maps.Keys(srv.have))
 }
 
 // wantBinds gives the binds that the session's claims ask for.
@@ -109,9 +117,6 @@ type step struct {
 // folder hides the binds below it.
 func plan(have, want binds) []step {
 	have = maps.Clone(have)
-	if have == nil {
-		have = binds{}
-	}
 	keys := slices.Collect(maps.Keys(want))
 	for p := range have {
 		if _, ok := want[p]; !ok {
@@ -130,23 +135,28 @@ func plan(have, want binds) []step {
 }
 
 // reconcile brings the server's binds in line with the session's claims, before a call reaches the server: a claim
-// on touch opens its unit, and a release or a broken claim locks it.
+// on touch opens its unit, and a release or a broken claim locks it. Without a running server it does nothing: the
+// binds of the next one come from Locked.
 func (c *Capability) reconcile(ctx context.Context, s *gateway.Session) error {
+	v, _ := c.servers.Load(s.ID())
+	srv, ok := v.(*server)
+	if !ok {
+		return nil
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if s.State() != gateway.StateBound {
+		return nil // SetWritable would do nothing, so the binds stay as Locked gave them.
+	}
 	want, err := c.wantBinds(ctx, s)
 	if err != nil {
 		return err
 	}
-	old, _ := s.Value(locksKey).(binds)
-	have := maps.Clone(old)
-	if have == nil {
-		have = binds{}
-	}
-	defer func() { s.SetValue(locksKey, have) }()
-	for _, st := range plan(old, want) {
+	for _, st := range plan(srv.have, want) {
 		if err := s.SetWritable(ctx, []string{st.path}, st.writable); err != nil {
 			return fmt.Errorf("the runner could not bind %s to the claims of this session: %w", st.path, err)
 		}
-		have.bind(st.path, st.writable)
+		srv.have.bind(st.path, st.writable)
 	}
 	return nil
 }

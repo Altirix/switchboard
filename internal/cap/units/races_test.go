@@ -150,3 +150,27 @@ func TestASessionThatEndedClaimsNothing(t *testing.T) {
 		t.Errorf("claim = %v; claims that nobody frees = %+v, %v", err, held, readErr)
 	}
 }
+
+// A claim can come while the session's first server starts, after the runner got the paths to lock. The unit must
+// open at the next call.
+func TestAClaimDuringTheStartOfTheServerOpensItsUnitLater(t *testing.T) {
+	t.Parallel()
+	e := newEnvWith(t, false, true)
+	e.open() // makes the project's cache, so that it has units
+	a := e.mcp.Open("app", "")
+	s, ok := e.srv.LiveSession("app", a)
+	if !ok {
+		t.Fatal("the session is not live")
+	}
+	if locked := e.cap.Locked(t.Context(), s); !slices.Contains(locked, "boards/main/") {
+		t.Fatalf("locked at the start = %v", locked)
+	}
+	e.mcp.OK("app", a, "claim_unit", `{"unit":"board:main"}`)
+
+	err := e.cap.CheckCall(t.Context(), s, "whoami", nil)
+
+	v, _ := e.cap.servers.Load(a)
+	if srv := v.(*server); err != nil || srv.have.writable("boards/main/x") {
+		t.Errorf("the gateway counts boards/main/ as open, but no bind ran: %v, %v", srv.have, err)
+	}
+}

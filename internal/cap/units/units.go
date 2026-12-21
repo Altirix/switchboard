@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/Altirix/switchboard/internal/cap/kit"
@@ -39,6 +40,8 @@ type Capability struct {
 	// relay keeps the relay's reports when the kind's pushes go through the relay, or is nil. release_unit then
 	// waits for the push.
 	relay *relaycap.Book
+	// servers holds the binds of each session's server, as *server by session id.
+	servers sync.Map
 }
 
 // New gives the capability's factory. Every kind shares the manager m.
@@ -572,6 +575,7 @@ func (c *Capability) Prepare(ctx context.Context, s *gateway.Session) error {
 // Release frees the session's units. A parked session keeps them for ParkedFor, so no one else changes its
 // files before its work is pushed.
 func (c *Capability) Release(s *gateway.Session) {
+	c.servers.Delete(s.ID())
 	ctx := s.Context()
 	parked := s.Parked()
 	err := c.m.with(ctx, s.Project().Name, func(t *Table) (bool, error) {
