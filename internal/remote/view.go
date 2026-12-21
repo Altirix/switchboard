@@ -44,6 +44,8 @@ func (a *Agent) view(w http.ResponseWriter, r *http.Request) {
 		a.refuse(w, http.StatusBadGateway, fmt.Errorf("sidecar %s of session %s: %w", req.Sidecar, req.Session, err))
 		return
 	}
+	// The end of the stream closes the socket: a sidecar that keeps its side open must not hold the connection.
+	defer context.AfterFunc(r.Context(), func() { _ = sock.Close() })()
 	defer func() { _ = sock.Close() }()
 	rc := http.NewResponseController(w)
 	w.WriteHeader(http.StatusOK)
