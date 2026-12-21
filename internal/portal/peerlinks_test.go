@@ -2,9 +2,12 @@ package portal
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/Altirix/switchboard/internal/gateway"
 )
 
 func TestTheDownloadsOfAPeersPagesGiveThePeersFiles(t *testing.T) {
@@ -58,4 +61,17 @@ func TestAPeersResourcesPageKeepsTheColourOfEachProject(t *testing.T) {
 	if strings.Count(table, `class="swatch s1"`) != 1 || strings.Count(table, `class="swatch`) != 1 {
 		t.Error("the table does not show the colour of app, or shows one for idle")
 	}
+}
+
+func TestAPeersPageLinksToTheHubsEndpointsPage(t *testing.T) {
+	t.Parallel()
+	metrics, _ := fakeMetrics(t, map[string]string{metricUp: ""})
+	peer := httptest.NewServer(hostileAnswer(pageType, `{"status":200,"name":"notfound","title":"x","endpoints":false,"data":"x"}`))
+	t.Cleanup(peer.Close)
+	hub := newEnvWith(t, func(c *gateway.PortalListener) {
+		c.Endpoints = &gateway.PortalEndpoints{MetricsURL: metrics.URL}
+		c.Peers = map[string]gateway.PortalPeer{"rea": {URL: peer.URL, TokenFile: hubToken(t, "a-hub-token-of-enough-characters")}}
+	})
+
+	contains(t, hub.get("/rea/kinds", http.StatusOK), `<a href="/endpoints">Endpoints</a>`)
 }

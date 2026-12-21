@@ -26,7 +26,8 @@ const (
 )
 
 // pageData is a page as data: what render would show, without the parts of the hub's own (the user, the form token
-// and the host switch). The hub does not read Host: it knows the peer's name.
+// and the host switch). The hub does not read Host, as it knows the peer's name, or Endpoints, as that page is the
+// hub's own.
 type pageData struct {
 	Status    int             `json:"status"`
 	Name      string          `json:"name"`
@@ -117,7 +118,7 @@ func (p *Portal) pageHTML(r *http.Request, pe *peer, pd pageData, data any) (*by
 	v := p.view(r, pd.Title, pd.Nav, data)
 	v.Host, v.CSRF = pe.name, p.peerToken(v.User, pe)
 	v.Samples, v.Units, v.Changes, v.Branches = pd.Samples, pd.Units, pd.Changes, pd.Branches
-	v.Evidence, v.Views, v.Endpoints = pd.Evidence, pd.Views, pd.Endpoints
+	v.Evidence, v.Views = pd.Evidence, pd.Views
 	page, err := p.html(pd.Name, v)
 	if err != nil {
 		return nil, refusedAnswerError{"page " + pd.Name + " that the hub cannot make: " + err.Error()}
