@@ -73,7 +73,8 @@ func (p *Portal) endpoints(ctx context.Context) endpointsRead {
 	if !c.last.At.IsZero() && now.Sub(c.last.At) < endpointsTTL {
 		return c.last
 	}
-	ctx, cancel := context.WithTimeout(ctx, endpointsTimeout)
+	// The next viewers get this read too, so it goes on when this viewer leaves.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endpointsTimeout)
 	defer cancel()
 	list, err := p.readEndpoints(ctx)
 	c.last = endpointsRead{List: list, At: now}
