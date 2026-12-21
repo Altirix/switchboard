@@ -215,7 +215,7 @@ func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.URL.Path, r.URL.RawPath = "/api/"+rest, ""
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		if status, err := p.checkChange(w, r, u); err != nil {
+		if status, err := p.checkChange(w, r, p.token(u)); err != nil {
 			http.Error(w, "Refused: "+err.Error(), status)
 			return
 		}
@@ -266,8 +266,8 @@ const maxForm = 1 << 20
 // checkChange is the CSRF defence: the Origin, or else the Referer, must be the portal's own, and a change must
 // carry the X-Portal-Request header (API) or the form token (pages). A page form other than the upload must be a
 // URL-encoded body of at most maxForm, which it reads whole, so that no handler reads a part of it. It gives the
-// status of a refusal.
-func (p *Portal) checkChange(w http.ResponseWriter, r *http.Request, u string) (int, error) {
+// status of a refusal. token is the form token that a page must send.
+func (p *Portal) checkChange(w http.ResponseWriter, r *http.Request, token string) (int, error) {
 	src := r.Header.Get("Origin")
 	if src == "" {
 		src = r.Header.Get("Referer")
@@ -298,7 +298,7 @@ func (p *Portal) checkChange(w http.ResponseWriter, r *http.Request, u string) (
 		tok = cmp.Or(tok, r.PostFormValue("csrf"))
 	}
 	// A change through the hub was checked by the hub, with its own form token.
-	if !viaHub(r.Context()) && !hmac.Equal([]byte(tok), []byte(p.token(u))) {
+	if !viaHub(r.Context()) && !hmac.Equal([]byte(tok), []byte(token)) {
 		return http.StatusForbidden, errors.New("the form is old or from another site. Reload the page and try again")
 	}
 	return 0, nil
@@ -308,7 +308,7 @@ func (p *Portal) checkChange(w http.ResponseWriter, r *http.Request, u string) (
 // with its own form token. The peer trusts the hub.
 func (p *Portal) servePeer(w http.ResponseWriter, r *http.Request, u string, pe *peer) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		if status, err := p.checkPeerChange(w, r, u, pe); err != nil {
+		if status, err := p.checkPeerChange(w, r, p.peerToken(u, pe), pe); err != nil {
 			http.Error(w, "Refused: "+err.Error(), status)
 			return
 		}
@@ -323,14 +323,14 @@ func (p *Portal) servePeer(w http.ResponseWriter, r *http.Request, u string, pe 
 
 // checkPeerChange is checkChange for a change of a peer's page or API through the hub. It checks the request as if
 // it were for this portal's own path, then gives the peer the form that it read.
-func (p *Portal) checkPeerChange(w http.ResponseWriter, r *http.Request, u string, pe *peer) (int, error) {
+func (p *Portal) checkPeerChange(w http.ResponseWriter, r *http.Request, token string, pe *peer) (int, error) {
 	rest := strings.TrimPrefix(r.URL.Path, "/"+pe.name)
 	own := r.Clone(r.Context())
 	own.URL.Path, own.URL.RawPath = "/"+p.cfg.Host+rest, ""
 	if after, ok := strings.CutPrefix(rest, "/api/"); ok {
 		own.URL.Path = "/api/" + after
 	}
-	status, err := p.checkChange(w, own, u)
+	status, err := p.checkChange(w, own, token)
 	if err == nil && own.PostForm != nil {
 		body := own.PostForm.Encode()
 		r.Body, r.ContentLength = io.NopCloser(strings.NewReader(body)), int64(len(body))
@@ -356,6 +356,11 @@ func (p *Portal) token(u string) string {
 	m.Write([]byte(u))
 	return hex.EncodeToString(m.Sum(nil))
 }
+
+// peerToken is the form token of a user on the pages of a peer. The peer chooses what such a page shows, so its forms
+// can change nothing but that peer: the hub and each other peer refuse this token. A user holds no control character,
+// so no user's own token is the same.
+func (p *Portal) peerToken(u string, pe *peer) string { return p.token(u + "\x00" + pe.name) }
 
 func (p *Portal) audit(r *http.Request, e gateway.AuditEntry) {
 	e.Actor = user(r.Context())

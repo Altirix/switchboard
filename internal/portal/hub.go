@@ -601,7 +601,7 @@ func (p *Portal) fromPeer(pe *peer, resp *http.Response) error {
 		return refusedAnswerError{"an answer of no valid type"}
 	case media == pageType:
 		h.Set("Content-Security-Policy", pageCSP(p.peerFrames(pe)))
-		return p.renderPeerPage(resp)
+		return p.renderPeerPage(pe, resp)
 	case !inertTypes[media]:
 		return refusedAnswerError{"an answer of the type " + media}
 	}
