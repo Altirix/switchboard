@@ -463,6 +463,55 @@ func TestTheProxySecretIsMadeOnceAndKept(t *testing.T) {
 	}
 }
 
+func TestProxiesThatStartTogetherGetOneSecret(t *testing.T) {
+	t.Parallel()
+	s := Store{Dir: filepath.Join(t.TempDir(), "auth")}
+	if err := s.Save("lab", Profile{ClientID: "cli"}); err != nil {
+		t.Fatal(err)
+	}
+
+	secrets := make([]string, 16)
+	var wg sync.WaitGroup
+	for i := range secrets {
+		wg.Go(func() { secrets[i], _ = s.ProxySecret("lab") })
+	}
+	wg.Wait()
+
+	if slices.Sort(secrets); secrets[0] == "" || len(slices.Compact(secrets)) != 1 {
+		t.Errorf("secrets = %q, want one for all", secrets)
+	}
+}
+
+func TestANewSignInOutlivesARefreshOfTheOldOne(t *testing.T) {
+	t.Parallel()
+	s := Store{Dir: filepath.Join(t.TempDir(), "auth")}
+	if err := s.Save("lab", Profile{ClientID: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		// The test holds the lock and writes, as a refresh does.
+		unlock, err := s.lock("lab")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if err := s.Save("lab", Profile{ClientID: "new"}); err != nil {
+				t.Error(err)
+			}
+		})
+		if err := s.write("lab", Profile{ClientID: "old"}); err != nil {
+			t.Error(err)
+		}
+		unlock()
+		wg.Wait()
+
+		if p, err := s.Load("lab"); err != nil || p.ClientID != "new" {
+			t.Fatalf("profile = %+v, %v, want the new sign-in", p, err)
+		}
+	}
+}
+
 func TestAFolderThatOthersCanReadIsRefused(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "open")
