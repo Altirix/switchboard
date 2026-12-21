@@ -16,7 +16,7 @@ let
     {
       systemd.services.smoke-page = {
         wantedBy = [ "multi-user.target" ];
-        serviceConfig.ExecStart = "${lib.getExe pkgs.python3} -m http.server 8099 --directory ${www}";
+        serviceConfig.ExecStart = "${lib.getExe pkgs.python3} -m http.server 8099 --bind :: --directory ${www}";
       };
     };
   # An address outside the private ranges (RFC 5737), in place of one on the internet.
