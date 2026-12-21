@@ -159,6 +159,10 @@ with subtest("a save reaches the remote through the relay"):
     assert "Saved" in call(sid, "workspace_save", {"message": "add a"})
     machine.wait_until_succeeds("git --git-dir=/srv/remote.git rev-parse --verify agent/vm", timeout=60)
     assert remote_file("agent/vm", "a.txt") == "one"
+    # The gateway made this file. With the runner, the server is another user, and writes it through its group.
+    call(sid, "write", {"path": "README", "content": "changed"})
+    call(sid, "workspace_save", {"message": "change README"})
+    machine.wait_until_succeeds("git --git-dir=/srv/remote.git show agent/vm:README | grep -qx changed", timeout=60)
 
 with subtest("the server reaches its sidecar"):
     assert call(sid, "dial", {}) == ("switchboard-server" if RUNNER else "switchboard"), call(sid, "dial", {})
@@ -178,6 +182,20 @@ if RUNNER:
         machine.succeed(f"systemctl is-active switchboard-{handle(sid).lower()}.service")
         machine.succeed(f"systemctl is-active switchboard-sidecar-{handle(sid).lower()}-engine.service")
 
+    with subtest("the runner: the units' group is not the gateway's, and opens only the files of the projects"):
+        for unit in [f"switchboard-{handle(sid).lower()}", f"switchboard-sidecar-{handle(sid).lower()}-engine"]:
+            got = machine.succeed(f"systemctl show -p Group --value {unit}.service").strip()
+            assert got == "switchboard-units", (unit, got)
+        assert machine.succeed("id -Gn switchboard-server").split() == ["switchboard-units"]
+        work = f"/var/lib/switchboard/projects/app/sessions/{handle(sid)}/work"
+        assert "group:switchboard-units:rw" in machine.succeed(f"getfacl -cp {work}/README")
+        # The runner makes the folders sock and probe for the units.
+        got = machine.succeed(
+            "cd /var/lib/switchboard && find . \\( -path ./projects -o -path ./sock -o -path ./probe \\) -prune "
+            "-o -type f -perm /060 -print"
+        ).strip()
+        assert got == "", got
+
     with subtest("the runner: each unit has its own processes, so it cannot open another unit's /proc/<pid>/root"):
         seen = json.loads(call(sid, "look", {"path": "/proc"}))
         pids = sorted(int(n) for n in seen["names"] if n.isdigit())
@@ -194,7 +212,7 @@ if RUNNER:
             "import socket; s = socket.socket(socket.AF_UNIX)\n"
             "try: s.connect('/run/switchboard-gateway/runner.sock'); print('open')\nexcept PermissionError: print('denied')"
         )
-        unit_user = "setpriv --reuid=switchboard-server --regid=switchboard --clear-groups"
+        unit_user = "setpriv --reuid=switchboard-server --regid=switchboard-units --clear-groups"
         got = machine.succeed(f"{unit_user} {PYTHON} -c \"{probe}\"").strip()
         assert got == "denied", f"a server's user reached the runner socket: {got}"
         machine.fail("test -e /run/switchboard-runner/runner.sock")

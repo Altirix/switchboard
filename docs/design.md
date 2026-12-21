@@ -1230,6 +1230,8 @@ owner to check "I reviewed all N files" before Accept, and the audit records it.
 | Session from session (same project) | New: one transient unit per session. Each sees only its own `sessions/<id>`, the shared read-only mounts, and nothing else. Per-session socket for git. Own `PrivateTmp`. Same user is acceptable because the mounts hide the others and each unit has its own PID namespace (`PrivatePIDs`). Without it, a process could open `/proc/<pid>/root` of another unit of the same user. Per-session `DynamicUser` is an option if this is not enough. |
 | Session from gateway state | The store, `db`, `audit` and other sessions are not in the session's mount namespace. Nor is the session's own private directory, with its git directory and recovery records. |
 | Session from the key | Deploy keys are on the key VM, behind the sync user. Neither the session nor the gateway reads them. |
+| Gateway files from a session | The units have the group `switchboard-units`, not the gateway's own group (0.9). An ACL on `projects` shares the files there. The setgid bit cannot: `RestrictSUIDSGID` makes a copy of a folder with that bit fail in a unit. |
+| Local network from a kind that reads the web | On the gateway's host, such a kind runs as a user of its own (0.9). The firewall refuses that user the private networks and the host's own services. The owner can allow it for each kind. |
 | Gateway from root | Gateway is unprivileged. The runner (root) takes only validated, small requests. |
 | VM hardening | The `hardening.nix` set (`ProtectSystem=strict`, no capabilities, `RestrictNamespaces`) applies to every session unit. |
 

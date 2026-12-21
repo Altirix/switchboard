@@ -122,6 +122,7 @@ pkgs.testers.runNixOSTest {
       };
 
       environment.systemPackages = [
+        pkgs.acl
         pkgs.git
         pkgs.curl
         pkgs.jq
