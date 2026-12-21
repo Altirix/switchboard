@@ -209,6 +209,51 @@ func (c *Capability) clone(ctx context.Context, s *gateway.Session, cache string
 	return c.repo(s).RunSteps(ctx, work, head, []string{"remote", "remove", "origin"}, []string{"config", "gc.auto", "0"})
 }
 
+// commit commits every change of the work tree to ref, and gives the commit of ref. With no change it makes none.
+//
+// The session can make a git repository inside its work tree. git add, status and commit start a git process in such a
+// repository when it is a submodule of the index, and that process reads the session's config, which can name a
+// command to run. So add leaves out the submodules of the index, and the other commands do not read the work tree. A
+// session cannot change a submodule: the gate refuses one too.
+func commit(ctx context.Context, g gitx.Git, work, ref, message string) (string, error) {
+	index, err := g.Run(ctx, work, "ls-files", "--stage", "-z")
+	if err != nil {
+		return "", err
+	}
+	paths := []string{"."}
+	for entry := range strings.SplitSeq(index, "\x00") {
+		if meta, path, _ := strings.Cut(entry, "\t"); strings.HasPrefix(meta, "160000 ") {
+			paths = append(paths, ":(top,exclude,literal)"+path)
+		}
+	}
+	if _, err := g.RunInput(ctx, work, nil, strings.NewReader(strings.Join(paths, "\x00")), "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+		return "", err
+	}
+	head, err := g.RevParse(ctx, work, ref)
+	if err != nil {
+		return "", err
+	}
+	_, err = g.Run(ctx, work, "diff", "--cached", "--quiet", "--ignore-submodules=none")
+	if !gitx.IsExit(err, 1) { // 1 means that the index has a change.
+		return head, err
+	}
+	tree, err := g.Run(ctx, work, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	args := []string{"commit-tree", "-F", "-"}
+	if head != "" {
+		args = append(args, "-p", head)
+	}
+	id, err := g.RunInput(ctx, work, nil, strings.NewReader(message), append(args, strings.TrimSpace(tree))...)
+	if err != nil {
+		return "", err
+	}
+	id = strings.TrimSpace(id)
+	_, err = g.Run(ctx, work, "update-ref", ref, id, head)
+	return id, err
+}
+
 // commitAndPublish commits every change in the work tree, then moves the branch in the cache to the new commit.
 // The move only fast-forwards. It gives the branch's commit and whether the cache changed.
 func (c *Capability) commitAndPublish(ctx context.Context, s *gateway.Session, message string) (string, bool, error) {
@@ -218,21 +263,8 @@ func (c *Capability) commitAndPublish(ctx context.Context, s *gateway.Session, m
 	st.mu.Lock()
 	branch, published := st.Branch, st.Published
 	st.mu.Unlock()
-	work, g := s.Workdir(), c.repo(s)
-	if _, err := g.Run(ctx, work, "add", "--all"); err != nil {
-		return "", false, err
-	}
-	status, err := g.Run(ctx, work, "status", "--porcelain=v1", "--untracked-files=no")
-	if err != nil {
-		return "", false, err
-	}
-	if strings.TrimSpace(status) != "" {
-		msg := fmt.Sprintf("%s\n\nSwitchboard-Session: %s\nSwitchboard-Client: %s\n", message, s.ID(), s.Client())
-		if _, err := g.Run(ctx, work, "commit", "--quiet", "--no-verify", "--cleanup=verbatim", "-m", msg); err != nil {
-			return "", false, err
-		}
-	}
-	head, err := g.RevParse(ctx, work, "refs/heads/"+branch)
+	msg := fmt.Sprintf("%s\n\nSwitchboard-Session: %s\nSwitchboard-Client: %s\n", message, s.ID(), s.Client())
+	head, err := commit(ctx, c.repo(s), s.Workdir(), "refs/heads/"+branch, msg)
 	if err != nil {
 		return "", false, err
 	}
