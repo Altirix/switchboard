@@ -51,7 +51,7 @@ switchboard gateway -config /etc/switchboard/gateway.json
 
 The gateway writes JSON log lines to standard error. SIGTERM or SIGINT ends every session, then the process.
 
-At start, the gateway runs the server of each kind once. It also runs each endpoint's own server, see section 3.2. It reads the server's capabilities and tools, then stops it. This is the probe. When a probe fails, the gateway does not start.
+At start, the gateway runs the server of each kind once. It also runs each endpoint's own server, see section 3.2. It reads the server's capabilities and tools, then stops it. This is the probe. When a probe fails, the gateway does not start. With a runner, the gateway starts first, and probes the kinds of the runner each time it connects. See section 16.1.
 
 ### 2.1 Check a config
 
@@ -312,7 +312,7 @@ The sockets are in `<stateDir>/sock/<session>`. A socket path can have at most 1
 
 Some programs find each other only through `/tmp`. For example, an X client finds the X server at `/tmp/.X11-unix/X<n>`. A headed browser and its Xvnc display need the same `/tmp`. With `"sharedTmp": true`, the units of one session share one `/tmp`:
 
-- The gateway makes `<stateDir>/sock/<session>/tmp` with mode `1770`, for the gateway's group.
+- The runner makes `<stateDir>/sock/<session>/tmp` with mode `1770`, for the units' group.
 - The runner binds it at `/tmp` and `/var/tmp` in the server's unit and in each sidecar's unit.
 - The units of other sessions do not see it.
 - The folder goes when the session ends.
@@ -735,7 +735,7 @@ In NixOS, set `view.web = "${pkgs.novnc}/share/webapps/novnc"`. The gateway chec
 websockify --unix-listen=<socket> --unix-listen-mode=0660 --unix-target=<Xvnc socket>
 ```
 
-websockify needs no `--web`, because the portal serves the files. Its socket mode is 0600 by default. Set 0660, so that the gateway's group can connect.
+websockify needs no `--web`, because the portal serves the files. Its socket mode is 0600 by default. Set 0660, so that the gateway can connect through the units' group.
 
 The portal serves the folder `/<host>/views/<kind>/<session>/display/` of each session:
 
@@ -761,7 +761,7 @@ section 12.7). The hub uses `portal.viewWeb`, else the `view.web` of its first k
 sets `portal.viewWeb` to the files of noVNC. Only the WebSocket goes on to the peer. Without a folder, a peer's
 display page says what to set.
 
-With the runner, the sidecar runs as the servers' user, in the group of the gateway. Without the runner, the sidecar runs as the gateway's user. When the sidecar does not answer, the WebSocket gets "Bad Gateway".
+With the runner, the sidecar runs as the servers' user, in the group of the units. Without the runner, the sidecar runs as the gateway's user. When the sidecar does not answer, the WebSocket gets "Bad Gateway".
 
 #### Render views
 
@@ -1409,7 +1409,7 @@ The fields are those of section 16, with these changes:
 | `name` | `local` | Only the shared runner has this name. The gateway's `runners.remote` cannot use it. |
 | `certSha256`, `caFile`, `insecure` | None | Not allowed. A unix socket has no TLS. |
 | `stateDir` | Required | The gateway's `stateDir` |
-| `group` | Required | The group of each server. Use the gateway's group. |
+| `group` | Required | The group of each server. Use a group of its own that the gateway's user is in, not the gateway's main group. |
 | `kinds.<name>.user` | Required | The user of this kind's servers. It cannot be root or the gateway's user. |
 | `kinds.<name>.cache`, `kinds.<name>.view` | None | The `command` and `env` of the cache's builder, and of a render view's builder. Only a shared runner has them. |
 
@@ -1508,7 +1508,7 @@ At the slice's `MemoryMax`, the kernel first takes back cache. When that is not 
 
 - A killed server makes its session broken. Calls get error -32002. `workspace_restart` starts a new server in a new unit.
 - A killed sidecar stays stopped until the session's server starts again. Then it starts again too.
-- A killed build gives a `failed` cache entry. A killed probe stops the gateway's start (section 2).
+- A killed build gives a `failed` cache entry. A killed probe leaves the kind without tools until the runner connects again.
 
 The journal has the kernel's message and the name of the unit, such as with `journalctl -k -g oom`.
 

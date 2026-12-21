@@ -999,7 +999,8 @@ in
 
         # The runner runs as root, so it can start units as another user. It dials the gateway's socket, opens no port,
         # and sets each unit's user, limits and mounts from this config (docs/design.md, section 6.5). It starts after
-        # the gateway, so it stops after it: the gateway stops its sessions through the runner first.
+        # the gateway, as the gateway's start makes the state folder and the socket. So it stops first, and stops its
+        # units. The gateway then runs the end path of each session.
         services.${runnerUnit} = {
           description = "Switchboard runner";
           wantedBy = [ "multi-user.target" ];

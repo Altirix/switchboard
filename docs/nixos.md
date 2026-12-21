@@ -161,7 +161,7 @@ The runner starts each session's server in a transient systemd unit of its own. 
 | `runner.slice.cpuQuota` | None | The `CPUQuota` of `switchboard.slice`, such as `400%` for four CPUs |
 | `runner.firewall` | `true` | The units' users cannot connect to the gateway's ports on this host. It needs nftables or the NixOS firewall. |
 
-The gateway listens on `/run/switchboard-gateway/runner.sock`. Only the user `switchboard` and root may enter that folder. The runner dials the socket as root, so root listens on no socket. The unit `switchboard-runner-token` makes a new token for the runner at each boot. The gateway and the runner each get it as a credential. The runner starts after the gateway, and stops after it. The runner checks each request against its config. The config comes from the module, not from the gateway. The runner then starts the unit `switchboard-<session>.service`:
+The gateway listens on `/run/switchboard-gateway/runner.sock`. Only the user `switchboard` and root may enter that folder. The runner dials the socket as root, so root listens on no socket. The unit `switchboard-runner-token` makes a new token for the runner at each boot. The gateway and the runner each get it as a credential. The runner starts after the gateway, and stops before it. A stopping runner stops its units. The gateway then commits and pushes the work of each session. The runner checks each request against its config. The config comes from the module, not from the gateway. The runner then starts the unit `switchboard-<session>.service`:
 
 - The server runs as the user of its kind, not as the user `switchboard`.
 - The state directory is an empty tmpfs. The server sees only its own session folder and the samples, read only.
