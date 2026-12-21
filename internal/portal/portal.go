@@ -17,6 +17,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -193,6 +194,10 @@ func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.scopes.ServeHTTP(w, r)
 		return
 	}
+	if !viaHub && !p.ownName(r.Host) {
+		http.Error(w, "The portal does not answer to this host name. Its owner can add the name to portal.publicNames.", http.StatusMisdirectedRequest)
+		return
+	}
 	u := strings.TrimSpace(r.Header.Get(HeaderUser))
 	if u == "" || len(u) > 200 || strings.ContainsFunc(u, func(c rune) bool { return c < ' ' || c == 0x7f }) {
 		http.Error(w, "No signed-in user. The edge must set "+HeaderUser+".", http.StatusUnauthorized)
@@ -238,6 +243,19 @@ func pageCSP(frames []string) string {
 		csp += "; frame-src " + strings.Join(frames, " ")
 	}
 	return csp
+}
+
+// ownName reports whether a request's Host names the portal: a name of portal.publicNames, the name in mcpBase,
+// localhost or an IP address. A site that points its own name at the portal (DNS rebinding) always sends that name,
+// so a page of it never counts as the portal's own.
+func (p *Portal) ownName(host string) bool {
+	u := url.URL{Host: host}
+	name := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if _, err := netip.ParseAddr(name); err == nil || name == "localhost" || slices.Contains(p.cfg.PublicNames, name) {
+		return true
+	}
+	base, err := url.Parse(p.cfg.MCPBase)
+	return err == nil && name != "" && name == strings.ToLower(base.Hostname())
 }
 
 func (p *Portal) fromEdge(r *http.Request) bool { return gateway.FromPrefixes(r, p.trusted) }

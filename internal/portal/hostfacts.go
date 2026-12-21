@@ -15,16 +15,11 @@ import (
 // This file is what the hub knows of each host's projects. The scopes read it for their rule and the edge's check
 // (internal/authz).
 
-// HostProject is a project of a host, with what the scope rule needs.
+// HostProject is a project of a host. What its kind reads and holds is not here: the hub takes that from its own
+// config (facts).
 type HostProject struct {
 	Name string `json:"name"`
 	Kind string `json:"kind"`
-	// Pushes is true when the project's kind pushes to git through the relay. Data is true when its kind holds the
-	// owner's private data.
-	Pushes bool `json:"pushes,omitempty"`
-	Data   bool `json:"data,omitempty"`
-	// Web is true when the project's kind reads the web. An older gateway sends none.
-	Web bool `json:"web,omitempty"`
 	// Live counts the project's live sessions, Parked its parked ones, and Max is its session limit. An
 	// older gateway sends none of them, so Max is 0.
 	Live   int `json:"live,omitempty"`
@@ -36,25 +31,14 @@ type HostProject struct {
 	RelayKnown bool                   `json:"relayKnown,omitempty"`
 }
 
-// localProjects gives this gateway's projects for the scope rule.
-func (p *Portal) localProjects() []HostProject {
-	projects := p.srv.Projects()
-	out := make([]HostProject, 0, len(projects))
-	for _, pr := range projects {
-		k := p.kind(pr.Kind)
-		out = append(out, HostProject{Name: pr.Name, Kind: pr.Kind, Pushes: k.Has("relay"), Data: k.Data, Web: k.Web, Max: pr.MaxSessions})
-	}
-	return out
-}
-
-// hostProjects gives this gateway's projects for the hub: the scope rule's facts, and the sessions and relay state
-// that the overview shows.
+// hostProjects gives this gateway's projects for the hub, with the sessions and relay state that the overview shows.
 func (p *Portal) hostProjects(ctx context.Context) []HostProject {
-	out := p.localProjects()
-	for i := range out {
+	projects := p.srv.Projects()
+	out := make([]HostProject, len(projects))
+	for i, pr := range projects {
+		st := p.srv.Drained(pr.Name)
 		hp := &out[i]
-		st := p.srv.Drained(hp.Name)
-		hp.Live, hp.Parked = st.Live, st.Parked
+		*hp = HostProject{Name: pr.Name, Kind: pr.Kind, Live: st.Live, Parked: st.Parked, Max: pr.MaxSessions}
 		if p.usesRelay(hp.Kind) {
 			rs, ok := p.opt.Relay.State(ctx, hp.Name)
 			hp.Relay, hp.RelayKnown = &rs, ok
@@ -85,17 +69,16 @@ func (h hubHosts) Peers() []string { return slices.Collect(maps.Keys(h.p.peers()
 
 func (h hubHosts) Facts(host string) authz.Facts { return h.p.facts(host) }
 
-// facts gives what the hub knows of a host.
+// facts gives what the hub knows of a host. What a kind reads and holds, and the prefix, come from the hub's own
+// config, also for a peer: a peer runs hostile samples, so the hub takes only the names of its projects and kinds.
 func (p *Portal) facts(host string) authz.Facts {
-	byName := func(list []HostProject) map[string]authz.Project {
-		m := make(map[string]authz.Project, len(list))
-		for _, hp := range list {
-			m[hp.Name] = authz.Project{Kind: hp.Kind, Pushes: hp.Pushes, Data: hp.Data, Web: hp.Web}
-		}
-		return m
-	}
+	projects := map[string]authz.Project{}
 	if host == p.cfg.Host {
-		return authz.Facts{Known: true, Projects: byName(p.localProjects()), Prefix: mcpPrefix(p.cfg.MCPBase, host)}
+		for _, pr := range p.srv.Projects() {
+			k := p.kind(pr.Kind)
+			projects[pr.Name] = authz.Project{Kind: pr.Kind, Pushes: k.Has("relay"), Data: k.Data, Web: k.Web}
+		}
+		return authz.Facts{Known: true, Projects: projects, Prefix: mcpPrefix(p.cfg.MCPBase, host)}
 	}
 	pe := p.peers()[host]
 	if pe == nil {
@@ -103,6 +86,9 @@ func (p *Portal) facts(host string) authz.Facts {
 	}
 	pe.mu.Lock()
 	defer pe.mu.Unlock()
-	// The prefix is the hub's own, not the mcpBase that the peer reports.
-	return authz.Facts{Known: !pe.contact.IsZero(), Projects: byName(pe.info.Projects), Prefix: pe.prefix}
+	for _, hp := range pe.info.Projects {
+		k, declared := pe.kinds[hp.Kind]
+		projects[hp.Name] = authz.Project{Kind: hp.Kind, Pushes: k.Pushes, Data: k.Data, Web: k.Web, Undeclared: !declared}
+	}
+	return authz.Facts{Known: !pe.contact.IsZero(), Projects: projects, Prefix: pe.prefix}
 }

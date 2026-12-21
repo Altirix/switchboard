@@ -29,9 +29,6 @@
   projects: []{
     name: string
     kind: string
-    pushes (omitempty): bool
-    data (omitempty): bool
-    web (omitempty): bool
     live (omitempty): int
     parked (omitempty): int
     max (omitempty): int

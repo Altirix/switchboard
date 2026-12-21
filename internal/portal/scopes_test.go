@@ -656,6 +656,44 @@ func TestThePeersEdgePathComesFromTheHubsConfig(t *testing.T) {
 	checkIs(t, own, http.StatusOK)
 }
 
+func TestWhatAPeersKindReadsAndHoldsComesFromTheHubsConfig(t *testing.T) {
+	t.Parallel()
+	// Arrange: a kind of the hub's config, and one that the config does not name. The peer's config says that notes
+	// holds no data.
+	token := hubToken(t, "a-hub-token-of-enough-characters")
+	rea := newEnvWith(t, func(c *gateway.PortalListener) {
+		c.Host = "rea"
+		c.Hub = &gateway.PortalHub{Address: "127.0.0.1", TokenFile: token}
+	})
+	hub := newEnvWith(t, func(c *gateway.PortalListener) {
+		c.Peers = map[string]gateway.PortalPeer{"rea": {URL: rea.web.URL, TokenFile: token, Kinds: map[string]gateway.PeerKind{
+			"code": {Web: true}, "notes": {Data: true}, "browser": {},
+		}}}
+	})
+	rea.addProject("fw", "code")
+	rea.addProject("fw2", "re")
+	hub.portal.PollPeers(t.Context())
+	scope := func(name string, projects ...string) string {
+		var members []string
+		for _, p := range projects {
+			members = append(members, `{"host":"rea","project":"`+p+`"}`)
+		}
+		return `{"name":"` + name + `","members":[` + strings.Join(members, ",") + `]}`
+	}
+
+	// Act and assert
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/scopes", scope("clear", "fw", "browser"))
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/scopes", scope("alone", "fw2"))
+	for name, c := range map[string]struct{ body, want string }{
+		"web and data by the hub's config": {scope("s", "fw", "notes"), "project rea/notes holds your data"},
+		"a kind the config does not name":  {scope("s", "fw", "fw2"), "set portal.peers.rea.kinds.re"},
+	} {
+		if status, body := hub.api(http.MethodPost, "/api/v1/scopes", c.body); status != http.StatusBadRequest || !strings.Contains(body, c.want) {
+			t.Errorf("%s = %d %s, want 400 with %q", name, status, body, c.want)
+		}
+	}
+}
+
 func TestAProjectAddedThroughTheHubsFormShowsItsKey(t *testing.T) {
 	t.Parallel()
 	token := hubToken(t, "a-hub-token-of-enough-characters")

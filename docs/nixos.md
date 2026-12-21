@@ -31,6 +31,7 @@ This document tells you how to run the gateway and the relay on NixOS. The flake
       portal = {
         listen = "127.0.0.1:8413";
         trustedProxies = [ "127.0.0.1" ];
+        publicNames = [ "portal.example" ];
       };
       kinds.firmware = {
         capabilities = [ "workspace" "relay" ];

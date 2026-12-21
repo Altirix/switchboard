@@ -86,7 +86,7 @@ func TestUserEdges(t *testing.T) {
 		"": http.StatusUnauthorized, "a b": http.StatusOK, "a\x1fb": http.StatusUnauthorized, "a\x7fb": http.StatusUnauthorized, "a~b": http.StatusOK,
 	} {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/kinds", nil)
-		r.RemoteAddr = "127.0.0.1:5000"
+		r.RemoteAddr, r.Host = "127.0.0.1:5000", "localhost"
 		r.Header.Set(HeaderUser, user)
 		w := httptest.NewRecorder()
 		e.portal.ServeHTTP(w, r)

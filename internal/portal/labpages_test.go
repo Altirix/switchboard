@@ -136,7 +136,7 @@ func TestHostAPIGivesTheSessionsAndRelayOfEachProject(t *testing.T) {
 
 	page := e.get("/api/v1/host", http.StatusOK)
 
-	contains(t, page, `{"name":"fw","kind":"flaky","pushes":true,"live":1,"max":3,"relay":{}}`)
+	contains(t, page, `{"name":"fw","kind":"flaky","live":1,"max":3,"relay":{}}`)
 }
 
 func TestHostsPageCountsItsGateways(t *testing.T) {

@@ -114,6 +114,9 @@ type peer struct {
 	// takes it from its own config, never from the mcpBase that the peer reports: a peer runs hostile samples, and
 	// could else claim any path behind the edge for the scopes that hold its projects.
 	prefix string
+	// kinds are what the hub's config says of the peer's kinds: portal.peers.<name>.kinds. A host added in the portal
+	// has none.
+	kinds map[string]gateway.PeerKind
 
 	mu      sync.Mutex
 	info    HostInfo
@@ -146,6 +149,7 @@ func (p *Portal) hubOf(ctx context.Context, cfg *gateway.PortalListener) error {
 			return err
 		}
 		peers[name] = p.newPeer(name, c.URL, "", token)
+		peers[name].kinds = c.Kinds
 		if c.Prefix != "" {
 			peers[name].prefix = c.Prefix
 		}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -28,6 +29,9 @@ type PortalListener struct {
 	// MCPBase is the address that agents use for this gateway, such as "https://edge.example/rea". The portal shows
 	// <MCPBase>/<project>/mcp.
 	MCPBase string `json:"mcpBase,omitempty"`
+	// PublicNames are the host names that browsers use for the portal at the edge, such as "portal.example". The
+	// portal refuses a request for another name, except the name in MCPBase, localhost and an IP address.
+	PublicNames []string `json:"publicNames,omitempty"`
 	// SignOutURL is the edge's sign-out address.
 	SignOutURL string `json:"signOutURL,omitempty"`
 	// Hub, on a peer, is the gateway whose portal shows this one (docs/design.md, section 12.7).
@@ -96,6 +100,20 @@ type PortalPeer struct {
 	// Prefix is the path of the peer's MCP addresses at the edge, such as "/lab". The default is "/<name>". The
 	// edge's check opens the paths of the peer's projects only under it, whatever mcpBase the peer reports.
 	Prefix string `json:"prefix,omitempty"`
+	// Kinds say what the peer's kinds read and hold, by kind, for the rule of scopes. The hub never takes this from
+	// the peer. A kind that is not here can be in a scope, but not with anything that reads the web, holds the
+	// owner's data or pushes to git.
+	Kinds map[string]PeerKind `json:"kinds,omitempty"`
+}
+
+// PeerKind is what the hub's config says of a kind of a peer.
+type PeerKind struct {
+	// Web marks a kind whose servers read untrusted content from the web.
+	Web bool `json:"web,omitempty"`
+	// Data marks a kind that holds the owner's private data.
+	Data bool `json:"data,omitempty"`
+	// Pushes marks a kind that pushes to git through the relay.
+	Pushes bool `json:"pushes,omitempty"`
 }
 
 // CheckPrefix checks the edge path of a peer: "/" and a clean path, with no "/" at the end.
@@ -144,6 +162,9 @@ func (p *PortalListener) Prefixes() ([]netip.Prefix, error) { return ParsePrefix
 // reservedHosts are the first parts of the portal's own paths, so a host cannot use them.
 var reservedHosts = []string{"api", "static", "hosts", "endpoints", "scopes"}
 
+// hostName is a host name at the edge, in lower case.
+var hostName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
+
 func (p *PortalListener) complete(stateDir string) error {
 	if p.Listen == "" || len(p.TrustedProxies) == 0 {
 		return errors.New("portal: listen and trustedProxies are required")
@@ -158,6 +179,9 @@ func (p *PortalListener) complete(stateDir string) error {
 		return fmt.Errorf("portal: host %q: use 1 to 63 of a-z, 0-9 and -, but not %s", p.Host, strings.Join(reservedHosts, " or "))
 	}
 	p.MCPBase = strings.TrimSuffix(p.MCPBase, "/")
+	if i := slices.IndexFunc(p.PublicNames, func(name string) bool { return !hostName.MatchString(name) }); i >= 0 {
+		return fmt.Errorf("portal: publicNames: %q is not a host name in lower case, without a scheme, port or path", p.PublicNames[i])
+	}
 	if p.HostTokenDir == "" {
 		p.HostTokenDir = filepath.Join(stateDir, "host-tokens")
 	}
@@ -248,16 +272,32 @@ func (p *PortalListener) checkHub() error {
 		if err := CheckPeerName(name, p.Host); err != nil {
 			return fmt.Errorf("portal: peer %q: %w", name, err)
 		}
-		if err := CheckPeerURL(peer.URL); err != nil {
+		if err := peer.check(); err != nil {
 			return fmt.Errorf("portal: peer %s: %w", name, err)
 		}
-		if !filepath.IsAbs(peer.TokenFile) {
-			return fmt.Errorf("portal: peer %s: an absolute tokenFile is required", name)
+	}
+	return nil
+}
+
+// check checks a peer of the config, other than its name.
+func (peer *PortalPeer) check() error {
+	if err := CheckPeerURL(peer.URL); err != nil {
+		return err
+	}
+	if !filepath.IsAbs(peer.TokenFile) {
+		return errors.New("an absolute tokenFile is required")
+	}
+	if peer.Prefix != "" {
+		if err := CheckPrefix(peer.Prefix); err != nil {
+			return err
 		}
-		if peer.Prefix != "" {
-			if err := CheckPrefix(peer.Prefix); err != nil {
-				return fmt.Errorf("portal: peer %s: %w", name, err)
-			}
+	}
+	for kind, k := range peer.Kinds {
+		if !names.Valid(kind) {
+			return fmt.Errorf("kind %q: use 1 to 63 of a-z, 0-9 and -", kind)
+		}
+		if k.Web && (k.Data || k.Pushes) {
+			return fmt.Errorf("kind %s: a kind cannot be web and also have data or pushes", kind)
 		}
 	}
 	return nil
