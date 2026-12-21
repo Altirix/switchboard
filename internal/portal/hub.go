@@ -203,7 +203,7 @@ func (p *Portal) passToPeer(w http.ResponseWriter, r *http.Request, pe *peer) {
 			fmt.Sprintf("The hub cannot call host %s. Fix its token file on the hub: %s.", pe.name, problemText(err)))
 		return
 	}
-	pe.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), peerTokenKey{}, token)))
+	pe.proxy.ServeHTTP(finalAnswer{w}, r.WithContext(context.WithValue(r.Context(), peerTokenKey{}, token)))
 }
 
 // peers gives the hub's peers now. The map never changes: a change of the hosts makes a new one.
@@ -234,12 +234,12 @@ func (p *Portal) hostsOf() []string {
 
 // toPeer passes a request on to a peer, with the hub's token and the hub's hosts. The owner's name stays in its
 // header, which ServeHTTP checked. The Host header stays the edge's, so that the peer's check of the Origin passes.
-// The edge's cookies, such as its sign-in, stay on the hub: a peer needs none, and one that runs hostile samples
-// must not get the owner's sign-in.
+// The edge's other headers, such as the cookie of its sign-in, stay on the hub: a peer needs none, and one that runs
+// hostile samples must not get the owner's sign-in.
 func (p *Portal) toPeer(pe *peer, r *httputil.ProxyRequest) {
 	r.SetURL(pe.base)
 	r.Out.Host = r.In.Host
-	r.Out.Header.Del("Cookie")
+	r.Out.Header = onlyHeaders(r.Out.Header, toPeerHeaders)
 	token, _ := r.In.Context().Value(peerTokenKey{}).([]byte)
 	r.Out.Header.Set("Authorization", "Bearer "+string(token))
 	r.Out.Header.Set(HeaderHub, p.cfg.Host)
@@ -540,16 +540,6 @@ type refusedAnswerError struct{ why string }
 
 func (e refusedAnswerError) Error() string { return e.why }
 
-// peerHeaders are the headers of a peer's answer that the hub passes on. The hub sets the security headers itself,
-// and a peer sets no cookie, CORS, cache clearing, reporting or service worker scope on the portal's origin.
-var peerHeaders = []string{
-	"Accept-Ranges", "Cache-Control", "Content-Disposition", "Content-Encoding", "Content-Length", "Content-Range",
-	"Content-Type", "Date", "ETag", "Last-Modified", "Location", "Retry-After", "Vary", "X-Accel-Buffering",
-}
-
-// socketHeaders are the headers of a peer's switch to a display's WebSocket that the hub passes on.
-var socketHeaders = []string{"Connection", "Date", "Sec-WebSocket-Accept", "Sec-WebSocket-Extensions", "Sec-WebSocket-Protocol", "Upgrade"}
-
 // inertCSP is the policy of each answer of a peer that is not a page: a document of it, such as an SVG opened on its
 // own, runs no script, loads nothing and has an origin of its own.
 const inertCSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'; sandbox"
@@ -568,12 +558,7 @@ func (p *Portal) fromPeer(pe *peer, resp *http.Response) error {
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		keep = socketHeaders
 	}
-	h := make(http.Header, len(keep)+4)
-	for _, k := range keep {
-		if v := resp.Header.Values(k); len(v) > 0 {
-			h[k] = v
-		}
-	}
+	h := onlyHeaders(resp.Header, keep)
 	resp.Header = h
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		return nil
