@@ -304,6 +304,38 @@ func TestRequestsAtTheSameTimeRefreshOnce(t *testing.T) {
 	}
 }
 
+// leaving is a transport whose caller leaves when a request starts.
+type leaving struct {
+	http.RoundTripper
+	leave func()
+}
+
+func (l leaving) RoundTrip(r *http.Request) (*http.Response, error) {
+	l.leave()
+	return l.RoundTripper.RoundTrip(r)
+}
+
+// The provider has used up the old refresh token by then, so the new one must reach the file.
+func TestARefreshIsSavedWhenItsCallerLeaves(t *testing.T) {
+	t.Parallel()
+	p := newProvider(t)
+	now, waits := time.Now(), []time.Duration{}
+	c := p.client(t, &now, &waits)
+	st := Store{Dir: filepath.Join(t.TempDir(), "auth")}
+	if err := st.Save("lab", Profile{Provider: c.Provider, ClientID: "cli", Token: Token{AccessToken: "old", RefreshToken: "r0", Expiry: now}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c.HTTP = &http.Client{Transport: leaving{p.Client().Transport, cancel}}
+
+	_, err := st.Fresh(ctx, c, "lab")
+
+	if saved, _ := st.Load("lab"); err != nil || saved.Token.RefreshToken != "refresh-1" {
+		t.Errorf("saved %+v, %v, want the new refresh token", saved.Token, err)
+	}
+}
+
 func TestARefusedRefreshAsksForANewSignIn(t *testing.T) {
 	t.Parallel()
 	p := newProvider(t)

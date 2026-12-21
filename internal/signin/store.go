@@ -114,7 +114,9 @@ const early = time.Minute
 // saves the new one.
 //
 // One caller refreshes at a time, in this process or another: a provider may take a refresh token only once, and may
-// end the whole sign-in when it sees the token again. The others then find the new token in the file.
+// end the whole sign-in when it sees the token again. The others then find the new token in the file. For the same
+// reason, a refresh goes on when ctx ends, such as when the proxy's client leaves: else the new token would be lost.
+// The timeout of c.HTTP bounds it.
 func (s Store) Fresh(ctx context.Context, c *Client, name string) (string, error) {
 	p, err := s.Load(name)
 	if err != nil || p.Token.lasts(c.Now()) {
@@ -129,7 +131,7 @@ func (s Store) Fresh(ctx context.Context, c *Client, name string) (string, error
 		return p.Token.AccessToken, err
 	}
 	c.Provider, c.ID, c.Scope = p.Provider, p.ClientID, p.Scope
-	if p.Token, err = c.Refresh(ctx, p.Token.RefreshToken); err != nil {
+	if p.Token, err = c.Refresh(context.WithoutCancel(ctx), p.Token.RefreshToken); err != nil {
 		return "", fmt.Errorf("profile %s: %w", name, err)
 	}
 	return p.Token.AccessToken, s.Save(name, p)
