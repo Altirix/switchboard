@@ -57,8 +57,8 @@ func TestAPeersResourcesPageKeepsTheColourOfEachProject(t *testing.T) {
 
 	page := hub.get("/rea/resources", http.StatusOK)
 
-	table := page[:strings.Index(page, "/rea/projects/idle")]
-	if strings.Count(table, `class="swatch s1"`) != 1 || strings.Count(table, `class="swatch`) != 1 {
+	table, _, found := strings.Cut(page, "/rea/projects/idle")
+	if !found || strings.Count(table, `class="swatch s1"`) != 1 || strings.Count(table, `class="swatch`) != 1 {
 		t.Error("the table does not show the colour of app, or shows one for idle")
 	}
 }

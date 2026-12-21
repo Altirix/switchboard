@@ -110,7 +110,6 @@ func TestASidecarGetsAndGivesOnlyTheHeadersOfAWebSocket(t *testing.T) {
 	}
 
 	resp, err := web.Client().Do(req)
-
 	if err != nil {
 		t.Fatal(err)
 	}
