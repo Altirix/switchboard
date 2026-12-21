@@ -411,7 +411,7 @@ func TestTheIdentityScopeIsSbByDefault(t *testing.T) {
 	t.Parallel()
 
 	c, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["127.0.0.1"],
-		"identity":{"tokenFile":"/run/t"}},"kinds":{"p":{"server":{"command":["/bin/x"]}}}}`))
+		"identity":{"issuer":"https://idp.example","audience":"sb","introspectionUrl":"https://idp.example/introspect"}},"kinds":{"p":{"server":{"command":["/bin/x"]}}}}`))
 
 	if err != nil || c.Portal.Identity.Scope != "sb" || c.SessionsPerClientBy != ClientByName {
 		t.Errorf("config = %+v, %v", c.Portal, err)
@@ -447,9 +447,13 @@ func TestABadProfileOrKeyHeaderIsRefused(t *testing.T) {
 		"a path with a query":       `"profiles":{"web":{"paths":["/web/?x=1"]}}`,
 		"a bad key header":          `"keyHeader":"X Key"`,
 		"a key header with DEL":     `"keyHeader":"X-Key\u007f"`,
-		"an identity token in Nix":  `"identity":{"tokenFile":"/nix/store/x-token"}`,
-		"a relative identity token": `"identity":{"tokenFile":"token"}`,
-		"an identity scope with :":  `"identity":{"tokenFile":"/run/t","scope":"sb:x"}`,
+		"an identity scope with :":  `"identity":{"issuer":"https://idp.example","audience":"sb","introspectionUrl":"https://idp.example/introspect","scope":"sb:x"}`,
+		"no issuer":                 `"identity":{"audience":"sb","introspectionUrl":"https://idp.example/introspect"}`,
+		"no audience":               `"identity":{"issuer":"https://idp.example","introspectionUrl":"https://idp.example/introspect"}`,
+		"no introspection address":  `"identity":{"issuer":"https://idp.example","audience":"sb"}`,
+		"tokens in clear":           `"identity":{"issuer":"https://idp.example","audience":"sb","introspectionUrl":"http://192.0.2.9/introspect"}`,
+		"an address with a user":    `"identity":{"issuer":"https://idp.example","audience":"sb","introspectionUrl":"https://u:p@idp.example/introspect"}`,
+		"an address with no host":   `"identity":{"issuer":"https://idp.example","audience":"sb","introspectionUrl":"https:///introspect"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -488,5 +492,16 @@ func TestAConfigWithoutTheEdgeWarnsAtStart(t *testing.T) {
 				t.Errorf("warning = %v, want %v:\n%s", got, tc.warns, log.String())
 			}
 		})
+	}
+}
+
+func TestAnIntrospectionAddressOnThisHostNeedsNoTLS(t *testing.T) {
+	t.Parallel()
+
+	_, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","portal":{"listen":"z","trustedProxies":["127.0.0.1"],
+		"identity":{"issuer":"https://idp.example","audience":"sb","introspectionUrl":"http://[::1]:8443/introspect"}},
+		"kinds":{"p":{"server":{"command":["/bin/x"]}}}}`))
+	if err != nil {
+		t.Errorf("err = %v", err)
 	}
 }

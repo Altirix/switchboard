@@ -46,7 +46,7 @@ type Scope struct {
 	// Added is when each member was added, by Member.String. A read of a peer that started before then does not
 	// remove the member.
 	Added map[string]time.Time `json:"added,omitempty"`
-	// Users may use the scope with a sign-in that the edge verified, by the subject of their token.
+	// Users may use the scope with an OAuth token, by its subject.
 	Users []string `json:"users,omitempty"`
 	// OAuthOnly refuses the key: only Users open the scope.
 	OAuthOnly bool `json:"oauthOnly,omitempty"`

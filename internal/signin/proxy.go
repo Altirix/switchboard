@@ -29,7 +29,7 @@ func Proxy(upstream *url.URL, secret string, token func(context.Context) (string
 			pr.Out.URL.RawPath = ""
 			pr.Out.Host = upstream.Host
 			// The client's own cookies and identity headers never reach the edge. Its Authorization is replaced below.
-			for _, h := range []string{"Cookie", "X-Switchboard-User", "X-Switchboard-Grant", "X-Switchboard-Identity", "X-Switchboard-Scope"} {
+			for _, h := range []string{"Cookie", "X-Switchboard-User", "X-Switchboard-Scope"} {
 				pr.Out.Header.Del(h)
 			}
 		},

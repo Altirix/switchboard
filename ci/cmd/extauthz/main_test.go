@@ -3,14 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"io"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -77,7 +71,7 @@ func TestAnEdgeThatDoesNotStartFails(t *testing.T) {
 	}
 }
 
-// fakeGateway is a small agentgateway for the config that config writes: JWT check, HTTP extAuthz, one backend.
+// fakeGateway is a small agentgateway for the config that config writes: HTTP extAuthz, one backend.
 // leaky keeps the headers of the request where the check's headers must replace them.
 func fakeGateway(leaky bool) testcmd.Func {
 	return func(args []string) int {
@@ -123,16 +117,9 @@ func readConfig(path string) (map[string]string, error) {
 
 func edgeHandler(cfg map[string]string, leaky bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		claims, ok := verify(cfg, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-		if !ok {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
 		check, _ := http.NewRequestWithContext(r.Context(), http.MethodGet, "http://"+cfg["checkHost"]+"/_scope/check", nil)
 		check.Header.Set("X-Original-Uri", r.URL.Path)
-		check.Header.Set("X-Switchboard-Identity", cfg["x-switchboard-identity"])
-		check.Header.Set("X-Switchboard-User", fmt.Sprint(claims["sub"]))
-		check.Header.Set("X-Switchboard-Grant", fmt.Sprint(claims["scope"]))
+		check.Header["Authorization"] = r.Header["Authorization"]
 		resp, err := http.DefaultClient.Do(check)
 		if err != nil {
 			w.WriteHeader(http.StatusBadGateway)
@@ -156,67 +143,6 @@ func edgeHandler(cfg map[string]string, leaky bool) http.HandlerFunc {
 		}}
 		proxy.ServeHTTP(w, r)
 	}
-}
-
-// verify checks an ES256 JWT against the JWKS file, the issuer, the audience and the expiry, and gives its claims.
-func verify(cfg map[string]string, token string) (map[string]any, bool) {
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return nil, false
-	}
-	pub, err := readKey(cfg["file"])
-	if err != nil {
-		return nil, false
-	}
-	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
-	if err != nil || len(sig) != 64 {
-		return nil, false
-	}
-	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	if !ecdsa.Verify(pub, sum[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])) {
-		return nil, false
-	}
-	body, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return nil, false
-	}
-	var claims map[string]any
-	if json.Unmarshal(body, &claims) != nil {
-		return nil, false
-	}
-	exp, _ := claims["exp"].(float64)
-	auds, _ := claims["aud"].(string)
-	return claims, claims["iss"] == cfg["issuer"] && slices.Contains(strings.Split(auds, ","), cfg["audiences"]) &&
-		int64(exp) > time.Now().Unix()
-}
-
-func readKey(path string) (*ecdsa.PublicKey, error) {
-	b, err := readFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var set struct {
-		Keys []struct {
-			X string `json:"x"`
-			Y string `json:"y"`
-		} `json:"keys"`
-	}
-	if err := json.Unmarshal(b, &set); err != nil {
-		return nil, err
-	}
-	if len(set.Keys) != 1 {
-		return nil, fmt.Errorf("jwks: %d keys, want 1", len(set.Keys))
-	}
-	x, err := base64.RawURLEncoding.DecodeString(set.Keys[0].X)
-	if err != nil {
-		return nil, err
-	}
-	y, err := base64.RawURLEncoding.DecodeString(set.Keys[0].Y)
-	if err != nil {
-		return nil, err
-	}
-	raw := append(append([]byte{4}, x...), y...)
-	return ecdsa.ParseUncompressedPublicKey(elliptic.P256(), raw)
 }
 
 // readFile reads a file that run wrote in its folder.
@@ -272,7 +198,7 @@ func TestCasesFindAnEdgeThatChecksNothing(t *testing.T) {
 	}))
 	defer edge.Close()
 
-	fails := cases(t.Context(), edge.URL, rec, func(map[string]any) string { return "token" })
+	fails := cases(t.Context(), edge.URL, rec)
 
 	want := []string{
 		`alice opens her scope: upstream got scope [] user [], want "s" "alice"`,
@@ -281,6 +207,7 @@ func TestCasesFindAnEdgeThatChecksNothing(t *testing.T) {
 		"no token: the request reached the upstream",
 		"a token without sb: status 200, want 401",
 		"a token of another audience: status 200, want 401",
+		"an unknown token: status 200, want 401",
 		"a forged user without a token: the request reached the upstream",
 	}
 	if !slices.Equal(fails, want) {
