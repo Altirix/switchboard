@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,7 +22,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	testcmd.Main(testcmd.Commands{"agentgateway": fakeGateway(false), "agentgateway-leaky": fakeGateway(true)})
+	testcmd.Main(testcmd.Commands{
+		"agentgateway": fakeGateway(false), "agentgateway-leaky": fakeGateway(true), "agentgateway-broken": brokenGateway,
+	})
 	os.Exit(m.Run())
 }
 
@@ -70,6 +73,27 @@ func TestAnEdgeThatDoesNotStartFails(t *testing.T) {
 	if err == nil {
 		t.Fatal("run with no binary gave no error")
 	}
+}
+
+func TestAnEdgeThatIsNeverReadyFailsWithItsLog(t *testing.T) {
+	t.Parallel()
+	bin := filepath.Join(t.TempDir(), "agentgateway-broken")
+	testcmd.Link(t, bin)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	var out bytes.Buffer
+
+	err := run(ctx, bin, &out)
+
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(out.String(), "bad config") {
+		t.Errorf("run: %v, output %q, want a timeout and the edge's log", err, out.String())
+	}
+}
+
+// brokenGateway ends at once.
+func brokenGateway([]string) int {
+	_, _ = fmt.Fprintln(os.Stderr, "bad config")
+	return 1
 }
 
 // TestEachRunHasPortsOfItsOwnAddress stops another run, or another program on 127.0.0.1, from taking a port of this one.
