@@ -135,7 +135,7 @@ table.list tfoot td { border-top: 1px solid var(--border); border-bottom: 0; fon
 /* A time, a state and a value with its unit stay on one line (PD26, docs/portal.md). */
 table.list time, table.list .status { white-space: nowrap; }
 /* A list of names, such as the kinds of a host, keeps room for a few names a line. */
-table.list td.w-list { min-width: 200px; }
+table.list td.w-list { min-width: 160px; }
 table.list.roomy td { padding-top: 13px; padding-bottom: 13px; }
 .w-badge { width: 1%; white-space: nowrap; }
 dl.kv { margin: 0; padding: 4px 18px; }
