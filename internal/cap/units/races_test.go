@@ -249,3 +249,30 @@ func TestARestartDuringTheBindsOfACallDoesNotHangTheSession(t *testing.T) {
 	}
 	e.mcp.OK("app", sid, "whoami", `{}`)
 }
+
+// A bind that fails refuses the call, and the next call tries it again: the claim must not count as open before.
+func TestABindThatFailsIsTriedAgain(t *testing.T) {
+	t.Parallel()
+	e := newEnvWith(t, false, true)
+	sid := e.open()
+	e.mcp.OK("app", sid, "whoami", `{}`)
+	e.mcp.OK("app", sid, "claim_unit", `{"unit":"board:main"}`)
+	// The fake systemctl cannot record a bind, so it fails.
+	binds := filepath.Join(e.fake, runner.SessionUnit(sid)+".binds")
+	if err := os.Mkdir(binds, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	got, refused := e.mcp.Call("app", sid, "whoami", `{}`)
+
+	if !refused || !strings.Contains(got, "could not bind boards/main") {
+		t.Errorf("a call after a failed bind = %q, %v", got, refused)
+	}
+	if err := os.Remove(binds); err != nil {
+		t.Fatal(err)
+	}
+	e.mcp.OK("app", sid, "whoami", `{}`)
+	if n, err := os.Stat(binds); err != nil || n.Size() == 0 {
+		t.Errorf("the next call made no bind: %v", err)
+	}
+}
