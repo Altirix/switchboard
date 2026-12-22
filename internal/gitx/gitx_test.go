@@ -253,6 +253,8 @@ func TestASessionsWorkTreeGetsOnlyTheCommandsThatStartNoGitInIt(t *testing.T) {
 		"a diff of the work tree":              {"diff", "--quiet"},
 		"an add with no list of paths":         {"add", "--all"},
 		"a command that nobody thought of":     {"submodule", "update"},
+		"a commit after an option":             {"-c", "core.bare=false", "commit", "--all", "-m", "x"},
+		"an option with no command":            {"-c", "core.bare=false"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -263,6 +265,20 @@ func TestASessionsWorkTreeGetsOnlyTheCommandsThatStartNoGitInIt(t *testing.T) {
 				t.Errorf("git %v = %v, want ErrTreeCommand", args, err)
 			}
 		})
+	}
+}
+
+func TestASafeCommandForAWorkTreeMayHaveOptionsInFront(t *testing.T) {
+	t.Parallel()
+	gitDir, work := t.TempDir(), t.TempDir()
+	if _, err := (Git{}).Run(t.Context(), work, "init", "--quiet", "--bare", gitDir); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := Git{}.Repo(gitDir, work).Run(t.Context(), work, "-c", "core.bare=false", "-c", "core.quotePath=false", "ls-files")
+
+	if out != "" || err != nil {
+		t.Errorf("ls-files of an empty repository = %q, %v", out, err)
 	}
 }
 

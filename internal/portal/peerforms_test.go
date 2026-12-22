@@ -141,3 +141,26 @@ func TestNoNameOfAPeerLeadsAnActionToAnotherHost(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyAFrameOrAnImageOfAPeersPageMayNameAnotherSite(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ attr, addr, want string }{
+		"a form of the peer":              {"action", "/rea/kinds", ""},
+		"a form of another site":          {"action", "https://other.example/rea/x", "https://other.example/rea/x"},
+		"a button for another site":       {"formaction", "https://other.example/rea/x", "https://other.example/rea/x"},
+		"a form of a site with no scheme": {"action", "//other.example/rea/x", "//other.example/rea/x"},
+		"a frame of another site":         {"src", "https://other.example/x", ""},
+		"a frame of another host":         {"src", "/local/x", "/local/x"},
+		"a frame with no valid address":   {"src", "/rea/%zz", "/rea/%zz"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := awayFrom("rea", []byte(`<main><p `+c.attr+`="`+c.addr+`"></p></main>`))
+
+			if got != c.want {
+				t.Errorf("awayFrom = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
