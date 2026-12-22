@@ -36,8 +36,6 @@ func TestOpenTreeOpensWhatTheUnitsClosedToTheirGroup(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(closed, "file"), nil, 0o600))
 	must(t, os.WriteFile(filepath.Join(closed, "gateway"), nil, 0o600))
 	must(t, os.Symlink(outside, filepath.Join(closed, "link")))
-	must(t, os.Mkdir(filepath.Join(dir, "sticky"), 0o700))
-	must(t, os.Chmod(filepath.Join(dir, "sticky"), 0o770|fs.ModeSticky))
 
 	must(t, openTree(dir, unitsFiles))
 
@@ -45,7 +43,6 @@ func TestOpenTreeOpensWhatTheUnitsClosedToTheirGroup(t *testing.T) {
 		closed:                           fs.ModeDir | 0o770,
 		filepath.Join(closed, "file"):    0o660,
 		filepath.Join(closed, "gateway"): 0o600,
-		filepath.Join(dir, "sticky"):     fs.ModeDir | 0o770,
 		outside:                          0o600,
 	} {
 		if got := modeOf(t, path); got != want {
@@ -56,7 +53,7 @@ func TestOpenTreeOpensWhatTheUnitsClosedToTheirGroup(t *testing.T) {
 
 func TestOpenModeKeepsTheOtherBits(t *testing.T) {
 	t.Parallel()
-	for mode, want := range map[fs.FileMode]fs.FileMode{0o700: 0o760, 0o604: 0o664, fs.ModeDir | 0o705: 0o775} {
+	for mode, want := range map[fs.FileMode]fs.FileMode{0o700: 0o760, 0o604: 0o664, fs.ModeDir | 0o705: 0o775, fs.ModeDir | fs.ModeSticky | 0o770: 0o770} {
 		if got, ok := openMode(mode); !ok || got != want {
 			t.Errorf("openMode(%v) = %v, %v, want %v", mode, got, ok, want)
 		}
