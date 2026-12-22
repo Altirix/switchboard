@@ -2,6 +2,7 @@ package portal
 
 import (
 	"context"
+	"slices"
 
 	"github.com/Altirix/switchboard/internal/gateway"
 )
@@ -29,9 +30,13 @@ type jackRow struct {
 	More  int
 }
 
-func newJackRow(all []jack) jackRow {
-	shown := min(len(all), boardJacks)
-	return jackRow{Jacks: all[:shown], More: len(all) - shown}
+// add puts n of the jack in the row. The number can come from another host, so it makes only the jacks that the row has
+// room for. Below one it adds none.
+func (r *jackRow) add(j jack, n int) {
+	n = max(n, 0)
+	shown := min(n, boardJacks-len(r.Jacks))
+	r.Jacks = append(r.Jacks, slices.Repeat([]jack{j}, shown)...)
+	r.More += n - shown
 }
 
 // bay is a host on the board.
@@ -50,30 +55,26 @@ type endpointsBay struct {
 func (p *Portal) bays(hosts []hostRow) []bay {
 	out := make([]bay, 0, len(hosts))
 	for _, h := range hosts {
-		out = append(out, bay{h, newJackRow(p.hostJacks(h))})
+		out = append(out, bay{h, p.hostJacks(h)})
 	}
 	return out
 }
 
 // hostJacks gives a jack for each session of a host, parked first, and then its free ones.
-func (p *Portal) hostJacks(h hostRow) []jack {
-	jacks := make([]jack, 0, len(h.Info.Sessions))
+func (p *Portal) hostJacks(h hostRow) jackRow {
+	var row jackRow
 	live := 0
 	for _, s := range h.Info.Sessions {
 		st := uiState(s.SessionInfo, p.opt.Now())
 		if s.State != gateway.StateParked {
 			live++
 		}
-		jacks = append(jacks, jack{st.Key, s.Project + ", " + s.Client + ": " + st.Word, "/" + h.Name + "/sessions/" + s.Session})
+		row.add(jack{st.Key, s.Project + ", " + s.Client + ": " + st.Word, "/" + h.Name + "/sessions/" + s.Session}, 1)
 	}
 	// An older gateway gives the number of its sessions only.
-	for ; live < h.Info.Live; live++ {
-		jacks = append(jacks, jack{"active", "A live session", "/" + h.Name + "/sessions"})
-	}
-	for ; live < h.Info.Max; live++ {
-		jacks = append(jacks, jack{})
-	}
-	return jacks
+	row.add(jack{"active", "A live session", "/" + h.Name + "/sessions"}, h.Info.Live-live)
+	row.add(jack{}, h.Info.Max-max(live, h.Info.Live))
+	return row
 }
 
 // endpointsBay gives the bay of the endpoints, or nil when the portal has none to show.
@@ -86,15 +87,13 @@ func (p *Portal) endpointsBay(ctx context.Context) *endpointsBay {
 		return nil
 	}
 	b := endpointsBay{Total: len(list)}
-	jacks := make([]jack, 0, len(list))
 	for _, e := range list {
 		if e.Up {
 			b.Up++
-			jacks = append(jacks, jack{"up", e.Target + ": Up", "/endpoints"})
+			b.add(jack{"up", e.Target + ": Up", "/endpoints"}, 1)
 		} else {
-			jacks = append(jacks, jack{"down", e.Target + ": Down", "/endpoints?state=down"})
+			b.add(jack{"down", e.Target + ": Down", "/endpoints?state=down"}, 1)
 		}
 	}
-	b.jackRow = newJackRow(jacks)
 	return &b
 }

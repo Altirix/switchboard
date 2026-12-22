@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -50,7 +51,7 @@ func TestHostJacks(t *testing.T) {
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if got := jackKeys(e.portal.hostJacks(c.host)); !slices.Equal(got, c.want) {
+			if got := jackKeys(e.portal.hostJacks(c.host).Jacks); !slices.Equal(got, c.want) {
 				t.Errorf("got jacks %q, want %q", got, c.want)
 			}
 		})
@@ -62,7 +63,7 @@ func TestAJackSaysItsSessionAndOpensIt(t *testing.T) {
 	e := newEnv(t)
 	now := e.portal.opt.Now()
 
-	got := e.portal.hostJacks(boardHost(now, 0, 0, gateway.StateParked))
+	got := e.portal.hostJacks(boardHost(now, 0, 0, gateway.StateParked)).Jacks
 
 	want := jack{Key: "parked", Label: "fw, codex: Parked", Link: "/rea/sessions/S1"}
 	if len(got) != 1 || got[0] != want || got[0].Mark() != "!" {
@@ -70,12 +71,14 @@ func TestAJackSaysItsSessionAndOpensIt(t *testing.T) {
 	}
 }
 
+// The number of places comes from the host, so a very large one must not make a jack for each.
 func TestABayLeavesOutTheJacksThatItHasNoRoomFor(t *testing.T) {
 	t.Parallel()
-	for total, more := range map[int]int{boardJacks: 0, boardJacks + 1: 1} {
-		row := newJackRow(make([]jack, total))
+	e := newEnv(t)
+	for places, more := range map[int]int{boardJacks: 0, boardJacks + 1: 1, math.MaxInt: math.MaxInt - boardJacks} {
+		row := e.portal.hostJacks(boardHost(e.portal.opt.Now(), 1, places, gateway.StateBound))
 		if len(row.Jacks) != boardJacks || row.More != more {
-			t.Errorf("of %d jacks the bay shows %d and leaves out %d, want %d and %d", total, len(row.Jacks), row.More, boardJacks, more)
+			t.Errorf("of %d places the bay shows %d and leaves out %d, want %d and %d", places, len(row.Jacks), row.More, boardJacks, more)
 		}
 	}
 }
