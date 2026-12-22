@@ -71,14 +71,20 @@ func TestAJackSaysItsSessionAndOpensIt(t *testing.T) {
 	}
 }
 
-// The number of places comes from the host, so a very large one must not make a jack for each.
+// The numbers come from the host, so a very large one must not make a jack for each place.
 func TestABayLeavesOutTheJacksThatItHasNoRoomFor(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	for places, more := range map[int]int{boardJacks: 0, boardJacks + 1: 1, math.MaxInt: math.MaxInt - boardJacks} {
-		row := e.portal.hostJacks(boardHost(e.portal.opt.Now(), 1, places, gateway.StateBound))
-		if len(row.Jacks) != boardJacks || row.More != more {
-			t.Errorf("of %d places the bay shows %d and leaves out %d, want %d and %d", places, len(row.Jacks), row.More, boardJacks, more)
+	cases := map[string]struct{ live, places, more int }{
+		"all fit":                     {1, boardJacks, 0},
+		"one free place too many":     {1, boardJacks + 1, 1},
+		"live and free ones too many": {boardJacks + 2, boardJacks + 5, 5},
+		"more than memory can hold":   {1, math.MaxInt, math.MaxInt - boardJacks},
+	}
+	for name, c := range cases {
+		row := e.portal.hostJacks(boardHost(e.portal.opt.Now(), c.live, c.places, gateway.StateBound))
+		if len(row.Jacks) != boardJacks || row.More != c.more {
+			t.Errorf("%s: the bay shows %d and leaves out %d, want %d and %d", name, len(row.Jacks), row.More, boardJacks, c.more)
 		}
 	}
 }
@@ -104,7 +110,7 @@ func TestOverviewShowsAJackForEachEndpoint(t *testing.T) {
 
 	hosts := sectionOf(t, e.get("/", http.StatusOK), "hosts-h")
 
-	contains(t, hosts, "1 of 2 up", `<a class="jack up" href="/endpoints" title="fetch: Up">`, `<a class="jack down" href="/endpoints?state=down" title="docs: Down">`)
+	contains(t, hosts, ">1 of 2 up", `<a class="jack up" href="/endpoints" title="fetch: Up">`, `<a class="jack down" href="/endpoints?state=down" title="docs: Down">`)
 }
 
 func TestOverviewHasNoEndpointsBayWithoutEndpoints(t *testing.T) {
