@@ -5,15 +5,15 @@
 <div class="section-head"><h2 id="gateways-h">Gateways <span class="count tone-neutral">{{len $d.Rows}}</span></h2></div>
 <div class="card"><table class="list" data-cards>
   <caption class="sr-only">Gateways</caption>
-  <thead><tr><th scope="col">Host</th><th scope="col">Kinds</th><th scope="col">Sessions</th><th scope="col">Memory</th><th scope="col">CPU cores</th><th scope="col">Gateway</th><th scope="col">Last contact</th><th scope="col">State</th><th scope="col" class="right"><span class="sr-only">Actions</span></th></tr></thead>
+  <thead><tr><th scope="col">Host</th><th scope="col">Kinds</th><th scope="col">Sessions</th><th scope="col">Memory</th><th scope="col">CPU</th><th scope="col">Gateway</th><th scope="col">Contact</th><th scope="col">State</th><th scope="col" class="right"><span class="sr-only">Actions</span></th></tr></thead>
   <tbody>{{range $d.Rows}}<tr>
     <td data-label="Host"><span class="mono">{{if .Known}}<a href="/{{.Name}}/sessions">{{.Name}}</a>{{else}}{{.Name}}{{end}}</span>{{with .Address}}<br><span class="muted small mono">{{.}}</span>{{end}}{{if and .Nix (not .Self)}}<br><span class="tag">Managed by Nix</span>{{end}}</td>
     <td class="w-list" data-label="Kinds">{{with .Info.Kinds}}{{join . ", "}}{{else}}-{{end}}</td>
     <td data-label="Sessions">{{if .Known}}{{.Info.Live}} of {{.Info.Max}}{{if .Info.Parked}}, {{.Info.Parked}} parked{{end}}{{else}}-{{end}}</td>
-    <td class="nowrap" data-label="Memory">{{if .Known}}{{size .Info.Memory}}{{if .Info.Budget}} of {{size .Info.Budget}}{{end}}{{else}}-{{end}}</td>
+    <td data-label="Memory">{{if .Known}}<span class="nowrap">{{size .Info.Memory}}</span>{{if .Info.Budget}} <span class="nowrap">of {{size .Info.Budget}}</span>{{end}}{{else}}-{{end}}</td>
     <td class="nowrap" data-label="CPU">{{if .Known}}{{printf "%.1f" .Info.CPU}} of {{.Info.Cores}}{{else}}-{{end}}</td>
     <td data-label="Gateway" class="mono">{{or .Info.Version "-"}}</td>
-    <td data-label="Last contact">{{if .Self}}This portal{{else if .Known}}<time datetime="{{iso .Contact}}" title="{{when .Contact}}">{{ago .Contact $v.Now}}</time>{{else}}Never{{end}}</td>
+    <td data-label="Contact">{{if .Self}}This portal{{else if .Known}}<time datetime="{{iso .Contact}}" title="{{when .Contact}}">{{ago .Contact $v.Now}}</time>{{else}}Never{{end}}</td>
     <td data-label="State">{{template "hoststate" .}}
       {{- if and .Info.Ready (not .Info.Draining) (not .Down)}}{{with .Info.Ready.Failed}}<br><span class="status tone-warn"><span aria-hidden="true">⚠</span> Not ready</span> <span class="muted small">{{join . ", "}}</span>{{end}}
       {{- with .Info.Ready.Warned}}<br><span class="status tone-warn"><span aria-hidden="true">⚠</span> Warning</span> <span class="muted small">{{join . ", "}}</span>{{end}}{{end}}</td>
@@ -27,7 +27,7 @@
 <div class="section-head"><h2 id="runners-h">Remote runners</h2></div>
 <div class="card"><table class="list" data-cards>
   <caption class="sr-only">Remote runners</caption>
-  <thead><tr><th scope="col">Runner</th><th scope="col">Gateway</th><th scope="col">Kinds</th><th scope="col">Sessions</th><th scope="col">Memory</th><th scope="col">CPU cores</th><th scope="col">Version</th><th scope="col">State</th></tr></thead>
+  <thead><tr><th scope="col">Runner</th><th scope="col">Gateway</th><th scope="col">Kinds</th><th scope="col">Sessions</th><th scope="col">Memory</th><th scope="col">CPU</th><th scope="col">Version</th><th scope="col">State</th></tr></thead>
   <tbody>{{range $d.Rows}}{{$host := .Name}}{{range .Info.Runners}}<tr>
     <td data-label="Runner" class="mono"><strong>{{.Name}}</strong></td>
     <td data-label="Gateway" class="mono">{{$host}}</td>

@@ -521,7 +521,7 @@ The page lists the kinds of all hosts under "Kinds on all hosts". A row has the 
 ```
   Hosts
   Hosts come from portal.peers in the Nix config, or from this page.
-  ① Host                     Kinds              Sessions  Memory  CPU  Gateway  Last contact  State
+  ① Host                     Kinds              Sessions  Memory  CPU  Gateway  Contact       State
     rea    192.0.2.14:8102   rea, ghidra-shell  5 of 12   41%     18%  0.3.0    2 s           ● Up              [Drain…]
            Managed by Nix
     kicad                    kicad              2 of 6    22%     9%   0.3.0    This portal   ● Up              [Drain…]
