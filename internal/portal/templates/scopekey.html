@@ -1,13 +1,19 @@
 {{define "content"}}{{$d := .Data}}{{$s := $d.Scope}}
 <div class="page-head"><div><h1>Key of scope {{$s.Name}}</h1><p class="sub">{{$d.Title}}</p></div></div>
-<div class="banner tone-warn" role="status"><strong>Copy the key now.</strong> <span>The hub keeps only its hash. This page does not show it again.</span></div>
-<section aria-labelledby="key-h">
-  <div class="section-head"><h2 id="key-h">Key</h2><button class="btn" type="button" data-copy="{{$d.Key}}">Copy</button></div>
+<div class="stack narrow">
+<section class="banner secret equip" role="status" aria-labelledby="key-h">
+  <h2 id="key-h">Key</h2>
+  <p><strong>Copy the key now.</strong> <span>This page does not show it again.</span></p>
+  <div class="secret-row"><span class="secret-key mono">{{$d.Key}}</span><button class="btn primary" type="button" data-copy="{{$d.Key}}">Copy</button></div>
+  <p class="muted small">The hub keeps only its hash. If you lose the key, make a new one.</p>
+</section>
+<section aria-labelledby="use-h">
+  <div class="section-head"><h2 id="use-h">Use the key</h2></div>
   <div class="card"><dl class="kv">
-    <div><dt>Key</dt><dd class="mono wrap">{{$d.Key}}</dd></div>
     <div><dt>Header</dt><dd>The agent sends <code>{{$d.Header}}: {{if eq $d.Header "Authorization"}}Bearer {{end}}&lt;key&gt;</code> with each request.</dd></div>
     {{range $d.Addresses}}<div><dt>MCP address</dt><dd class="mono wrap">{{.}}</dd></div>{{end}}
   </dl></div>
 </section>
 <p><a class="btn" href="/scopes/{{$s.Name}}">Open scope {{$s.Name}}</a></p>
+</div>
 {{end}}

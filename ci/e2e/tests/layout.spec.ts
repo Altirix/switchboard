@@ -92,16 +92,6 @@ const targets: [string, Opener][] = [
   ]),
 ];
 
-// mixedLabels gives each phone card label that is not in the app's text font. A label takes the font of its cell, so a
-// label of a mono cell would read as data.
-async function mixedLabels(page: Page): Promise<string[]> {
-  return page.locator('table[data-cards] td[data-label]').evaluateAll((cells) =>
-    cells
-      .filter((cell) => !getComputedStyle(cell, '::before').fontFamily.startsWith('Inter'))
-      .map((cell) => `${cell.getAttribute('data-label')}: ${getComputedStyle(cell, '::before').fontFamily}`),
-  );
-}
-
 // stretchedBadges gives each badge that is much wider than its own text, as a badge in a card cell that fills the cell.
 async function stretchedBadges(page: Page): Promise<string[]> {
   return page.locator('main .badge').evaluateAll((badges) =>
@@ -139,10 +129,8 @@ for (const [size, viewport] of Object.entries(sizes)) {
           await go(page);
 
           const squeezed = await squeezedCells(page);
-          const labels = await mixedLabels(page);
 
           expect(squeezed, `squeezed cells on ${name}`).toEqual([]);
-          expect(labels, `card labels not in the text font on ${name}`).toEqual([]);
         });
       }
     }

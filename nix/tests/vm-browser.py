@@ -64,11 +64,15 @@ def call(mcp, sid, tool, args):
 
 
 def navigate(mcp, sid, url):
-    """Opens a page. After a refused page, Chromium still loads its own error page, which can interrupt the next one."""
+    """Opens a page. After a refused page, Chromium still loads its own error page, which can interrupt the next one.
+
+    An interrupted try goes on in the browser and can interrupt the try after it. So each one gets time to end first.
+    """
     for _ in range(10):
         text, failed = result(mcp, sid, "browser_navigate", {"url": url})
         if "interrupted by another navigation" not in text:
             break
+        machine.sleep(1)
     return text, failed
 
 

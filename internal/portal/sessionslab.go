@@ -77,6 +77,26 @@ type sessionsView struct {
 	States           []string
 }
 
+// sessionGroup is the sessions of one host.
+type sessionGroup struct {
+	Host string
+	Down bool
+	Rows []sessionRow
+}
+
+// Groups gives the rows by host. listSessions gives the rows of a host one after another.
+func (v sessionsView) Groups() []sessionGroup {
+	var groups []sessionGroup
+	for _, row := range v.Rows {
+		if n := len(groups); n == 0 || groups[n-1].Host != row.Host {
+			groups = append(groups, sessionGroup{Host: row.Host, Down: row.Down})
+		}
+		last := &groups[len(groups)-1]
+		last.Rows = append(last.Rows, row)
+	}
+	return groups
+}
+
 // listSessions gives the rows of the hosts, filtered by the project and the state of the query.
 func (p *Portal) listSessions(r *http.Request, hosts []hostRow, v *sessionsView) {
 	q := r.URL.Query()

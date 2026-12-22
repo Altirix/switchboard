@@ -1,10 +1,11 @@
-// The portal shows its text only in its own fonts: Inter, and JetBrains Mono for code (docs/portal.md, section 9).
-// Chromium tells, through the DevTools protocol, which font drew the glyphs of each node. A system font fails.
+// The portal shows its text only in its own fonts: JetBrains Mono, and Inter for the marks that it does not have
+// (docs/portal.md, section 9). Chromium tells, through the DevTools protocol, which font drew the glyphs of each node. A
+// system font fails.
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
 import { follow as followLink, formPages, linkedPages, open, pages } from './support';
 
 /** The families of the portal's @font-face rules. */
-const families = ['Inter', 'JetBrains Mono'];
+const families = ['JetBrains Mono', 'Inter'];
 
 /** The node types of the DOM: the test runs in Node, which has no DOM constants. */
 const elementNode = 1;
@@ -68,14 +69,10 @@ async function show(page: Page, name: string, path: string, follow?: string): Pr
   });
 }
 
-/** The faces of the portal's fonts that the page needs have loaded from the portal. */
+/** The text font has loaded from the portal. */
 async function expectFontsLoaded(page: Page, name: string): Promise<void> {
   const loaded = await page.evaluate(() => [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family));
-  const needsMono = await page.locator('code, pre, kbd, samp, .mono').count();
-  const want = needsMono > 0 ? families : families.slice(0, 1);
-  for (const family of want) {
-    expect.soft(loaded.map((f) => f.replaceAll('"', '')), `${family} loaded on ${name}`).toContain(family);
-  }
+  expect.soft(loaded.map((f) => f.replaceAll('"', '')), `${families[0]} loaded on ${name}`).toContain(families[0]);
 }
 
 async function expectOwnFonts(page: Page, name: string): Promise<void> {

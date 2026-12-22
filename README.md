@@ -236,4 +236,4 @@ The gateway speaks Streamable HTTP to the clients and stdio to the servers. It k
 
 Switchboard uses the [PolyForm Noncommercial License 1.0.0](LICENSE). You can use, change and share it for any noncommercial purpose. Commercial use needs a separate licence from the owner.
 
-The portal includes the fonts Inter and JetBrains Mono, under the SIL Open Font License 1.1. Their licence texts are in [`internal/portal/static/fonts`](internal/portal/static/fonts).
+The portal includes the fonts JetBrains Mono and Inter, under the SIL Open Font License 1.1. Their licence texts are in [`internal/portal/static/fonts`](internal/portal/static/fonts).

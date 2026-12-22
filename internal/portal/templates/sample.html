@@ -6,31 +6,8 @@
 </div>
 {{with $d.Same}}<div class="banner tone-warn" role="status"><strong>The same content is here as:</strong> <span>{{join . ", "}}</span></div>{{end}}
 
-<section aria-labelledby="id-h">
-  <div class="section-head"><h2 id="id-h">Identity</h2>
-    <form method="post" action="/{{.Host}}/samples/{{$x.SHA256}}/verify?project={{$d.Project}}&amp;name={{$x.Name}}">{{template "csrf" .CSRF}}<button class="btn" type="submit">Verify</button></form></div>
-  <div class="card"><dl class="kv">
-    <div><dt>sha256</dt><dd class="mono wrap">{{$x.SHA256}}</dd></div>
-    <div><dt>Size</dt><dd>{{size $x.Size}} ({{group $x.Size}} bytes)</dd></div>
-    <div><dt>Uploaded</dt><dd><time datetime="{{iso $x.Uploaded}}">{{when $x.Uploaded}}</time> by {{$x.UploadedBy}}</dd></div>
-    <div><dt>Path for sessions</dt><dd class="mono wrap">{{$x.Path}}</dd></div>
-  </dl></div>
-</section>
-
-{{with $d.Cache}}<section aria-labelledby="cache-h">
-  <div class="section-head"><h2 id="cache-h">Analysis cache</h2>
-    <div class="actions">{{if or (eq .State "none") (eq .State "failed")}}<form method="post" action="/{{$v.Host}}/samples/{{$x.SHA256}}/analyse?project={{$d.Project}}&amp;name={{$x.Name}}">{{template "csrf" $v.CSRF}}<button class="btn primary" type="submit">Analyse</button></form>{{end}}
-    {{if eq .State "ready"}}<form method="post" action="/{{$v.Host}}/samples/{{$x.SHA256}}/purge?project={{$d.Project}}&amp;name={{$x.Name}}">{{template "csrf" $v.CSRF}}<button class="btn" type="submit">Purge</button></form>{{end}}</div></div>
-  <div class="card"><dl class="kv">
-    <div><dt>State</dt><dd>{{.State}}</dd></div>
-    <div><dt>Profile</dt><dd>{{.Profile}}, version {{.Version}}</dd></div>
-    {{if eq .State "ready"}}<div><dt>Files</dt><dd>{{.Files}} files, {{size .Bytes}}, built <time datetime="{{iso .Built}}">{{when .Built}}</time></dd></div>
-    <div><dt>Path for sessions</dt><dd class="mono wrap">{{.Path}}</dd></div>{{end}}
-    {{if eq .State "building"}}<div><dt>Started</dt><dd><time datetime="{{iso .Started}}">{{when .Started}}</time>. Reload to see the end.</dd></div>{{end}}
-    {{with .Error}}<div><dt>Error</dt><dd class="mono wrap">{{.}}</dd></div>{{end}}
-  </dl></div>
-</section>{{end}}
-
+<div class="cols">
+<div class="stack">
 <section aria-labelledby="tags-h">
   <div class="section-head"><h2 id="tags-h">Tags and notes</h2></div>
   <form class="card form" method="post" action="/{{.Host}}/samples/{{$x.SHA256}}/edit?project={{$d.Project}}&amp;name={{$x.Name}}">
@@ -42,10 +19,44 @@
   </form>
 </section>
 
+<section aria-labelledby="removal-h">
+<div class="section-head"><h2 id="removal-h">Removal</h2></div>
+<div class="card">
 <div class="danger-zone">
   <div><strong>Delete</strong><p>Removes the sample from this project. When no project uses its content, the file goes to the trash. Type <code>{{$x.Name}}</code> to confirm.</p></div>
   <form method="post" action="/{{.Host}}/samples/{{$x.SHA256}}/delete?project={{$d.Project}}&amp;name={{$x.Name}}">{{template "csrf" .CSRF}}
     <label><span class="sr-only">Sample name</span><input type="text" name="confirm" required autocomplete="off" placeholder="{{$x.Name}}"></label>
     <button class="btn danger" type="submit">Delete…</button></form>
+</div>
+</div>
+</section>
+</div>
+
+<div class="stack facts">
+<section aria-labelledby="id-h">
+  <div class="section-head"><h2 id="id-h">Identity</h2>
+    <form method="post" action="/{{.Host}}/samples/{{$x.SHA256}}/verify?project={{$d.Project}}&amp;name={{$x.Name}}">{{template "csrf" .CSRF}}<button class="btn" type="submit">Verify</button></form></div>
+  <dl class="kv">
+    <div><dt>sha256</dt><dd class="mono wrap">{{$x.SHA256}}</dd></div>
+    <div><dt>Size</dt><dd>{{size $x.Size}} ({{group $x.Size}} bytes)</dd></div>
+    <div><dt>Uploaded</dt><dd><time datetime="{{iso $x.Uploaded}}">{{when $x.Uploaded}}</time> by {{$x.UploadedBy}}</dd></div>
+    <div><dt>Path for sessions</dt><dd class="mono wrap">{{$x.Path}}</dd></div>
+  </dl>
+</section>
+
+{{with $d.Cache}}<section aria-labelledby="cache-h">
+  <div class="section-head"><h2 id="cache-h">Analysis cache</h2>
+    <div class="actions">{{if or (eq .State "none") (eq .State "failed")}}<form method="post" action="/{{$v.Host}}/samples/{{$x.SHA256}}/analyse?project={{$d.Project}}&amp;name={{$x.Name}}">{{template "csrf" $v.CSRF}}<button class="btn primary" type="submit">Analyse</button></form>{{end}}
+    {{if eq .State "ready"}}<form method="post" action="/{{$v.Host}}/samples/{{$x.SHA256}}/purge?project={{$d.Project}}&amp;name={{$x.Name}}">{{template "csrf" $v.CSRF}}<button class="btn" type="submit">Purge</button></form>{{end}}</div></div>
+  <dl class="kv">
+    <div><dt>State</dt><dd>{{.State}}</dd></div>
+    <div><dt>Profile</dt><dd>{{.Profile}}, version {{.Version}}</dd></div>
+    {{if eq .State "ready"}}<div><dt>Files</dt><dd>{{.Files}} files, {{size .Bytes}}, built <time datetime="{{iso .Built}}">{{when .Built}}</time></dd></div>
+    <div><dt>Path for sessions</dt><dd class="mono wrap">{{.Path}}</dd></div>{{end}}
+    {{if eq .State "building"}}<div><dt>Started</dt><dd><time datetime="{{iso .Started}}">{{when .Started}}</time>. Reload to see the end.</dd></div>{{end}}
+    {{with .Error}}<div><dt>Error</dt><dd class="mono wrap">{{.}}</dd></div>{{end}}
+  </dl>
+</section>{{end}}
+</div>
 </div>
 {{end}}

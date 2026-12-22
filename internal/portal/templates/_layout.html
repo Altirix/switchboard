@@ -5,16 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · Switchboard</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="/static/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/fonts.css">
 <link rel="stylesheet" href="/static/theme.css">
 <link rel="stylesheet" href="/static/portal.css">
 <script src="/static/portal.js" defer></script>
 </head>
 <body data-csrf="{{.CSRF}}" data-events="/{{.Host}}/api/v1/events">
-{{template "header" .}}
 <div class="shell">
-{{template "nav" .}}
+{{template "rail" .}}
 <main id="main" tabindex="-1">
 {{with .Banner}}{{template "banner" .}}{{end}}
 {{template "content" .}}
@@ -23,43 +22,51 @@
 </body>
 </html>{{end}}
 
-{{define "header"}}<header class="app-header">
+{{/* The rail holds the pages, the host switch, the live state and the owner. On a phone it is a bar, and its menu opens the pages. */}}
+{{define "rail"}}<header class="rail equip">
   <button class="btn menu-button" type="button" aria-controls="nav" aria-expanded="false" aria-label="Menu" data-menu>{{template "mark" "☰"}}</button>
-  <a class="product" href="/">Switchboard</a>
-  <label class="host-switch"><span class="muted">Host</span>
-    <select name="host" aria-label="Host" data-host-switch>
-      {{range .Hosts}}{{if ne . $.Host}}<option value="/{{.}}/sessions">{{.}}</option>{{else}}<option value="/{{.}}/sessions" selected>{{.}}</option>{{end}}{{else}}<option value="/{{.Host}}/sessions" selected>{{.Host}}</option>{{end}}
-    </select>
-  </label>
-  <span class="live" id="live" data-state="off" role="status"><span class="dot" aria-hidden="true">○</span> <span data-live-word>not live</span> <a href="" data-refresh>Refresh</a></span>
-  <details class="owner-menu">
-    <summary class="btn">{{.User}} ▾</summary>
-    <div class="menu">
-      <p class="muted">Signed in as {{.User}}</p>
-      {{if .SignOut}}<a href="{{.SignOut}}">Sign out</a>{{end}}
-    </div>
-  </details>
+  <a class="product" href="/"><svg viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true" focusable="false"><circle cx="6" cy="7" r="4"></circle><circle cx="20" cy="7" r="4"></circle><path d="M6 11v3.5a7 7 0 0 0 14 0V11"></path></svg>Switchboard</a>
+  {{template "nav" .}}
+  <div class="rail-foot">
+    <span class="live" id="live" data-state="off" role="status"><span class="dot" aria-hidden="true">○</span> <span data-live-word>not live</span> <a href="" data-refresh>Refresh</a></span>
+    <details class="owner-menu">
+      <summary>{{.User}} ▾</summary>
+      <div class="menu">
+        <p class="muted">Signed in as {{.User}}</p>
+        {{if .SignOut}}<a href="{{.SignOut}}">Sign out</a>{{end}}
+      </div>
+    </details>
+  </div>
 </header>{{end}}
 
 {{define "nav"}}<nav class="side-nav" id="nav" aria-label="Pages">
-  <h2 class="nav-group">Lab</h2>
+  <h2 class="nav-group sr-only">Lab</h2>
   <ul>
     <li><a href="/"{{if eq .Nav "overview"}} aria-current="page"{{end}}>Overview</a></li>
     {{if .Hub}}<li><a href="/hosts"{{if eq .Nav "hosts"}} aria-current="page"{{end}}>Hosts</a></li>
     <li><a href="/scopes"{{if eq .Nav "scopes"}} aria-current="page"{{end}}>Scopes</a></li>{{end}}
     {{if .Endpoints}}<li><a href="/endpoints"{{if eq .Nav "endpoints"}} aria-current="page"{{end}}>Endpoints</a></li>{{end}}
   </ul>
-  <h2 class="nav-group">Host {{.Host}}</h2>
+  <label class="host-switch"><span>Host</span>
+    <select name="host" aria-label="Host" data-host-switch>
+      {{range .Hosts}}{{if ne . $.Host}}<option value="/{{.}}/sessions">{{.}}</option>{{else}}<option value="/{{.}}/sessions" selected>{{.}}</option>{{end}}{{else}}<option value="/{{.Host}}/sessions" selected>{{.Host}}</option>{{end}}
+    </select>
+  </label>
+  <h2 class="nav-group sr-only">Host {{.Host}}</h2>
   <ul>
     <li><a href="/{{.Host}}/sessions"{{if eq .Nav "sessions"}} aria-current="page"{{end}}>Sessions</a></li>
     <li><a href="/{{.Host}}/projects"{{if eq .Nav "projects"}} aria-current="page"{{end}}>Projects</a></li>
-    <li><a href="/{{.Host}}/kinds"{{if eq .Nav "kinds"}} aria-current="page"{{end}}>Kinds</a></li>
     {{if .Units}}<li><a href="/{{.Host}}/units"{{if eq .Nav "units"}} aria-current="page"{{end}}>Units</a></li>{{end}}
     {{if .Changes}}<li><a href="/{{.Host}}/changes"{{if eq .Nav "changes"}} aria-current="page"{{end}}>Changes</a></li>{{end}}
     {{if .Branches}}<li><a href="/{{.Host}}/branches"{{if eq .Nav "branches"}} aria-current="page"{{end}}>Branches</a></li>{{end}}
+  </ul>
+  {{if or .Evidence .Samples .Views}}<ul>
     {{if .Evidence}}<li><a href="/{{.Host}}/evidence"{{if eq .Nav "evidence"}} aria-current="page"{{end}}>Evidence</a></li>{{end}}
     {{if .Samples}}<li><a href="/{{.Host}}/samples"{{if eq .Nav "samples"}} aria-current="page"{{end}}>Samples</a></li>{{end}}
     {{if .Views}}<li><a href="/{{.Host}}/views"{{if eq .Nav "views"}} aria-current="page"{{end}}>Views</a></li>{{end}}
+  </ul>{{end}}
+  <ul>
+    <li><a href="/{{.Host}}/kinds"{{if eq .Nav "kinds"}} aria-current="page"{{end}}>Kinds</a></li>
     <li><a href="/{{.Host}}/resources"{{if eq .Nav "resources"}} aria-current="page"{{end}}>Resources</a></li>
     <li><a href="/{{.Host}}/audit"{{if eq .Nav "audit"}} aria-current="page"{{end}}>Audit</a></li>
   </ul>
@@ -79,6 +86,11 @@
   {{if .Text}}<p class="muted">{{.Text}}</p>{{end}}
   {{range .Codes}}<p><code class="copy">{{.}}</code> <button class="btn quiet" type="button" data-copy="{{.}}">Copy</button></p>{{end}}
 </div>{{end}}
+
+{{/* feed is the last audit entries: .Entries, and .Of when the page is about more than one project. */}}
+{{define "feed"}}<ul class="feed">{{range .Entries}}
+  <li><time class="mono muted" datetime="{{iso .Time}}" title="{{when .Time}}">{{clock .Time}}</time> <span>{{.Actor}} {{.Action}}{{with .Target}} {{.}}{{end}}{{if and $.Of .Project}} in {{.Project}}{{end}}{{if ne .Result "ok"}}: {{.Result}}{{end}}</span></li>{{end}}
+</ul>{{end}}
 
 {{define "csrf"}}<input type="hidden" name="csrf" value="{{.}}">{{end}}
 
