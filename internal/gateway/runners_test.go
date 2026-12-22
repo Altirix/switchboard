@@ -736,3 +736,21 @@ func TestASessionThatEndsWhileItsRunnerIsAwayEndsOnTheRunnerToo(t *testing.T) {
 		return os.IsNotExist(err)
 	})
 }
+
+func TestAFailedProbeOnARunnerRunsAgain(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+	e.srv.probeRetry = 10 * time.Millisecond
+	rc := e.runnerConfig(t)
+	// The server is a link to a program that is not there until the first probe has failed.
+	program := filepath.Join(t.TempDir(), "server")
+	k := rc.Kinds["p"]
+	k.Server.Command = []string{program}
+	rc.Kinds["p"] = k
+	startRunner(t, rc)
+	waitFor(t, "a probe to fail twice", func() bool { return strings.Count(e.log.String(), "level=ERROR msg=probe") >= 2 })
+
+	must(t, os.Symlink(os.Args[0], program))
+
+	e.openWhenReady(t)
+}

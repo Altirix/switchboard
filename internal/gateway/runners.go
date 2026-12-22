@@ -46,7 +46,7 @@ type runnerState struct {
 	// servers are the servers that run on the runner, by session. They outlive a broken connection.
 	servers map[string]*remote.Server
 	// ended are the sessions that ended while the runner was away. The runner ends them when it comes back.
-	ended []string
+	ended []remote.EndRequest
 	// lost parks the runner's sessions when it does not come back within its grace.
 	lost *time.Timer
 }
@@ -227,8 +227,8 @@ func (r *remoteRunners) connected(ctx context.Context, h remote.Hello, c *remote
 			srv.Lose()
 		}
 	}
-	for _, id := range ended {
-		go r.srv.endOn(c, id, true)
+	for _, req := range ended {
+		go r.srv.endOn(c, req)
 	}
 }
 
@@ -331,10 +331,33 @@ func (r *remoteRunners) capOf(runnerName, kind string) runner.Limits {
 	return r.state[runnerName].hello.Kinds[kind].Cap
 }
 
-// probeRemote probes each kind of a runner that has just connected, and each endpoint of the kind with a server of
-// its own on the runner. The runner's config may have changed since it last connected. An endpoint whose probe fails
-// keeps its earlier probe.
+// probeRemote probes the kinds of a runner that has just connected. The runner's config may have changed since it last
+// connected. It tries a probe that failed again, until each one has worked or the connection ends.
 func (s *Server) probeRemote(ctx context.Context, h remote.Hello, c *remote.Client) {
+	done := map[*endpoint]bool{}
+	for wait := s.probeRetry; !s.probeKinds(ctx, h, c, done); wait = min(2*wait, maxProbeRetry) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
+}
+
+// firstProbeRetry is the wait before the gateway tries a failed probe again. Each wait is twice the last one, up to
+// maxProbeRetry.
+const (
+	firstProbeRetry = 5 * time.Second
+	maxProbeRetry   = 5 * time.Minute
+)
+
+// probeKinds probes each kind of a runner, and each endpoint of the kind with a server of its own on the runner, but
+// not those in done. It adds each one that works to done, and reports whether all have worked. An endpoint whose probe
+// fails keeps its earlier probe.
+func (s *Server) probeKinds(ctx context.Context, h remote.Hello, c *remote.Client, done map[*endpoint]bool) bool {
+	all := true
 	for _, kind := range s.runners.kindsOf(h.Name) {
 		k := s.kinds[kind]
 		own := h.Kinds[kind].Endpoints
@@ -347,18 +370,24 @@ func (s *Server) probeRemote(ctx context.Context, h remote.Hello, c *remote.Clie
 				}
 				continue
 			}
+			if done[ep] {
+				continue
+			}
 			pctx, cancel := context.WithTimeout(ctx, remoteProbeTimeout)
 			r, err := s.remoteProbe(pctx, c, k, epName)
 			cancel()
 			if err != nil {
 				s.opt.Log.Error("probe", "kind", kind, "endpoint", epName, "runner", h.Name, "error", err.Error())
+				all = false
 				continue
 			}
 			ep.setProbe(r)
+			done[ep] = true
 			s.opt.Log.Info("probe", "kind", kind, "endpoint", epName, "runner", h.Name, "tools", len(r.Tools))
 			s.warnMissing(k, ep)
 		}
 	}
+	return all
 }
 
 // remoteProbeTimeout bounds the probe of one remote kind.
@@ -461,22 +490,32 @@ func (s *Session) endRemote(remove bool) {
 	st := r.state[s.project.kind.runs]
 	c := st.client
 	if c == nil && remove {
-		st.ended = append(st.ended, s.id)
+		st.ended = append(st.ended, s.endRequest(remove))
 	}
 	r.mu.Unlock()
 	if c != nil {
-		s.srv.endOn(c, s.id, remove)
+		s.srv.endOn(c, s.endRequest(remove))
 	}
+}
+
+// endRequest is the request that ends the session on its runner. The runner of the gateway's host then opens what the
+// session's units left closed, as the end steps read the files, and the gateway deletes them.
+func (s *Session) endRequest(remove bool) remote.EndRequest {
+	r := remote.EndRequest{Session: s.id, Remove: remove}
+	if remove && s.project.kind.runs == LocalRunner {
+		r.Open = s.project.Name
+	}
+	return r
 }
 
 // endOn ends a session on the runner of c. Like the end steps, it does not use the context of a request.
 //
 //nolint:contextcheck,nolintlint // contextcheck reads this to stop at the detached end path; nolintlint sees no issue here.
-func (s *Server) endOn(c *remote.Client, session string, remove bool) {
+func (s *Server) endOn(c *remote.Client, req remote.EndRequest) {
 	ctx, cancel := context.WithTimeout(s.base, endTimeout)
 	defer cancel()
-	if err := c.End(ctx, session, remove); err != nil {
-		s.opt.Log.Warn("the runner did not end the session", "session", session, "error", err.Error())
+	if err := c.End(ctx, req); err != nil {
+		s.opt.Log.Warn("the runner did not end the session", "session", req.Session, "error", err.Error())
 	}
 }
 

@@ -351,7 +351,7 @@ func TestThePauseBreaksWhenTheSessionEnds(t *testing.T) {
 	must(t, err)
 
 	err = r.client.Paused(ctx(t), "S1", func(paused context.Context) error {
-		must(t, r.client.End(context.WithoutCancel(paused), "S1", true))
+		must(t, r.client.End(context.WithoutCancel(paused), EndRequest{Session: "S1", Remove: true}))
 		<-paused.Done()
 		return nil
 	})

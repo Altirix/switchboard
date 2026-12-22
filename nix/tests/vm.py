@@ -297,6 +297,37 @@ with subtest("the audit log has the owner's actions and the sessions"):
         assert f'"action":"{action}"' in audit, action
 
 if RUNNER:
+    with subtest("the runner: a save reads the files that a server closed to its group, and the session's folder goes"):
+        sid = open_session("agent/closed")
+        folder = f"/var/lib/switchboard/projects/app/sessions/{handle(sid)}"
+        call(sid, "write", {"path": "first/a.txt", "content": "one", "private": True})
+        assert machine.succeed(f"stat -c %a {folder}/work/first").strip() == "700"
+        assert "Saved" in call(sid, "workspace_save", {"message": "add a closed folder"})
+        # The end path saves the second one, and deletes them both.
+        call(sid, "write", {"path": "second/b.txt", "content": "two", "private": True})
+        machine.succeed(f"curl -sf -X DELETE -H 'Mcp-Session-Id: {sid}' {MCP}")
+        machine.wait_until_succeeds(f"test ! -e {folder}", timeout=60)
+        machine.wait_until_succeeds("git --git-dir=/srv/remote.git show agent/closed:second/b.txt", timeout=60)
+        assert remote_file("agent/closed", "first/a.txt") == "one"
+
+    with subtest("the runner: after a kill, its next run stops the units that it left"):
+        sid = open_session("agent/killed")
+        call(sid, "write", {"path": "d.txt", "content": "four"})
+        sidecar = f"switchboard-sidecar-{handle(sid).lower()}-engine.service"
+        first = machine.succeed(f"systemctl show -p InvocationID --value {sidecar}").strip()
+        assert first, sidecar
+        machine.succeed("systemctl kill -s KILL switchboard-runner.service")
+        machine.succeed(f"systemctl is-active {sidecar}")
+        machine.wait_until_succeeds(
+            f"test \"$(systemctl show -p InvocationID --value {sidecar})\" != {first}", timeout=60
+        )
+        machine.wait_until_succeeds("journalctl -u switchboard-runner.service | grep -q 'an earlier run of the runner left'")
+        machine.wait_until_succeeds(f"curl -sf {READY}", timeout=60)
+        # The session's folder is still there: the end path saves its work.
+        machine.succeed(f"curl -s -o /dev/null -X DELETE -H 'Mcp-Session-Id: {sid}' {MCP}")
+        machine.wait_until_succeeds("git --git-dir=/srv/remote.git show agent/killed:d.txt", timeout=60)
+        assert "wrote" in call(open_session("agent/after"), "write", {"path": "e.txt", "content": "five"})
+
     with subtest("an upgrade: the first start shares the files of an older version, and no more than their modes give"):
         projects = "/var/lib/switchboard/projects"
         machine.succeed("systemctl stop switchboard-gateway.service")

@@ -37,7 +37,7 @@ func (a *Agent) startUnit(spec runner.UnitSpec, withStdin bool, stdout, stderr i
 	}
 	// The arguments come from the runner's own config. The unit outlives the request, so no context ends it.
 	// systemd-run gets the agent's environment.
-	spec.Init = a.Init
+	spec.Init, spec.Description = a.Init, a.unitDescription()
 	cmd := guard.Detached(os.Environ(), a.cfg.SystemdRun, runner.UnitArgs(spec)...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	// A process of another unit may have got a copy of the output: Wait does not wait for it longer than this.
@@ -305,6 +305,10 @@ func (a *Agent) end(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.endSession(req.Session, req.Remove, endGrace)
+	project, okProject := projectName(req.Open)
+	if id, ok := sessionID(req.Session); ok && okProject && a.cfg.Shared {
+		a.openFolder(a.sharedDir(project, id))
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

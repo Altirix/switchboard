@@ -106,7 +106,7 @@ func TestEndWithRemoveStopsAServerThatStillRuns(t *testing.T) {
 	must(t, err)
 	whoami(t, p)
 
-	must(t, r.client.End(ctx(t), "S1", true))
+	must(t, r.client.End(ctx(t), EndRequest{Session: "S1", Remove: true}))
 
 	if runsServer(r.agent) {
 		t.Fatal("the server outlives its session's folders")

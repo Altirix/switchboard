@@ -150,3 +150,22 @@ func TestRecoverDoesNotTrustTheSessionsDirectory(t *testing.T) {
 		t.Errorf("the leftover must go: %v", err)
 	}
 }
+
+// The private directory holds the git directory of the session's clone, so it must not go before the work tree.
+func TestASessionDirectoryThatCannotGoKeepsItsPrivateDirectory(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *Config, _ *Options) {
+		c.StateDir = shortDir(t)
+		withRunner(t, c)
+	})
+	project := filepath.Join(e.srv.cfg.StateDir, "projects", "broken")
+	private := privateDir(project, "S1")
+	must(t, os.MkdirAll(private, 0o700))
+	writeFile(t, filepath.Join(project, "sessions"), "a file, so nothing below it can be deleted")
+
+	err := e.srv.removeSession(project, "S1")
+
+	if _, serr := os.Stat(private); err == nil || serr != nil {
+		t.Errorf("err = %v, private directory: %v", err, serr)
+	}
+}

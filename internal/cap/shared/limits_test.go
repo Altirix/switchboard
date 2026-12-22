@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // seedChanges puts open and accepted change requests to iface:b in the project's state.
@@ -76,4 +77,46 @@ func TestListChangesShowsTheNewestUpToTheLimit(t *testing.T) {
 	if len(listed.Changes) != maxListed || listed.Changes[0].ID != newest {
 		t.Errorf("list_changes gave %d changes, first %+v; want %d, first %s", len(listed.Changes), listed.Changes[0], maxListed, newest)
 	}
+}
+
+func TestOneSessionCannotTakeEveryOpenPlace(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	first, second := e.open(), e.open()
+	for range maxOpenOf {
+		e.mcp.OK("app", first, "request_change", `{"target":"iface:b","text":"x"}`)
+	}
+
+	e.refused(first, "request_change", `{"target":"iface:b","text":"one too many"}`, "this session has 50 open change requests")
+	e.mcp.OK("app", second, "request_change", `{"target":"iface:b","text":"x"}`)
+}
+
+func TestAProjectKeepsTheLastResolvedRequestsAndEveryOpenOne(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	st := State{Changes: []Change{{ID: "open", Status: StatusOpen}, {ID: "late", Status: StatusRejected, Resolved: at.Add(time.Hour)}}}
+	for i := range maxResolved + 1 {
+		st.Changes = append(st.Changes, Change{ID: strconv.Itoa(i), Status: StatusAccepted, Resolved: at.Add(time.Duration(i) * time.Second)})
+	}
+
+	st.dropOldResolved()
+	st.dropOldResolved()
+
+	// 0 and 1 are the oldest ones. "late" came first, but was resolved last.
+	if n := len(st.Changes); n != maxResolved+1 || st.Changes[0].ID != "open" || st.Changes[1].ID != "late" || st.Changes[2].ID != "2" {
+		t.Errorf("kept %d requests, first %+v", n, st.Changes[:3])
+	}
+}
+
+func TestAResolveDropsTheOldestResolvedRequest(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	owner, worker := e.open(), e.open()
+	e.mcp.OK("app", owner, "write", `{"path":"interfaces/b.yaml","content":"b\n"}`)
+	e.seedChanges(0, maxResolved)
+	e.mcp.OK("app", worker, "request_change", `{"target":"iface:b","text":"x"}`)
+
+	e.mcp.OK("app", owner, "resolve_change", `{"id":"c`+strconv.Itoa(maxResolved+1)+`","status":"accepted"}`)
+
+	e.refused(owner, "resolve_change", `{"id":"c1","status":"accepted"}`, "there is no change c1")
 }

@@ -1,7 +1,8 @@
 # The smoke test of the browser preset (docs/nixos.md, section 4.2). One machine runs the gateway with its runner and
 # a browser kind from `presets.browser`, with Playwright's MCP server. A second machine serves a page on two addresses:
 # one stands in for the internet, and one is on the local network. vm-browser.py opens the first page in the browser
-# through MCP, and checks that the browser cannot reach the second. It opens the session's display through the portal.
+# through MCP, and checks that the browser cannot reach the second, with iptables and with
+# nftables. It opens the session's display through the portal.
 {
   pkgs,
   module,
@@ -62,6 +63,9 @@ pkgs.testers.runNixOSTest {
         (internet "203.0.113.1")
       ];
 
+      # The same rules with nftables. vm-browser.py switches to it, and checks them again.
+      specialisation.nftables.configuration.networking.nftables.enable = true;
+
       virtualisation.memorySize = 4096;
       virtualisation.cores = 2;
 
@@ -89,6 +93,7 @@ pkgs.testers.runNixOSTest {
       environment.systemPackages = [
         pkgs.curl
         pkgs.jq
+        pkgs.nftables
       ];
     };
 

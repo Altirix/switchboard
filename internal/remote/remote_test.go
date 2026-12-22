@@ -280,7 +280,7 @@ func TestSidecarLinesReachTheGatewaysLogStream(t *testing.T) {
 	must(t, err)
 	whoami(t, p)
 	p.Stop(wait)
-	must(t, r.client.End(ctx(t), "S1", true))
+	must(t, r.client.End(ctx(t), EndRequest{Session: "S1", Remove: true}))
 	lines, err := r.client.Logs(ctx(t), sessionReq("web"))
 	must(t, err)
 
@@ -305,7 +305,7 @@ func TestEndWithRemoveDeletesTheSessionsFolders(t *testing.T) {
 	whoami(t, p)
 	p.Stop(wait)
 
-	must(t, r.client.End(ctx(t), "S1", true))
+	must(t, r.client.End(ctx(t), EndRequest{Session: "S1", Remove: true}))
 
 	for _, d := range []string{filepath.Join(r.cfg.StateDir, "sessions", "S1"), filepath.Join(r.cfg.StateDir, "sock", "S1")} {
 		if exists(d) {
@@ -318,7 +318,7 @@ func TestEndWithoutASessionIdIsRefused(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, nil)
 
-	err := r.client.End(ctx(t), "../x", true)
+	err := r.client.End(ctx(t), EndRequest{Session: "../x", Remove: true})
 
 	if err == nil {
 		t.Fatal("an end without a session id was not refused")

@@ -102,7 +102,7 @@ func (a *Agent) newSession(r StartRequest) (*session, error) {
 		}
 		dir = filepath.Join(a.cfg.StateDir, "sessions", id)
 		if shared {
-			dir = filepath.Join(a.cfg.StateDir, "projects", project, "sessions", id)
+			dir = a.sharedDir(project, id)
 		}
 	}
 	if r.Workdir != "" && !strings.HasPrefix(r.Workdir, dir+"/") {
@@ -123,6 +123,11 @@ func (a *Agent) newSession(r StartRequest) (*session, error) {
 	}
 	a.sessions[id] = s
 	return s, nil
+}
+
+// sharedDir is the folder of a session in the gateway's state folder.
+func (a *Agent) sharedDir(project, id string) string {
+	return filepath.Join(a.cfg.StateDir, "projects", project, "sessions", id)
 }
 
 // again gives a running session for its new start, with the working folder of that start. The units of the session

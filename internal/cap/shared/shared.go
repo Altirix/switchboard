@@ -32,12 +32,16 @@ const (
 
 // Limits of change requests (docs/design.md, section 16).
 const (
-	maxText    = 4000
-	maxPatch   = 64 << 10
-	maxOpen    = 500
-	maxListed  = 100
-	maxNotice  = 200
-	gitTimeout = 30 * time.Second
+	maxText  = 4000
+	maxPatch = 64 << 10
+	maxOpen  = 500
+	// maxOpenOf is the most open requests of one session, so that one session cannot take every place.
+	maxOpenOf = 50
+	// maxResolved is how many resolved requests a project keeps: the last ones resolved.
+	maxResolved = 100
+	maxListed   = 100
+	maxNotice   = 200
+	gitTimeout  = 30 * time.Second
 )
 
 // Capability is the shared capability of one kind.

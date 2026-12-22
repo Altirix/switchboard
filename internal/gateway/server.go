@@ -112,6 +112,8 @@ type Server struct {
 	// nanoseconds, or 0.
 	ready     *readyBook
 	relaySeen atomic.Int64
+	// probeRetry is the first wait before a failed probe on a runner runs again. New sets it to firstProbeRetry.
+	probeRetry time.Duration
 	// runners are the remote runners, or nil when the config has none.
 	runners *remoteRunners
 }
@@ -148,6 +150,7 @@ func New(cfg Config, opt Options) (*Server, error) {
 		return nil, err
 	}
 	s.ready = &readyBook{checks: []*slowCheck{{name: CheckState, run: s.checkState}, {name: CheckSpace, run: s.checkSpace}}}
+	s.probeRetry = firstProbeRetry
 	if s.runners, err = newRemoteRunners(s); err != nil {
 		return nil, err
 	}
