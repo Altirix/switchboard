@@ -43,7 +43,7 @@ AGENTGATEWAY_SHA256  ?= 69ed119d794b772eaeab84e7384043a8557c3b336c7a1988284ad682
 NIX_FILES := flake.nix $(wildcard nix/*.nix nix/*/*.nix)
 
 .DEFAULT_GOAL := fast
-.PHONY: help fast fmt fmt-check tidy-check lint nolint test floor cover deadcode vuln docs design workflows shell check \
+.PHONY: help fast fmt fmt-check tidy-check lint nolint test floor cover deadcode vuln docs design workflows shell txcheck check \
 	fast-changed nix-check diff-cover mutation-changed mutation-plan mutation-changed-shard mutation-changed-merge mutation mutation-shard mutation-merge bench bench-compare load badges screenshots design-review e2e-deps e2e-types e2e lighthouse fuzz fuzz-changed stress stress-changed props nix \
 	audit nix-lint audit-workflows secrets osv release-check extauthz
 
@@ -87,6 +87,9 @@ cover: test floor ## Tests, then the coverage floor.
 deadcode: ## Fail on functions that nothing reaches, tests included.
 	@out="$$($(TOOL) deadcode -test ./...)"; if [ -n "$$out" ]; then echo "$$out"; exit 1; fi
 
+txcheck: ## Fail when a transaction of the state store starts a process, a request or a second transaction.
+	$(GO) run ./ci/cmd/txcheck
+
 vuln: ## Known vulnerabilities in the code paths that run.
 	$(TOOL) govulncheck ./...
 
@@ -99,7 +102,7 @@ design: ## Every board in design/screens.json has its picture, and each element 
 design-review: ## Review sheets of the design screens in design-review/: Before, After and Board (design/README.md).
 	$(GO) run ./ci/cmd/designreview $(ARGS)
 
-check: fmt-check tidy-check lint nolint cover deadcode vuln docs design workflows shell ## The Go, docs, workflow and shell checks of a pull request, except diff-cover.
+check: fmt-check tidy-check lint nolint txcheck cover deadcode vuln docs design workflows shell ## The Go, docs, workflow and shell checks of a pull request, except diff-cover.
 
 diff-cover: ## Coverage of the lines changed since BASE. Run after make test.
 	@$(GO) run ./ci/cmd/covercheck diff -profile $(COVER) -base $(BASE)

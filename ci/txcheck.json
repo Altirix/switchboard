@@ -1,0 +1,12 @@
+{
+  "_doc": "What no transaction of the state store may reach (docs/developer-guide.md, section 14). Read by ci/cmd/txcheck. Keys that start with an underscore are comments.",
+  "tx": "github.com/Altirix/switchboard/internal/state.Tx",
+  "_forbiddenDoc": "Each func is the start of a full function name, as go/types writes it.",
+  "forbidden": [
+    {"func": "(*github.com/Altirix/switchboard/internal/state.Store).", "reason": "the store has one connection, so a second transaction waits for the first for ever"},
+    {"func": "(*os/exec.Cmd).", "reason": "a process holds up every other user of the store"},
+    {"func": "(*net/http.Client).", "reason": "a request holds up every other user of the store"},
+    {"func": "(*net/http.ClientConn).", "reason": "a request holds up every other user of the store"},
+    {"func": "(*net.Dialer).", "reason": "a connection holds up every other user of the store"}
+  ]
+}

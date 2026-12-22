@@ -113,3 +113,41 @@ func TestCheckFiles(t *testing.T) {
 		t.Fatal("a bad pattern gave no error")
 	}
 }
+
+// checkDoc checks one document d.md in a folder that also has the test TestReal.
+func checkDoc(t *testing.T, text string, examples ...Example) []Finding {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range map[string]string{"d.md": text, "a_test.go": "package a\n\nfunc TestReal(t *testing.T) {}\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := Check(dir, Config{Files: []string{"d.md"}, Examples: examples})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestATestThatADocumentNamesMustExist(t *testing.T) {
+	t.Parallel()
+
+	got := checkDoc(t, "| Rule | `TestReal` and `TestGone` |\n")
+
+	if len(got) != 1 || got[0].Rule != "test" || got[0].Text != "TestGone does not exist" {
+		t.Errorf("findings = %v, want TestGone only", got)
+	}
+}
+
+func TestAnExampleMustHoldTheLinesThatKeepItSafe(t *testing.T) {
+	t.Parallel()
+	rule := Example{Holds: "auth /", Needs: []string{"clear key;", "set user;"}, Reason: "the key leaks"}
+	doc := "auth / in the text is no example.\n\n```\nauth /a;\nclear key;\nset user;\n```\n\n~~~\nother\n~~~\n\n```nginx\nauth /b;\nset user;\n```\n"
+
+	got := checkDoc(t, doc, rule)
+
+	if len(got) != 1 || got[0].Rule != "example" || got[0].Line != 13 || got[0].Text != `no "clear key;": the key leaks` {
+		t.Errorf("findings = %v, want the missing line of the block at line 13", got)
+	}
+}

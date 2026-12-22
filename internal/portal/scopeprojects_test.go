@@ -5,27 +5,41 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/Altirix/switchboard/internal/gateway"
 )
 
-func TestTheScopesFollowAProjectWhenTheOwnerLeaves(t *testing.T) {
+// asGone sends a change through the API as an owner whose browser has gone already, and gives the status.
+func (e *env) asGone(method, path, body string) int {
+	e.t.Helper()
+	gone, cancel := context.WithCancel(e.t.Context())
+	cancel()
+	r := httptest.NewRequestWithContext(gone, method, path, strings.NewReader(body))
+	r.RemoteAddr, r.Host = "127.0.0.1:1", "localhost"
+	r.Header.Set(HeaderUser, e.user)
+	r.Header.Set(HeaderRequest, "1")
+	w := httptest.NewRecorder()
+	e.portal.ServeHTTP(w, r)
+	return w.Code
+}
+
+func TestAChangeGoesOnToItsEndWhenTheOwnerLeaves(t *testing.T) {
 	t.Parallel()
 	e := scopeEnvWith(t, testProfiles)
-	gone, cancel := context.WithCancel(context.Background())
-	cancel()
-	r := httptest.NewRequestWithContext(gone, http.MethodDelete, "/api/v1/projects/app", nil)
-	e.addProject("app", "code")
 
-	if _, problem := e.portal.projectScope(r, "local", "app"); problem != "" {
-		t.Fatalf("a new project has no scope: %s", problem)
+	added := e.asGone(http.MethodPost, "/api/v1/projects", `{"name":"app","kind":"code"}`)
+
+	if _, err := e.portal.scopes.Get("app"); added != http.StatusCreated || err != nil {
+		t.Fatalf("add = %d, and the scope of the new project: %v", added, err)
 	}
-	e.portal.projectGone(r, "local", "app")
 
-	if sc, err := e.portal.scopes.Get("app"); err == nil {
-		t.Errorf("the key of the removed project still has the scope %+v: it would open a new project of that name", sc)
+	removed := e.asGone(http.MethodDelete, "/api/v1/projects/app", "")
+
+	if sc, err := e.portal.scopes.Get("app"); removed != http.StatusNoContent || err == nil {
+		t.Errorf("remove = %d, and the key still has the scope %+v: it would open a new project of that name", removed, sc)
 	}
 }
 

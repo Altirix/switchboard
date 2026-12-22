@@ -52,8 +52,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache-job: static
-      - name: Format, tidy, lint, docs, suppressions, design map, workflows and shell scripts
-        run: make -k fmt-check tidy-check lint docs nolint design workflows shell
+      - name: Format, tidy, lint, docs, suppressions, transactions, design map, workflows and shell scripts
+        run: make -k fmt-check tidy-check lint docs nolint txcheck design workflows shell
 
   # A build, then the short tests of the packages that the push changed.
   dev-test:
@@ -82,7 +82,8 @@ jobs:
 
   # ---- pr and release tiers ---------------------------------------------------------------------------------------
 
-  # Format, tidy, lint, dead code, known vulnerabilities, docs, the lint suppression count and the design map.
+  # Format, tidy, lint, dead code, known vulnerabilities, docs, the lint suppression count, the
+  # transactions and the design map.
   static:
     if: ${{ (github.event_name != 'push' || github.ref == 'refs/heads/main') && !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
@@ -106,6 +107,8 @@ jobs:
         run: make docs
       - name: Lint suppressions only go down
         run: make nolint
+      - name: No slow work in a transaction
+        run: make txcheck
       - name: Design map
         run: make design
       - name: Workflows
