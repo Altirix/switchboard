@@ -65,8 +65,12 @@ func fakeSystemctl(args []string) int {
 		return fail(record(args[2]+".stopped", ""))
 	}
 	if len(args) >= 4 && args[0] == "bind" {
-		// bind [--read-only] -- <unit> <path> <path>: the fake appends the call to <unit>.binds.
-		return fail(appendLine(args[len(args)-3]+".binds", strings.Join(args, " ")))
+		// bind [--read-only] -- <unit> <path> <path>: the fake appends the call to <unit>.binds. It then reads
+		// <unit>.binds-wait, so a test holds the bind with a named pipe there.
+		unit := args[len(args)-3]
+		err := appendLine(unit+".binds", strings.Join(args, " "))
+		_, _ = os.ReadFile(filepath.Clean(filepath.Join(records(), unit+".binds-wait")))
+		return fail(err)
 	}
 	if len(args) == 4 && args[0] == "stop" {
 		args = []string{"kill", "--signal=SIGTERM", "--", args[3]} // As systemd does first.

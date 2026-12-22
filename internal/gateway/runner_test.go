@@ -232,7 +232,8 @@ func TestAPathOpenedWhileTheServerStartsIsWritable(t *testing.T) {
 	<-l.locked
 	time.AfterFunc(50*time.Millisecond, func() { close(l.release) })
 
-	must(t, e.srv.session(sid).SetWritable(t.Context(), []string{"board"}, true))
+	s := e.srv.session(sid)
+	must(t, s.WhileBound(func() error { return s.SetWritable(t.Context(), []string{"board"}, true) }))
 
 	receive(t, called)
 	if binds := readFile(t, filepath.Join(fake, runner.SessionUnit(sid)+".binds")); !strings.Contains(binds, "board") {

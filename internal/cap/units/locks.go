@@ -138,25 +138,24 @@ func plan(have, want binds) []step {
 // on touch opens its unit, and a release or a broken claim locks it. Without a running server it does nothing: the
 // binds of the next one come from Locked.
 func (c *Capability) reconcile(ctx context.Context, s *gateway.Session) error {
-	v, _ := c.servers.Load(s.ID())
-	srv, ok := v.(*server)
-	if !ok {
-		return nil
-	}
-	srv.mu.Lock()
-	defer srv.mu.Unlock()
-	if s.State() != gateway.StateBound {
-		return nil // SetWritable would do nothing, so the binds stay as Locked gave them.
-	}
-	want, err := c.wantBinds(ctx, s)
-	if err != nil {
-		return err
-	}
-	for _, st := range plan(srv.have, want) {
-		if err := s.SetWritable(ctx, []string{st.path}, st.writable); err != nil {
-			return fmt.Errorf("the runner could not bind %s to the claims of this session: %w", st.path, err)
+	return s.WhileBound(func() error {
+		v, _ := c.servers.Load(s.ID())
+		srv, ok := v.(*server)
+		if !ok {
+			return nil
 		}
-		srv.have.bind(st.path, st.writable)
-	}
-	return nil
+		srv.mu.Lock()
+		defer srv.mu.Unlock()
+		want, err := c.wantBinds(ctx, s)
+		if err != nil {
+			return err
+		}
+		for _, st := range plan(srv.have, want) {
+			if err := s.SetWritable(ctx, []string{st.path}, st.writable); err != nil {
+				return fmt.Errorf("the runner could not bind %s to the claims of this session: %w", st.path, err)
+			}
+			srv.have.bind(st.path, st.writable)
+		}
+		return nil
+	})
 }
