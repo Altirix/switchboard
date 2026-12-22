@@ -364,6 +364,7 @@ A relay that does not call is only a warning in the body. It does not give HTTP 
 | 5 | After a SIGKILL of the gateway, the restarted gateway pushes the orphan's work |
 | 6 | A drain ends the live session with a push, then says that the host is safe to reset. `GET /readyz` gives HTTP 503 during the drain, and HTTP 200 after the resume. |
 | 7 | The audit log has the owner's actions and the sessions |
+| 8 | Only in `vm-runner`: a save reads a folder with mode 0700 that the server made, and the end of the session deletes it. After a SIGKILL of the runner, its next run stops the units that it left. |
 
 `vm-remote` has two machines. The machine `gateway` runs the gateway. The machine `remote` runs a remote runner that dials the gateway over TLS:
 
@@ -384,7 +385,8 @@ A relay that does not call is only a warning in the body. It does not give HTTP 
 | 1 | The portal API adds a project of the kind |
 | 2 | Through MCP, the browser opens a page of a second machine, and its snapshot holds the page's text |
 | 3 | The browser cannot open that page at an address of the local network, or a page of its own host |
-| 4 | The portal passes the session's display WebSocket on to its sidecar: HTTP 101 |
-| 5 | Xvnc has no abstract X socket and no TCP port |
+| 4 | Step 3 again, with the rules of nftables in place of those of iptables |
+| 5 | The portal passes the session's display WebSocket on to its sidecar: HTTP 101 |
+| 6 | Xvnc has no abstract X socket and no TCP port |
 
 The test needs KVM. On a host without KVM, it is very slow.

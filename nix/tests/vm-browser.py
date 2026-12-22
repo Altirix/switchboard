@@ -77,17 +77,38 @@ with subtest("the browser opens a page through MCP, on the session's display"):
     snap = call(mcp, sid, "browser_snapshot", {})
     assert "Hello from the smoke page" in snap, snap
 
-with subtest("the browser cannot reach the local network or this host"):
-    lan = website.succeed("ip -4 -o addr show dev eth1 | grep -o '192\\.168\\.[0-9.]*' | head -n 1").strip()
-    lan6 = "[fd00::2]"
-    machine.succeed("ip addr add fd00::1/64 dev eth1 nodad")
-    website.succeed("ip addr add fd00::2/64 dev eth1 nodad")
+lan = website.succeed("ip -4 -o addr show dev eth1 | grep -o '192\\.168\\.[0-9.]*' | head -n 1").strip()
+lan6 = "[fd00::2]"
+
+
+def check_firewall():
+    """Checks what the browser, and the user of the units, can reach."""
+    machine.succeed("ip addr replace fd00::1/64 dev eth1 nodad")
+    website.succeed("ip addr replace fd00::2/64 dev eth1 nodad")
     for address in [lan, lan6, "127.0.0.1", "203.0.113.1"]:
         # The page is there for another user of the host, but not for the browser.
         machine.succeed(f"curl -sfg -m 10 -o /dev/null http://{address}:8099/")
         call(mcp, sid, "browser_navigate", {"url": f"http://{address}:8099/"}, fails=True)
+    call(mcp, sid, "browser_navigate", {"url": "http://203.0.113.2:8099/"})
+    for user in ["switchboard-server", "switchboard-web"]:
+        unit_user = f"setpriv --reuid={user} --regid=switchboard-units --clear-groups"
+        for port in [8411, 8413]:
+            machine.fail(f"{unit_user} curl -s -m 5 -o /dev/null http://127.0.0.1:{port}/")
+
+
+with subtest("the browser cannot reach the local network or this host"):
+    check_firewall()
     unit = f"switchboard-{sid.split('.')[0].lower()}.service"
     assert machine.succeed(f"systemctl show -p User --value {unit}").strip() == "switchboard-web"
+
+with subtest("the same with nftables"):
+    machine.fail("nft list table inet switchboard-units")
+    machine.succeed("/run/current-system/specialisation/nftables/bin/switch-to-configuration test")
+    machine.wait_for_unit("nftables.service")
+    machine.succeed("nft list table inet switchboard-units | grep -q skuid")
+    # The rules of iptables are gone, so the checks show what those of nftables do.
+    machine.fail("nft list ruleset | grep -q 'chain switchboard-units'")
+    check_firewall()
 
 with subtest("the portal passes the session's display WebSocket on"):
     handle = sid.split(".")[0]

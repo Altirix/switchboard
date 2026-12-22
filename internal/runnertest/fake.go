@@ -6,6 +6,7 @@ package runnertest
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -52,13 +53,16 @@ func fakeSystemctl(args []string) int {
 		return fail(appendLine(args[2]+".freezer", args[0]))
 	}
 	if len(args) == 5 && args[0] == "show" {
-		// show --property=FreezerState --value -- <unit>: "frozen", or the text of <unit>.freezer-state.
-		b, err := os.ReadFile(filepath.Join(records(), args[4]+".freezer-state"))
-		if err != nil {
-			b = []byte("frozen")
-		}
-		_, _ = fmt.Println(string(b))
-		return 0
+		// show --property=FreezerState --value -- <unit>
+		_, err := fmt.Println(freezerState(args[4]))
+		return fail(err)
+	}
+	if len(args) == 4 && args[0] == "show" {
+		return fail(showUnits()) // show --property=Id,Slice,Description -- <pattern>
+	}
+	if len(args) == 3 && args[0] == "stop" {
+		// stop -- <unit>: the fake keeps the call in <unit>.stopped.
+		return fail(record(args[2]+".stopped", ""))
 	}
 	if len(args) >= 4 && args[0] == "bind" {
 		// bind [--read-only] -- <unit> <path> <path>: the fake appends the call to <unit>.binds.
@@ -80,6 +84,42 @@ func fakeSystemctl(args []string) int {
 	}
 	sig := map[string]syscall.Signal{"--signal=SIGTERM": syscall.SIGTERM, "--signal=SIGKILL": syscall.SIGKILL}[args[1]]
 	return fail(syscall.Kill(pid, sig))
+}
+
+// freezerState gives the text of <unit>.freezer-state, or else what the last freeze or thaw gave.
+func freezerState(unit string) string {
+	if b, err := fs.ReadFile(os.DirFS(records()), unit+".freezer-state"); err == nil {
+		return string(b)
+	}
+	if b, _ := fs.ReadFile(os.DirFS(records()), unit+".freezer"); strings.HasSuffix(string(b), "freeze\n") {
+		return "frozen"
+	}
+	return "running"
+}
+
+// showUnits prints the Id, the Slice and the Description of each unit whose process runs.
+func showUnits() error {
+	dir := os.DirFS(records())
+	pids, err := fs.Glob(dir, "*.pid")
+	for _, p := range pids {
+		b, _ := fs.ReadFile(dir, p)
+		if pid, err := strconv.Atoi(string(b)); err != nil || syscall.Kill(pid, 0) != nil {
+			continue
+		}
+		unit := strings.TrimSuffix(p, ".pid")
+		args, _ := fs.ReadFile(dir, unit+".args")
+		_, _ = fmt.Println("Id=" + unit)
+		for line := range strings.SplitSeq(string(args), "\n") {
+			if v, ok := strings.CutPrefix(line, "--slice="); ok {
+				_, _ = fmt.Println("Slice=" + v)
+			}
+			if v, ok := strings.CutPrefix(line, "--description="); ok {
+				_, _ = fmt.Println("Description=" + v)
+			}
+		}
+		_, _ = fmt.Println()
+	}
+	return err
 }
 
 // appendLine appends a line to a file of the fake's records.

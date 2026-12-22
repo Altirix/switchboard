@@ -1106,6 +1106,8 @@ The state is in the state store (section 13). These limits apply:
 | Text of a request or a note | 4000 characters |
 | Patch | 64 KiB |
 | Open requests in a project | 500 |
+| Open requests of one session | 50 |
+| Resolved requests that a project keeps | The last 100. The audit log keeps the outcome of each one that the owner resolved. |
 | Files of one shared unit | 2000, and 64 MiB in all |
 
 The reducer of records is the `records` capability. See section 11.5.
@@ -1521,7 +1523,9 @@ At the slice's `MemoryMax`, the kernel first takes back cache. When that is not 
 
 - A killed server makes its session broken. Calls get error -32002. `workspace_restart` starts a new server in a new unit.
 - A killed sidecar stays stopped until the session's server starts again. Then it starts again too.
-- A killed build gives a `failed` cache entry. A killed probe leaves the kind without tools until the runner connects again.
+- A killed build gives a `failed` cache entry. The gateway runs a killed probe again.
+
+The kernel can also kill the runner. Its units then run on without it. The next run of the runner stops them before it connects, and the gateway saves the work of their sessions.
 
 The journal has the kernel's message and the name of the unit, such as with `journalctl -k -g oom`.
 
@@ -1604,14 +1608,14 @@ The runner dials the gateway, checks its certificate, and sends its name, its to
 
 The gateway writes each refusal to the audit, as `runner.connect` with the result `refused`. The runner tries again after 2 seconds.
 
-After the check, the connection carries HTTP/2, with the gateway as the client. The gateway then probes each kind of the runner. Until the first probe ends, an `initialize` for the kind gets HTTP 503 and code -32010.
+After the check, the connection carries HTTP/2, with the gateway as the client. The gateway then probes each kind of the runner. Until the first probe ends, an `initialize` for the kind gets HTTP 503 and code -32010. A probe that fails runs again after 5 seconds. Each wait is twice the last one, up to 5 minutes.
 
 | Stream | Carries |
 |---|---|
 | `POST /v1/start` | A session's server, or a probe: the request's body is the standard input, the response's body the standard output |
 | `POST /v1/attach` | A session's server again, on a new connection after a drop |
 | `POST /v1/signal` | TERM or KILL to a unit that the runner started |
-| `POST /v1/end` | The end of a session's sidecars. At the end of the session, the runner also deletes its folders. |
+| `POST /v1/end` | The end of a session's sidecars. At the end of the session, the runner also deletes its folders. The runner of the gateway's host opens the session's folder to the gateway instead. |
 | `GET /v1/usage` | The memory and CPU of a unit, for the Resources page |
 | `POST /v1/logs` | The lines of a session's sidecars. The gateway writes them to its log. |
 | `POST /v1/view` | One connection to a sidecar's socket, such as a display's WebSocket. The request's body goes to the socket. The response's body is the socket's output. |

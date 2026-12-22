@@ -128,11 +128,7 @@ type request struct {
 }
 
 func get(s *gateway.Session) *state {
-	if st, ok := s.Value(valueKey).(*state); ok {
-		return st
-	}
-	st := &state{}
-	s.SetValue(valueKey, st)
+	st, _ := s.Value(valueKey, func() any { return &state{} }).(*state)
 	return st
 }
 

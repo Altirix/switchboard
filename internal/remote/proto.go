@@ -215,6 +215,9 @@ func ParseView(b []byte) (ViewRequest, error) {
 type EndRequest struct {
 	Session string `json:"session"`
 	Remove  bool   `json:"remove,omitempty"`
+	// Open is the session's project. With it, a shared runner opens the session's folder to the gateway, also when it
+	// does not know the session any more: the gateway reads and deletes the folder itself.
+	Open string `json:"open,omitempty"`
 }
 
 // SidecarLine is one line that a sidecar wrote.

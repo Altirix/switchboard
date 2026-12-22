@@ -156,8 +156,8 @@ func (c *Client) Signal(ctx context.Context, unit, sig string) error {
 }
 
 // End stops a session's sidecars. With remove, the runner also deletes the session's folders.
-func (c *Client) End(ctx context.Context, session string, remove bool) error {
-	return c.do(ctx, http.MethodPost, PathEnd, EndRequest{Session: session, Remove: remove}, nil)
+func (c *Client) End(ctx context.Context, r EndRequest) error {
+	return c.do(ctx, http.MethodPost, PathEnd, r, nil)
 }
 
 // Bind makes a path read only, or writable again, in each live unit of a session of a shared runner.

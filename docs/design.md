@@ -452,6 +452,7 @@ The runner:
    `StandardOutputFileDescriptor`, and sends the other end to the gateway with `SCM_RIGHTS`. This is the stdio bridge.
 6. Starts each sidecar of a session in a unit of its own, with the same settings as the server's unit. The units of a
    session share the session's socket folder. The runner stops a sidecar's unit when the gateway's connection closes.
+   At its start, a runner first stops the units that an earlier run left. It knows them by their text in systemd.
    With `sharedTmp`, they also share one private `/tmp` in that folder, such as for an X display and a browser.
 7. Refuses memory and task limits above the kind's cap in its own config. Lower limits in a request apply to the
    unit. The owner sets them in the portal (gateway.md 15.1).
@@ -480,7 +481,7 @@ connection. The gateway uses the remote runner as it uses the local one.
 | Workspace | `scratch` only | A `git` work tree and the samples are on the gateway's host. A later version can sync them. |
 
 The gateway probes a remote kind when its runner connects, not at start. Until then, a new session of the kind gets a
-retryable error.
+retryable error. The gateway tries a failed probe again, with longer waits, until the connection ends.
 
 Threat model:
 
@@ -801,7 +802,8 @@ The filter at commit (9.2) is its second layer.
 A change request is a small record: `{id, target, from_session, text, patch?, status, resolution}`. Targets are an
 interface, library or rules unit (KiCad), or a region owner (REA). Status values: `open`, `accepted`, `rejected`,
 `superseded`. The portal lists them. Tools: `request_change`, `list_changes`, `resolve_change`. Workers can open and read.
-Only the owner of the target, the lead, or the portal can resolve.
+Only the owner of the target, the lead, or the portal can resolve. The state keeps the last 100 resolved requests.
+Each check of the policy reads the state, so it must not grow for ever.
 
 ### 9.6 Lead role and plan
 

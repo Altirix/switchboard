@@ -169,16 +169,16 @@ func (s *Session) SetWorkdir(dir string) {
 	s.mu.Unlock()
 }
 
-// Value gives a capability's value for this session, or nil.
-func (s *Session) Value(key string) any {
-	return locked(&s.mu, func() any { return s.values[key] })
-}
-
-// SetValue keeps a capability's value for this session.
-func (s *Session) SetValue(key string, v any) {
-	s.mu.Lock()
-	s.values[key] = v
-	s.mu.Unlock()
+// Value gives a capability's value for this session. first makes it for the first caller, and must not use the session.
+func (s *Session) Value(key string, first func() any) any {
+	return locked(&s.mu, func() any {
+		v, ok := s.values[key]
+		if !ok {
+			v = first()
+			s.values[key] = v
+		}
+		return v
+	})
 }
 
 // State is the session's state.

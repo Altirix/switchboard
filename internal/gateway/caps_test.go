@@ -43,7 +43,7 @@ func (f *fakeCap) seen() []string {
 
 func (f *fakeCap) Open(s *Session, q url.Values) error {
 	f.record("open " + q.Get("x"))
-	s.SetValue("fake", q.Get("x"))
+	s.Value("fake", func() any { return q.Get("x") })
 	return f.openErr
 }
 
@@ -74,7 +74,9 @@ func (f *fakeCap) Recover(s *Session) error {
 
 func (f *fakeCap) Tools() []Tool { return f.tools }
 
-func (f *fakeCap) Status(s *Session) any { return map[string]any{"x": s.Value("fake")} }
+func (f *fakeCap) Status(s *Session) any {
+	return map[string]any{"x": s.Value("fake", func() any { return nil })}
+}
 
 func (f *fakeCap) CheckCall(_ context.Context, _ *Session, tool string, _ json.RawMessage) error {
 	f.record("check " + tool)

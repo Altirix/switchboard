@@ -69,6 +69,7 @@ func (a *Agent) pause(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		a.openFolder(s.work())
 	}
 	w.WriteHeader(http.StatusOK)
 	if http.NewResponseController(w).Flush() != nil {

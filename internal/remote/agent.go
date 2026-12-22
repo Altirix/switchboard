@@ -80,6 +80,9 @@ func New(cfg Config, version string, log *slog.Logger) (*Agent, error) {
 
 // Run dials the gateway and serves it until ctx ends. When the connection fails or ends, it dials again.
 func (a *Agent) Run(ctx context.Context) error {
+	if err := a.stopLeftovers(); err != nil {
+		a.log.Error("cannot stop the units of an earlier run", "error", err.Error())
+	}
 	// Folders of an earlier run belong to sessions that no longer run.
 	for _, d := range []string{"sessions", "sock", "probe"} {
 		if err := os.RemoveAll(filepath.Join(a.cfg.StateDir, d)); err != nil {

@@ -107,7 +107,9 @@ func Lockable(log *slog.Logger, work string, paths []string) []string {
 
 // UnitSpec is what a unit gets.
 type UnitSpec struct {
-	Unit, User, Group             string
+	Unit, User, Group string
+	// Description is the unit's text in systemd.
+	Description                   string
 	Limits                        Limits
 	StateDir, SessionDir, Workdir string
 	// ReadOnly are folders of the state folder bound in read only, such as the samples.
@@ -149,6 +151,7 @@ var hardening = []string{
 func UnitArgs(u UnitSpec) []string {
 	args := []string{
 		"--pipe", "--quiet", "--collect", "--expand-environment=no", "--service-type=exec", "--unit=" + u.Unit, "--slice=" + Slice,
+		"--description=" + u.Description,
 		"--working-directory=" + u.Workdir,
 		"--property=User=" + u.User, "--property=Group=" + u.Group,
 		"--property=TemporaryFileSystem=" + u.StateDir, "--property=BindPaths=" + u.SessionDir,
@@ -269,13 +272,30 @@ func freeze(systemctl, unit string) error {
 	if err := Systemctl(systemctl, "freeze", "--", unit); err != nil {
 		return err
 	}
-	// The runner's own arguments. It returns at once.
-	out, err := guard.Detached(os.Environ(), systemctl, "show", "--property=FreezerState", "--value", "--", unit).Output()
+	state, err := freezerState(systemctl, unit)
 	if err != nil {
-		return fmt.Errorf("the freezer state of %s: %w", unit, err)
+		return err
 	}
-	if state := strings.TrimSpace(string(out)); state != "frozen" {
+	if state != "frozen" {
 		return fmt.Errorf("%s is %q, not frozen", unit, state)
 	}
 	return nil
+}
+
+func freezerState(systemctl, unit string) (string, error) {
+	// The runner's own arguments. It returns at once.
+	out, err := guard.Detached(os.Environ(), systemctl, "show", "--property=FreezerState", "--value", "--", unit).Output()
+	if err != nil {
+		return "", fmt.Errorf("the freezer state of %s: %w", unit, err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// ThawSlice lets the units of the slice go on when a runner died during a Bind.
+func ThawSlice(systemctl string) error {
+	state, err := freezerState(systemctl, Slice)
+	if err != nil || state == "running" || state == "" {
+		return err
+	}
+	return Systemctl(systemctl, "thaw", "--", Slice)
 }

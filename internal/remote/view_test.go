@@ -113,7 +113,7 @@ func TestViewOfASidecarThatDoesNotListenIsAnError(t *testing.T) {
 	p, err := r.start(sessionReq("web"))
 	must(t, err)
 	whoami(t, p)
-	must(t, r.client.End(ctx(t), "S1", false))
+	must(t, r.client.End(ctx(t), EndRequest{Session: "S1", Remove: false}))
 
 	_, err = r.client.View(ctx(t), "S1", "display")
 
