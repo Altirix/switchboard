@@ -35,18 +35,23 @@ func (s *Session) inWorkdir(rel string) (string, bool) {
 	return p, strings.HasPrefix(p, work+string(filepath.Separator))
 }
 
-// SetWritable makes paths of the work directory writable again for the server and the sidecars, or read only, while
-// they run. The paths are relative to the work directory. Without the runner, or before the server starts, it does
-// nothing: the Lockers give the paths at the start. A hook that runs at the start must not call it.
-func (s *Session) SetWritable(ctx context.Context, paths []string, writable bool) error {
-	if !s.LocksEnforced() {
+// WhileBound runs fn when the session has a server that runs. No server of the session starts or stops meanwhile: it
+// first waits for a start that runs, so fn sees the locks of that start. Without a server it does nothing. fn must not
+// call the server. A lock that a Locker takes in Locked comes after this one, so never call WhileBound with it held.
+func (s *Session) WhileBound(fn func() error) error {
+	s.bindLock.Lock()
+	defer s.bindLock.Unlock()
+	if s.State() != StateBound {
 		return nil
 	}
-	// A start that runs has its locks already: wait for its end, so that the change is not lost.
-	s.bindLock.Lock()
-	bound := s.State() == StateBound
-	s.bindLock.Unlock()
-	if !bound {
+	return fn()
+}
+
+// SetWritable makes paths of the work directory writable again for the server and the sidecars, or read only, while
+// they run. The paths are relative to the work directory. Without the runner it does nothing. Call it in WhileBound:
+// the Lockers give the paths at the start of a server.
+func (s *Session) SetWritable(ctx context.Context, paths []string, writable bool) error {
+	if !s.LocksEnforced() {
 		return nil
 	}
 	c, err := s.srv.runners.client(LocalRunner)

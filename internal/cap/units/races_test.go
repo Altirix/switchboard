@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 	"github.com/Altirix/switchboard/internal/gittest"
 	"github.com/Altirix/switchboard/internal/gitx"
 	"github.com/Altirix/switchboard/internal/guard"
+	"github.com/Altirix/switchboard/internal/remote/remotetest"
+	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/testcmd"
 	"github.com/Altirix/switchboard/internal/units"
 )
@@ -193,5 +196,83 @@ func TestASaveStopsTheServerWhileGitReadsTheFiles(t *testing.T) {
 	b, err := os.ReadFile(files[0])
 	if err != nil || strings.Join(strings.Fields(string(b)), " ") != "freeze thaw" {
 		t.Errorf("the server's unit got %q, %v", b, err)
+	}
+}
+
+// An agent can restart the server while another call opens and locks units. A request that starts the next server must
+// not wait for that call while the call waits for the start: the session would hang, and the gateway could not stop.
+func TestARestartDuringTheBindsOfACallDoesNotHangTheSession(t *testing.T) {
+	t.Parallel()
+	e := newEnvWith(t, false, true)
+	sid := e.open()
+	e.mcp.OK("app", sid, "claim_unit", `{"unit":"board:main"}`)
+	e.mcp.OK("app", sid, "whoami", `{}`)
+	e.mcp.OK("app", sid, "release_unit", `{"unit":"board:main"}`)
+	e.mcp.OK("app", sid, "claim_unit", `{"unit":"board:io"}`)
+	binds := filepath.Join(e.fake, runner.SessionUnit(sid)+".binds")
+	before, err := os.Stat(binds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(binds+"-wait", 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The pipe is open for both ends, so a bind that reads it waits until this one closes.
+	hold, err := os.OpenFile(filepath.Clean(binds+"-wait"), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{}, 2)
+	post := func(bodies ...string) {
+		for _, b := range bodies {
+			e.mcp.Post("app", "", sid, b)
+		}
+		done <- struct{}{}
+	}
+
+	// This call makes two binds: it locks boards/main/ and opens boards/io/. The first one waits.
+	go post(`{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"whoami","arguments":{}}}`)
+	remotetest.Wait(t, "the first bind", func() bool {
+		now, err := os.Stat(binds)
+		return err == nil && now.Size() > before.Size()
+	})
+	go post(`{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"workspace_restart","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":13,"method":"resources/list"}`)
+	time.AfterFunc(300*time.Millisecond, func() { _, _ = os.Remove(binds+"-wait"), hold.Close() })
+
+	for range 2 {
+		select {
+		case <-done:
+		case <-time.After(20 * time.Second):
+			t.Fatal("the session hangs")
+		}
+	}
+	e.mcp.OK("app", sid, "whoami", `{}`)
+}
+
+// A bind that fails refuses the call, and the next call tries it again: the claim must not count as open before.
+func TestABindThatFailsIsTriedAgain(t *testing.T) {
+	t.Parallel()
+	e := newEnvWith(t, false, true)
+	sid := e.open()
+	e.mcp.OK("app", sid, "whoami", `{}`)
+	e.mcp.OK("app", sid, "claim_unit", `{"unit":"board:main"}`)
+	// The fake systemctl cannot record a bind, so it fails.
+	binds := filepath.Join(e.fake, runner.SessionUnit(sid)+".binds")
+	if err := os.Mkdir(binds, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	got, refused := e.mcp.Call("app", sid, "whoami", `{}`)
+
+	if !refused || !strings.Contains(got, "could not bind boards/main") {
+		t.Errorf("a call after a failed bind = %q, %v", got, refused)
+	}
+	if err := os.Remove(binds); err != nil {
+		t.Fatal(err)
+	}
+	e.mcp.OK("app", sid, "whoami", `{}`)
+	if n, err := os.Stat(binds); err != nil || n.Size() == 0 {
+		t.Errorf("the next call made no bind: %v", err)
 	}
 }
