@@ -48,11 +48,7 @@ func openTree(dir string, owner func(fs.FileInfo) uint32) error {
 		return err
 	}
 	var first error
-	keep := func(err error) {
-		if first == nil && err != nil && !errors.Is(err, fs.ErrNotExist) {
-			first = err
-		}
-	}
+	keep := func(err error) { first = firstError(first, err) }
 	_ = fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			keep(err)
@@ -69,6 +65,14 @@ func openTree(dir string, owner func(fs.FileInfo) uint32) error {
 		return nil
 	})
 	return first
+}
+
+// firstError gives the first error of two. A file that is gone is no error: a unit deleted it meanwhile.
+func firstError(first, next error) error {
+	if first != nil || errors.Is(next, fs.ErrNotExist) {
+		return first
+	}
+	return next
 }
 
 // openMode gives the mode that opens a folder or a file to its group, and whether it differs from mode. A sticky

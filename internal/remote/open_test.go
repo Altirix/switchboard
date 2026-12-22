@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -126,4 +127,30 @@ func TestARunnerStopsLeftoversBeforeItConnects(t *testing.T) {
 	must(t, next.Run(stopped))
 
 	waitFor(t, "the unit of the first run to end", func() bool { return !runsServer(r.agent) })
+}
+
+func TestFirstErrorSkipsAFileThatIsGone(t *testing.T) {
+	t.Parallel()
+	one, two := errors.New("one"), errors.New("two")
+	for _, c := range []struct{ first, next, want error }{
+		{nil, nil, nil}, {nil, one, one}, {one, two, one}, {one, nil, one}, {nil, fs.ErrNotExist, nil}, {one, fs.ErrNotExist, one},
+	} {
+		if got := firstError(c.first, c.next); !errors.Is(got, c.want) || (got == nil) != (c.want == nil) {
+			t.Errorf("firstError(%v, %v) = %v, want %v", c.first, c.next, got, c.want)
+		}
+	}
+}
+
+func TestARunnerNotSharedOpensNoFolder(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	sessions := filepath.Join(r.cfg.StateDir, "projects", "app", "sessions")
+	must(t, os.MkdirAll(sessions, 0o700))
+	must(t, os.Symlink("/", filepath.Join(sessions, "S1")))
+
+	must(t, r.client.End(ctx(t), EndRequest{Session: "S1", Remove: true, Open: "app"}))
+
+	if got := r.logs.String(); strings.Contains(got, cannotOpen) {
+		t.Errorf("the runner went to the folder of a session of the gateway: %s", got)
+	}
 }
