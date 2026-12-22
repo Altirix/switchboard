@@ -1179,7 +1179,8 @@ portal for all hosts. It is the hub. The others are its peers.
      script, style and fonts from the portal's site only, no inline script, no eval, no worker and no plugin. A peer's
      page frames only the hub's views, the peer's sidecar displays and the plain origins of its view addresses.
    - A peer's HTML never reaches the portal's origin. The hub refuses a page as HTML and a page that it does not
-     know. It also refuses page data that does not fit the page's type. Its templates escape each value.
+     know. It also refuses page data that does not fit the page's type. Its templates escape each value. It refuses a
+     page with a form, an upload or a frame at the address of another host.
    - The hub checks each change through a peer's page or API with its own form token and Origin test. The peer
      trusts a change that comes with the hub's token, and audits it as the owner's.
    - It passes on only page data, JSON, the event stream, plain text, an image and a download. Each one that is not a

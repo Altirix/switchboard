@@ -188,13 +188,7 @@ func (a *Agent) makeFolders(s *session) error {
 // groupDir makes a folder with mode, and gives it to the units' group. The mode is set again, as the umask may have
 // cleared bits. A folder that is there already must not be a link, or go through one: a unit may have left it.
 func (a *Agent) groupDir(d string, mode os.FileMode) error {
-	err := os.MkdirAll(d, 0o700)
-	if err == nil {
-		err = runner.RealDir(a.cfg.StateDir, d)
-	}
-	if err == nil {
-		err = os.Chmod(d, mode)
-	}
+	err := a.realDir(d, mode)
 	if err == nil && a.ChownGroup != nil {
 		err = a.ChownGroup(d)
 	}
@@ -202,6 +196,31 @@ func (a *Agent) groupDir(d string, mode os.FileMode) error {
 		return fmt.Errorf("folder: %w", err)
 	}
 	return nil
+}
+
+// realDir makes the folder d of the state folder, with mode. It works through an os.Root, so it changes nothing outside
+// the state folder when a unit swaps in a link.
+func (a *Agent) realDir(d string, mode os.FileMode) error {
+	// No unit can write in the parent of the state folder.
+	if err := os.MkdirAll(a.cfg.StateDir, 0o700); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(a.cfg.StateDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	rel, err := filepath.Rel(a.cfg.StateDir, d)
+	if err != nil {
+		return err
+	}
+	if err := root.MkdirAll(rel, 0o700); err != nil {
+		return err
+	}
+	if err := runner.RealDir(a.cfg.StateDir, d); err != nil {
+		return err
+	}
+	return root.Chmod(rel, mode)
 }
 
 // place is what the session's units learn about it, with the runner's own paths.

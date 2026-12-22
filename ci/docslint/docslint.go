@@ -1,9 +1,11 @@
 // Package docslint checks the human docs against the writing rules (docs/developer-guide.md, section 7):
-// short sentences, no banned characters, and relative links that point to a file that exists.
+// short sentences, no banned characters, relative links that point to a file that exists, and tests that exist. An
+// example that people copy must hold the lines that keep it safe.
 package docslint
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,9 +14,17 @@ import (
 
 // Config holds the rules. ci/docs-lint.json holds the values.
 type Config struct {
-	Files            []string `json:"files"`
-	MaxSentenceWords int      `json:"maxSentenceWords"`
-	Banned           []Banned `json:"banned"`
+	Files            []string  `json:"files"`
+	MaxSentenceWords int       `json:"maxSentenceWords"`
+	Banned           []Banned  `json:"banned"`
+	Examples         []Example `json:"examples"`
+}
+
+// Example is a rule for the code blocks that hold a text: they must hold each line of Needs too.
+type Example struct {
+	Holds  string   `json:"holds"`
+	Needs  []string `json:"needs"`
+	Reason string   `json:"reason"`
 }
 
 // Banned is a string that may not appear outside code.
@@ -72,11 +82,17 @@ var (
 	sentenceEnd = regexp.MustCompile(`[.!?:](\s+|$)`)
 	schemeRE    = regexp.MustCompile(`^[a-z][a-z0-9+.-]*:`)
 	altRE       = regexp.MustCompile(`\balt="([^"]*)"`)
+	testRE      = regexp.MustCompile("`(Test[A-Z]\\w*)`")
+	testFuncRE  = regexp.MustCompile(`(?m)^func (Test[A-Z]\w*)\(`)
 )
 
 // Check reads every file that the config's patterns match, below root.
 func Check(root string, cfg Config) ([]Finding, error) {
 	var out []Finding
+	tests, err := testNames(root)
+	if err != nil {
+		return nil, err
+	}
 	for _, pattern := range cfg.Files {
 		matches, err := filepath.Glob(filepath.Join(root, pattern))
 		if err != nil {
@@ -95,9 +111,83 @@ func Check(root string, cfg Config) ([]Finding, error) {
 				_, err := os.Stat(filepath.Join(filepath.Dir(file), target))
 				return err == nil
 			})...)
+			out = append(out, checkTests(rel, string(text), tests)...)
+			out = append(out, checkExamples(rel, string(text), cfg.Examples)...)
 		}
 	}
 	return out, nil
+}
+
+// testNames gives the names of the Go tests below root.
+func testNames(root string) (map[string]bool, error) {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	names := map[string]bool{}
+	err = fs.WalkDir(dir.FS(), ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		text, err := dir.ReadFile(path)
+		for _, m := range testFuncRE.FindAllSubmatch(text, -1) {
+			names[string(m[1])] = true
+		}
+		return err
+	})
+	return names, err
+}
+
+// checkTests finds the tests that a document names and that are gone. A rule that names its test then cannot lose it
+// without a change of the rule.
+func checkTests(file, text string, tests map[string]bool) []Finding {
+	var out []Finding
+	for _, block := range blocks(text) {
+		for _, m := range testRE.FindAllStringSubmatch(block.text, -1) {
+			if !tests[m[1]] {
+				out = append(out, Finding{file, block.line, "test", m[1] + " does not exist"})
+			}
+		}
+	}
+	return out
+}
+
+// checkExamples checks the code blocks of a document.
+func checkExamples(file, text string, rules []Example) []Finding {
+	var out []Finding
+	for _, code := range fences(text) {
+		for _, rule := range rules {
+			if !strings.Contains(code.text, rule.Holds) {
+				continue
+			}
+			for _, need := range rule.Needs {
+				if !strings.Contains(code.text, need) {
+					out = append(out, Finding{file, code.line, "example", fmt.Sprintf("no %q: %s", need, rule.Reason)})
+				}
+			}
+		}
+	}
+	return out
+}
+
+// fences gives the code blocks of a document, each with the line that starts it.
+func fences(text string) []block {
+	var out []block
+	open := ""
+	for i, line := range strings.Split(text, "\n") {
+		marker := fenceMarker(strings.TrimSpace(line))
+		switch {
+		case open == "" && marker != "":
+			open = marker
+			out = append(out, block{line: i + 1})
+		case open != "" && marker == open:
+			open = ""
+		case open != "":
+			out[len(out)-1].text += line + "\n"
+		}
+	}
+	return out
 }
 
 // CheckText checks one Markdown document. exists reports whether a relative link target is there.

@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -39,7 +40,7 @@ type Git struct {
 
 // Repo gives g for the repository with the git folder gitDir and the work tree workTree. Each command then gets
 // GIT_DIR and GIT_WORK_TREE, so git does not look for a repository in the command's folder and ignores
-// core.worktree. Before each command, both folders must be real folders, not symbolic links.
+// core.worktree. Before each command, both folders must be real folders, not symbolic links. Only treeCommands run.
 func (g Git) Repo(gitDir, workTree string) Git {
 	g.gitDir, g.workTree = gitDir, workTree
 	return g
@@ -48,9 +49,40 @@ func (g Git) Repo(gitDir, workTree string) Git {
 // ErrNotAFolder says that the git folder or the work tree is missing or is a symbolic link.
 var ErrNotAFolder = errors.New("not a real folder")
 
-func (g Git) checkRepo() error {
+// treeCommands are the commands that may run with a session's work tree, each with the argument that it must have.
+// The session can make a git repository in its work tree. Other commands, such as commit, or status without this
+// argument, start a git process in there, and that process obeys the config of the session's repository.
+var treeCommands = map[string]string{
+	"add":            "--pathspec-from-file=-", // The caller leaves out the submodules.
+	"checkout":       "--quiet",                // Only the first one, before the session has the work tree.
+	"checkout-index": "",
+	"commit-tree":    "",
+	"config":         "",
+	"diff":           "--cached",
+	"log":            "",
+	"ls-files":       "",
+	"read-tree":      "",
+	"remote":         "",
+	"rev-parse":      "",
+	"status":         "--ignore-submodules=all",
+	"symbolic-ref":   "",
+	"update-ref":     "",
+	"write-tree":     "",
+}
+
+// ErrTreeCommand refuses a command that is not safe with a session's work tree.
+var ErrTreeCommand = errors.New("this git command may not run in a session's work tree")
+
+func (g Git) checkRepo(args []string) error {
 	if g.gitDir == "" {
 		return nil
+	}
+	command := args
+	for len(command) > 2 && command[0] == "-c" {
+		command = command[2:]
+	}
+	if need, ok := treeCommands[command[0]]; !ok || need != "" && !slices.Contains(command, need) {
+		return ErrTreeCommand
 	}
 	for _, dir := range []string{g.gitDir, g.workTree} {
 		if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
@@ -145,7 +177,7 @@ func (g Git) Stream(ctx context.Context, dir string, stdin io.Reader, stdout io.
 // of git, such as ssh to a remote that does not answer, does not hold the command open. A child that left the group
 // gets 5 seconds to close git's output.
 func (g Git) run(ctx context.Context, dir string, extra []string, stdin io.Reader, stdout io.Writer, args []string) error {
-	if err := g.checkRepo(); err != nil {
+	if err := g.checkRepo(args); err != nil {
 		return &Error{Args: args, Err: err}
 	}
 	// The gateway builds the arguments; see the package comment.

@@ -218,15 +218,15 @@ func TestRepoIgnoresAGitFolderInTheWorkTree(t *testing.T) {
 		}
 	}
 	r := g.Repo(gitDir, work)
-	if err := r.RunSteps(ctx, work, []string{"add", "--all"}, []string{"commit", "--quiet", "-m", "c"}); err != nil {
+	if _, err := r.RunInput(ctx, work, nil, strings.NewReader("."), "add", "--all", "--pathspec-from-file=-"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Error("the filter of the planted .git ran")
 	}
-	out, err := r.Run(ctx, work, "ls-tree", "-r", "--name-only", "HEAD")
+	out, err := r.Run(ctx, work, "ls-files")
 	if err != nil || out != ".gitattributes\nf\n" {
-		t.Errorf("the commit holds %q, %v", out, err)
+		t.Errorf("the index holds %q, %v", out, err)
 	}
 	// A symbolic link in place of either folder is refused before git runs.
 	link := filepath.Join(root, "link")
@@ -234,13 +234,35 @@ func TestRepoIgnoresAGitFolderInTheWorkTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, bad := range []Git{g.Repo(link, work), g.Repo(gitDir, link), g.Repo(filepath.Join(root, "none"), work)} {
-		if _, err := bad.Run(ctx, work, "status"); !errors.Is(err, ErrNotAFolder) {
+		if _, err := bad.Run(ctx, work, "ls-files"); !errors.Is(err, ErrNotAFolder) {
 			t.Errorf("Run with %s, %s: %v", bad.gitDir, bad.workTree, err)
 		}
 	}
 	file := filepath.Join(work, "f")
-	if _, err := g.Repo(gitDir, file).Run(ctx, work, "status"); !errors.Is(err, ErrNotAFolder) {
+	if _, err := g.Repo(gitDir, file).Run(ctx, work, "ls-files"); !errors.Is(err, ErrNotAFolder) {
 		t.Errorf("a file as the work tree: %v", err)
+	}
+}
+
+func TestASessionsWorkTreeGetsOnlyTheCommandsThatStartNoGitInIt(t *testing.T) {
+	t.Parallel()
+	gitDir, work := t.TempDir(), t.TempDir()
+	for name, args := range map[string][]string{
+		"a commit that looks at the work tree": {"commit", "--all", "-m", "x"},
+		"a status that looks into submodules":  {"status", "--porcelain=v1"},
+		"a diff of the work tree":              {"diff", "--quiet"},
+		"an add with no list of paths":         {"add", "--all"},
+		"a command that nobody thought of":     {"submodule", "update"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Git{}.Repo(gitDir, work).Run(t.Context(), work, args...)
+
+			if !errors.Is(err, ErrTreeCommand) {
+				t.Errorf("git %v = %v, want ErrTreeCommand", args, err)
+			}
+		})
 	}
 }
 
