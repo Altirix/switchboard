@@ -45,15 +45,31 @@ def open_session(mcp):
     raise Exception("no session id in: " + out)
 
 
-def call(mcp, sid, tool, args, fails=False):
+def result(mcp, sid, tool, args):
+    """Gives the text of a tool's result, and whether it is an error."""
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}
     reply = mcp_json(
         machine.succeed(
             f"curl -sf --max-time 120 {HEADERS} -H 'Mcp-Session-Id: {sid}' -d {shlex.quote(json.dumps(body))} '{mcp}'"
         )
     )
-    assert "result" in reply and bool(reply["result"].get("isError")) == fails, reply
-    return "\n".join(c.get("text", "") for c in reply["result"]["content"])
+    assert "result" in reply, reply
+    return "\n".join(c.get("text", "") for c in reply["result"]["content"]), bool(reply["result"].get("isError"))
+
+
+def call(mcp, sid, tool, args):
+    text, failed = result(mcp, sid, tool, args)
+    assert not failed, text
+    return text
+
+
+def navigate(mcp, sid, url):
+    """Opens a page. After a refused page, Chromium still loads its own error page, which can interrupt the next one."""
+    for _ in range(10):
+        text, failed = result(mcp, sid, "browser_navigate", {"url": url})
+        if "interrupted by another navigation" not in text:
+            break
+    return text, failed
 
 
 start_all()
@@ -88,8 +104,10 @@ def check_firewall():
     for address in [lan, lan6, "127.0.0.1", "203.0.113.1"]:
         # The page is there for another user of the host, but not for the browser.
         machine.succeed(f"curl -sfg -m 10 -o /dev/null http://{address}:8099/")
-        call(mcp, sid, "browser_navigate", {"url": f"http://{address}:8099/"}, fails=True)
-    call(mcp, sid, "browser_navigate", {"url": "http://203.0.113.2:8099/"})
+        text, failed = navigate(mcp, sid, f"http://{address}:8099/")
+        assert failed and "net::ERR_" in text, (address, text)
+    text, failed = navigate(mcp, sid, "http://203.0.113.2:8099/")
+    assert not failed and "Switchboard smoke" in text, text
     for user in ["switchboard-server", "switchboard-web"]:
         unit_user = f"setpriv --reuid={user} --regid=switchboard-units --clear-groups"
         for port in [8411, 8413]:
