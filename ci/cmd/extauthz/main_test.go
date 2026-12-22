@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,7 +22,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	testcmd.Main(testcmd.Commands{"agentgateway": fakeGateway(false), "agentgateway-leaky": fakeGateway(true)})
+	testcmd.Main(testcmd.Commands{
+		"agentgateway": fakeGateway(false), "agentgateway-leaky": fakeGateway(true),
+		"agentgateway-late": lateGateway, "agentgateway-dead": func([]string) int { return 1 },
+	})
 	os.Exit(m.Run())
 }
 
@@ -72,6 +76,36 @@ func TestAnEdgeThatDoesNotStartFails(t *testing.T) {
 	}
 }
 
+// TestAnEdgeThatLosesItsPortStartsAgain runs a fake that ends at its first start, as when another process took its port.
+func TestAnEdgeThatLosesItsPortStartsAgain(t *testing.T) {
+	t.Parallel()
+	bin := filepath.Join(t.TempDir(), "agentgateway-late")
+	testcmd.Link(t, bin)
+	var out bytes.Buffer
+
+	if err := run(t.Context(), bin, &out); err != nil {
+		t.Fatalf("run: %v\n%s", err, out.String())
+	}
+}
+
+func TestAnEdgeThatAlwaysEndsFails(t *testing.T) {
+	t.Parallel()
+	bin := filepath.Join(t.TempDir(), "agentgateway-dead")
+	testcmd.Link(t, bin)
+
+	if err := run(t.Context(), bin, io.Discard); !errors.Is(err, errExited) {
+		t.Errorf("run: %v, want %v", err, errExited)
+	}
+}
+
+// lateGateway ends at its first start, which it notes beside its config. Then it is a good fakeGateway.
+func lateGateway(args []string) int {
+	if err := os.Mkdir(filepath.Join(filepath.Dir(args[len(args)-1]), "started"), 0o700); err == nil {
+		return 1
+	}
+	return fakeGateway(false)(args)
+}
+
 // fakeGateway is a small agentgateway for the config that config writes: HTTP extAuthz, one backend.
 // leaky keeps the headers of the request where the check's headers must replace them.
 func fakeGateway(leaky bool) testcmd.Func {
@@ -87,11 +121,14 @@ func fakeGateway(leaky bool) testcmd.Func {
 		if leaky {
 			_, _ = fmt.Fprintln(os.Stderr, "leaky edge")
 		}
-		ready := &http.Server{ReadHeaderTimeout: time.Second, Addr: cfg["readinessAddr"], Handler: http.HandlerFunc(
-			func(http.ResponseWriter, *http.Request) {})}
-		go func() { _ = ready.ListenAndServe() }()
-		edge := &http.Server{ReadHeaderTimeout: time.Second, Addr: cfg["bindAddress"] + ":" + cfg["port"], Handler: edgeHandler(cfg, leaky)}
-		_, _ = fmt.Fprintln(os.Stderr, edge.ListenAndServe())
+		ended := make(chan error)
+		listen := func(addr string, h http.Handler) {
+			srv := &http.Server{ReadHeaderTimeout: time.Second, Addr: addr, Handler: h}
+			go func() { ended <- srv.ListenAndServe() }()
+		}
+		listen(cfg["bindAddress"]+":"+cfg["port"], edgeHandler(cfg, leaky))
+		listen(cfg["readinessAddr"], http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+		_, _ = fmt.Fprintln(os.Stderr, <-ended)
 		return 1
 	}
 }
