@@ -10,6 +10,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -110,75 +112,41 @@ func run(ctx context.Context, bin string, out io.Writer) error {
 	}
 	defer stopUp()
 
-	edge, logPath, stopEdge, err := startEdge(ctx, bin, dir, checkAddr, upAddr)
+	ports, err := freePorts(ctx, 4)
 	if err != nil {
-		if logPath != "" {
-			err = errors.Join(err, showLog(dir, logPath, out))
-		}
 		return err
 	}
-	defer stopEdge()
+	cfg := filepath.Join(dir, "agentgateway.yaml")
+	if err := os.WriteFile(cfg, []byte(config(ports, checkAddr, upAddr)), 0o600); err != nil {
+		return err
+	}
+	agw := guard.Command(ctx, []string{"PATH=/usr/bin:/bin"}, bin, "-f", cfg)
+	logFile, err := os.CreateTemp(dir, "agentgateway-*.log")
+	if err != nil {
+		return err
+	}
+	agw.Stdout, agw.Stderr = logFile, logFile
+	if err := agw.Start(); err != nil {
+		return err
+	}
+	defer func() {
+		_ = agw.Process.Kill()
+		_ = agw.Wait()
+	}()
+	edge := "http://" + ports[0]
+	if err := waitReady(ctx, "http://"+ports[2]+"/healthz/ready"); err != nil {
+		return errors.Join(err, showLog(dir, logFile.Name(), out))
+	}
 
 	failures := cases(ctx, edge, rec)
 	for _, f := range failures {
 		_, _ = fmt.Fprintln(out, "FAIL:", f)
 	}
 	if len(failures) > 0 {
-		return errors.Join(fmt.Errorf("%d cases failed", len(failures)), showLog(dir, logPath, out))
+		return errors.Join(fmt.Errorf("%d cases failed", len(failures)), showLog(dir, logFile.Name(), out))
 	}
 	_, _ = fmt.Fprintln(out, "extauthz: every case passed")
 	return nil
-}
-
-// errExited tells that agentgateway ended before it was ready.
-var errExited = errors.New("agentgateway ended before it was ready")
-
-// startEdge starts agentgateway and waits until it is ready. It gives the edge's address, the path of its log and a
-// stop. Another process can take a free port before agentgateway listens there. agentgateway then ends, and startEdge
-// tries again with other ports.
-func startEdge(ctx context.Context, bin, dir, checkAddr, upAddr string) (edge, logPath string, stop func(), err error) {
-	for range 5 {
-		edge, logPath, stop, err = tryEdge(ctx, bin, dir, checkAddr, upAddr)
-		if !errors.Is(err, errExited) {
-			break
-		}
-	}
-	return edge, logPath, stop, err
-}
-
-func tryEdge(ctx context.Context, bin, dir, checkAddr, upAddr string) (edge, logPath string, stop func(), err error) {
-	ports, err := freePorts(ctx, 4)
-	if err != nil {
-		return "", "", nil, err
-	}
-	cfg := filepath.Join(dir, "agentgateway.yaml")
-	if err := os.WriteFile(cfg, []byte(config(ports, checkAddr, upAddr)), 0o600); err != nil {
-		return "", "", nil, err
-	}
-	logFile, err := os.CreateTemp(dir, "agentgateway-*.log")
-	if err != nil {
-		return "", "", nil, err
-	}
-	defer func() { _ = logFile.Close() }()
-	agw := guard.Command(ctx, []string{"PATH=/usr/bin:/bin"}, bin, "-f", cfg)
-	agw.Stdout, agw.Stderr = logFile, logFile
-	if err := agw.Start(); err != nil {
-		return "", "", nil, err
-	}
-	running, ended := context.WithCancelCause(ctx)
-	go func() {
-		_ = agw.Wait()
-		ended(errExited)
-	}()
-	stop = func() {
-		_ = agw.Process.Kill()
-		<-running.Done()
-	}
-	if err := waitReady(running, "http://"+ports[2]+"/healthz/ready"); err != nil {
-		stop()
-		return "", logFile.Name(), nil, err
-	}
-	return "http://" + ports[0], logFile.Name(), stop, nil
 }
 
 // tokens are the tokens of the stub identity provider, with what it answers about each.
@@ -326,8 +294,12 @@ func serve(ctx context.Context, h http.Handler) (string, func(), error) {
 	return ln.Addr().String(), func() { _ = srv.Close() }, nil
 }
 
-// freePorts gives n loopback addresses that were free a moment ago.
+// freePorts gives n free ports of a loopback address that this run has for itself. So no other process takes a port, or
+// answers on it, before agentgateway listens there. Linux and Windows have all of 127.0.0.0/8.
 func freePorts(ctx context.Context, n int) ([]string, error) {
+	b := make([]byte, 3)
+	_, _ = rand.Read(b)                                                         // It never fails.
+	host := netip.AddrFrom4([4]byte{127, b[0] | 1, b[1], b[2]&^1 | 2}).String() // Not 127.0.0.1, and no .0 or .255 at the end.
 	var out []string
 	var lns []net.Listener
 	defer func() {
@@ -336,7 +308,7 @@ func freePorts(ctx context.Context, n int) ([]string, error) {
 		}
 	}()
 	for range n {
-		ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+		ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", net.JoinHostPort(host, "0"))
 		if err != nil {
 			return nil, err
 		}
@@ -357,7 +329,7 @@ func waitReady(ctx context.Context, u string) error {
 		}
 		select {
 		case <-ctx.Done():
-			return context.Cause(ctx)
+			return ctx.Err()
 		case <-deadline:
 			return errors.New("agentgateway is not ready after 30 s")
 		case <-tick.C:

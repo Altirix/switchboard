@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,10 +21,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	testcmd.Main(testcmd.Commands{
-		"agentgateway": fakeGateway(false), "agentgateway-leaky": fakeGateway(true),
-		"agentgateway-late": lateGateway, "agentgateway-dead": func([]string) int { return 1 },
-	})
+	testcmd.Main(testcmd.Commands{"agentgateway": fakeGateway(false), "agentgateway-leaky": fakeGateway(true)})
 	os.Exit(m.Run())
 }
 
@@ -76,34 +72,21 @@ func TestAnEdgeThatDoesNotStartFails(t *testing.T) {
 	}
 }
 
-// TestAnEdgeThatLosesItsPortStartsAgain runs a fake that ends at its first start, as when another process took its port.
-func TestAnEdgeThatLosesItsPortStartsAgain(t *testing.T) {
+// TestEachRunHasPortsOfItsOwnAddress stops another run, or another program on 127.0.0.1, from taking a port of this one.
+func TestEachRunHasPortsOfItsOwnAddress(t *testing.T) {
 	t.Parallel()
-	bin := filepath.Join(t.TempDir(), "agentgateway-late")
-	testcmd.Link(t, bin)
-	var out bytes.Buffer
-
-	if err := run(t.Context(), bin, &out); err != nil {
-		t.Fatalf("run: %v\n%s", err, out.String())
+	hosts := map[string]bool{"127.0.0.1": true}
+	for range 2 {
+		ports, err := freePorts(t.Context(), 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		host, _, _ := strings.Cut(ports[0], ":")
+		if hosts[host] || slices.ContainsFunc(ports, func(p string) bool { return !strings.HasPrefix(p, host+":") }) {
+			t.Errorf("the ports %q are not on an address of their own", ports)
+		}
+		hosts[host] = true
 	}
-}
-
-func TestAnEdgeThatAlwaysEndsFails(t *testing.T) {
-	t.Parallel()
-	bin := filepath.Join(t.TempDir(), "agentgateway-dead")
-	testcmd.Link(t, bin)
-
-	if err := run(t.Context(), bin, io.Discard); !errors.Is(err, errExited) {
-		t.Errorf("run: %v, want %v", err, errExited)
-	}
-}
-
-// lateGateway ends at its first start, which it notes beside its config. Then it is a good fakeGateway.
-func lateGateway(args []string) int {
-	if err := os.Mkdir(filepath.Join(filepath.Dir(args[len(args)-1]), "started"), 0o700); err == nil {
-		return 1
-	}
-	return fakeGateway(false)(args)
 }
 
 // fakeGateway is a small agentgateway for the config that config writes: HTTP extAuthz, one backend.
@@ -121,14 +104,11 @@ func fakeGateway(leaky bool) testcmd.Func {
 		if leaky {
 			_, _ = fmt.Fprintln(os.Stderr, "leaky edge")
 		}
-		ended := make(chan error)
-		listen := func(addr string, h http.Handler) {
-			srv := &http.Server{ReadHeaderTimeout: time.Second, Addr: addr, Handler: h}
-			go func() { ended <- srv.ListenAndServe() }()
-		}
-		listen(cfg["bindAddress"]+":"+cfg["port"], edgeHandler(cfg, leaky))
-		listen(cfg["readinessAddr"], http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-		_, _ = fmt.Fprintln(os.Stderr, <-ended)
+		ready := &http.Server{ReadHeaderTimeout: time.Second, Addr: cfg["readinessAddr"], Handler: http.HandlerFunc(
+			func(http.ResponseWriter, *http.Request) {})}
+		go func() { _ = ready.ListenAndServe() }()
+		edge := &http.Server{ReadHeaderTimeout: time.Second, Addr: cfg["bindAddress"] + ":" + cfg["port"], Handler: edgeHandler(cfg, leaky)}
+		_, _ = fmt.Fprintln(os.Stderr, edge.ListenAndServe())
 		return 1
 	}
 }
