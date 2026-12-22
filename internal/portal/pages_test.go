@@ -21,7 +21,7 @@ func TestEveryPageRenders(t *testing.T) {
 		"/local/audit":        {"Audit"},
 		"/local/samples":      {"Samples · app", "No samples. Upload one to start."},
 		"/static/portal.css":  {"--accent"},
-		"/static/theme.css":   {"#4338CA"},
+		"/static/theme.css":   {"#475569"},
 		"/static/portal.js":   {"EventSource"},
 	} {
 		contains(t, e.get(path, http.StatusOK), want...)
@@ -36,8 +36,8 @@ func TestEveryNavLinkOpensAPage(t *testing.T) {
 	e := newEnv(t)
 
 	body := e.get("/", http.StatusOK)
-	_, nav, _ := strings.Cut(body, `<h2 class="nav-group">Host`)
-	nav, _, _ = strings.Cut(nav, "</ul>")
+	_, nav, _ := strings.Cut(body, `<h2 class="nav-group sr-only">Host`)
+	nav, _, _ = strings.Cut(nav, "</nav>")
 	links := regexp.MustCompile(`href="(/local/[a-z]+)"`).FindAllStringSubmatch(nav, -1)
 
 	for _, page := range []string{"samples", "units", "changes", "branches", "evidence", "views"} {

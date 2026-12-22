@@ -4,7 +4,7 @@
   <p class="sub">Every MCP endpoint that the probe checks, down first. Read-only.</p>
 </div><span class="tag">From the metrics store</span></div>
 
-<form class="filter-bar" method="get" action="/endpoints">
+<form class="filter-bar start" method="get" action="/endpoints">
   {{if $d.Profiles}}<label class="select-label"><span class="sr-only">Profile</span>
     <select name="profile" data-autosubmit>
       <option value="">Profile: all</option>
@@ -28,7 +28,7 @@
 <div class="card"><table class="list" data-cards>
   <caption class="sr-only">Endpoints</caption>
   <thead><tr><th scope="col">Target</th><th scope="col">Gateway</th><th scope="col">State</th><th scope="col">Tools</th><th scope="col">Probe</th>{{if $d.Calls}}<th scope="col">Calls/h</th>{{end}}{{if $d.Errors}}<th scope="col">Errors/h</th>{{end}}<th scope="col">Profile</th><th scope="col" class="right"><span class="sr-only">Links</span></th></tr></thead>
-  <tbody>{{range $d.Shown}}<tr{{if not .Up}} class="row-warn"{{end}}>
+  <tbody>{{range $d.Shown}}<tr>
     <td data-label="Target" class="mono">{{.Target}}</td>
     <td data-label="Gateway" class="mono">{{or .Gateway "-"}}</td>
     <td data-label="State">{{if .Up}}<span class="status tone-ok">{{template "mark" "✔"}} Up</span>{{else}}<span class="status tone-danger">{{template "mark" "✖"}} Down</span>{{end}}</td>

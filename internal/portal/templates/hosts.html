@@ -6,8 +6,8 @@
 <div class="card"><table class="list" data-cards>
   <caption class="sr-only">Gateways</caption>
   <thead><tr><th scope="col">Host</th><th scope="col">Kinds</th><th scope="col">Sessions</th><th scope="col">Memory</th><th scope="col">CPU cores</th><th scope="col">Gateway</th><th scope="col">Last contact</th><th scope="col">State</th><th scope="col" class="right"><span class="sr-only">Actions</span></th></tr></thead>
-  <tbody>{{range $d.Rows}}<tr{{if or .Down .Other}} class="row-warn"{{end}}>
-    <td data-label="Host">{{if .Known}}<a href="/{{.Name}}/sessions">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{with .Address}}<br><span class="muted small mono">{{.}}</span>{{end}}{{if and .Nix (not .Self)}}<br><span class="tag">Managed by Nix</span>{{end}}</td>
+  <tbody>{{range $d.Rows}}<tr>
+    <td data-label="Host"><span class="mono">{{if .Known}}<a href="/{{.Name}}/sessions">{{.Name}}</a>{{else}}{{.Name}}{{end}}</span>{{with .Address}}<br><span class="muted small mono">{{.}}</span>{{end}}{{if and .Nix (not .Self)}}<br><span class="tag">Managed by Nix</span>{{end}}</td>
     <td class="w-list" data-label="Kinds">{{with .Info.Kinds}}{{join . ", "}}{{else}}-{{end}}</td>
     <td data-label="Sessions">{{if .Known}}{{.Info.Live}} of {{.Info.Max}}{{if .Info.Parked}}, {{.Info.Parked}} parked{{end}}{{else}}-{{end}}</td>
     <td class="nowrap" data-label="Memory">{{if .Known}}{{size .Info.Memory}}{{if .Info.Budget}} of {{size .Info.Budget}}{{end}}{{else}}-{{end}}</td>
@@ -28,7 +28,7 @@
 <div class="card"><table class="list" data-cards>
   <caption class="sr-only">Remote runners</caption>
   <thead><tr><th scope="col">Runner</th><th scope="col">Gateway</th><th scope="col">Kinds</th><th scope="col">Sessions</th><th scope="col">Memory</th><th scope="col">CPU cores</th><th scope="col">Version</th><th scope="col">State</th></tr></thead>
-  <tbody>{{range $d.Rows}}{{$host := .Name}}{{range .Info.Runners}}<tr{{if not .Connected}} class="row-warn"{{end}}>
+  <tbody>{{range $d.Rows}}{{$host := .Name}}{{range .Info.Runners}}<tr>
     <td data-label="Runner" class="mono"><strong>{{.Name}}</strong></td>
     <td data-label="Gateway" class="mono">{{$host}}</td>
     <td data-label="Kinds">{{join .Kinds ", "}}</td>
@@ -47,9 +47,9 @@
 {{if $added}}<section aria-labelledby="added-h">
 <div class="section-head"><h2 id="added-h">Added in the portal</h2></div>
 {{range $d.Rows}}{{if not .Nix}}{{$id := printf "host-%s" .Name}}
-<div class="card form">
+<div class="card form narrow">
   <h3>{{.Name}}</h3>
-  <form method="post" action="/hosts/{{.Name}}">{{template "csrf" $v.CSRF}}
+  <form class="stack" method="post" action="/hosts/{{.Name}}">{{template "csrf" $v.CSRF}}
     <div class="field"><label for="{{$id}}-url">Address of {{.Name}}</label>
       <input type="url" id="{{$id}}-url" name="url" required value="{{if eq $d.Form.Host .Name}}{{$d.Form.URL}}{{else}}{{.URL}}{{end}}" autocomplete="off"></div>
     <div class="field"><label for="{{$id}}-token">Token file of {{.Name}}</label>
@@ -68,7 +68,7 @@
 </section>{{end}}
 <section aria-labelledby="add-h">
 <div class="section-head"><h2 id="add-h">Add a host</h2></div>
-<form class="card form" method="post" action="/hosts">{{template "csrf" .CSRF}}
+<form class="card form narrow" method="post" action="/hosts">{{template "csrf" .CSRF}}
   <div class="field"><label for="host-name">Name</label>
     <input type="text" id="host-name" name="name" required pattern="[a-z0-9][a-z0-9\-]{0,62}" maxlength="63" value="{{if not $d.Form.Host}}{{$d.Form.Name}}{{end}}" autocomplete="off" aria-describedby="host-name-hint">
     <p class="hint" id="host-name-hint">The peer's <code>portal.host</code>. Lower case, a-z 0-9 and -.</p></div>

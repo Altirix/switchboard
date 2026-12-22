@@ -11,7 +11,7 @@
 <div class="card"><table class="list" data-cards>
   <caption class="sr-only">Sessions that the drain ends</caption>
   <thead><tr><th scope="col">Project</th><th scope="col">Client</th><th scope="col">Branch</th><th scope="col">State</th></tr></thead>
-  <tbody>{{range $d.Sessions}}{{$st := state . $v.Now}}<tr{{if eq $st.Key "parked"}} class="row-warn"{{end}}>
+  <tbody>{{range $d.Sessions}}{{$st := state . $v.Now}}<tr>
     <td data-label="Project">{{.Project}}{{with .Endpoint}} <span class="muted small" title="Endpoint">/ {{.}}</span>{{end}}</td>
     <td data-label="Client">{{.Client}}</td>
     <td data-label="Branch" class="mono clip"><a href="/{{$v.Host}}/sessions/{{.Session}}">{{or .Branch .Session}}</a></td>
@@ -21,7 +21,7 @@
 {{else}}
 {{template "empty" (dict "Title" "No sessions." "Text" (printf "Nothing is live or parked on this %s." $what))}}
 {{end}}
-<div class="danger-zone">
+{{if not (and $d.Draining $d.HostDrains)}}<div class="card"><div class="danger-zone">
 {{if and $d.Draining (not $d.HostDrains)}}
   <div><strong>Resume</strong><p>Lets new sessions start again.</p></div>
   <form method="post" action="{{$action}}">{{template "csrf" .CSRF}}<input type="hidden" name="action" value="resume"><button class="btn" type="submit">Resume</button></form>
@@ -32,5 +32,5 @@
     <button class="btn danger" type="submit">Drain {{$what}}</button>
   </form>
 {{end}}
-</div>
+</div></div>{{end}}
 {{end}}

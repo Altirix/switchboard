@@ -5,7 +5,7 @@
 {{if $d.Kinds}}
 <section aria-labelledby="form-h">
 <div class="section-head"><h2 id="form-h">Project</h2></div>
-<form class="card form" method="post" action="/{{.Host}}/projects">
+<form class="card form narrow" method="post" action="/{{.Host}}/projects">
   {{template "csrf" .CSRF}}
   <div class="field"><label for="kind">Kind</label>
     <select id="kind" name="kind" required>{{range $d.Kinds}}<option value="{{.Name}}"{{if eq .Name $d.P.Kind}} selected{{end}}>{{.Name}}</option>{{end}}</select>
@@ -18,7 +18,7 @@
     <p class="hint" id="repo-hint">The relay fetches and pushes here. Leave it empty for a project without a remote.</p></div>
   <div class="field"><label for="base">Base branch</label><input type="text" id="base" name="baseBranch" value="{{$d.P.BaseBranch}}" autocomplete="off"></div>
   {{template "caps" (dict "P" $d.P "Kinds" $d.Kinds "Mem" $d.Mem)}}
-  <div class="form-actions"><a class="btn" href="/{{.Host}}/projects">Cancel</a><button class="btn primary" type="submit">Create</button></div>
+  <div class="form-actions"><button class="btn primary" type="submit">Create</button><a class="btn" href="/{{.Host}}/projects">Cancel</a></div>
 </form>
 </section>
 {{else}}

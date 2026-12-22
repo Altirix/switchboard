@@ -5,7 +5,7 @@
 <div class="card"><table class="list" data-cards>
   <caption class="sr-only">Scopes</caption>
   <thead><tr><th scope="col">Scope</th><th scope="col">Projects</th><th scope="col">Profiles</th><th scope="col">Key made</th><th scope="col">Last used</th><th scope="col">State</th></tr></thead>
-  <tbody>{{range $d.Scopes}}<tr{{if .Problem}} class="row-warn"{{end}}>
+  <tbody>{{range $d.Scopes}}<tr>
     <td data-label="Scope"><a href="/scopes/{{.Name}}">{{.Name}}</a></td>
     <td data-label="Projects" class="mono">{{range $i, $m := .Members}}{{if $i}}, {{end}}{{$m.Host}}/{{$m.Project}}{{else}}-{{end}}</td>
     <td data-label="Profiles" class="mono">{{with .Profiles}}{{join . ", "}}{{else}}-{{end}}</td>
@@ -19,12 +19,12 @@
 {{end}}
 <section aria-labelledby="add-h">
 <div class="section-head"><h2 id="add-h">Add a scope</h2></div>
-<div class="two"><form class="card form" method="post" action="/scopes">{{template "csrf" .CSRF}}
+<form class="card form narrow" method="post" action="/scopes">{{template "csrf" .CSRF}}
   <div class="field"><label for="scope-name">Name</label>
     <input type="text" id="scope-name" name="name" required pattern="[a-z0-9][a-z0-9\-]{0,62}" maxlength="63" value="{{$d.Form.Name}}" autocomplete="off" aria-describedby="scope-name-hint">
     <p class="hint" id="scope-name-hint">Lower case, a-z 0-9 and -. The audit names the scope's agents <code>scope:&lt;name&gt;</code>.</p></div>
   {{template "scopechoices" $d}}
   <div class="form-actions"><button class="btn primary" type="submit">Add scope</button></div>
-</form></div>
+</form>
 </section>
 {{end}}

@@ -271,7 +271,7 @@ func (p *Portal) overview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	p.render(w, r, http.StatusOK, "overview", "Overview", "overview", map[string]any{
-		"Needs": needs, "Lab": labOf(hosts), "Recent": p.srv.AuditTail(5, nil),
+		"Needs": needs, "Lab": labOf(hosts), "Bays": p.bays(hosts), "Endpoints": p.endpointsBay(r.Context()), "Recent": p.srv.AuditTail(5, nil),
 	})
 }
 
@@ -286,12 +286,10 @@ type labProject struct {
 // labSum is what the overview adds up over the hosts that answered at least once.
 type labSum struct {
 	Hosts []hostRow
-	// Live and Capacity are the sessions of all hosts and the sum of their limits. PerHost names each host's live
-	// sessions, such as "rea 5".
-	Live, Capacity int
-	PerHost        []string
-	Projects       []labProject
-	Kinds          int
+	// Live is the sessions of all hosts.
+	Live     int
+	Projects []labProject
+	Kinds    int
 }
 
 func labOf(rows []hostRow) labSum {
@@ -301,8 +299,6 @@ func labOf(rows []hostRow) labSum {
 			continue
 		}
 		lab.Live += row.Info.Live
-		lab.Capacity += row.Info.Max
-		lab.PerHost = append(lab.PerHost, fmt.Sprintf("%s %d", row.Name, row.Info.Live))
 		lab.Kinds += len(row.Info.Kinds)
 		for _, hp := range row.Info.Projects {
 			lab.Projects = append(lab.Projects, labProject{HostProject: hp, Host: row.Name, Down: row.Down != ""})

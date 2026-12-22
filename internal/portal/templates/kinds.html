@@ -32,10 +32,10 @@
 {{$limited := false}}{{range $d.Kinds}}{{if .Limits}}{{$limited = true}}{{end}}{{end}}
 {{if $limited}}
 <section aria-labelledby="limits-h">
-  <h2 id="limits-h">Unit limits</h2>
-  <p class="sub">Each session's server and sidecars run in units with these limits. Nix sets the cap. You can set lower limits here. Units that start from now get them.</p>
+  <div class="section-head"><h2 id="limits-h">Unit limits</h2></div>
+  <p class="muted">Each session's server and sidecars run in units with these limits. Nix sets the cap. You can set lower limits here. Units that start from now get them.</p>
   {{range $d.Kinds}}{{if .Limits}}{{$l := .Limits}}{{$id := printf "limits-%s" .Name}}
-  <form class="card form" method="post" action="/{{$v.Host}}/kinds/{{.Name}}/limits" aria-labelledby="{{$id}}">
+  <form class="card form narrow" method="post" action="/{{$v.Host}}/kinds/{{.Name}}/limits" aria-labelledby="{{$id}}">
     {{template "csrf" $v.CSRF}}
     <h3 id="{{$id}}">{{.Name}}</h3>
     <p class="hint">Cap: {{$l.Cap}}. Now: {{$l.Applied}}.</p>
