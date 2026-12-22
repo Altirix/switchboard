@@ -49,7 +49,6 @@
         {"role": "columnheader", "name": "Sessions"},
         {"role": "columnheader", "name": "Memory"},
         {"role": "columnheader", "name": "Gateway"},
-        {"role": "columnheader", "name": "Contact"},
         {"role": "columnheader", "name": "State"},
         {"role": "columnheader", "name": "CPU"},
         {"role": "link", "name": "Drain…"},

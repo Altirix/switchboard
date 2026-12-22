@@ -39,8 +39,8 @@ pyftsubset jetbrains-mono.ttf --unicodes="$U" --layout-features='*' --flavor=wof
 
 ## Marks that neither font has
 
-Neither font has ✔, ✖, ⏸, ◐ and ☰. The pages draw these as icons of `../icons.svg`. Each font has the other as its
-fallback in `../portal.css`, so a mark that only one of them has still shows in a portal font.
+Neither font has ✔, ✖, ⏸, ◐ and ☰. The pages draw these as icons of `../icons.svg`. JetBrains Mono is the
+font of all text. Inter is its fallback in `../portal.css`, so a mark that only Inter has still shows in a portal font.
 
 When a page gets a new mark, check that one of the two fonts has it. If none has it, add a symbol to `../icons.svg`
 and the mark to `glyphIcons` in `internal/portal/icons.go`. `ci/e2e/tests/fonts.spec.ts` fails on a page that shows a

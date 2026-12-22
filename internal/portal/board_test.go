@@ -20,12 +20,13 @@ func jackKeys(jacks []jack) []string {
 	return keys
 }
 
-// boardHost is a host row with the sessions of the states, all of them used just now.
+// boardHost is a host row with the sessions of the states. Their last use is ahead of now, so that a slow run of the tests
+// does not make them idle.
 func boardHost(now time.Time, live, maxLive int, states ...gateway.State) hostRow {
 	h := hostRow{Name: "rea", Known: true, Info: HostInfo{Live: live, Max: maxLive}}
 	for _, st := range states {
 		h.Info.Sessions = append(h.Info.Sessions, HostSession{SessionInfo: gateway.SessionInfo{
-			Session: "S1", Project: "fw", Client: "codex", State: st, LastActive: now,
+			Session: "S1", Project: "fw", Client: "codex", State: st, LastActive: now.Add(time.Hour),
 		}})
 	}
 	return h

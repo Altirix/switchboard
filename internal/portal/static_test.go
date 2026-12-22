@@ -39,9 +39,9 @@ func TestEachFontOfAPageIsServedByThePortal(t *testing.T) {
 func TestAStaticFileAskedWithItsTagIsNotSentAgain(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	first := e.do(http.MethodGet, "/static/fonts/inter.woff2", nil, nil)
+	first := e.do(http.MethodGet, "/static/fonts/jetbrains-mono.woff2", nil, nil)
 
-	again := e.do(http.MethodGet, "/static/fonts/inter.woff2", nil, map[string]string{"If-None-Match": first.Header.Get("ETag")})
+	again := e.do(http.MethodGet, "/static/fonts/jetbrains-mono.woff2", nil, map[string]string{"If-None-Match": first.Header.Get("ETag")})
 	other := e.do(http.MethodGet, "/static/portal.css", nil, map[string]string{"If-None-Match": first.Header.Get("ETag")})
 
 	if first.Header.Get("ETag") == "" || again.StatusCode != http.StatusNotModified || again.Body != "" {

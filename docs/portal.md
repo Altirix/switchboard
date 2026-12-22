@@ -521,13 +521,16 @@ The page lists the kinds of all hosts under "Kinds on all hosts". A row has the 
 ```
   Hosts
   Hosts come from portal.peers in the Nix config, or from this page.
-  ① Host                     Kinds              Sessions  Memory  CPU  Gateway  Contact       State
-    rea    192.0.2.14:8102   rea, ghidra-shell  5 of 12   41%     18%  0.3.0    2 s           ● Up              [Drain…]
-           Managed by Nix
-    kicad                    kicad              2 of 6    22%     9%   0.3.0    This portal   ● Up              [Drain…]
-    tools  192.0.2.16:8102   playwright-*       2 of 8    30%     12%  0.2.9    3 s           ⚠ Older gateway   [Drain…]
-    lab5   192.0.2.17:8102   -                  -         -       -    -        Never         ⚠ Token file
-                                                                                              token file lab5: there is no such file
+  ① Host                     Kinds              Sessions  Memory  CPU  Gateway  State
+    rea    192.0.2.14:8102   rea, ghidra-shell  5 of 12   41%     18%  0.3.0    ● Up              [Drain…]
+           Managed by Nix                                                       seen 2 s ago
+    kicad                    kicad              2 of 6    22%     9%   0.3.0    ● Up              [Drain…]
+                                                                                This portal
+    tools  192.0.2.16:8102   playwright-*       2 of 8    30%     12%  0.2.9    ⚠ Older gateway   [Drain…]
+                                                                                seen 3 s ago
+    lab5   192.0.2.17:8102   -                  -         -       -    -        ⚠ Token file
+                                                                                token file lab5: there is no such file
+                                                                                never seen
   ② Added in the portal
     tools   Address [ http://192.0.2.16:8102 ]  Token file [ tools ]  [Save tools]
             Remove: type tools [      ]  [Remove tools…]
@@ -742,7 +745,7 @@ violet to magenta so that it is not read as the accent.
 
 | Scale | Value |
 |---|---|
-| Type | Inter. 28 page title, 22 figures, 16 card titles, 14 body, 13 secondary, 12 table heads and badges. JetBrains Mono for code, addresses, ids, branches, hashes and times in lists. |
+| Type | JetBrains Mono for all text. 24 page title, 20 figures, 15 card titles, 13 body, 12 secondary, table heads and badges. |
 | Space | 4 px steps. Page padding 32 to 40, card padding 18 to 22, row height 38 to 48. |
 | Radius | Cards, buttons and fields 4, badges and tags 2. A field is square at its lower corners. |
 | Targets | Buttons at least 36 px high on desktop, 44 px on a phone. |
@@ -754,16 +757,16 @@ the look on each device.
 
 | Font | Use | File |
 |---|---|---|
-| Inter 4.1, variable | All text, buttons and form fields | `static/fonts/inter.woff2` |
-| JetBrains Mono 2.304, variable | `code`, `pre` and the `mono` class: addresses, ids, branches, hashes, times | `static/fonts/jetbrains-mono.woff2` |
+| JetBrains Mono 2.304, variable | All text, buttons and form fields | `static/fonts/jetbrains-mono.woff2` |
+| Inter 4.1, variable | Only the marks that JetBrains Mono does not have | `static/fonts/inter.woff2` |
 
 1. Both fonts use the SIL Open Font License 1.1. The licence texts, the source and the subset are in
    `internal/portal/static/fonts/README.md`.
 2. Each file is a subset: Latin, Greek and Cyrillic, with the symbols that the pages use. The weights are 400 to 700.
 3. `fonts.css` has the `@font-face` rules, with `font-display: block`. Text waits for the font, up to 3 s, so a font
-   of the system does not show first. The layout preloads Inter.
-4. The CSS names no font of the system. Each portal font is the other's fallback, for a mark that only one of them
-   has.
+   of the system does not show first. The layout preloads JetBrains Mono. The browser gets
+   Inter only for a page that needs it.
+4. The CSS names no font of the system. Inter is the fallback of JetBrains Mono, for a mark that only Inter has.
 5. Neither font has ✔, ✖, ⏸, ◐ or ☰. The pages draw these marks as icons of `static/icons.svg`, with the word beside
    them as before.
 6. A static file has an entity tag. The browser keeps a font and asks again only to check that it did not change.

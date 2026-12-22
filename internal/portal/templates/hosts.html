@@ -5,7 +5,7 @@
 <div class="section-head"><h2 id="gateways-h">Gateways <span class="count tone-neutral">{{len $d.Rows}}</span></h2></div>
 <div class="card"><table class="list" data-cards>
   <caption class="sr-only">Gateways</caption>
-  <thead><tr><th scope="col">Host</th><th scope="col">Kinds</th><th scope="col">Sessions</th><th scope="col">Memory</th><th scope="col">CPU</th><th scope="col">Gateway</th><th scope="col">Contact</th><th scope="col">State</th><th scope="col" class="right"><span class="sr-only">Actions</span></th></tr></thead>
+  <thead><tr><th scope="col">Host</th><th scope="col">Kinds</th><th scope="col">Sessions</th><th scope="col">Memory</th><th scope="col">CPU</th><th scope="col">Gateway</th><th scope="col">State</th><th scope="col" class="right"><span class="sr-only">Actions</span></th></tr></thead>
   <tbody>{{range $d.Rows}}<tr>
     <td data-label="Host"><span class="mono">{{if .Known}}<a href="/{{.Name}}/sessions">{{.Name}}</a>{{else}}{{.Name}}{{end}}</span>{{with .Address}}<br><span class="muted small mono">{{.}}</span>{{end}}{{if and .Nix (not .Self)}}<br><span class="tag">Managed by Nix</span>{{end}}</td>
     <td class="w-list" data-label="Kinds">{{with .Info.Kinds}}{{join . ", "}}{{else}}-{{end}}</td>
@@ -13,13 +13,12 @@
     <td data-label="Memory">{{if .Known}}<span class="nowrap">{{size .Info.Memory}}</span>{{if .Info.Budget}} <span class="nowrap">of {{size .Info.Budget}}</span>{{end}}{{else}}-{{end}}</td>
     <td class="nowrap" data-label="CPU">{{if .Known}}{{printf "%.1f" .Info.CPU}} of {{.Info.Cores}}{{else}}-{{end}}</td>
     <td data-label="Gateway" class="mono">{{or .Info.Version "-"}}</td>
-    <td data-label="Contact">{{if .Self}}This portal{{else if .Known}}<time datetime="{{iso .Contact}}" title="{{when .Contact}}">{{ago .Contact $v.Now}}</time>{{else}}Never{{end}}</td>
-    <td data-label="State">{{template "hoststate" .}}
+    <td data-label="State">{{template "hoststate" .}}<br><span class="muted small">{{if .Self}}This portal{{else if .Known}}seen <time datetime="{{iso .Contact}}" title="{{when .Contact}}">{{ago .Contact $v.Now}}</time>{{else}}never seen{{end}}</span>
       {{- if and .Info.Ready (not .Info.Draining) (not .Down)}}{{with .Info.Ready.Failed}}<br><span class="status tone-warn"><span aria-hidden="true">⚠</span> Not ready</span> <span class="muted small">{{join . ", "}}</span>{{end}}
       {{- with .Info.Ready.Warned}}<br><span class="status tone-warn"><span aria-hidden="true">⚠</span> Warning</span> <span class="muted small">{{join . ", "}}</span>{{end}}{{end}}</td>
     <td data-label="Actions" class="right">{{if and .Known (not .Down) (not .Other)}}<a class="btn" href="/{{.Name}}/drain">Drain…</a>{{end}}</td>
   </tr>{{end}}</tbody>
-  <tfoot><tr><td colspan="9" class="muted">Gateways answer every {{$d.Every}}. Drain stops new sessions on one host and ends live ones with a WIP push.</td></tr></tfoot>
+  <tfoot><tr><td colspan="8" class="muted">Gateways answer every {{$d.Every}}. Drain stops new sessions on one host and ends live ones with a WIP push.</td></tr></tfoot>
 </table></div>
 </section>
 {{$runners := false}}{{range $d.Rows}}{{if .Info.Runners}}{{$runners = true}}{{end}}{{end}}
