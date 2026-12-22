@@ -6,6 +6,7 @@ import (
 	"os"
 	"syscall"
 
+	"github.com/Altirix/switchboard/internal/logtext"
 	"github.com/Altirix/switchboard/internal/runner"
 )
 
@@ -21,7 +22,8 @@ func (a *Agent) openFolder(dir string) {
 		err = openTree(dir, ownerOf)
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		a.log.Warn("cannot open all files of the session to the gateway", "folder", dir, "error", err.Error())
+		// A unit chose the name of the file in the error.
+		a.log.Warn("cannot open all files of the session to the gateway", "folder", logtext.Clean(dir), "error", logtext.Clean(err.Error()))
 	}
 }
 

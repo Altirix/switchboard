@@ -305,8 +305,9 @@ func (a *Agent) end(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.endSession(req.Session, req.Remove, endGrace)
-	if project, ok := projectName(req.Open); ok && a.cfg.Shared {
-		a.openFolder(a.sharedDir(project, filepath.Base(req.Session)))
+	project, okProject := projectName(req.Open)
+	if id, ok := sessionID(req.Session); ok && okProject && a.cfg.Shared {
+		a.openFolder(a.sharedDir(project, id))
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
