@@ -39,7 +39,7 @@
     <caption class="sr-only">Items that wait for you</caption>
     <tbody>
     {{range $d.Needs}}<tr>
-      <td class="w-badge"><span class="badge tone-{{.Tone}}"><span aria-hidden="true">⚠</span> {{.Label}}</span></td>
+      <td class="w-badge"><span class="badge tone-{{.Tone}}">{{template "mark" "⚠"}} {{.Label}}</span></td>
       <td><strong>{{.Title}}</strong><div class="muted small">{{.Text}}</div></td>
       <td class="mono">{{$v.Host}}</td>
       <td>{{if not .Since.IsZero}}<time datetime="{{iso .Since}}" title="{{when .Since}}">{{ago .Since $v.Now}}</time>{{end}}</td>
@@ -58,7 +58,7 @@
     <tbody>{{range $d.Lab.Projects}}<tr>
       <td data-label="Project"><a href="/{{.Host}}/projects/{{.Name}}">{{.Name}}</a></td>
       <td data-label="Host" class="mono">{{.Host}}{{if .Down}}<br><span class="muted small">last known</span>{{end}}</td>
-      <td data-label="Sessions">{{if .Max}}{{.Live}} of {{.Max}}{{if .Parked}}<div><span class="status tone-warn"><span aria-hidden="true">⚠</span> {{.Parked}} parked</span></div>{{end}}{{else}}-{{end}}</td>
+      <td data-label="Sessions">{{if .Max}}{{.Live}} of {{.Max}}{{if .Parked}}<div><span class="status tone-warn">{{template "mark" "⚠"}} {{.Parked}} parked</span></div>{{end}}{{else}}-{{end}}</td>
       <td data-label="Relay">{{template "relay" .}}</td>
     </tr>{{end}}</tbody>
   </table></div>

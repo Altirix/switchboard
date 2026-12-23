@@ -14,8 +14,8 @@
     <td class="nowrap" data-label="CPU">{{if .Known}}{{printf "%.1f" .Info.CPU}} of {{.Info.Cores}}{{else}}-{{end}}</td>
     <td data-label="Gateway" class="mono">{{or .Info.Version "-"}}</td>
     <td data-label="State">{{template "hoststate" .}}<br><span class="muted small">{{if .Self}}This portal{{else if .Known}}seen <time datetime="{{iso .Contact}}" title="{{when .Contact}}">{{ago .Contact $v.Now}}</time>{{else}}never seen{{end}}</span>
-      {{- if and .Info.Ready (not .Info.Draining) (not .Down)}}{{with .Info.Ready.Failed}}<br><span class="status tone-warn"><span aria-hidden="true">⚠</span> Not ready</span> <span class="muted small">{{join . ", "}}</span>{{end}}
-      {{- with .Info.Ready.Warned}}<br><span class="status tone-warn"><span aria-hidden="true">⚠</span> Warning</span> <span class="muted small">{{join . ", "}}</span>{{end}}{{end}}</td>
+      {{- if and .Info.Ready (not .Info.Draining) (not .Down)}}{{with .Info.Ready.Failed}}<br><span class="status tone-warn">{{template "mark" "⚠"}} Not ready</span> <span class="muted small">{{join . ", "}}</span>{{end}}
+      {{- with .Info.Ready.Warned}}<br><span class="status tone-warn">{{template "mark" "⚠"}} Warning</span> <span class="muted small">{{join . ", "}}</span>{{end}}{{end}}</td>
     <td data-label="Actions" class="right">{{if and .Known (not .Down) (not .Other)}}<a class="btn" href="/{{.Name}}/drain">Drain…</a>{{end}}</td>
   </tr>{{end}}</tbody>
   <tfoot><tr><td colspan="8" class="muted">Gateways answer every {{$d.Every}}. Drain stops new sessions on one host and ends live ones with a WIP push.</td></tr></tfoot>
@@ -36,8 +36,8 @@
     <td data-label="CPU">{{printf "%.1f" .CPU}}</td>
     <td data-label="Version" class="mono">{{or .Version "-"}}</td>
     <td data-label="State">{{if .Connected}}<span class="badge tone-ok"><span aria-hidden="true">●</span> Connected</span><br><span class="muted small">since <time datetime="{{iso .Since}}" title="{{when .Since}}">{{ago .Since $v.Now}}</time></span>
-      {{else if .Refused}}<span class="badge tone-danger"><span aria-hidden="true">⚠</span> Refused</span><br><span class="muted small">{{.Refused}}</span>
-      {{else}}<span class="badge tone-warn"><span aria-hidden="true">⚠</span> Not connected</span>{{end}}</td>
+      {{else if .Refused}}<span class="badge tone-danger">{{template "mark" "⚠"}} Refused</span><br><span class="muted small">{{.Refused}}</span>
+      {{else}}<span class="badge tone-warn">{{template "mark" "⚠"}} Not connected</span>{{end}}</td>
   </tr>{{end}}{{end}}</tbody>
   <tfoot><tr><td colspan="8" class="muted">A remote runner runs the kinds of a gateway on another host. It dials the gateway. They come from <code>runners.remote</code> in the gateway's Nix config.</td></tr></tfoot>
 </table></div>

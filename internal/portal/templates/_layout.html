@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · Switchboard</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="/static/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/pragmasevka-regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/pragmasevka-bold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/fonts.css">
 <link rel="stylesheet" href="/static/theme.css">
 <link rel="stylesheet" href="/static/portal.css">
@@ -95,7 +96,7 @@
 {{define "csrf"}}<input type="hidden" name="csrf" value="{{.}}">{{end}}
 
 {{/* cache-state is the state of one sample's analysis cache, as the samples board draws it. */}}
-{{define "cache-state"}}{{if eq . "ready"}}<span class="status tone-ok">{{template "mark" "✔"}} Built</span>{{else if eq . "building"}}<span class="status tone-neutral">{{template "mark" "◐"}} Building</span>{{else if eq . "failed"}}<span class="status tone-warn"><span aria-hidden="true">⚠</span> Failed</span>{{else}}<span class="muted">None</span>{{end}}{{end}}
+{{define "cache-state"}}{{if eq . "ready"}}<span class="status tone-ok">{{template "mark" "✔"}} Built</span>{{else if eq . "building"}}<span class="status tone-neutral">{{template "mark" "◐"}} Building</span>{{else if eq . "failed"}}<span class="status tone-warn">{{template "mark" "⚠"}} Failed</span>{{else}}<span class="muted">None</span>{{end}}{{end}}
 {{/* caps is the session limits of a project form: .P is the project, .Kinds the kinds it may be, and .Mem the memory
      as it was typed. The memory field is off when no kind runs its units with the runner. */}}
 {{define "caps"}}{{$mem := false}}{{range .Kinds}}{{if .Limits}}{{$mem = true}}{{end}}{{end}}

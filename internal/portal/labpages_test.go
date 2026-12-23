@@ -194,5 +194,5 @@ func TestOverviewCountsTheParkedSessionsOfAProjectOnAPeer(t *testing.T) {
 	hub.portal.PollPeers(t.Context())
 
 	projects := sectionOf(t, hub.get("/", http.StatusOK), "projects-h")
-	contains(t, projects, `href="/rea/projects/fw"`, "</span> 1 parked")
+	contains(t, projects, `href="/rea/projects/fw"`, "</svg> 1 parked")
 }
