@@ -62,14 +62,14 @@
       <td data-label="Relay">{{template "relay" .}}</td>
     </tr>{{end}}</tbody>
   </table></div>
-  {{else}}{{template "empty" (dict "Title" "No projects yet." "Text" "Add one in Projects. A project is data, no deploy needed.")}}{{end}}
+  {{else}}{{template "empty" (dict "Title" "No projects yet." "Text" "Add one in Projects.")}}{{end}}
 </section>
 </div>
 
 <section aria-labelledby="recent-h">
   <div class="section-head"><h2 id="recent-h">Recent</h2><a href="/{{.Host}}/audit">Audit</a></div>
   {{if $d.Recent}}{{template "feed" (dict "Entries" $d.Recent "Of" true)}}
-  {{else}}{{template "empty" (dict "Title" "Nothing yet." "Text" "Owner actions show here.")}}{{end}}
+  {{else}}{{template "empty" (dict "Title" "Nothing yet.")}}{{end}}
 </section>
 </div>
 {{end}}

@@ -147,7 +147,7 @@ func TestUnits(t *testing.T) {
 	sid := e.mcp.Open("hw", "")
 	e.mcp.OK("hw", sid, "claim_unit", `{"unit":"sample:fw.bin"}`)
 	body := e.get("/local/units?project=hw", http.StatusOK)
-	contains(t, body, "2 units.", "sample:fw.bin", "notes/c3bf47ea/", "Held", "Free", "Tester Bot ("+short(sid)+")", "Break claim")
+	contains(t, body, "2 units", "sample:fw.bin", "notes/c3bf47ea/", "Held", "Free", "Tester Bot ("+short(sid)+")", "Break claim")
 	if got := e.get("/api/v1/projects/hw/units", http.StatusOK); !strings.Contains(got, `"state":"held"`) || !strings.Contains(got, `"kind":"sample"`) {
 		t.Errorf("API units = %s", got)
 	}
@@ -205,7 +205,7 @@ func TestLead(t *testing.T) {
 	}
 	e.formTo("/local/sessions/"+sid+"?msg=lead-set", "/local/sessions/"+sid+"/lead", nil)
 	contains(t, e.get("/local/sessions/"+sid, http.StatusOK), "Stop being lead", "</span> Lead</span>")
-	contains(t, e.get("/local/units?project=hw", http.StatusOK), "Lead: <a href=\"/local/sessions/"+sid+"\">")
+	contains(t, e.get("/local/units?project=hw", http.StatusOK), "lead <a href=\"/local/sessions/"+sid+"\">")
 	if got := e.mcp.Status("hw", sid, "units"); got["lead"] != true {
 		t.Errorf("status = %v", got)
 	}
