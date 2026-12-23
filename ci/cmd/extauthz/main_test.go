@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -128,11 +129,17 @@ func fakeGateway(leaky bool) testcmd.Func {
 		if leaky {
 			_, _ = fmt.Fprintln(os.Stderr, "leaky edge")
 		}
+		// The edge listens before the readiness address answers, so no case comes too early.
+		ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(cfg["bindAddress"], cfg["port"]))
+		if err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
 		ready := &http.Server{ReadHeaderTimeout: time.Second, Addr: cfg["readinessAddr"], Handler: http.HandlerFunc(
 			func(http.ResponseWriter, *http.Request) {})}
 		go func() { _ = ready.ListenAndServe() }()
-		edge := &http.Server{ReadHeaderTimeout: time.Second, Addr: cfg["bindAddress"] + ":" + cfg["port"], Handler: edgeHandler(cfg, leaky)}
-		_, _ = fmt.Fprintln(os.Stderr, edge.ListenAndServe())
+		edge := &http.Server{ReadHeaderTimeout: time.Second, Handler: edgeHandler(cfg, leaky)}
+		_, _ = fmt.Fprintln(os.Stderr, edge.Serve(ln))
 		return 1
 	}
 }
