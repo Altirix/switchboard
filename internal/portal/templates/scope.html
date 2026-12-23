@@ -1,6 +1,6 @@
 {{define "content"}}{{$v := .}}{{$d := .Data}}{{$s := $d.S}}
 <p class="back"><a href="/scopes">← Scopes</a></p>
-<div class="page-head"><div><h1>{{$s.Name}}</h1><p class="sub">{{if $s.Own}}Made with its first project.{{else}}Added on the Scopes page.{{end}}</p></div></div>
+<div class="page-head"><div><h1>{{$s.Name}}</h1></div></div>
 {{with $s.Problem}}<div class="banner tone-danger" role="alert"><strong>The check does not open all profiles of this scope.</strong> <span>{{.}}</span></div>{{end}}
 {{with $d.Form.Problem}}<div class="banner tone-danger" role="alert"><strong>The scope was not changed.</strong> <span>{{.}}</span></div>{{end}}
 <div class="cols">
@@ -11,9 +11,9 @@
   {{template "scopechoices" $d}}
   <div class="field"><label for="scope-users">Sign-in users <span class="muted optional">(optional)</span></label>
     <textarea id="scope-users" name="users" rows="3" class="mono" spellcheck="false" autocomplete="off" aria-describedby="scope-users-hint"{{if $d.Form.UsersProblem}} aria-invalid="true"{{end}}>{{$d.Form.Users}}</textarea>
-    {{with $d.Form.UsersProblem}}<p class="hint field-error" id="scope-users-hint">✖ {{.}}</p>{{else}}<p class="hint" id="scope-users-hint">One user per line, as the sign-in token names them. Each user opens this scope with their own token.</p>{{end}}</div>
+    {{with $d.Form.UsersProblem}}<p class="hint field-error" id="scope-users-hint">✖ {{.}}</p>{{else}}<p class="hint" id="scope-users-hint">One user per line, as the sign-in token names them.</p>{{end}}</div>
   <div class="field"><label class="field-inline"><input type="checkbox" name="oauthOnly" value="1" aria-describedby="scope-oauth-hint"{{if $d.Form.OAuthOnly}} checked{{end}}> Sign-in only: refuse the key</label>
-    <p class="hint" id="scope-oauth-hint">The key gets 401. Needs at least one user.</p></div>
+    <p class="hint" id="scope-oauth-hint">Needs at least one user.</p></div>
   <div class="form-actions"><button class="btn primary" type="submit">Save</button></div>
 </form>
 </section>
@@ -22,13 +22,13 @@
 <div class="section-head"><h2 id="removal-h">Key and removal</h2></div>
 <div class="card">
 <div class="danger-zone">
-  <div><strong>New key</strong><p>Makes a new key and shows it once. {{if $s.OAuthOnly}}The check refuses it while Sign-in only is on.{{else}}The old key stops at once on the hub, and at the edge when its cache time ends.{{end}} Type <code>{{$s.Name}}</code> to confirm.</p></div>
+  <div><strong>New key</strong><p>{{if $s.OAuthOnly}}The check refuses it while Sign-in only is on.{{else}}The old key stops at once on the hub, and at the edge when its cache time ends.{{end}} Type <code>{{$s.Name}}</code> to confirm.</p></div>
   <form method="post" action="/scopes/{{$s.Name}}/rotate">{{template "csrf" .CSRF}}
     <label><span class="sr-only">Name of the scope, for a new key</span><input type="text" name="confirm" required autocomplete="off" placeholder="{{$s.Name}}"></label>
     <button class="btn danger" type="submit">New key…</button></form>
 </div>
 <div class="danger-zone">
-  <div><strong>Remove</strong><p>Deletes the scope and its key. Its projects stay. Users lose this scope at once. Type <code>{{$s.Name}}</code> to confirm.</p></div>
+  <div><strong>Remove</strong><p>Its projects stay. Users lose this scope at once. Type <code>{{$s.Name}}</code> to confirm.</p></div>
   <form method="post" action="/scopes/{{$s.Name}}/remove">{{template "csrf" .CSRF}}
     <label><span class="sr-only">Name of the scope, to remove it</span><input type="text" name="confirm" required autocomplete="off" placeholder="{{$s.Name}}"></label>
     <button class="btn danger" type="submit">Remove…</button></form>

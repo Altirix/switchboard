@@ -61,6 +61,7 @@ IDs: decisions PD01 to PD25, features PF01 to PF16, open questions PO1 to PO12.
 | PD26 | Text is never squeezed into a thin column, at desktop or phone size. A short value wraps to two lines at most. Longer text keeps three words a line or more. A time, a state and a value with its unit stay on one line. No page scrolls sideways. The e2e check `layout.spec.ts` checks each page. | A squeezed cell is hard to read and looks broken. |
 | PD27 | Four parts are "equipment": the nav rail, the board of the Overview, the panel of a new key and the frame of a display. They are dark in both themes. All other content is on a light or dark page that follows the system setting. | The frame stays the same, and what you read stands out from it. |
 | PD28 | A Material look. Corners are 4 px. Surfaces lift by a shadow, not by an outline. A field is a filled box on a line. A choice of one from a few is a row of tabs. Only the marks that stand for sockets are round. | The owner asked for squarer cards and selectors. |
+| PD29 | A page does not explain itself. It has no text on what the page, a part or a term is: that is in these docs. A text stays when it states a changing fact, a loss, what a field takes, or the next step. | The owner knows the system. Text that never changes hides what does. |
 | PD16 | Boards first: no screen is built until its board is drawn and the owner agrees (as in Balance's UI rules). | No guessing of layout. |
 
 ## 3. Features
@@ -313,7 +314,7 @@ deploy key. The relay deletes the old key. The panel then shows the new key and 
 │   playwright-chromium  ✔ Up    22     0.9s   130      3       web  [View]│
 │   kicad-palmremote     ✔ Up    48     0.4s   8        0       hw   [Sessions]│
 │   jlcpcb               ✖ Down  -      -      0        -       hw   17 min│
-│ ③ Data from the metrics store, 18:05:00. Probe every 5 min.        │
+│ ③ Read at 18:05:00                                                 │
 └────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -495,7 +496,7 @@ by 100. Export as JSON lines.
 | 2 | Name | Checked as typed: free, lower case, letters, digits and `-`. It becomes the address path. |
 | 3 | Repository | An SSH URL. Checked for form only until "Check access". |
 | 4 | Caps | Defaults from the kind. Can be lower than the kind's limits, never higher. Memory per session is off when the host starts sessions without the runner. A hint says the kind's limits. |
-| 5 | Deploy key | The public key from the relay, with copy, and a link built from the repo URL. "With write access" is stated, because GitHub's default is read-only. |
+| 5 | Deploy key | The public key from the relay, with copy, and a link built from the repo URL. It says "with write access". |
 | 6 | Check access | Runs `git ls-remote` and a dry-run push of a test ref through the relay. States: Waiting, Read only (key added without write), OK, Refused (with the reason). |
 | 7 | MCP address | Shown when the check passes. The project is live from then. |
 
@@ -511,7 +512,6 @@ A project left at "Waiting" for 7 days is removed, with its key, and the audit s
   │               shared store cache                                  │
   │ ghidra-shell  workspace                    /rea/ghidra-shell   0  │
   └──────────────────────────────────────────────────────────────────┘
-  To add a kind: services.switchboard.kinds.<name> (design.md 14c)
 ```
 
 The page lists the kinds of all hosts under "Kinds on all hosts". A row has the host, capabilities, runner, projects, address and live sessions. A peer's own page lists its kinds and links to the hub's. The kinds are read-only (PD20). With the runner, a "Unit limits" section under the table has a form for each kind: memory and tasks. Each form shows the cap from Nix and the limits that apply now. An empty field takes the cap. A value above the cap is refused, and the banner says why. The board shows each kind's preset (design.md 14d), for example `reverseEngineering`. The gateway does not know the preset yet, so the page has no Preset column. Each kind's name opens the "Details" card: host, server command, sidecars, caps, workspace, tools and endpoints. The card shows the first kind when none is picked.
@@ -536,7 +536,6 @@ The page lists the kinds of all hosts under "Kinds on all hosts". A row has the 
             Remove: type tools [      ]  [Remove tools…]
   ③ Add a host
     Name [      ]  Address [      ]  Token file [      ]  [Add host]
-  ④ This portal: kicad (hub) · peers polled every 15 s · each peer checks the hub's token
 ```
 
 | # | Element | Purpose |
@@ -544,7 +543,6 @@ The page lists the kinds of all hosts under "Kinds on all hosts". A row has the 
 | 1 | Host rows | Under the head "Gateways" with their count. One per peer and the hub itself. A host that does not answer shows "Unreachable N min", its values as last known, and Drain off. An older gateway shows a warning with what is hidden for it. A host of `portal.peers` has the "Managed by Nix" tag (PD20). A host whose token file is missing or bad shows "Token file" and the reason, and Drain off. |
 | 2 | Added in the portal | One card for each host that the owner added. Change its address or the name of its token file. Remove needs the host's name typed. |
 | 3 | Add a host | Name, address and token file of a peer. The name is the peer's `portal.host`. The token file is a file name in the hub's token folder, which the hint shows. The page never asks for a token. |
-| 4 | Hub facts | Where the portal runs and how it reads its peers. Read-only (PD20). |
 
 A gateway that is not a peer is a hub, also with no peers yet. So its Hosts page can add the first peer. A peer has no Hosts page of its own.
 

@@ -1,5 +1,5 @@
 {{define "content"}}{{$d := .Data}}
-<div class="page-head"><div><h1>Audit</h1><p class="sub">Owner actions on host {{.Host}}, newest first. The file audit/audit.jsonl keeps all.</p></div>
+<div class="page-head"><div><h1>Audit</h1><p class="sub">Host {{.Host}}</p></div>
 <div class="actions"><a class="btn" href="/{{.Host}}/api/v1/audit?limit=1000" download="audit.json">Export</a></div></div>
 <section aria-labelledby="events-h">
 <div class="section-head"><h2 id="events-h">Events <span class="count tone-neutral">{{$d.Count}}</span></h2>
@@ -26,7 +26,7 @@
   </tr>{{end}}</tbody>
 </table></section>
 {{else}}
-{{template "empty" (dict "Title" "No entries." "Text" "Owner actions show here.")}}
+{{template "empty" (dict "Title" "No entries.")}}
 {{end}}
 </section>
 {{end}}

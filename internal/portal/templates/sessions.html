@@ -53,10 +53,10 @@
 </table></div>
 </section>
 {{end}}
-<p class="muted small">{{len $d.Rows}} of {{plural $d.Total "session"}}{{if not $d.Host}} on {{plural $d.HostCount "host"}}. The sessions of other hosts are as the hub last read them, and their actions are on their own host's page{{end}}.</p>
+<p class="muted small">{{len $d.Rows}} of {{plural $d.Total "session"}}{{if not $d.Host}} on {{plural $d.HostCount "host"}}{{end}}</p>
 {{else if $d.Total}}
 {{template "empty" (dict "Title" "No session matches the filter." "Text" "Clear the filter to see all sessions.")}}
 {{else}}
-{{template "empty" (dict "Title" "No sessions." "Text" "Agents start one when they connect to a project's MCP address. The addresses are on each project's page.")}}
+{{template "empty" (dict "Title" "No sessions." "Text" "Connect an agent to a project's MCP address.")}}
 {{end}}
 {{end}}

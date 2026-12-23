@@ -23,12 +23,12 @@
   {{template "csrf" .CSRF}}
   <div class="field"><label for="repo">Repository</label>
     <input type="text" id="repo" name="repo" value="{{$d.Edit.Repo}}" placeholder="git@github.com:owner/repo.git" autocomplete="off" aria-describedby="repo-hint">
-    <p class="hint" id="repo-hint">A new repository or base branch needs a project with no live or parked session. A new repository starts a new cache. The old cache stays in the project's folder.</p></div>
+    <p class="hint" id="repo-hint">A new repository or base branch needs a project with no live or parked session. A new repository starts a new cache.</p></div>
   <div class="field"><label for="base">Base branch</label><input type="text" id="base" name="baseBranch" value="{{$d.Edit.BaseBranch}}" autocomplete="off"></div>
   {{template "caps" (dict "P" $d.Edit "Kinds" $d.Kinds "Mem" $d.Mem)}}
   <div class="field"><label for="protected">Protected branches</label>
     <input type="text" id="protected" name="protected" value="{{join $d.Edit.Protected ", "}}" autocomplete="off" aria-describedby="protected-hint">
-    <p class="hint" id="protected-hint">No session may push these. The base branch is always protected. A change applies to the next push.</p></div>
+    <p class="hint" id="protected-hint">The base branch is always protected.</p></div>
   <div class="form-actions"><button class="btn primary" type="submit">Save</button></div>
 </form>
 </section>{{end}}
@@ -40,7 +40,7 @@
   {{if .PublicKey}}<div class="card"><dl class="kv">
     <div><dt>Public key</dt><dd class="mono wrap">{{.PublicKey}}</dd></div>
     <div><dt>Fingerprint</dt><dd class="mono wrap">{{.Fingerprint}}</dd></div>
-    <div><dt>Add it</dt><dd>Add this key to the repository's deploy keys, with write access. GitHub's default is read only.{{with $d.KeysPage}} <a href="{{.}}" rel="noopener noreferrer" target="_blank">Open the deploy keys page ↗</a>{{end}}</dd></div>
+    <div><dt>Add it</dt><dd>Add this key to the repository's deploy keys, with write access.{{with $d.KeysPage}} <a href="{{.}}" rel="noopener noreferrer" target="_blank">Open the deploy keys page ↗</a>{{end}}</dd></div>
     <div><dt>Access</dt><dd>{{with .Check}}{{if eq .Result "ok"}}<span class="status tone-ok">OK</span>{{else if eq .Result "read_only"}}<span class="status tone-warn">Read only</span>{{else if eq .Result "refused"}}<span class="status tone-danger">Refused</span>{{else}}<span class="status tone-neutral">Waiting for the relay</span>{{end}}
       <span class="muted small">{{if .Done.IsZero}}asked <time datetime="{{iso .Requested}}">{{when .Requested}}</time>{{else}}checked <time datetime="{{iso .Done}}">{{when .Done}}</time>{{end}}</span>
       {{with .Detail}}<div class="mono wrap small">{{.}}</div>{{end}}{{else}}Not checked yet.{{end}}</dd></div>
@@ -48,21 +48,21 @@
       <p>The relay deleted the old key and made this one <time datetime="{{iso .Done}}">{{when .Done}}</time>. Replace the deploy key on the git host with this key, with write access. Until then the relay cannot reach the remote.</p>
       {{else if eq .Result "failed"}}<span class="status tone-danger">Failed</span> {{.Detail}}{{else}}<span class="status tone-neutral">Waiting for the relay</span> <span class="muted small">asked <time datetime="{{iso .Requested}}">{{when .Requested}}</time></span>{{end}}</dd></div>{{end}}
   </dl></div>
-  {{else}}{{template "empty" (dict "Title" "No key yet." "Text" "The relay makes a key for each project. Reload when it has run.")}}{{end}}
+  {{else}}{{template "empty" (dict "Title" "No key yet." "Text" "Reload when the relay has run.")}}{{end}}
 </section>{{end}}
 
 <section aria-labelledby="removal-h">
 <div class="section-head"><h2 id="removal-h">Key and removal</h2></div>
 <div class="card">
 {{if $d.Key}}<div class="danger-zone">
-  <div><strong>New deploy key</strong><p>The relay deletes the deploy key and makes a new one. The old key stops working at once. You must then replace the deploy key on the git host. Type <code>{{$p.Name}}</code> to confirm.</p></div>
+  <div><strong>New deploy key</strong><p>The old key stops working at once. You must then replace the deploy key on the git host. Type <code>{{$p.Name}}</code> to confirm.</p></div>
   <form method="post" action="/{{.Host}}/projects/{{$p.Name}}/deploy-key/rotate">{{template "csrf" .CSRF}}
     <label><span class="sr-only">Name of the project, for a new key</span><input type="text" name="confirm" required autocomplete="off" placeholder="{{$p.Name}}"></label>
     <button class="btn danger" type="submit">New key…</button></form>
 </div>{{end}}
 
 <div class="danger-zone">
-  <div><strong>Remove</strong><p>Removes the project from the gateway. Its folder, cache and samples stay in the state folder. A project with sessions cannot be removed. Type <code>{{$p.Name}}</code> to confirm.</p></div>
+  <div><strong>Remove</strong><p>Its folder, cache and samples stay in the state folder. A project with sessions cannot be removed. Type <code>{{$p.Name}}</code> to confirm.</p></div>
   <form method="post" action="/{{.Host}}/projects/{{$p.Name}}/remove">{{template "csrf" .CSRF}}
     <label><span class="sr-only">Project name</span><input type="text" name="confirm" required autocomplete="off" placeholder="{{$p.Name}}"></label>
     <button class="btn danger" type="submit">Remove…</button></form>

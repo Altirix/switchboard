@@ -1,7 +1,7 @@
 {{define "content"}}{{$v := .}}{{$d := .Data}}
 <div class="page-head">
-  <div><h1>Branches{{with $d.Project}} · {{.}}{{end}}</h1>
-  <p class="sub">{{if $d.Project}}{{len $d.Branches}} branches in the project's cache, newest first. Ahead and behind count against {{$d.Base}}. The portal deletes no branch.{{else}}No project has a git workspace.{{end}}</p></div>
+  <div><h1>Branches{{with $d.Project}} · {{.}}{{end}}</h1>{{if $d.Project}}
+  <p class="sub">{{len $d.Branches}} branches, compared with {{$d.Base}}</p>{{end}}</div>
 </div>
 {{if $d.Projects}}
 <div class="chips" role="group" aria-label="Project">
@@ -25,7 +25,7 @@
   </tr>{{end}}</tbody>
 </table></div>
 {{else}}
-{{template "empty" (dict "Title" "No branches." "Text" "A session pushes its branch to the project's cache when it saves.")}}
+{{template "empty" (dict "Title" "No branches.")}}
 {{end}}
 {{else}}
 {{template "empty" (dict "Title" "No project has a git workspace." "Text" "A project's kind needs \"workspace\": \"git\".")}}

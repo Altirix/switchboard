@@ -1,5 +1,5 @@
 {{define "content"}}{{$v := .}}{{$d := .Data}}
-<div class="page-head"><div><h1>Scopes</h1><p class="sub">A scope holds projects and profiles. Its key opens only them, at the edge and on each gateway.</p></div></div>
+<div class="page-head"><div><h1>Scopes</h1></div></div>
 {{with $d.Form.Problem}}<div class="banner tone-danger" role="alert"><strong>The scope was not added.</strong> <span>{{.}}</span></div>{{end}}
 {{if $d.Scopes}}
 <div class="card"><table class="list" data-cards>
@@ -15,14 +15,14 @@
   </tr>{{end}}</tbody>
 </table></div>
 {{else}}
-{{template "empty" (dict "Title" "No scopes yet." "Text" "Each new project gets a scope of its own. Add one here to hold more than one project.")}}
+{{template "empty" (dict "Title" "No scopes yet.")}}
 {{end}}
 <section aria-labelledby="add-h">
 <div class="section-head"><h2 id="add-h">Add a scope</h2></div>
 <form class="card form narrow" method="post" action="/scopes">{{template "csrf" .CSRF}}
   <div class="field"><label for="scope-name">Name</label>
     <input type="text" id="scope-name" name="name" required pattern="[a-z0-9][a-z0-9\-]{0,62}" maxlength="63" value="{{$d.Form.Name}}" autocomplete="off" aria-describedby="scope-name-hint">
-    <p class="hint" id="scope-name-hint">Lower case, a-z 0-9 and -. The audit names the scope's agents <code>scope:&lt;name&gt;</code>.</p></div>
+    <p class="hint" id="scope-name-hint">Lower case, a-z 0-9 and -.</p></div>
   {{template "scopechoices" $d}}
   <div class="form-actions"><button class="btn primary" type="submit">Add scope</button></div>
 </form>

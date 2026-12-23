@@ -104,5 +104,5 @@
     <div class="field"><label for="max">Sessions</label><input id="max" name="maxSessions" type="number" min="1" value="{{with .P.MaxSessions}}{{.}}{{end}}" placeholder="The kind's limit" aria-describedby="caps-hint"></div>
     <div class="field"><label for="mem">Memory per session</label><input type="text" id="mem" name="memoryMax" value="{{or .Mem (bytes .P.MemoryMax)}}" placeholder="The kind's limit" pattern="[0-9]+[KMGT]?" autocomplete="off" aria-describedby="caps-hint"{{if not $mem}} disabled{{end}}></div>
   </div>
-  <p class="hint" id="caps-hint">An empty field takes the kind's limit.{{$many := gt (len .Kinds) 1}}{{range .Kinds}} {{if $many}}{{.Name}}{{else}}The kind{{end}} allows up to {{.MaxSessions}} sessions{{with .Limits}} and {{or .Applied.MemoryText "any memory"}} per session{{end}}.{{end}}{{if not $mem}} This host starts sessions without the runner, so it sets no memory per session.{{end}}</p>
+  <p class="hint" id="caps-hint">{{$many := gt (len .Kinds) 1}}{{range .Kinds}} {{if $many}}{{.Name}}{{else}}The kind{{end}} allows up to {{.MaxSessions}} sessions{{with .Limits}} and {{or .Applied.MemoryText "any memory"}} per session{{end}}.{{end}}{{if not $mem}} Memory per session needs the runner.{{end}}</p>
 {{end}}

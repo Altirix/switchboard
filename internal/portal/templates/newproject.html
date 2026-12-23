@@ -1,6 +1,6 @@
 {{define "content"}}{{$d := .Data}}
 <p class="back"><a href="/{{.Host}}/projects">← Projects</a></p>
-<div class="page-head"><div><h1>New project</h1><p class="sub">Pick a kind and name the project. No deploy needed.</p></div></div>
+<div class="page-head"><div><h1>New project</h1></div></div>
 {{with $d.Problem}}<div class="banner tone-danger" role="alert"><strong>The project was not added.</strong> <span>{{.}}</span></div>{{end}}
 {{if $d.Kinds}}
 <section aria-labelledby="form-h">
@@ -8,14 +8,13 @@
 <form class="card form narrow" method="post" action="/{{.Host}}/projects">
   {{template "csrf" .CSRF}}
   <div class="field"><label for="kind">Kind</label>
-    <select id="kind" name="kind" required>{{range $d.Kinds}}<option value="{{.Name}}"{{if eq .Name $d.P.Kind}} selected{{end}}>{{.Name}}</option>{{end}}</select>
-    <p class="hint">Kinds come from the Nix config. Only kinds with projects show here.</p></div>
+    <select id="kind" name="kind" required>{{range $d.Kinds}}<option value="{{.Name}}"{{if eq .Name $d.P.Kind}} selected{{end}}>{{.Name}}</option>{{end}}</select></div>
   <div class="field"><label for="name">Name</label>
     <input type="text" id="name" name="name" required pattern="[a-z0-9][a-z0-9\-]{0,62}" maxlength="63" value="{{$d.P.Name}}" autocomplete="off" aria-describedby="name-hint">
     <p class="hint" id="name-hint">Lower case, a-z 0-9 and -. The MCP address is {{$d.MCPBase}}.</p></div>
   <div class="field"><label for="repo">Repository</label>
     <input type="text" id="repo" name="repo" value="{{$d.P.Repo}}" placeholder="git@github.com:owner/repo.git" autocomplete="off" aria-describedby="repo-hint">
-    <p class="hint" id="repo-hint">The relay fetches and pushes here. Leave it empty for a project without a remote.</p></div>
+    <p class="hint" id="repo-hint">Leave it empty for a project without a remote.</p></div>
   <div class="field"><label for="base">Base branch</label><input type="text" id="base" name="baseBranch" value="{{$d.P.BaseBranch}}" autocomplete="off"></div>
   {{template "caps" (dict "P" $d.P "Kinds" $d.Kinds "Mem" $d.Mem)}}
   <div class="form-actions"><button class="btn primary" type="submit">Create</button><a class="btn" href="/{{.Host}}/projects">Cancel</a></div>

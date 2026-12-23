@@ -1,6 +1,6 @@
 {{define "content"}}{{$v := .}}{{$d := .Data}}
 <div class="page-head">
-  <div><h1>Projects</h1><p class="sub">Host {{.Host}}. A project is data: add one here, no deploy needed.</p></div>
+  <div><h1>Projects</h1><p class="sub">Host {{.Host}}</p></div>
   <div class="actions"><a class="btn" href="/{{.Host}}/drain">Drain host…</a><a class="btn" href="/{{.Host}}/api/v1/projects" download="projects.json">Export</a><a class="btn primary" href="/{{.Host}}/projects/new">New project</a></div>
 </div>
 {{if $d.Projects}}
@@ -16,9 +16,8 @@
     <td data-label="Relay">{{template "relay" .}}</td>
     <td data-label="Fetched" class="mono">{{if and .Relay (not .Relay.Fetched.IsZero)}}<time datetime="{{iso .Relay.Fetched}}" title="{{when .Relay.Fetched}}">{{clock .Relay.Fetched}}</time>{{else}}-{{end}}</td>
   </tr>{{end}}</tbody>
-  <tfoot><tr><td colspan="7" class="muted">{{len $d.Projects}} projects. Export saves them as JSON.</td></tr></tfoot>
 </table></div>
 {{else}}
-{{template "empty" (dict "Title" "No projects yet." "Text" "A project gives agents an MCP address for one repository.")}}
+{{template "empty" (dict "Title" "No projects yet.")}}
 {{end}}
 {{end}}

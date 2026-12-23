@@ -1,5 +1,5 @@
 {{define "content"}}{{$v := .}}{{$d := .Data}}
-<div class="page-head"><div><h1>Hosts</h1><p class="sub">Hosts come from <code>portal.peers</code> in the Nix config, or from this page.</p></div></div>
+<div class="page-head"><div><h1>Hosts</h1></div></div>
 {{with $d.Form.Problem}}<div class="banner tone-danger" role="alert"><strong>{{if $d.Form.Host}}Host {{$d.Form.Host}} was not changed.{{else}}The host was not added.{{end}}</strong> <span>{{.}}</span></div>{{end}}
 <section aria-labelledby="gateways-h">
 <div class="section-head"><h2 id="gateways-h">Gateways <span class="count tone-neutral">{{len $d.Rows}}</span></h2></div>
@@ -18,7 +18,6 @@
       {{- with .Info.Ready.Warned}}<br><span class="status tone-warn">{{template "mark" "⚠"}} Warning</span> <span class="muted small">{{join . ", "}}</span>{{end}}{{end}}</td>
     <td data-label="Actions" class="right">{{if and .Known (not .Down) (not .Other)}}<a class="btn" href="/{{.Name}}/drain">Drain…</a>{{end}}</td>
   </tr>{{end}}</tbody>
-  <tfoot><tr><td colspan="8" class="muted">Gateways answer every {{$d.Every}}. Drain stops new sessions on one host and ends live ones with a WIP push.</td></tr></tfoot>
 </table></div>
 </section>
 {{$runners := false}}{{range $d.Rows}}{{if .Info.Runners}}{{$runners = true}}{{end}}{{end}}
@@ -39,7 +38,6 @@
       {{else if .Refused}}<span class="badge tone-danger">{{template "mark" "⚠"}} Refused</span><br><span class="muted small">{{.Refused}}</span>
       {{else}}<span class="badge tone-warn">{{template "mark" "⚠"}} Not connected</span>{{end}}</td>
   </tr>{{end}}{{end}}</tbody>
-  <tfoot><tr><td colspan="8" class="muted">A remote runner runs the kinds of a gateway on another host. It dials the gateway. They come from <code>runners.remote</code> in the gateway's Nix config.</td></tr></tfoot>
 </table></div>
 </section>{{end}}
 {{$added := false}}{{range $d.Rows}}{{if not .Nix}}{{$added = true}}{{end}}{{end}}
@@ -53,11 +51,11 @@
       <input type="url" id="{{$id}}-url" name="url" required value="{{if eq $d.Form.Host .Name}}{{$d.Form.URL}}{{else}}{{.URL}}{{end}}" autocomplete="off"></div>
     <div class="field"><label for="{{$id}}-token">Token file of {{.Name}}</label>
       <input type="text" id="{{$id}}-token" name="tokenFile" pattern="[a-z0-9_\-][a-z0-9._\-]{0,63}" maxlength="64" value="{{if eq $d.Form.Host .Name}}{{$d.Form.TokenFile}}{{end}}" placeholder="{{.TokenFile}}" autocomplete="off" aria-describedby="{{$id}}-token-hint">
-      <p class="hint" id="{{$id}}-token-hint">A file in <code>{{$d.TokenDir}}</code> on the hub. The hub uses <code>{{.TokenFile}}</code> now, and reads it each time it calls the host. Type the name again when you change the address: the hub sends the token there.</p></div>
+      <p class="hint" id="{{$id}}-token-hint">A file in <code>{{$d.TokenDir}}</code> on the hub. Type the name again when you change the address: the hub sends the token there.</p></div>
     <div class="form-actions"><button class="btn" type="submit">Save {{.Name}}</button></div>
   </form>
   <div class="danger-zone">
-    <div><strong>Remove</strong><p>The hub stops reading this host. Its gateway and sessions go on running. Type <code>{{.Name}}</code> to confirm.</p></div>
+    <div><strong>Remove</strong><p>Its gateway and sessions go on running. Type <code>{{.Name}}</code> to confirm.</p></div>
     <form method="post" action="/hosts/{{.Name}}/remove">{{template "csrf" $v.CSRF}}
       <label><span class="sr-only">Host name of {{.Name}}</span><input type="text" name="confirm" required autocomplete="off" placeholder="{{.Name}}"></label>
       <button class="btn danger" type="submit">Remove {{.Name}}…</button></form>
@@ -76,9 +74,8 @@
     <p class="hint" id="host-url-hint">The peer's portal listener, http or https, with no path.</p></div>
   <div class="field"><label for="host-token">Token file</label>
     <input type="text" id="host-token" name="tokenFile" required pattern="[a-z0-9_\-][a-z0-9._\-]{0,63}" maxlength="64" value="{{if not $d.Form.Host}}{{$d.Form.TokenFile}}{{end}}" autocomplete="off" aria-describedby="host-token-hint">
-    <p class="hint" id="host-token-hint">The name of a file in <code>{{$d.TokenDir}}</code> on the hub. Put the token of the peer's <code>hubTokenFile</code> in it first, with mode 0600. Use a-z, 0-9, -, _ and ., and no dot first.</p></div>
+    <p class="hint" id="host-token-hint">A file in <code>{{$d.TokenDir}}</code> on the hub, with mode 0600. It holds the token of the peer's <code>hubTokenFile</code>.</p></div>
   <div class="form-actions"><button class="btn primary" type="submit">Add host</button></div>
 </form>
 </section>
-<p class="muted small">This portal: {{.Host}} (hub), gateway {{$d.Version}}. It reads each peer every {{$d.Every}}, and waits longer after a peer does not answer. Each peer checks the hub's token. An unreachable host shows its last known values, and its actions are off. An older gateway shows only the pages it has.</p>
 {{end}}
