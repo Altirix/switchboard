@@ -1,11 +1,10 @@
-// The portal shows its text only in its own fonts: JetBrains Mono, and Inter for the marks that it does not have
-// (docs/portal.md, section 9). Chromium tells, through the DevTools protocol, which font drew the glyphs of each node. A
+// The portal shows its text only in its own font, Pragmasevka (docs/portal.md, section 9). Chromium tells, through the DevTools protocol, which font drew the glyphs of each node. A
 // system font fails.
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
 import { follow as followLink, formPages, linkedPages, open, pages } from './support';
 
-/** The families of the portal's @font-face rules. */
-const families = ['JetBrains Mono', 'Inter'];
+/** The family of the portal's @font-face rules. */
+const family = 'Pragmasevka';
 
 /** The node types of the DOM: the test runs in Node, which has no DOM constants. */
 const elementNode = 1;
@@ -45,7 +44,7 @@ async function foreignFonts(cdp: CDPSession): Promise<string[]> {
   for (const node of elements(root as DomNode)) {
     const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId: node.nodeId });
     for (const f of fonts) {
-      if (!f.isCustomFont || !families.some((family) => f.familyName.startsWith(family))) {
+      if (!f.isCustomFont || !f.familyName.startsWith(family)) {
         found.push(`${f.familyName} (${f.glyphCount} glyphs) in <${node.nodeName.toLowerCase()}> "${ownText(node)}"`);
       }
     }
@@ -72,7 +71,7 @@ async function show(page: Page, name: string, path: string, follow?: string): Pr
 /** The text font has loaded from the portal. */
 async function expectFontsLoaded(page: Page, name: string): Promise<void> {
   const loaded = await page.evaluate(() => [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family));
-  expect.soft(loaded.map((f) => f.replaceAll('"', '')), `${families[0]} loaded on ${name}`).toContain(families[0]);
+  expect.soft(loaded.map((f) => f.replaceAll('"', '')), `${family} loaded on ${name}`).toContain(family);
 }
 
 async function expectOwnFonts(page: Page, name: string): Promise<void> {
@@ -80,7 +79,7 @@ async function expectOwnFonts(page: Page, name: string): Promise<void> {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('DOM.enable');
   await cdp.send('CSS.enable');
-  expect(await foreignFonts(cdp), `fonts other than ${families.join(' and ')} on ${name}`).toEqual([]);
+  expect(await foreignFonts(cdp), `fonts other than ${family} on ${name}`).toEqual([]);
 }
 
 const sizes = [

@@ -238,7 +238,7 @@ The portal is a web page, so CI also checks it in a browser. `ci/cmd/portaldemo`
 | Accessibility | `make e2e` | axe finds a WCAG 2.2 AA problem on a portal page, in light or dark mode. A page with a console error also fails. |
 | HTML | `make e2e` | The HTML that the server sends for a page breaks a rule of `ci/e2e/.htmlvalidate.json` (html-validate). Trailing spaces from the templates are allowed. |
 | Types | `make e2e-types` | `tsc` finds a type error in the specs, with the strict rules of `ci/e2e/tsconfig.json` |
-| Fonts | `make e2e` | A glyph of a portal page shows in a font other than Inter or JetBrains Mono. Or a font that the page needs does not load. |
+| Fonts | `make e2e` | A glyph of a portal page shows in a font other than Pragmasevka. Or the font does not load. |
 | Design match | `make e2e` | A screen of `design/screens.json` lacks an element of its board, or shows an element with a `drift` note ([design/README.md](../design/README.md)) |
 | Owner flows | `make e2e` | An owner flow fails through the pages: a project, a host, a claim, or a drain |
 | Lighthouse | `make lighthouse` | A main page scores under 90 for performance or best practices, or under 95 for accessibility (`ci/e2e/lighthouserc.json`) |

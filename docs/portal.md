@@ -745,30 +745,28 @@ violet to magenta so that it is not read as the accent.
 
 | Scale | Value |
 |---|---|
-| Type | JetBrains Mono for all text. 24 page title, 20 figures, 15 card titles, 13 body, 12 secondary, table heads and badges. |
+| Type | Pragmasevka for all text, in weight 400 and 700. 24 page title, 20 figures, 15 card titles, 13 body, 12 secondary, table heads and badges. |
 | Space | 4 px steps. Page padding 32 to 40, card padding 18 to 22, row height 38 to 48. |
 | Radius | Cards, buttons and fields 4, badges and tags 2. A field is square at its lower corners. |
 | Targets | Buttons at least 36 px high on desktop, 44 px on a phone. |
 
 ### Fonts
 
-The portal serves its two fonts itself. A gateway host often has no internet access. A font of the system would change
+The portal serves its font itself. A gateway host often has no internet access. A font of the system would change
 the look on each device.
 
-| Font | Use | File |
+| Font | Use | Files |
 |---|---|---|
-| JetBrains Mono 2.304, variable | All text, buttons and form fields | `static/fonts/jetbrains-mono.woff2` |
-| Inter 4.1, variable | Only the marks that JetBrains Mono does not have | `static/fonts/inter.woff2` |
+| Pragmasevka, weights 400 and 700 | All text, buttons and form fields | `static/fonts/pragmasevka-regular.woff2`, `static/fonts/pragmasevka-bold.woff2` |
 
-1. Both fonts use the SIL Open Font License 1.1. The licence texts, the source and the subset are in
+1. The font uses the SIL Open Font License 1.1. The licence text, the source and the subset are in
    `internal/portal/static/fonts/README.md`.
-2. Each file is a subset: Latin, Greek and Cyrillic, with the symbols that the pages use. The weights are 400 to 700.
+2. Each file is a subset: Latin, Greek and Cyrillic, with the symbols that the pages use.
 3. `fonts.css` has the `@font-face` rules, with `font-display: block`. Text waits for the font, up to 3 s, so a font
-   of the system does not show first. The layout preloads JetBrains Mono. The browser gets
-   Inter only for a page that needs it.
-4. The CSS names no font of the system. Inter is the fallback of JetBrains Mono, for a mark that only Inter has.
-5. Neither font has ✔, ✖, ⏸, ◐ or ☰. The pages draw these marks as icons of `static/icons.svg`, with the word beside
-   them as before.
+   of the system does not show first. The layout preloads both files.
+4. The CSS names no font of the system, and only the two weights that the font has.
+5. The pages draw ✔, ✖, ⚠, ⏸, ◐ and ☰ as icons of `static/icons.svg`, with the word beside them. An icon stays clear at a
+   small size.
 6. A static file has an entity tag. The browser keeps a font and asks again only to check that it did not change.
 7. `ci/e2e/tests/fonts.spec.ts` asks Chromium which font drew each glyph of each page. Any other font fails it.
 
