@@ -78,10 +78,12 @@ func (s *Session) finishEnd(reason string, proc *child.Process, stream chan []by
 		s.Log().Error("cannot remove the session directory", "error", err.Error())
 	}
 	s.release()
+	// The session leaves the list before it has its final state. So a reader of the list gets a parked session from the
+	// parked ones, with the reason, and not from here.
+	s.srv.remove(s.id)
 	s.mu.Lock()
 	s.state = final
 	s.mu.Unlock()
-	s.srv.remove(s.id)
 	s.Emit(Event{Type: EventSessionEnd, Detail: string(final) + ": " + reason})
 	entry := AuditEntry{Actor: s.actor(), User: s.edge.user, Project: s.project.Name, Session: s.id, Action: "session.end", Target: s.auditTarget(), Detail: reason}
 	if final == StateParked {
