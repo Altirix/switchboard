@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Altirix/switchboard/internal/cap/kit"
@@ -69,23 +70,23 @@ func states(t *testing.T, dir string) *kit.States[doc] {
 	}
 }
 
-func read(t *testing.T, s *kit.States[doc], project string) (got doc, loaded bool) {
+func read(t *testing.T, s *kit.States[doc], project string) (got doc) {
 	t.Helper()
-	err := s.With(t.Context(), project, func(d *doc, l bool) (bool, error) { got, loaded = *d, l; return false, nil })
+	err := s.With(t.Context(), project, func(d *doc) (bool, error) { got = *d; return false, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
-	return got, loaded
+	return got
 }
 
 func TestStatesSavesAChange(t *testing.T) {
 	t.Parallel()
 	s := states(t, t.TempDir())
 
-	err := s.With(t.Context(), "p", func(d *doc, _ bool) (bool, error) { d.N = 7; return true, nil })
+	err := s.With(t.Context(), "p", func(d *doc) (bool, error) { d.N = 7; return true, nil })
 
-	if got, loaded := read(t, s, "p"); err != nil || got != (doc{Version: 1, N: 7}) || loaded {
-		t.Errorf("after the change = %+v, loaded %v, %v", got, loaded, err)
+	if got := read(t, s, "p"); err != nil || got != (doc{Version: 1, N: 7}) {
+		t.Errorf("after the change = %+v, %v", got, err)
 	}
 }
 
@@ -94,10 +95,10 @@ func TestStatesSaveNothingWhenTheChangeFails(t *testing.T) {
 	s := states(t, t.TempDir())
 	boom := errors.New("boom")
 
-	err := s.With(t.Context(), "p", func(d *doc, _ bool) (bool, error) { d.N = 7; return true, boom })
+	err := s.With(t.Context(), "p", func(d *doc) (bool, error) { d.N = 7; return true, boom })
 
-	if got, loaded := read(t, s, "p"); !errors.Is(err, boom) || got.N != 0 || !loaded {
-		t.Errorf("after a failed change = %+v, loaded %v, %v", got, loaded, err)
+	if got := read(t, s, "p"); !errors.Is(err, boom) || got.N != 0 {
+		t.Errorf("after a failed change = %+v, %v", got, err)
 	}
 }
 
@@ -108,11 +109,33 @@ func TestStatesMoveAnOldFileInOnce(t *testing.T) {
 	writeFile(t, path, `{"version":1,"n":3}`)
 	s := states(t, dir)
 
-	got, loaded := read(t, s, "p")
+	got := read(t, s, "p")
 
-	if _, err := os.Stat(path + ".imported"); got.N != 3 || !loaded || err != nil {
-		t.Errorf("imported = %+v, loaded %v, set aside %v", got, loaded, err)
+	if _, err := os.Stat(path + ".imported"); got.N != 3 || err != nil {
+		t.Errorf("imported = %+v, set aside %v", got, err)
 	}
+}
+
+func TestFirstRunsOnceAndBeforeEveryUse(t *testing.T) {
+	t.Parallel()
+	s := states(t, t.TempDir())
+	s.First = func(d *doc) bool { d.N++; return true }
+	var wg sync.WaitGroup
+
+	for range 20 {
+		wg.Go(func() {
+			err := s.With(t.Context(), "p", func(d *doc) (bool, error) {
+				if d.N != 1 {
+					t.Errorf("a use saw First run %d times", d.N)
+				}
+				return false, nil
+			})
+			if err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func TestStatesRefuseAnOldFileThatIsNotValid(t *testing.T) {
@@ -123,7 +146,7 @@ func TestStatesRefuseAnOldFileThatIsNotValid(t *testing.T) {
 			dir := t.TempDir()
 			writeFile(t, filepath.Join(dir, "projects", "p", "doc.json"), body)
 
-			err := states(t, dir).With(t.Context(), "p", func(*doc, bool) (bool, error) { return false, nil })
+			err := states(t, dir).With(t.Context(), "p", func(*doc) (bool, error) { return false, nil })
 
 			if err == nil || !strings.Contains(err.Error(), "doc.json") {
 				t.Errorf("load = %v; want an error that names the file", err)

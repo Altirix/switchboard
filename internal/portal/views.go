@@ -27,58 +27,46 @@ func hasDisplay(s gateway.SessionInfo) bool {
 	return slices.Contains([]gateway.State{gateway.StateNew, gateway.StateBound, gateway.StateBroken}, s.State)
 }
 
-// viewKinds gives the kinds with a view, sorted by name.
-func (p *Portal) viewKinds() []viewRow {
-	sessions := p.srv.Sessions("")
-	var rows []viewRow
-	for _, k := range p.srv.Kinds() {
-		if k.View == nil {
-			continue
-		}
-		row := viewRow{Kind: k.Name, ViewConfig: k.View}
-		for _, s := range sessions {
-			if s.Kind != k.Name {
-				continue
-			}
-			row.Sessions = append(row.Sessions, s)
-			if k.View.PerSession() && hasDisplay(s) {
-				row.Live = append(row.Live, s)
-			}
-		}
-		rows = append(rows, row)
+// add takes a session of any kind, and keeps it when its kind is the row's.
+func (row *viewRow) add(s gateway.SessionInfo) {
+	if s.Kind != row.Kind {
+		return
 	}
-	return rows
+	row.Sessions = append(row.Sessions, s)
+	if row.PerSession() && hasDisplay(s) {
+		row.Live = append(row.Live, s)
+	}
 }
 
-// viewOf gives the view of a kind, or nil.
-func (p *Portal) viewOf(kind string) *gateway.ViewConfig {
-	for _, k := range p.srv.Kinds() {
-		if k.Name == kind {
-			return k.View
-		}
+// selfOrigin is the portal's own origin in a Content-Security-Policy.
+const selfOrigin = "'self'"
+
+// viewOrigin gives the origin that a page frames for a view: the portal's own for a sidecar's display, and "" for a
+// view without a frame or with no valid address.
+func viewOrigin(v *gateway.ViewConfig) string {
+	if v == nil || v.Type != gateway.ViewVNC {
+		return ""
 	}
-	return nil
+	if v.Sidecar != "" {
+		return selfOrigin
+	}
+	u, err := url.Parse(v.SessionURL("p", "s"))
+	if err != nil {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
-// frameSources gives the origins of the views, for the Content-Security-Policy's frame-src. A sidecar's display is
-// the portal's own.
-func frameSources(cfg gateway.Config) string {
+// frameSources gives the origins of the views, for the Content-Security-Policy's frame-src.
+func frameSources(cfg gateway.Config) []string {
 	var origins []string
 	for _, k := range cfg.Kinds {
-		if k.View == nil || k.View.Type != gateway.ViewVNC {
-			continue
-		}
-		o := "'self'"
-		if k.View.Sidecar == "" {
-			u, _ := url.Parse(k.View.SessionURL("p", "s")) // The config checked it.
-			o = u.Scheme + "://" + u.Host
-		}
-		if !slices.Contains(origins, o) {
+		if o := viewOrigin(k.View); o != "" {
 			origins = append(origins, o)
 		}
 	}
 	slices.Sort(origins)
-	return strings.Join(origins, " ")
+	return slices.Compact(origins)
 }
 
 // viewsPage is the data of the Views page: the views of the hosts that it lists, whether they are all the lab's
@@ -97,37 +85,31 @@ func (p *Portal) viewsPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Portal) viewPage(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("kind")
-	for _, v := range p.viewKinds() {
-		if v.Kind == name && v.Type == gateway.ViewRender {
-			p.renderPage(w, r, v.Kind)
-			return
+	row := viewRow{Kind: r.PathValue("kind")}
+	row.ViewConfig = p.kind(row.Kind).View
+	switch {
+	case row.ViewConfig == nil:
+		p.notFoundView(w, r)
+	case row.Type == gateway.ViewRender:
+		p.renderPage(w, r, row.Kind)
+	default:
+		for _, s := range p.srv.Sessions("") {
+			row.add(s)
 		}
-		if v.Kind == name {
-			p.render(w, r, http.StatusOK, "view", v.Kind, "views", v)
-			return
-		}
+		p.render(w, r, http.StatusOK, "view", row.Kind, "views", row)
 	}
-	p.notFoundView(w, r)
 }
 
 func (p *Portal) notFoundView(w http.ResponseWriter, r *http.Request) {
-	p.render(w, r, http.StatusNotFound, "notfound", "Not found", "views", "That view does not exist.")
+	p.missing(w, r, http.StatusNotFound, "views", "That view does not exist.")
 }
 
 // sessionView gives the view of a kind and one of its sessions that has a display.
 func (p *Portal) sessionView(kind, session string) (viewRow, gateway.SessionInfo, bool) {
-	for _, v := range p.viewKinds() {
-		if v.Kind != kind {
-			continue
-		}
-		for _, s := range v.Live {
-			if s.Session == session {
-				return v, s, true
-			}
-		}
-	}
-	return viewRow{}, gateway.SessionInfo{}, false
+	v := viewRow{Kind: kind, ViewConfig: p.kind(kind).View}
+	s, err := p.srv.SessionByID(session)
+	ok := err == nil && s.Kind == kind && v.ViewConfig != nil && v.PerSession() && hasDisplay(s)
+	return v, s, ok
 }
 
 // displayRoot is the portal's path of a session's sidecar display.

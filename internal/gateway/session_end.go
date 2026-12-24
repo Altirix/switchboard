@@ -18,11 +18,10 @@ const endTimeout = 10 * time.Minute
 // delete the session's directory. When an end step fails, the session is parked and its directory stays.
 func (s *Session) end(reason string) { s.endParked(reason, nil) }
 
-// endLater marks the session as ending at once, and runs the rest of its end path in the background. Shutdown waits
-// for it.
+// endLater marks the session as ending at once, and runs the rest of its end path in the background.
 func (s *Session) endLater(reason string) {
 	if proc, stream, ok := s.startEnd(reason); ok {
-		s.srv.ending.Go(func() { s.finishEnd(reason, proc, stream, nil) })
+		go s.finishEnd(reason, proc, stream, nil)
 	}
 }
 
@@ -35,13 +34,15 @@ func (s *Session) endParked(reason string, cause error) {
 }
 
 // startEnd marks the session as ending and takes its process. It reports false when the session already ends.
+// Shutdown waits from here to the end of finishEnd, whichever goroutine runs it, such as the reaper's.
 func (s *Session) startEnd(reason string) (*child.Process, chan []byte, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.state == StateEnding || s.state == StateEnded || s.state == StateParked {
+	if s.state.leaving() {
 		return nil, nil, false
 	}
 	s.state = StateEnding
+	s.srv.ending.Add(1)
 	proc, stream := s.proc, s.stream
 	s.proc, s.stream, s.streamBytes = nil, nil, 0
 	cause := fmt.Errorf("%w: %s", errEnding, reason)
@@ -56,6 +57,7 @@ func (s *Session) startEnd(reason string) (*child.Process, chan []byte, bool) {
 
 // finishEnd stops the process and runs the rest of the end path. A park cause parks the session.
 func (s *Session) finishEnd(reason string, proc *child.Process, stream chan []byte, park error) {
+	defer s.srv.ending.Done()
 	if stream != nil {
 		close(stream)
 	}
@@ -76,10 +78,12 @@ func (s *Session) finishEnd(reason string, proc *child.Process, stream chan []by
 		s.Log().Error("cannot remove the session directory", "error", err.Error())
 	}
 	s.release()
+	// The session leaves the list before it has its final state. So a reader of the list gets a parked session from the
+	// parked ones, with the reason, and not from here.
+	s.srv.remove(s.id)
 	s.mu.Lock()
 	s.state = final
 	s.mu.Unlock()
-	s.srv.remove(s.id)
 	s.Emit(Event{Type: EventSessionEnd, Detail: string(final) + ": " + reason})
 	entry := AuditEntry{Actor: s.actor(), User: s.edge.user, Project: s.project.Name, Session: s.id, Action: "session.end", Target: s.auditTarget(), Detail: reason}
 	if final == StateParked {

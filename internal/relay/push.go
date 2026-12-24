@@ -1,12 +1,14 @@
 package relay
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gitx"
+	"github.com/Altirix/switchboard/internal/guard"
 	"github.com/Altirix/switchboard/internal/wire/relayapi"
 )
 
@@ -328,7 +331,12 @@ func (r *Relay) links(ctx context.Context, dir string, changes []*gate.Change) e
 		return err
 	}
 	small := slices.DeleteFunc(ids, func(id string) bool { return sizes[id] > gate.MaxSymlinkTarget })
-	targets, err := r.contents(ctx, dir, small, sizes)
+	targets := make(map[string]string, len(small))
+	err = r.contents(ctx, dir, small, func(i int, content io.Reader) error {
+		target, err := guard.ReadAll(content, gate.MaxSymlinkTarget)
+		targets[small[i]] = string(target)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -362,33 +370,49 @@ func (r *Relay) sizes(ctx context.Context, dir string, ids []string) (map[string
 	return sizes, nil
 }
 
-// contents reads the content of each object of the given sizes, in one git process. Each object of git's output is
-// "<id> <type> <size>", a new line, the content, and a new line.
-func (r *Relay) contents(ctx context.Context, dir string, ids []string, sizes map[string]int64) (map[string]string, error) {
+// contents gives read the content of each object, in the order of ids, from one git process. Each object of git's
+// output is "<id> <type> <size>", a new line, the content, and a new line.
+func (r *Relay) contents(ctx context.Context, dir string, ids []string, read func(i int, content io.Reader) error) error {
 	if len(ids) == 0 {
-		return map[string]string{}, nil
+		return nil
 	}
-	out, err := r.git.RunInput(ctx, dir, nil, strings.NewReader(strings.Join(ids, "\n")+"\n"), "cat-file", "--batch")
-	if err != nil {
-		return nil, err
-	}
-	return splitBatch(out, ids, sizes)
+	out, in := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := r.git.Stream(ctx, dir, strings.NewReader(strings.Join(ids, "\n")+"\n"), in, "cat-file", "--batch")
+		_ = in.CloseWithError(err)
+		done <- err
+	}()
+	err := readBatch(bufio.NewReader(out), ids, read)
+	_ = out.CloseWithError(err) // git stops when the reader has failed.
+	return errors.Join(err, <-done)
 }
 
-// splitBatch splits the output of cat-file --batch into the content of each object. Only link targets come here,
-// so each one is at most gate.MaxSymlinkTarget bytes.
-func splitBatch(out string, ids []string, sizes map[string]int64) (map[string]string, error) {
-	contents := make(map[string]string, len(ids))
-	for _, id := range ids {
-		header, rest, _ := strings.Cut(out, "\n")
-		n := sizes[id]
-		if !strings.HasPrefix(header, id+" ") || n < 0 || n > gate.MaxSymlinkTarget || n >= int64(len(rest)) {
-			return nil, fmt.Errorf("cat-file --batch: unexpected %q", header)
+// readBatch reads the output of cat-file --batch for ids.
+func readBatch(out *bufio.Reader, ids []string, read func(i int, content io.Reader) error) error {
+	for i, id := range ids {
+		line, err := out.ReadSlice('\n') // It fails at a line that is longer than the reader's buffer.
+		if err != nil {
+			return fmt.Errorf("cat-file --batch: %w", err)
 		}
-		size := int(n)
-		contents[id], out = rest[:size], rest[size+1:]
+		header := string(line)
+		f := strings.Fields(header)
+		if len(f) != 3 || f[0] != id {
+			return fmt.Errorf("cat-file --batch: unexpected %q", header)
+		}
+		size, err := strconv.ParseInt(f[2], 10, 64)
+		if err != nil {
+			return fmt.Errorf("cat-file %q: %w", header, err)
+		}
+		content := &io.LimitedReader{R: out, N: size}
+		if err := read(i, content); err != nil {
+			return err
+		}
+		if end, err := out.ReadByte(); err != nil || end != '\n' || content.N != 0 {
+			return fmt.Errorf("cat-file --batch: the content of %s does not have %d bytes", id, size)
+		}
 	}
-	return contents, nil
+	return nil
 }
 
 // blobs lists the blobs that commit brings and the remote does not have, with their sizes and object ids. The
@@ -421,18 +445,16 @@ func (r *Relay) blobs(ctx context.Context, dir, commit string) ([]gate.Blob, []s
 	return blobs, ids, nil
 }
 
-// blobHashes reads the sha256 of each blob's content, when the policy lists sample hashes. Blobs over the size limit
+// blobHashes reads the sha256 of each blob's content, with one git process for all of them, when the policy lists sample hashes. Blobs over the size limit
 // are refused before, so only small blobs are read.
 func (r *Relay) blobHashes(ctx context.Context, dir string, pol gate.Policy, blobs []gate.Blob, ids []string) error {
 	if len(pol.SampleHashes) == 0 {
 		return nil
 	}
-	for i, id := range ids {
+	return r.contents(ctx, dir, ids, func(i int, content io.Reader) error {
 		h := sha256.New()
-		if err := r.git.Stream(ctx, dir, h, "cat-file", "blob", id); err != nil {
-			return err
-		}
+		_, err := io.Copy(h, content)
 		blobs[i].SHA256 = hex.EncodeToString(h.Sum(nil))
-	}
-	return nil
+		return err
+	})
 }

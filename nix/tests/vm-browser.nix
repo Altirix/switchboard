@@ -1,13 +1,45 @@
 # The smoke test of the browser preset (docs/nixos.md, section 4.2). One machine runs the gateway with its runner and
-# a browser kind from `presets.browser`, with Playwright's MCP server. vm-browser.py opens a local page in the
-# browser through MCP, reads it back, and opens the session's display through the portal.
+# a browser kind from `presets.browser`, with Playwright's MCP server. A second machine serves a page on two addresses:
+# one stands in for the internet, and one is on the local network. vm-browser.py opens the first page in the browser
+# through MCP, and checks that the browser cannot reach the second, with iptables and with
+# nftables. It opens the session's display through the portal.
 {
   pkgs,
   module,
 }:
 
+let
+  # The page that the browser opens.
+  www = pkgs.writeTextDir "index.html" "<!doctype html><title>Switchboard smoke</title><h1>Hello from the smoke page</h1>";
+  # The page on every address of a machine.
+  page =
+    { lib, pkgs, ... }:
+    {
+      systemd.services.smoke-page = {
+        wantedBy = [ "multi-user.target" ];
+        serviceConfig.ExecStart = "${lib.getExe pkgs.python3} -m http.server 8099 --bind :: --directory ${www}";
+      };
+    };
+  # An address outside the private ranges (RFC 5737), in place of one on the internet.
+  internet = address: {
+    networking.interfaces.eth1.ipv4.addresses = [
+      {
+        inherit address;
+        prefixLength = 24;
+      }
+    ];
+  };
+in
 pkgs.testers.runNixOSTest {
   name = "switchboard-browser";
+
+  nodes.website = {
+    imports = [
+      page
+      (internet "203.0.113.2")
+    ];
+    networking.firewall.allowedTCPPorts = [ 8099 ];
+  };
 
   nodes.machine =
     { config, lib, ... }:
@@ -25,7 +57,14 @@ pkgs.testers.runNixOSTest {
       };
     in
     {
-      imports = [ module ];
+      imports = [
+        module
+        page
+        (internet "203.0.113.1")
+      ];
+
+      # The same rules with nftables. vm-browser.py switches to it, and checks them again.
+      specialisation.nftables.configuration.networking.nftables.enable = true;
 
       virtualisation.memorySize = 4096;
       virtualisation.cores = 2;
@@ -51,17 +90,10 @@ pkgs.testers.runNixOSTest {
         };
       };
 
-      # The page that the browser opens.
-      environment.etc."switchboard-test/www/index.html".text =
-        "<!doctype html><title>Switchboard smoke</title><h1>Hello from the smoke page</h1>";
-      systemd.services.smoke-page = {
-        wantedBy = [ "multi-user.target" ];
-        serviceConfig.ExecStart = "${lib.getExe pkgs.python3} -m http.server 8099 --bind 127.0.0.1 --directory /etc/switchboard-test/www";
-      };
-
       environment.systemPackages = [
         pkgs.curl
         pkgs.jq
+        pkgs.nftables
       ];
     };
 

@@ -22,11 +22,11 @@ import (
 	"unicode"
 
 	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
+	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 
 	"github.com/Altirix/switchboard/internal/cap/workspace"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/runner"
-	"github.com/Altirix/switchboard/internal/store"
 )
 
 //go:embed templates/*.html
@@ -64,7 +64,7 @@ func (p *Portal) view(r *http.Request, title, nav string, data any) view {
 	u := user(r.Context())
 	v := view{
 		Title: title, Nav: nav, Host: p.cfg.Host, User: u, SignOut: p.cfg.SignOutURL, CSRF: p.token(u),
-		Samples: len(p.stores) > 0, Units: p.opt.Units != nil, Changes: p.opt.Changes != nil, Branches: len(p.gitKinds) > 0, Evidence: len(p.evidence) > 0, Views: p.views, Endpoints: p.cfg.Endpoints != nil, Now: p.opt.Now(), Data: data,
+		Samples: p.hasStore, Units: p.opt.Units != nil, Changes: p.opt.Changes != nil, Branches: p.hasGit, Evidence: len(p.evidence) > 0, Views: p.hasViews, Endpoints: p.cfg.Endpoints != nil, Now: p.opt.Now(), Data: data,
 	}
 	if b, ok := messages[r.URL.Query().Get("msg")]; ok {
 		v.Banner = &b
@@ -128,7 +128,7 @@ var messages = map[string]banner{
 	"upload-bad-name":  {"danger", "The file name cannot be a sample name.", "A name has no / or control characters and does not start with a dot."},
 	"upload-empty":     {"danger", "No file was chosen.", ""},
 	"bad-tags":         {"danger", "A tag is not valid.", "A tag is 1 to 40 of a-z, 0-9, - and _."},
-	"host-added":       {"ok", "The host was added.", "The hub reads it now. Its token is kept in the state folder and not shown again."},
+	"host-added":       {"ok", "The host was added.", "The hub reads it now, with the token in its token file."},
 	"host-replaced":    {"ok", "The host was changed.", "The hub reads it again now."},
 	"host-removed":     {"ok", "The host was removed.", "The hub no longer reads it. Its gateway goes on running."},
 	"draining":         {"warn", "The host drains.", "No new session starts. Each live session ends with a WIP push."},
@@ -158,17 +158,28 @@ func (p *Portal) render(w http.ResponseWriter, r *http.Request, status int, name
 		writeData(w, status, v, name)
 		return
 	}
-	var buf bytes.Buffer
-	if err := p.pages.byName[name].ExecuteTemplate(&buf, "layout", v); err != nil {
+	page, err := p.html(name, v)
+	if err != nil {
 		p.opt.Log.Error("portal page", "page", name, "error", err.Error())
 		http.Error(w, "The page could not be made. The gateway's log has the reason.", http.StatusInternalServerError)
 		return
 	}
 	p.secure(w.Header())
+	writePage(w, status, page)
+}
+
+// html makes a page from its template.
+func (p *Portal) html(name string, v view) (*bytes.Buffer, error) {
+	buf := &bytes.Buffer{}
+	return buf, p.pages.byName[name].ExecuteTemplate(buf, "layout", v)
+}
+
+// writePage writes a page that the caller made. The caller sets the headers that protect the portal's origin.
+func writePage(w http.ResponseWriter, status int, page *bytes.Buffer) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_, _ = buf.WriteTo(w)
+	_, _ = page.WriteTo(w)
 }
 
 func (p *Portal) redirect(w http.ResponseWriter, r *http.Request, to, msg string) {
@@ -187,7 +198,12 @@ func (p *Portal) notFound(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such address"})
 		return
 	}
-	p.render(w, r, http.StatusNotFound, "notfound", "Not found", "", nil)
+	p.missing(w, r, http.StatusNotFound, "", "")
+}
+
+// missing shows the page of a thing that is not there, with the status and a text that says what.
+func (p *Portal) missing(w http.ResponseWriter, r *http.Request, status int, nav, text string) {
+	p.render(w, r, status, "notfound", "Not found", nav, text)
 }
 
 // need is one item of "Needs you" on the overview.
@@ -212,28 +228,17 @@ type projectRow struct {
 func (p *Portal) projectRows(ctx context.Context) []projectRow {
 	projects := p.srv.Projects()
 	rows := make([]projectRow, 0, len(projects))
-	parked := map[string]int{}
-	for _, s := range p.srv.Sessions("") {
-		if s.State == gateway.StateParked {
-			parked[s.Project]++
-		}
-	}
 	for _, pr := range projects {
-		row := projectRow{Project: pr, Live: p.srv.Live(pr.Name), Parked: parked[pr.Name], Draining: p.srv.Drained(pr.Name).Draining}
-		var list []store.Sample
-		if len(p.stores) > 0 {
-			list, _ = p.store.List(pr.Name)
-			row.Samples = len(list)
-		}
-		if p.caches[pr.Kind] != nil && p.opt.Cache != nil {
-			row.Cache = map[string]int{}
-			for _, x := range list {
-				if e, err := p.opt.Cache.Entry(pr, x.Name); err == nil {
-					row.Cache[e.State]++
-				}
+		st := p.srv.Drained(pr.Name)
+		row := projectRow{Project: pr, Live: st.Live, Parked: st.Parked, Draining: st.Draining}
+		if p.hasStore {
+			list, _ := p.store.List(pr.Name)
+			row.Samples, row.Cache = len(list), map[string]int{}
+			for _, state := range p.cacheStates(pr, list) {
+				row.Cache[state]++
 			}
 		}
-		if p.relayKinds[pr.Kind] {
+		if p.usesRelay(pr.Kind) {
 			st, ok := p.opt.Relay.State(ctx, pr.Name)
 			row.Relay, row.RelayKnown = &st, ok
 		}
@@ -243,9 +248,10 @@ func (p *Portal) projectRows(ctx context.Context) []projectRow {
 }
 
 func (p *Portal) overview(w http.ResponseWriter, r *http.Request) {
-	sessions := p.srv.Sessions("")
+	hosts := p.hostRows(r.Context())
+	own := hosts[0].Info
 	var needs []need
-	for _, s := range sessions {
+	for _, s := range own.Sessions {
 		if s.State == gateway.StateParked {
 			needs = append(needs, need{
 				Tone: "warn", Label: "Parked", Title: s.Project + ": " + cmp.Or(s.Branch(), s.Session) + " could not finish",
@@ -253,20 +259,19 @@ func (p *Portal) overview(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	needs = append(needs, p.hostNeeds(r.Context())...)
+	needs = append(needs, hostNeeds(hosts)...)
 	needs = append(needs, p.scopeNeeds()...)
 	needs = append(needs, p.endpointNeeds(r.Context())...)
-	for _, pr := range p.projectRows(r.Context()) {
-		if pr.Live >= pr.MaxSessions { // A project always has a limit.
+	for _, pr := range own.Projects {
+		if pr.Live >= pr.Max { // A project always has a limit.
 			needs = append(needs, need{
-				Tone: "warn", Label: "At cap", Title: fmt.Sprintf("%s: %d of %d sessions", pr.Name, pr.Live, pr.MaxSessions),
+				Tone: "warn", Label: "At cap", Title: fmt.Sprintf("%s: %d of %d sessions", pr.Name, pr.Live, pr.Max),
 				Text: "New sessions get HTTP 503 until one ends.", Link: p.link("/sessions?project=" + url.QueryEscape(pr.Name)), LinkText: "Sessions",
 			})
 		}
 	}
-	lab := labOf(p.hostRows(r.Context()))
 	p.render(w, r, http.StatusOK, "overview", "Overview", "overview", map[string]any{
-		"Needs": needs, "Lab": lab, "Recent": p.srv.AuditTail(5, nil),
+		"Needs": needs, "Lab": labOf(hosts), "Bays": p.bays(hosts), "Endpoints": p.endpointsBay(r.Context()), "Recent": p.srv.AuditTail(5, nil),
 	})
 }
 
@@ -281,12 +286,10 @@ type labProject struct {
 // labSum is what the overview adds up over the hosts that answered at least once.
 type labSum struct {
 	Hosts []hostRow
-	// Live and Capacity are the sessions of all hosts and the sum of their limits. PerHost names each host's live
-	// sessions, such as "rea 5".
-	Live, Capacity int
-	PerHost        []string
-	Projects       []labProject
-	Kinds          int
+	// Live is the sessions of all hosts.
+	Live     int
+	Projects []labProject
+	Kinds    int
 }
 
 func labOf(rows []hostRow) labSum {
@@ -296,8 +299,6 @@ func labOf(rows []hostRow) labSum {
 			continue
 		}
 		lab.Live += row.Info.Live
-		lab.Capacity += row.Info.Max
-		lab.PerHost = append(lab.PerHost, fmt.Sprintf("%s %d", row.Name, row.Info.Live))
 		lab.Kinds += len(row.Info.Kinds)
 		for _, hp := range row.Info.Projects {
 			lab.Projects = append(lab.Projects, labProject{HostProject: hp, Host: row.Name, Down: row.Down != ""})
@@ -325,12 +326,12 @@ type sessionPage struct {
 func (p *Portal) sessionPage(w http.ResponseWriter, r *http.Request) {
 	s, err := p.srv.SessionByID(r.PathValue("id"))
 	if err != nil {
-		p.render(w, r, http.StatusNotFound, "notfound", "Not found", "sessions", "That session is gone. It ended, or the gateway restarted.")
+		p.missing(w, r, http.StatusNotFound, "sessions", "That session is gone. It ended, or the gateway restarted.")
 		return
 	}
 	data := &sessionPage{S: s}
 	p.sessionWork(r, s, data)
-	if v := p.viewOf(s.Kind); v != nil {
+	if v := p.kind(s.Kind).View; v != nil {
 		switch {
 		case !v.PerSession():
 			data.View = p.link("/views/" + s.Kind)
@@ -341,7 +342,7 @@ func (p *Portal) sessionPage(w http.ResponseWriter, r *http.Request) {
 	if p.opt.Units != nil {
 		if lead, err := p.opt.Units.LeadOf(r.Context(), s.Project); err == nil {
 			data.Lead = lead != nil && lead.Session == s.Session
-			data.Units = p.hasUnits(s.Kind)
+			data.Units = p.kind(s.Kind).Has(unitscap.Name)
 		}
 	}
 	p.render(w, r, http.StatusOK, "session", cmp.Or(s.Branch(), s.Session), "sessions", data)
@@ -448,7 +449,7 @@ func memoryField(r *http.Request) (int64, error) {
 func (p *Portal) projectPage(w http.ResponseWriter, r *http.Request) {
 	pr, err := p.project(r.PathValue("project"))
 	if err != nil {
-		p.render(w, r, http.StatusNotFound, "notfound", "Not found", "projects", "That project does not exist.")
+		p.missing(w, r, http.StatusNotFound, "projects", "That project does not exist.")
 		return
 	}
 	p.showProject(w, r, http.StatusOK, pr, pr, "", "")
@@ -497,7 +498,7 @@ func (p *Portal) showProject(w http.ResponseWriter, r *http.Request, status int,
 		Kinds: []gateway.KindInfo{kind}, Mem: mem,
 		Scopes: p.srv.HeldScopes()[pr.Name],
 	}
-	if p.stores[pr.Kind] {
+	if p.kind(pr.Kind).Has("store") {
 		used, _ := p.store.Used(pr.Name)
 		files, _ := p.store.List(pr.Name)
 		data.Used, data.Quota, data.Files = used, p.store.Quota, len(files)
@@ -511,7 +512,7 @@ func (p *Portal) showProject(w http.ResponseWriter, r *http.Request, status int,
 func (p *Portal) editProject(w http.ResponseWriter, r *http.Request) {
 	pr, err := p.project(r.PathValue("project"))
 	if err != nil {
-		p.render(w, r, http.StatusNotFound, "notfound", "Not found", "projects", "That project does not exist.")
+		p.missing(w, r, http.StatusNotFound, "projects", "That project does not exist.")
 		return
 	}
 	edit := pr

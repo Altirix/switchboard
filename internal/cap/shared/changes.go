@@ -46,14 +46,8 @@ func (c *Capability) request(ctx context.Context, s *gateway.Session, raw json.R
 	branch, _ := workspace.Branch(s)
 	ch := Change{Target: a.Target, From: s.ID(), Branch: branch, Client: s.Client(), Text: a.Text, Patch: a.Patch, Status: StatusOpen, Created: c.Now().UTC()}
 	err = c.store.with(ctx, s.Project().Name, func(st *State) (bool, error) {
-		open := 0
-		for _, x := range st.Changes {
-			if x.Status == StatusOpen {
-				open++
-			}
-		}
-		if open >= maxOpen {
-			return false, fmt.Errorf("the project has %d open change requests, the most it may", maxOpen)
+		if err := st.roomFor(s.ID()); err != nil {
+			return false, err
 		}
 		ch.ID = "c" + strconv.Itoa(st.Next)
 		st.Next++
@@ -68,6 +62,26 @@ func (c *Capability) request(ctx context.Context, s *gateway.Session, raw json.R
 		return fmt.Sprintf("Change %s is open. The holder of %s has a notice.", ch.ID, a.Target), nil
 	}
 	return fmt.Sprintf("Change %s is open. No live session holds %s: its next holder sees the request.", ch.ID, a.Target), nil
+}
+
+// roomFor refuses one more open request of a session when the project, or the session, has the most it may.
+func (st *State) roomFor(session string) error {
+	open, own := 0, 0
+	for _, ch := range st.Changes {
+		if ch.Status == StatusOpen {
+			open++
+			if ch.From == session {
+				own++
+			}
+		}
+	}
+	switch {
+	case open >= maxOpen:
+		return fmt.Errorf("the project has %d open change requests, the most it may", maxOpen)
+	case own >= maxOpenOf:
+		return fmt.Errorf("this session has %d open change requests, the most it may", maxOpenOf)
+	}
+	return nil
 }
 
 func (c *Capability) list(ctx context.Context, s *gateway.Session, raw json.RawMessage) (string, error) {
@@ -140,27 +154,34 @@ func resolveIn(ctx context.Context, st *store, project, id, status, note, by str
 ) (Change, error) {
 	var ch Change
 	err := st.withClaims(ctx, project, func(state *State, t *unitscap.Table) (bool, error) {
-		return resolveOne(state, &ch, id, status, note, by, now, func(c Change) error { return may(c, t) })
+		i := slices.IndexFunc(state.Changes, func(x Change) bool { return x.ID == id })
+		if i < 0 {
+			return false, fmt.Errorf("%w: there is no change %s: call list_changes", ErrNoChange, id)
+		}
+		ch = state.Changes[i]
+		if ch.Status != StatusOpen {
+			return false, fmt.Errorf("change %s is %s already", id, ch.Status)
+		}
+		if err := may(ch, t); err != nil {
+			return false, err
+		}
+		ch.Status, ch.Note, ch.Resolved, ch.ResolvedBy = status, note, now, by
+		state.Changes[i] = ch
+		state.dropOldResolved()
+		return true, nil
 	})
 	return ch, err
 }
 
-// resolveOne resolves the open change id in state.
-func resolveOne(state *State, ch *Change, id, status, note, by string, now time.Time, may func(Change) error) (bool, error) {
-	i := slices.IndexFunc(state.Changes, func(x Change) bool { return x.ID == id })
-	if i < 0 {
-		return false, fmt.Errorf("%w: there is no change %s: call list_changes", ErrNoChange, id)
-	}
-	*ch = state.Changes[i]
-	if ch.Status != StatusOpen {
-		return false, fmt.Errorf("change %s is %s already", id, ch.Status)
-	}
-	if err := may(*ch); err != nil {
-		return false, err
-	}
-	ch.Status, ch.Note, ch.Resolved, ch.ResolvedBy = status, note, now, by
-	state.Changes[i] = *ch
-	return true, nil
+// dropOldResolved keeps the last maxResolved resolved requests, and every open one. Each check of the policy reads the
+// whole state, so it must not grow for ever.
+func (st *State) dropOldResolved() {
+	resolved := slices.DeleteFunc(slices.Clone(st.Changes), func(ch Change) bool { return ch.Status == StatusOpen })
+	slices.SortStableFunc(resolved, func(a, b Change) int { return a.Resolved.Compare(b.Resolved) })
+	old := resolved[:max(0, len(resolved)-maxResolved)]
+	st.Changes = slices.DeleteFunc(st.Changes, func(ch Change) bool {
+		return slices.ContainsFunc(old, func(o Change) bool { return o.ID == ch.ID })
+	})
 }
 
 // ErrNoChange says that a project has no change with the id.

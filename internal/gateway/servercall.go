@@ -23,7 +23,7 @@ func (s *Session) CallServer(ctx context.Context, tool string, args json.RawMess
 	if err != nil {
 		return "", false, err
 	}
-	resp := s.forward(ctx, jsonrpc.Message{JSONRPC: "2.0", ID: id, Method: "tools/call", Params: params})
+	resp := s.forward(ctx, jsonrpc.Message{JSONRPC: "2.0", ID: id, Method: "tools/call", Params: params}, nil)
 	if resp.Error != nil {
 		return "", false, fmt.Errorf("the server's tool %s failed: %s", tool, resp.Error.Message)
 	}

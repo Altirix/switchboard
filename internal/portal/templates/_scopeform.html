@@ -1,10 +1,12 @@
 {{define "scopechoices"}}{{$d := .}}
+<div class="two">
 <fieldset class="field"><legend>Projects</legend>
-  {{range $d.Members}}{{$v := printf "%s/%s" .Host .Project}}<label class="field-inline"><input type="checkbox" name="member" value="{{$v}}"{{if $d.Form.Has $v}} checked{{end}}> <span class="mono">{{$v}}</span> <span class="muted small">{{.Kind}}</span></label>
+  {{range $d.Members}}{{$v := printf "%s/%s" .Host .Project}}<label class="check"><input type="checkbox" name="member" value="{{$v}}"{{if $d.Form.Has $v}} checked{{end}}> <span class="mono">{{$v}}</span> <span class="muted small">{{.Kind}}</span></label>
   {{else}}<p class="hint">No project yet.</p>{{end}}
 </fieldset>
 <fieldset class="field"><legend>Profiles</legend>
-  {{range $d.Profiles}}<label class="field-inline"><input type="checkbox" name="profile" value="{{.Name}}"{{if $d.Form.Has .Name}} checked{{end}}> <span class="mono">{{.Name}}</span>{{if .Web}} <span class="tag">web</span>{{end}}{{if .Data}} <span class="tag">data</span>{{end}} <span class="muted small">{{.Description}}</span></label>
+  {{range $d.Profiles}}<label class="check"><input type="checkbox" name="profile" value="{{.Name}}"{{if $d.Form.Has .Name}} checked{{end}}> <span><span class="mono">{{.Name}}</span>{{if .Web}} <span class="tag">web</span>{{end}}{{if .Data}} <span class="tag">data</span>{{end}}</span> <span class="muted small">{{.Description}}</span></label>
   {{else}}<p class="hint">The config has no profiles.</p>{{end}}
-  <p class="hint">A scope cannot mix a web profile with a data profile, or with a project that pushes to git or holds your data.</p>
-</fieldset>{{end}}
+</fieldset>
+</div>
+<p class="hint">Web cannot go with data, or with a project that pushes to git or holds your data.</p>{{end}}

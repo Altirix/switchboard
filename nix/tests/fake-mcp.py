@@ -1,4 +1,5 @@
-"""A small MCP server for the VM tests. "write" writes a file in the work directory. "look" gives the user, the
+"""A small MCP server for the VM tests. "write" writes a file in the work directory. With "private",
+only the user of the server may use the file and its folder. "look" gives the user, the
 working directory and the names in a folder, or null when the folder cannot be read. "dial" gives what the sidecar
 "engine" answers on its socket."""
 
@@ -14,7 +15,7 @@ TOOLS = [
         "description": "Write a file in the workspace.",
         "inputSchema": {
             "type": "object",
-            "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+            "properties": {"path": {"type": "string"}, "content": {"type": "string"}, "private": {"type": "boolean"}},
             "required": ["path", "content"],
         },
     },
@@ -60,8 +61,12 @@ def answer(msg):
         path = os.path.normpath(args["path"])
         if path.startswith("..") or os.path.isabs(path):
             return {"content": [{"type": "text", "text": "bad path"}], "isError": True}
+        if args.get("private"):
+            os.mkdir(os.path.dirname(path), 0o700)
         with open(path, "w", encoding="utf-8") as f:
             f.write(args["content"])
+        if args.get("private"):
+            os.chmod(path, 0o600)
         return {"content": [{"type": "text", "text": "wrote " + path}]}
     if method == "tools/call" and params.get("name") == "look":
         text = json.dumps(look((params.get("arguments") or {})["path"]))

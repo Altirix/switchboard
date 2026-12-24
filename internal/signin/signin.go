@@ -15,6 +15,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Altirix/switchboard/internal/guard"
 )
@@ -151,8 +153,9 @@ func (c *Client) token(a tokenAnswer) Token {
 	return t
 }
 
-// describe names an error answer for the user.
+// describe names an error answer for the user. The provider's text is made printable first.
 func describe(a tokenAnswer, status int) string {
+	a.Error, a.Description = printable(a.Error), printable(a.Description)
 	switch {
 	case a.Error != "" && a.Description != "":
 		return a.Error + ": " + a.Description
@@ -162,6 +165,17 @@ func describe(a tokenAnswer, status int) string {
 		return "no access token"
 	}
 	return fmt.Sprintf("HTTP %d", status)
+}
+
+// printable replaces each control character of a provider's text with "?", so that the text cannot drive the
+// user's terminal when the command prints it.
+func printable(s string) string {
+	return strings.Map(func(c rune) rune {
+		if unicode.IsControl(c) || c == utf8.RuneError {
+			return '?'
+		}
+		return c
+	}, s)
 }
 
 func getJSON(ctx context.Context, hc *http.Client, u string, v any) error {
@@ -187,9 +201,16 @@ func postForm(ctx context.Context, hc *http.Client, u string, form url.Values, v
 	return do(hc, req, v)
 }
 
-// do sends a request and reads a JSON answer of at most maxBody into v. An answer that is not JSON is an error.
+// errRedirect refuses a redirect of the provider. A redirect of a POST could send the code verifier or the refresh
+// token to another address, maybe without TLS.
+var errRedirect = errors.New("the provider answered with a redirect, which a sign-in does not follow")
+
+// do sends a request and reads a JSON answer of at most maxBody into v. An answer that is not JSON is an error. It
+// follows no redirect.
 func do(hc *http.Client, req *http.Request, v any) (int, error) {
-	resp, err := hc.Do(req)
+	once := *hc
+	once.CheckRedirect = func(*http.Request, []*http.Request) error { return errRedirect }
+	resp, err := once.Do(req)
 	if err != nil {
 		return 0, err
 	}

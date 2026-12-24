@@ -6,14 +6,35 @@
 }:
 
 let
-  # The config checks of a system with the module and the given services.switchboard. The system has other checks.
-  checksOf =
+  # The config of a system with the module and the given services.switchboard.
+  systemOf =
     switchboard:
-    builtins.filter (d: pkgs.lib.hasPrefix "switchboard-" d.name)
-      (pkgs.nixos {
-        imports = [ module ];
-        services.switchboard = switchboard;
-      }).config.system.checks;
+    (pkgs.nixos {
+      imports = [ module ];
+      services.switchboard = switchboard;
+    }).config;
+  # The config checks of such a system. The system has other checks.
+  isCheck = d: pkgs.lib.hasPrefix "switchboard-" d.name;
+  checksOf = switchboard: builtins.filter isCheck (systemOf switchboard).system.checks;
+
+  # The runner's settings of a kind that the gateway does not have: a wrong name must not go unseen.
+  misnamed = systemOf {
+    gateway = {
+      enable = true;
+      settings = {
+        listen = "127.0.0.1:8411";
+        kinds.browser.server.command = server;
+      };
+    };
+    runner = {
+      enable = true;
+      kinds = {
+        browser.memoryMax = "2G";
+        brwoser.lan = false;
+      };
+    };
+  };
+  named = builtins.filter (pkgs.lib.hasInfix "no effect for: brwoser.") misnamed.warnings;
 
   server = [ "${pkgs.coreutils}/bin/true" ];
   # A browser kind from the preset, with a second endpoint.
@@ -143,6 +164,7 @@ pkgs.runCommandLocal "switchboard-config-check"
     test ${toString (builtins.length goodRemote)} -eq 2
     test ${toString (builtins.length bad)} -eq 3
     test ${toString (builtins.length badRemote)} -eq 1
+    test ${toString (builtins.length named)} -eq 1
     log=$(for f in $failed; do cat "$f/testBuildFailure.log"; done)
     for problem in "listen is empty" "kind code: server.command" "kind code: memoryMax" \
       "gateway \"ftp://127.0.0.1\"" "sshCommand must name no key" \

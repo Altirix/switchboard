@@ -1,7 +1,7 @@
 {{define "content"}}{{$v := .}}{{$d := .Data}}
 <div class="page-head">
-  <div><h1>Units{{with $d.Project}} · {{.}}{{end}}</h1>
-  <p class="sub">{{if $d.Project}}{{len $d.Units}} units. A session holds one unit at a time.{{with $d.Lead}} Lead: <a href="/{{$v.Host}}/sessions/{{.Session}}">{{or .Branch (short .Session)}}</a>.{{end}}{{else}}No project has units.{{end}}</p></div>
+  <div><h1>Units{{with $d.Project}} · {{.}}{{end}}</h1>{{if $d.Project}}
+  <p class="sub">{{plural (len $d.Units) "unit"}}{{with $d.Lead}}, lead <a href="/{{$v.Host}}/sessions/{{.Session}}">{{or .Branch (short .Session)}}</a>{{end}}</p>{{end}}</div>
 </div>
 {{if $d.Projects}}
 <div class="chips" role="group" aria-label="Project">
@@ -22,11 +22,11 @@
   </tr>{{end}}</tbody>
 </table></div>
 {{else}}
-{{template "empty" (dict "Title" "No units yet." "Text" "The kind's rules find no unit on the base branch. Agents claim units on first touch.")}}
+{{template "empty" (dict "Title" "No units yet." "Text" "The kind's rules find no unit on the base branch.")}}
 {{end}}
 {{with $d.Conflicts}}
-<h2>Record conflicts</h2>
-<p class="sub">From the lead's last merge of records. Pick the record that wins. The lead's next merge applies it.</p>
+<section aria-labelledby="conflicts-h">
+<div class="section-head"><h2 id="conflicts-h">Record conflicts</h2></div>
 <div class="card"><table class="list" data-cards>
   <caption class="sr-only">Record conflicts of {{$d.Project}}</caption>
   <thead><tr><th scope="col">Folder</th><th scope="col">Address</th><th scope="col">Kind</th><th scope="col">Record</th><th scope="col">Value</th><th scope="col" class="right">Action</th></tr></thead>
@@ -39,6 +39,7 @@
     <td data-label="Action" class="right"><form method="post" action="/{{$v.Host}}/units/pick">{{template "csrf" $v.CSRF}}<input type="hidden" name="project" value="{{$d.Project}}"><input type="hidden" name="unit" value="{{.ID}}"><button class="btn" type="submit">Pick</button></form></td>
   </tr>{{end}}{{end}}{{end}}</tbody>
 </table></div>
+</section>
 {{end}}
 {{else}}
 {{template "empty" (dict "Title" "No project has units." "Text" "A project's kind needs the units capability.")}}

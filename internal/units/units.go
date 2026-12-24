@@ -3,9 +3,7 @@
 package units
 
 import (
-	"bytes"
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
@@ -13,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/gate"
 )
 
@@ -153,9 +152,7 @@ type Plan struct {
 // ParsePlan reads and checks a plan. A unit of a plan names a sample only when it has ranges, such as a region.
 func ParsePlan(b []byte) (Plan, error) {
 	var p Plan
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&p); err != nil {
+	if err := conf.Decode(b, &p); err != nil {
 		return Plan{}, fmt.Errorf("%s: %w", PlanFile, err)
 	}
 	return p, p.Check()

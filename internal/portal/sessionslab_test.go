@@ -33,8 +33,8 @@ func TestAllSessionsListsTheSessionsOfEveryHost(t *testing.T) {
 	page := hub.get("/sessions", http.StatusOK)
 
 	contains(t, page, "All hosts", "2 sessions on 2 hosts, parked first")
-	contains(t, sessionRowOf(t, page, mine), `<td data-label="Host" class="mono">local`, `href="/local/sessions/`+mine+`"`)
-	contains(t, sessionRowOf(t, page, theirs), `<td data-label="Host" class="mono">rea`, `href="/rea/sessions/`+theirs+`"`)
+	contains(t, sectionOf(t, page, "host-local"), `href="/local/sessions/`+mine+`"`)
+	contains(t, sectionOf(t, page, "host-rea"), `href="/rea/sessions/`+theirs+`"`)
 }
 
 func TestAllSessionsSendsActionsOnlyForTheHubsOwnSessions(t *testing.T) {
@@ -68,7 +68,7 @@ func TestAllSessionsKeepsTheSessionsOfAnUnreachableHostAsLastKnown(t *testing.T)
 
 	hub.portal.PollPeers(t.Context())
 
-	contains(t, sessionRowOf(t, hub.get("/sessions", http.StatusOK), theirs), "last known")
+	contains(t, sectionOf(t, hub.get("/sessions", http.StatusOK), "host-rea"), theirs, "last known")
 }
 
 func TestHostSessionsListOnlyThatHostWithItsChipCurrent(t *testing.T) {

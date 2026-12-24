@@ -98,14 +98,9 @@ func (p *Portal) scopesPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Portal) renderScopes(w http.ResponseWriter, r *http.Request, status int, form scopeForm) {
-	all := p.scopes.All()
-	rows := make([]authz.Info, 0, len(all))
-	for _, sc := range all {
-		rows = append(rows, p.scopes.Info(sc))
-	}
 	members, profiles := p.choices()
 	p.render(w, r, status, "scopes", "Scopes", "scopes", map[string]any{
-		"Scopes": rows, "Members": members, "Profiles": profiles, "Form": form,
+		"Scopes": p.scopes.Infos(), "Members": members, "Profiles": profiles, "Form": form,
 	})
 }
 
@@ -152,7 +147,7 @@ func (p *Portal) publicBase(host string, f authz.Facts) string {
 func (p *Portal) scopePage(w http.ResponseWriter, r *http.Request) {
 	sc, err := p.scopes.Get(r.PathValue("scope"))
 	if err != nil {
-		p.render(w, r, http.StatusNotFound, "notfound", "Not found", "scopes", "That scope does not exist.")
+		p.missing(w, r, http.StatusNotFound, "scopes", "That scope does not exist.")
 		return
 	}
 	p.renderScope(w, r, http.StatusOK, sc, scopeForm{
@@ -189,7 +184,7 @@ func (p *Portal) editScopeForm(w http.ResponseWriter, r *http.Request) {
 	if _, err := p.updateScope(r.Context(), user(r.Context()), name, edit); err != nil {
 		sc, gerr := p.scopes.Get(name)
 		if gerr != nil {
-			p.render(w, r, http.StatusNotFound, "notfound", "Not found", "scopes", "That scope does not exist.")
+			p.missing(w, r, http.StatusNotFound, "scopes", "That scope does not exist.")
 			return
 		}
 		form := scopeForm{Name: name, Members: members, Profiles: profiles, Users: usersText, OAuthOnly: oauthOnly}
@@ -212,7 +207,7 @@ func (p *Portal) rotateScopeForm(w http.ResponseWriter, r *http.Request) {
 	}
 	ns, err := p.rotateScope(r.Context(), user(r.Context()), name)
 	if err != nil {
-		p.redirect(w, r, "/scopes", "not-found")
+		p.redirect(w, r, "/scopes", scopeNote(err))
 		return
 	}
 	p.showKey(w, r, ns, "A new key for "+ns.Scope.Name+".")
@@ -220,14 +215,24 @@ func (p *Portal) rotateScopeForm(w http.ResponseWriter, r *http.Request) {
 
 func (p *Portal) removeScopeForm(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("scope")
-	switch {
-	case r.PostFormValue("confirm") != name:
+	if r.PostFormValue("confirm") != name {
 		p.redirect(w, r, "/scopes/"+url.PathEscape(name), "name-mismatch")
-	case p.removeScope(r.Context(), user(r.Context()), name) != nil:
-		p.redirect(w, r, "/scopes", "not-found")
-	default:
-		p.redirect(w, r, "/scopes", "scope-removed")
+		return
 	}
+	note := "scope-removed"
+	if err := p.removeScope(r.Context(), user(r.Context()), name); err != nil {
+		note = scopeNote(err)
+	}
+	p.redirect(w, r, "/scopes", note)
+}
+
+// scopeNote is the banner after a failed change of a scope's key: the scope is gone, or the change was refused and
+// the key still works.
+func scopeNote(err error) string {
+	if errors.Is(err, authz.ErrNoScope) {
+		return "not-found"
+	}
+	return "refused"
 }
 
 // scopeNeeds are the overview's items for the scopes whose check opens fewer profiles than they name.

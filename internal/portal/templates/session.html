@@ -21,6 +21,8 @@
 <details><summary>Details</summary><p>Ended <time datetime="{{iso $s.Ended}}">{{when $s.Ended}}</time>: {{$s.Reason}}.</p></details></div>
 {{end}}
 
+<div class="cols">
+<div class="stack">
 <section aria-labelledby="calls-h">
   <div class="section-head"><h2 id="calls-h">Tool calls</h2><div class="head-actions"><span class="muted small">last 50</span>
     <form method="get"><button class="chip" type="submit" name="args" value="{{if $v.Data.Args}}0{{else}}1{{end}}" aria-pressed="{{if $v.Data.Args}}true{{else}}false{{end}}">Show arguments</button></form></div></div>
@@ -38,57 +40,56 @@
   {{else}}{{template "empty" (dict "Title" "No tool calls yet.")}}{{end}}
 </section>
 
-<div class="three">
-<section aria-labelledby="commits-h">
-  <div class="section-head"><h2 id="commits-h">Commits</h2>{{with $v.Data.Compare}}<a class="small" href="{{.}}" rel="noreferrer">Compare ↗</a>{{end}}</div>
-  {{with $v.Data.Work}}{{if .Commits}}
-  <div class="card"><table class="list" data-cards>
-    <caption class="sr-only">Commits on this branch, newest first</caption>
-    <thead><tr><th scope="col">Commit</th><th scope="col">Message</th><th scope="col">Time</th></tr></thead>
-    <tbody>{{range .Commits}}<tr>
-      <td data-label="Commit" class="mono nowrap" title="{{.ID}}">{{slice .ID 0 7}}</td>
-      <td data-label="Message">{{.Subject}}</td>
-      <td data-label="Time" class="muted nowrap"><time datetime="{{iso .When}}" title="{{when .When}}">{{clock .When}}</time></td>
-    </tr>{{end}}</tbody>
-  </table></div>
-  {{else}}{{template "empty" (dict "Title" "No commits yet.")}}{{end}}
-  {{else}}{{template "empty" (dict "Title" "No clone to read." "Text" (or $v.Data.WorkError "The session has no git clone now."))}}{{end}}
+{{if eq $st.Key "parked"}}
+<section aria-labelledby="removal-h">
+<div class="section-head"><h2 id="removal-h">Removal</h2></div>
+<div class="card"><div class="danger-zone">
+  <div><strong>Discard</strong><p>Deletes the session's folder and the work in it. Push it by hand first if you need it. Type <code>{{$s.Session}}</code> to confirm.</p></div>
+  <form method="post" action="/{{.Host}}/sessions/{{$s.Session}}/discard">{{template "csrf" .CSRF}}
+    <label><span class="sr-only">Session id</span><input type="text" name="confirm" required autocomplete="off" placeholder="{{$s.Session}}"></label>
+    <button class="btn danger" type="submit">Discard…</button></form>
+</div></div>
+</section>
+{{end}}
+</div>
+
+<div class="stack facts">
+<section aria-labelledby="notices-h">
+  <div class="section-head"><h2 id="notices-h">Notices <span class="count tone-{{if $s.Notices}}warn{{else}}neutral{{end}}">{{len $s.Notices}}</span></h2></div>
+  {{if $s.Notices}}
+  <ul class="notices">{{range $s.Notices}}<li>{{template "badge" (dict "Tone" "warn" "Mark" "⚠" "Word" "Notice")}} <span>{{.}}</span></li>{{end}}</ul>
+  {{else}}{{template "empty" (dict "Title" "No notices wait.")}}{{end}}
 </section>
 
 <section aria-labelledby="work-h">
   <div class="section-head"><h2 id="work-h">Workspace</h2></div>
-  <div class="card"><dl class="kv">
+  <dl class="kv">
     <div><dt>Changed files</dt><dd>{{with $v.Data.Work}}{{.Changed}}{{else}}-{{end}}</dd></div>
     <div><dt>Base commit</dt><dd>{{with $v.Data.Start}}<span class="mono" title="{{.}}">{{slice . 0 7}}</span><div class="muted small">clone of cache</div>{{else}}-{{end}}</dd></div>
     <div><dt>Kind</dt><dd>{{$s.Kind}}</dd></div>
-  </dl></div>
+  </dl>
 </section>
 
-<section aria-labelledby="notices-h">
-  <div class="section-head"><h2 id="notices-h">Notices <span class="count tone-{{if $s.Notices}}warn{{else}}neutral{{end}}">{{len $s.Notices}}</span></h2></div>
-  {{if $s.Notices}}
-  <div class="card"><ul class="notices">{{range $s.Notices}}<li>{{template "badge" (dict "Tone" "warn" "Mark" "⚠" "Word" "Notice")}} <span>{{.}}</span></li>{{end}}</ul></div>
-  {{else}}{{template "empty" (dict "Title" "No notices wait." "Text" "The agent gets a notice with its next call.")}}{{end}}
+<section aria-labelledby="commits-h">
+  <div class="section-head"><h2 id="commits-h">Commits</h2>{{with $v.Data.Compare}}<a class="small" href="{{.}}" rel="noreferrer">Compare ↗</a>{{end}}</div>
+  {{with $v.Data.Work}}{{if .Commits}}
+  <ul class="feed" aria-label="Commits on this branch, newest first">{{range .Commits}}
+    <li><time class="mono muted" datetime="{{iso .When}}" title="{{when .When}}">{{clock .When}}</time> <span>{{.Subject}} <span class="mono muted" title="{{.ID}}">{{slice .ID 0 7}}</span></span></li>{{end}}
+  </ul>
+  {{else}}{{template "empty" (dict "Title" "No commits yet.")}}{{end}}
+  {{else}}{{template "empty" (dict "Title" "No clone to read." "Text" (or $v.Data.WorkError "The session has no git clone now."))}}{{end}}
 </section>
-</div>
 
 <section aria-labelledby="ws-h">
   <div class="section-head"><h2 id="ws-h">Session</h2></div>
-  <div class="card"><dl class="kv">
+  <dl class="kv">
     <div><dt>Session id</dt><dd class="mono">{{$s.Session}}</dd></div>
     <div><dt>Protocol</dt><dd class="mono">{{$s.ProtocolVersion}}</dd></div>
     <div><dt>Last call</dt><dd><time datetime="{{iso $s.LastActive}}">{{when $s.LastActive}}</time></dd></div>
     <div><dt>Idle end after</dt><dd>{{$s.IdleTimeout}}</dd></div>
     {{range $name, $c := $s.Capabilities}}<div><dt>{{$name}}</dt><dd><dl class="kv inner">{{range $k, $val := $c}}<div><dt>{{$k}}</dt><dd class="mono">{{$val}}</dd></div>{{end}}</dl></dd></div>{{end}}
-  </dl></div>
+  </dl>
 </section>
-
-{{if eq $st.Key "parked"}}
-<div class="danger-zone">
-  <div><strong>Discard</strong><p>Deletes the session's folder and the work in it. Push it by hand first if you need it. Type <code>{{$s.Session}}</code> to confirm.</p></div>
-  <form method="post" action="/{{.Host}}/sessions/{{$s.Session}}/discard">{{template "csrf" .CSRF}}
-    <label><span class="sr-only">Session id</span><input type="text" name="confirm" required autocomplete="off" placeholder="{{$s.Session}}"></label>
-    <button class="btn danger" type="submit">Discard…</button></form>
 </div>
-{{end}}
+</div>
 {{end}}

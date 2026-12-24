@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Altirix/switchboard/internal/child"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
 	"github.com/Altirix/switchboard/internal/sidecar"
 )
@@ -66,8 +67,7 @@ func (s *Session) call(ctx context.Context, m jsonrpc.Message) jsonrpc.Message {
 			return toolResult(m.ID, "", err)
 		}
 	}
-	s.runStarters(ctx)
-	reply := s.forward(ctx, m)
+	reply := s.forward(ctx, m, s.runStarters)
 	ok := answered(reply)
 	for _, o := range hooks[CallObserver](s.project.kind.caps) {
 		if ok {
@@ -77,28 +77,17 @@ func (s *Session) call(ctx context.Context, m jsonrpc.Message) jsonrpc.Message {
 	return reply
 }
 
-// runStarters starts the server, then runs the Starters once for its process. A start that fails is left to
-// forward, which reports it.
-func (s *Session) runStarters(ctx context.Context) {
-	var starters []Starter
-	for _, st := range hooks[Starter](s.project.kind.caps) {
-		starters = append(starters, st)
-	}
-	if len(starters) == 0 {
-		return
-	}
-	proc, err := s.bind(ctx)
-	if err != nil {
-		return
-	}
+// runStarters runs the Starters once for a server process.
+func (s *Session) runStarters(ctx context.Context, proc *child.Process) {
 	s.mu.Lock()
 	fresh := s.startedFor != proc
 	s.startedFor = proc
 	s.mu.Unlock()
-	if fresh {
-		for _, st := range starters {
-			st.Started(ctx, s)
-		}
+	if !fresh {
+		return
+	}
+	for _, st := range hooks[Starter](s.project.kind.caps) {
+		st.Started(ctx, s)
 	}
 }
 
@@ -298,7 +287,7 @@ func (s *Session) toolsList(ctx context.Context, m jsonrpc.Message) jsonrpc.Mess
 	if s.State() != StateBound {
 		return result(m.ID, map[string]any{"tools": slices.Concat(s.endpoint.listedTools(), injected)})
 	}
-	reply := s.forward(ctx, m)
+	reply := s.forward(ctx, m, nil)
 	if reply.Error != nil {
 		return reply
 	}

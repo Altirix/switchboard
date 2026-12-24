@@ -32,8 +32,6 @@ const (
 	// EventProjectAdded tells the portal's live pages of a new project.
 	EventProjectAdded = "project_added"
 	EventSynced       = relayapi.ReportSynced
-	EventBranchPushed = relayapi.ReportPushed
-	EventPushRefused  = relayapi.ReportRefused
 )
 
 // eventLog keeps the last events in memory, for the portal's live pages and for sessions that wait for a report.
@@ -55,10 +53,7 @@ func (l *eventLog) add(e Event) Event {
 	l.mu.Lock()
 	e.Seq = l.next
 	l.next++
-	l.events = append(l.events, e)
-	if len(l.events) > l.size {
-		l.events = l.events[len(l.events)-l.size:]
-	}
+	l.events = appendCapped(l.events, e, l.size)
 	close(l.wake)
 	l.wake = make(chan struct{})
 	l.mu.Unlock()
@@ -73,7 +68,7 @@ func (l *eventLog) last() int64 {
 }
 
 // since gives the events after seq. It waits until there is one, or ctx ends. A seq from the future, such as one
-// from before a gateway restart, gives nothing at once: the reader compares the epoch and starts again.
+// from before a gateway restart, gives nothing at once.
 func (l *eventLog) since(ctx context.Context, seq int64) []Event {
 	for {
 		l.mu.Lock()

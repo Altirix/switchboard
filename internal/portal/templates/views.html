@@ -1,5 +1,5 @@
 {{define "content"}}{{$v := .}}{{$d := .Data}}
-<div class="page-head"><div><h1>Views</h1><p class="sub">A vnc view is a live display. A render view is a set of board images at the last commit.</p></div><span class="tag">Managed by Nix</span></div>
+<div class="page-head"><div><h1>Views</h1></div><span class="tag">Managed by Nix</span></div>
 <section aria-labelledby="views-h">
 <div class="section-head"><h2 id="views-h">{{if $d.All}}Views on all hosts{{else}}Views on host {{.Host}}{{end}} <span class="count tone-neutral">{{len $d.Views}}</span></h2>{{if and (not $d.All) $d.Hub}}<a href="/{{$d.Hub}}/views">Views on all hosts</a>{{end}}</div>
 {{if $d.Views}}
@@ -18,5 +18,4 @@
 </table></div>
 {{else}}{{template "empty" (dict "Title" "No views." "Text" "A kind gets a view with the view capability in the gateway's Nix config.")}}{{end}}
 </section>
-<p class="muted small">A kind gets a view with the <code>view</code> capability in the gateway's Nix config (docs/design.md, section 12.6).</p>
 {{end}}

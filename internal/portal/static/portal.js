@@ -20,6 +20,8 @@
       document.querySelector("main details[open]") || document.querySelector(".upload-progress:not([hidden])");
   }
   async function refresh() {
+    // A new frame would drop the display's connection.
+    if (document.querySelector("[data-display]")) return;
     if (busy()) { schedule(); return; }
     try {
       const resp = await fetch(location.href, { headers: { Accept: "text/html" }, credentials: "same-origin" });
@@ -36,8 +38,9 @@
     let stale = null;
     const connect = () => {
       es = new EventSource(document.body.dataset.events || "/api/v1/events");
-      es.onopen = () => { setLive("live"); clearTimeout(stale); document.body.classList.remove("stale"); };
-      es.onerror = () => { setLive("reconnecting"); stale = setTimeout(() => document.body.classList.add("stale"), 10000); };
+      es.onopen = () => { setLive("live"); clearTimeout(stale); stale = null; document.body.classList.remove("stale"); };
+      // Each failed try gives an error. The first one starts the time.
+      es.onerror = () => { setLive("reconnecting"); stale ??= setTimeout(() => document.body.classList.add("stale"), 10000); };
       ["session_start", "session_end", "branch_updated", "branch_pushed", "push_refused", "project_added"].forEach((t) => es.addEventListener(t, schedule));
     };
     connect();
@@ -90,6 +93,35 @@
       xhr.send(file);
     });
   }
+
+  // The display of a session (docs/design.md, section 12.6) runs in a sandbox and opens no connection. Its page asks
+  // for one with a port, and this script passes the bytes between the port and the session's WebSocket. The address
+  // is the display's own folder: the page in the sandbox does not choose it.
+  let display = null;
+  window.addEventListener("message", (e) => {
+    const frame = document.querySelector("[data-display]");
+    if (!frame || e.source !== frame.contentWindow || e.data !== "switchboard-display" || e.ports.length !== 1) return;
+    const port = e.ports[0];
+    const url = new URL(frame.src);
+    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    url.pathname = url.pathname.split("/").slice(0, 6).join("/") + "/websockify";
+    url.search = "";
+    // A page that connects again, such as after a reload, has no use for its old connection.
+    if (display) display.close();
+    const ws = display = new WebSocket(url);
+    ws.binaryType = "arraybuffer";
+    ws.onopen = () => {
+      port.postMessage({ type: "open" });
+      // A browser does not let a page in a sandbox take the focus.
+      if (document.activeElement === document.body) frame.focus();
+    };
+    ws.onmessage = (m) => { if (m.data instanceof ArrayBuffer) port.postMessage(m.data, [m.data]); };
+    ws.onclose = (c) => port.postMessage({ type: "close", code: c.code, clean: c.wasClean });
+    port.onmessage = (m) => {
+      if (m.data === "close") ws.close();
+      else if (m.data instanceof ArrayBuffer && ws.readyState === WebSocket.OPEN) ws.send(m.data);
+    };
+  });
 
   const menu = document.querySelector("[data-menu]");
   if (menu) menu.addEventListener("click", () => {

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/build"
 	"github.com/Altirix/switchboard/internal/cap/cache"
 	storecap "github.com/Altirix/switchboard/internal/cap/store"
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -56,14 +57,14 @@ func TestTools(t *testing.T) {
 		}
 		return got
 	}
-	if got := lookup(); got.State != cache.StateNone {
+	if got := lookup(); got.State != build.StateNone {
 		t.Fatalf("lookup = %+v", got)
 	}
 	if out := c.OK("app", sid, "cache_build", `{"sample":"fw.bin"}`); !strings.Contains(out, "building") {
 		t.Errorf("build = %s", out)
 	}
 	e.m.Wait()
-	if got := lookup(); got.State != cache.StateReady {
+	if got := lookup(); got.State != build.StateReady {
 		t.Fatalf("lookup = %+v", got)
 	}
 	if out := c.OK("app", sid, "cache_build", `{"sample":"fw.bin"}`); !strings.Contains(out, "is ready at /") {

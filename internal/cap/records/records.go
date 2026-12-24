@@ -137,11 +137,11 @@ func (c *Capability) where(ctx context.Context, s *gateway.Session, a uint64) (w
 	if err != nil {
 		return where{}, err
 	}
-	l, err := c.units.LeadOf(ctx, p.Name)
+	lead, err := c.units.IsLead(ctx, s)
 	if err != nil {
 		return where{}, err
 	}
-	w := where{lead: l != nil && l.Session == s.ID()}
+	w := where{lead: lead}
 	mine := func(unit string) bool {
 		return slices.ContainsFunc(claims, func(cl unitscap.Claim) bool {
 			return cl.Session == s.ID() && cl.Parked.IsZero() && (unit == "" || cl.Unit == unit)

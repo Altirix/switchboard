@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
 
@@ -22,8 +23,8 @@ func withEndpoint(ep EndpointConfig) func(*Config, *Options) {
 }
 
 // ownServer is the test server with the variable SWITCHBOARD_EXTRA set to "cli", so a test sees which server runs.
-func ownServer(mode string) *ServerCommand {
-	return &ServerCommand{Command: []string{os.Args[0]}, Env: map[string]string{testmcp.EnvVar: mode, "SWITCHBOARD_EXTRA": "cli"}}
+func ownServer(mode string) *runner.Command {
+	return &runner.Command{Command: []string{os.Args[0]}, Env: map[string]string{testmcp.EnvVar: mode, "SWITCHBOARD_EXTRA": "cli"}}
 }
 
 // at gives the env with the address of the project's endpoint name, or of the project's own endpoint for "".
@@ -156,7 +157,7 @@ func TestEndpointSessionStartsTheKindsSidecars(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *Config, o *Options) {
 		*c = sidecarConfig(t, testmcp.ModeSidecar)
-		withEndpoint(EndpointConfig{Server: &ServerCommand{
+		withEndpoint(EndpointConfig{Server: &runner.Command{
 			Command: []string{os.Args[0]}, Env: map[string]string{testmcp.EnvVar: "serve", "SWITCHBOARD_ENGINE": "{sidecar.my-engine.socket}"},
 		}})(c, o)
 	})

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Altirix/switchboard/internal/conf"
+	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/sidecar"
 	"github.com/Altirix/switchboard/internal/testmcp"
 )
@@ -131,7 +132,7 @@ func TestSidecarConfig(t *testing.T) {
 	}
 	c, err := ParseConfig([]byte(base(`["sidecars"]`, `,"sidecars":{"e":{"command":["/bin/e"]}}`)))
 	must(t, err)
-	if sc := c.Kinds["p"].Sidecars["e"]; sc.Ready != "socket" || sc.StartTimeout != conf.Duration(DefaultSidecarStartTimeout) {
+	if sc := c.Kinds["p"].Sidecars["e"]; sc.Ready != "socket" || sc.StartTimeout != conf.Duration(runner.DefaultSidecarStartTimeout) {
 		t.Fatalf("defaults = %+v", sc)
 	}
 	long := `{"listen":"x","stateDir":"/` + strings.Repeat("d", 80) + `","kinds":{"p":{"capabilities":["sidecars"],"server":{"command":["/bin/x"]},"sidecars":{"e":{"command":["/bin/e"]}}}}}`

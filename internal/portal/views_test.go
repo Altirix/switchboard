@@ -29,7 +29,7 @@ func TestNoViews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := frameSources(cfg); got != "" {
+	if got := frameSources(cfg); len(got) != 0 {
 		t.Errorf("frameSources = %q", got)
 	}
 	e := newEnv(t)

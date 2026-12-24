@@ -55,7 +55,8 @@ type HostEntry struct {
 	TokenFile string `json:"tokenFile,omitempty"`
 }
 
-// HostChange is the body of an add or a replace. On a replace, an empty URL or token file keeps the old one.
+// HostChange is the body of an add or a replace. On a replace, an empty URL keeps the old one, and an empty token
+// file keeps the old one when the URL does not change.
 type HostChange struct {
 	Name string `json:"name,omitempty"`
 	URL  string `json:"url,omitempty"`
@@ -239,7 +240,8 @@ func (p *Portal) addHost(r *http.Request, c HostChange) (HostEntry, error) {
 }
 
 // replaceHost changes the address or the token file of a host that the owner added. An empty field keeps the old
-// value. The token file must be good, also when it is the old one.
+// value, but a new address needs the token file named again: the hub sends the token there. The token file must be
+// good, also when it is the old one.
 func (p *Portal) replaceHost(r *http.Request, name string, c HostChange) (HostEntry, error) {
 	var changed *peer
 	var what []string
@@ -254,6 +256,9 @@ func (p *Portal) replaceHost(r *http.Request, name string, c HostChange) (HostEn
 		rawURL, tokenFile := cmp.Or(c.URL, old.base.String()), cmp.Or(c.TokenFile, old.tokenFile)
 		if err := gateway.CheckPeerURL(rawURL); err != nil {
 			return badRequest("host %s: %s", name, err.Error())
+		}
+		if rawURL != old.base.String() && c.TokenFile == "" {
+			return badRequest("a new address needs the token file too: the hub sends its token there. The file now is %s", old.tokenFile)
 		}
 		if _, err := p.hosts.tokens.read(tokenFile); err != nil {
 			return err
@@ -317,7 +322,7 @@ func (p *Portal) hostsPage(w http.ResponseWriter, r *http.Request) {
 
 func (p *Portal) renderHosts(w http.ResponseWriter, r *http.Request, status int, form hostForm) {
 	p.render(w, r, status, "hosts", "Hosts", "hosts", map[string]any{
-		"Rows": p.hostRows(r.Context()), "Every": peerEvery, "Version": cmp.Or(p.opt.Version, "dev"), "Form": form,
+		"Rows": p.hostRows(r.Context()), "Form": form,
 		"TokenDir": p.hosts.tokens.dir,
 	})
 }

@@ -20,9 +20,6 @@ import (
 	"github.com/Altirix/switchboard/internal/runner"
 )
 
-// Dir is the folder of a build. The runner checks that a build's folder is this one.
-func Dir(projectDir, id string) string { return runner.BuildDir(projectDir, id) }
-
 // Exec runs the job's builder for the build id, in its folder work. With a runner, the job names the builder and its
 // vars, and the runner takes the command from its own config. Without one, the builder is a child of the gateway.
 func Exec(ctx context.Context, run gateway.BuildRunner, j *Job, id, work string) error {
@@ -64,15 +61,20 @@ func Files(out string, maxBytes int64) (map[string]string, int64, error) {
 			return err
 		}
 		defer func() { _ = f.Close() }()
+		// The size comes first: a file with holes can be far larger than the disk, and its read would not end.
+		fi, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if fi.Size() > maxBytes-total {
+			return fmt.Errorf("the build made more than %d bytes", maxBytes)
+		}
 		h := sha256.New()
-		n, err := io.Copy(h, f)
+		n, err := io.Copy(h, io.LimitReader(f, fi.Size()))
 		if err != nil {
 			return err
 		}
 		total += n
-		if total > maxBytes {
-			return fmt.Errorf("the build made more than %d bytes", maxBytes)
-		}
 		files[filepath.ToSlash(rel)] = hex.EncodeToString(h.Sum(nil))
 		return nil
 	})

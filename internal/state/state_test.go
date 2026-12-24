@@ -30,7 +30,7 @@ func open(t *testing.T) (*state.Store, string) {
 func TestADocumentSurvivesAReopen(t *testing.T) {
 	t.Parallel()
 	s, path := open(t)
-	if _, err := limits.Change(t.Context(), s, "a", func(v *limit, _ bool) (bool, error) { v.Max = 3; return true, nil }); err != nil {
+	if err := s.Update(t.Context(), func(tx *state.Tx) error { return limits.Put(tx, "a", limit{Max: 3}) }); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -76,24 +76,6 @@ func canceled(t *testing.T) context.Context {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	return ctx
-}
-
-func TestChangeWritesOnlyWhenAsked(t *testing.T) {
-	t.Parallel()
-	s, _ := open(t)
-	changed := s.Changed()
-
-	got, err := limits.Change(t.Context(), s, "a", func(v *limit, _ bool) (bool, error) { v.Max = 9; return false, nil })
-
-	_, found, _ := limits.Read(t.Context(), s, "a")
-	select {
-	case <-changed:
-		t.Error("a change that wrote nothing woke the readers")
-	default:
-	}
-	if err != nil || found || got.Max != 9 {
-		t.Errorf("change = %+v, %v; stored %v", got, err, found)
-	}
 }
 
 func TestEachSelectsWholeKeyPartsInOrder(t *testing.T) {
@@ -208,5 +190,36 @@ func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCountAndAPrefixSelectOnlyItsKeys(t *testing.T) {
+	t.Parallel()
+	s, _ := open(t)
+	keys := []string{"p", "p.x", "p/a", "p/é", "p0", "q/a"}
+	err := s.Update(t.Context(), func(tx *state.Tx) error {
+		for _, k := range keys {
+			if err := limits.Put(tx, k, limit{}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for prefix, want := range map[string]int{"p/": 2, "p": 5, "": 6, "r": 0} {
+		var n int
+		err := s.View(t.Context(), func(tx *state.Tx) (err error) { n, err = limits.Count(tx, prefix); return err })
+		all, errAll := limits.ReadAll(t.Context(), s, prefix)
+		if err != nil || errAll != nil || n != want || len(all) != want {
+			t.Errorf("prefix %q: %d counted, %d read, want %d (%v, %v)", prefix, n, len(all), want, err, errAll)
+		}
+	}
+	if err := s.Update(t.Context(), func(tx *state.Tx) error { return limits.DeletePrefix(tx, "p/") }); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ := limits.ReadAll(t.Context(), s, ""); len(all) != 4 {
+		t.Errorf("after the delete of p/ = %v, want 4 documents", all)
 	}
 }

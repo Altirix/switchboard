@@ -103,6 +103,23 @@ func (st *State) clear(unit, shared string) bool {
 	return false
 }
 
+// took notes that a branch took a version of shared: the units that its session holds are no longer stale. It reports
+// whether the state changed. A version that is no longer the latest one changes nothing: the units need the next one.
+func (st *State) took(held []string, shared string, number int, branch string) bool {
+	cur := st.Units[shared]
+	if cur == nil || cur.Number != number {
+		return false
+	}
+	changed := false
+	for _, unit := range held {
+		changed = st.clear(unit, shared) || changed
+	}
+	if !slices.Contains(cur.Branches, branch) {
+		cur.Branches, changed = append(cur.Branches, branch), true
+	}
+	return changed
+}
+
 // sharedStates is the collection of the shared state, by project.
 const sharedStates state.Coll[State] = state.ProjectScope + "shared"
 
@@ -130,7 +147,7 @@ func newStore(cfg *gateway.Config, st *state.Store, m *unitscap.Manager) *store 
 // with runs f on a project's state in one transaction. When f reports a change, with saves the state. When f fails,
 // nothing is saved.
 func (s *store) with(ctx context.Context, project string, f func(st *State) (bool, error)) error {
-	return s.states.With(ctx, project, func(st *State, _ bool) (bool, error) { return f(st) })
+	return s.states.With(ctx, project, f)
 }
 
 // withClaims runs f on a project's state and its claim table in one transaction, so that a change can check a holder
@@ -139,7 +156,7 @@ func (s *store) withClaims(ctx context.Context, project string, f func(st *State
 	if err := s.units.Prepare(ctx, project); err != nil {
 		return err
 	}
-	if _, err := s.states.Prepare(ctx, project); err != nil {
+	if err := s.states.Prepare(ctx, project); err != nil {
 		return err
 	}
 	return s.states.Store.Update(ctx, func(tx *state.Tx) error {

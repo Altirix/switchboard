@@ -684,3 +684,14 @@ func TestTheEvictionsTileSaysWhenThereWereNone(t *testing.T) {
 	// Assert
 	contains(t, body, `<p class="tile-label">Evictions</p><p class="tile-value">0</p>`, "None in the last 24 h")
 }
+
+func TestEachProjectHasTheColourOfItsOwnLine(t *testing.T) {
+	t.Parallel()
+	d := resourcesPage{Chart: chart{Lines: []chartLine{{Name: "app", Class: "one"}, {Name: "web", Class: "two"}}}}
+
+	app, web, none := d.Class("app"), d.Class("web"), d.Class("other")
+
+	if app != "one" || web != "two" || none != "" {
+		t.Errorf("classes = %q, %q, %q", app, web, none)
+	}
+}

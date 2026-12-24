@@ -4,7 +4,6 @@
 package records
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"encoding/json"
@@ -122,11 +121,10 @@ func pick(live []Record, owner string) (Record, bool) {
 // Parse reads records, one JSON object a line. Empty lines are skipped. name is for the error.
 func Parse(name string, b []byte) ([]Record, error) {
 	var out []Record
-	sc := bufio.NewScanner(bytes.NewReader(b))
-	sc.Buffer(nil, 1<<20)
-	for n := 1; sc.Scan(); n++ {
-		line := bytes.TrimSpace(sc.Bytes())
-		if len(line) == 0 {
+	n := 0
+	for line := range bytes.Lines(b) {
+		n++
+		if line = bytes.TrimSpace(line); len(line) == 0 {
 			continue
 		}
 		var r Record
@@ -135,7 +133,7 @@ func Parse(name string, b []byte) ([]Record, error) {
 		}
 		out = append(out, r)
 	}
-	return out, sc.Err()
+	return out, nil
 }
 
 // Lines writes records, one JSON object a line.

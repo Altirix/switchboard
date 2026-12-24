@@ -21,7 +21,7 @@ func (p *Portal) recordRoutes(m *http.ServeMux) {
 // recordsProject gives the stored name of a project whose kind has the records capability.
 func (p *Portal) recordsProject(name string) (string, error) {
 	pr, err := p.project(name)
-	if err == nil && (p.opt.Records == nil || !p.hasCapability(pr.Kind, recordscap.Name)) {
+	if err == nil && (p.opt.Records == nil || !p.kind(pr.Kind).Has(recordscap.Name)) {
 		err = errNoProject
 	}
 	return pr.Name, err

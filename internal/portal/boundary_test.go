@@ -177,3 +177,46 @@ func TestAPageFormThatIsNotURLEncodingIsRefused(t *testing.T) {
 		t.Errorf("the refused form removed the project: %v", err)
 	}
 }
+
+func TestThePortalAnswersOnlyToItsOwnNames(t *testing.T) {
+	t.Parallel()
+	e := newEnvWith(t, func(c *gateway.PortalListener) { c.PublicNames = []string{"portal.example"} })
+	for host, want := range map[string]int{
+		"portal.example": http.StatusOK, "Portal.Example.:443": http.StatusOK, "edge.example": http.StatusOK,
+		"localhost:8413": http.StatusOK, "127.0.0.1:8413": http.StatusOK, "[::1]:8413": http.StatusOK,
+		"evil.example": http.StatusMisdirectedRequest, "portal.example.evil.example": http.StatusMisdirectedRequest,
+		"x.portal.example": http.StatusMisdirectedRequest, "": http.StatusMisdirectedRequest, ":8413": http.StatusMisdirectedRequest,
+	} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/kinds", nil)
+		r.RemoteAddr, r.Host = "127.0.0.1:5000", host
+		r.Header.Set(HeaderUser, "owner")
+		w := httptest.NewRecorder()
+
+		e.portal.ServeHTTP(w, r)
+
+		if w.Code != want {
+			t.Errorf("Host %q = %d, want %d", host, w.Code, want)
+		}
+	}
+}
+
+func TestWithoutAnyNameThePortalAnswersToNoHostName(t *testing.T) {
+	t.Parallel()
+	e := newBareEnv(t, `{"notes":{`+server()+`}}`)
+	for path, want := range map[string]int{
+		"/": http.StatusMisdirectedRequest,
+		// The edge's check needs a key, not a user, and the edge calls it by any name.
+		"/_scope/check": http.StatusUnauthorized,
+	} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+		r.RemoteAddr, r.Host = "127.0.0.1:5000", "gateway.lan:8413"
+		r.Header.Set(HeaderUser, "owner")
+		w := httptest.NewRecorder()
+
+		e.portal.ServeHTTP(w, r)
+
+		if w.Code != want {
+			t.Errorf("%s = %d, want %d", path, w.Code, want)
+		}
+	}
+}

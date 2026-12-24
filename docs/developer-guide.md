@@ -57,7 +57,7 @@ A slow test can return early when `testing.Short()` is true. The fast loop then 
 | `errorlint`, `errcheck`, `nilerr` | Every error is checked and wrapped with `%w` |
 | `gosec` | No known insecure pattern. A `nolint` comment must give the reason. |
 | `depguard` | Pure packages import no I/O, clock, randomness or network |
-| `forbidigo` | No `t.Skip` and no `time.Sleep`. No unbounded read and no implicit child environment (section 14). |
+| `forbidigo` | No `t.Skip` and no `time.Sleep`. No unbounded read, implicit child environment, raw connection or new proxy. The runner changes files through an `os.Root` only (section 14). |
 | `paralleltest`, `tparallel` | Tests call `t.Parallel()` |
 | `nolintlint` | Each `nolint` names its linter and gives a reason. The count only goes down (section 14). |
 | `staticcheck` | All checks, the style checks too |
@@ -116,6 +116,8 @@ A flaky test is a bug in the test or in the code. Fix it. Do not add retries.
 | Sentence length | A sentence has more than 20 words. Code is not counted. In HTML, only the alt texts are checked. |
 | Banned characters | An em dash or an en dash appears outside code |
 | Links | A relative link points to a file that does not exist |
+| Tests | A test that a document names in code style does not exist |
+| Examples | An example of an edge lacks a line that keeps it safe. `examples` in the file lists the lines. |
 
 `ci/docs-lint-baseline.json` lists the findings from before the rules. It may only shrink. A new finding fails, and so does a baseline entry that you fixed. After you fix one, remove its entry. Never add to the list by hand.
 
@@ -133,9 +135,9 @@ A draft pull request runs no job of its own. Its pushes get the dev tier. Mark i
 
 | Job | Tier | What it runs |
 |---|---|---|
-| `dev-lint` | dev | `make fmt-check tidy-check lint docs nolint design workflows shell` |
+| `dev-lint` | dev | `make fmt-check tidy-check lint docs nolint txcheck design workflows shell` |
 | `dev-test` | dev | `make fast-changed`: a build, then the short tests of the packages that the push changed |
-| `static` | pr, release | `make fmt-check tidy-check lint deadcode vuln docs nolint design workflows shell` |
+| `static` | pr, release | `make fmt-check tidy-check lint deadcode vuln docs nolint txcheck design workflows shell` |
 | `test` | pr, release | `make test floor`, and on a pull request `make diff-cover` |
 | `e2e` | pr, release | `make e2e-types e2e`: the type checks and the browser checks of section 11. On a pull request it uploads the `design-compare` pictures. |
 | `audit` | pr, release | `make audit` in the flake's audit shell: the audits of section 13 |
@@ -146,7 +148,7 @@ A draft pull request runs no job of its own. Its pushes get the dev tier. Mark i
 | `quick-stress` | pr | `make stress-changed BASE=HEAD^1 STRESS=3` in two jobs: the changed packages six times in all |
 | `quick-fuzz` | pr | `make fuzz-changed BASE=HEAD^1 FUZZTIME=10s`: each fuzz target of the changed packages for ten seconds |
 | `quick-load` | pr | `make load`: the load run of section 12 for its short default time |
-| `extauthz` | pr, release | `make extauthz`: the hub's scope check behind the pinned agentgateway release, with a signed token. It fails when a scope or a user is wrong, or a forged header gets through. |
+| `extauthz` | pr, release | `make extauthz`: the hub's scope check behind the pinned agentgateway release, with a stub identity provider. It fails when a scope or a user is wrong, or a forged header gets through. |
 
 The release tier also runs the full slow checks of section 9. The `quick-` jobs are short runs of these slow checks. They find plain faults early. The release tier does not run the `quick-` jobs. A pull request into a release branch merges when its pr tier passes. The pull request of a release branch into `main` runs the release tier.
 
@@ -236,7 +238,7 @@ The portal is a web page, so CI also checks it in a browser. `ci/cmd/portaldemo`
 | Accessibility | `make e2e` | axe finds a WCAG 2.2 AA problem on a portal page, in light or dark mode. A page with a console error also fails. |
 | HTML | `make e2e` | The HTML that the server sends for a page breaks a rule of `ci/e2e/.htmlvalidate.json` (html-validate). Trailing spaces from the templates are allowed. |
 | Types | `make e2e-types` | `tsc` finds a type error in the specs, with the strict rules of `ci/e2e/tsconfig.json` |
-| Fonts | `make e2e` | A glyph of a portal page shows in a font other than Inter or JetBrains Mono. Or a font that the page needs does not load. |
+| Fonts | `make e2e` | A glyph of a portal page shows in a font other than Pragmasevka. Or the font does not load. |
 | Design match | `make e2e` | A screen of `design/screens.json` lacks an element of its board, or shows an element with a `drift` note ([design/README.md](../design/README.md)) |
 | Owner flows | `make e2e` | An owner flow fails through the pages: a project, a host, a claim, or a drain |
 | Lighthouse | `make lighthouse` | A main page scores under 90 for performance or best practices, or under 95 for accessibility (`ci/e2e/lighthouserc.json`) |
@@ -311,8 +313,32 @@ These rules keep the boundaries of Switchboard safe. Follow them in each change.
 | Every read of outside input has a bound. | A peer must not make the process hold an input of any size. | `forbidigo` refuses `io.ReadAll` and the `ReadString` and `ReadBytes` of `bufio.Reader`. Use `guard.ReadAll` or a bounded line reader. |
 | Every child process gets an explicit environment. | A nil environment gives the child the secrets of the gateway. | `forbidigo` refuses `exec.Command` and `exec.CommandContext`. Use `guard.Command` or `guard.Detached`. To pass the environment on, give `os.Environ()`. |
 | A secret is never an identifier. Nothing that leaves the host holds a secret. | Commits, file names, records, events, audit rows, addresses and logs are copied and kept. | Review, and tests such as `TestTheSecretSessionIDIsWrittenNowhere`. For example, records name a session by its handle, never by its secret session id. |
-| A root helper never lets a later step resolve a path through a folder that the unprivileged side can write. | The unprivileged side can swap the folder for a link between the check and the use. | Review, and the runner tests. Examples are the `ReadOnlyPaths` of the runner and the freeze before a bind. |
+| A root helper never lets a later step resolve a path through a folder that the unprivileged side can write. | The unprivileged side can swap the folder for a link between the check and the use. | `forbidigo` refuses the `os` calls that change files in the runner, and a raw connection. Use an `os.Root` and `sidecar.Dial`. Review checks what systemd resolves, such as `ReadOnlyPaths`. |
+| A transaction of the state store starts no process, no request and no second transaction. | The store has one connection. Slow work holds up all others, and a second transaction waits for the first for ever. | `make txcheck` follows the calls out of each transaction. `ci/txcheck.json` lists what it may not reach. |
+| Git runs only listed commands with a session's work tree. | A session can make a repository in there. Some commands start git in it, with the config of the session. | `gitx` refuses each command that `treeCommands` does not list. Add one only after you know what it starts. |
+| A change of the owner runs to its end when the browser leaves. | A change has more than one step. A stop between two steps leaves a key or a session that must be gone. | The portal cuts each change loose from its connection. `TestAChangeGoesOnToItsEndWhenTheOwnerLeaves` checks it. |
+| A page of a peer acts on that peer only. | A peer chooses the names on its page, and a name can lead an address to another host. | The hub refuses such a page. Two tests fill each page of `pageTypes`: `TestEachAddressOnAPeersPageIsOfThatPeer` and `TestNoNameOfAPeerLeadsAnActionToAnotherHost`. |
+| A proxy passes only the headers that a list names. | The edge can add a header with the owner's sign-in, and the far side can be hostile. | `forbidigo` refuses a new `httputil.ReverseProxy`. The lists are in `internal/portal/proxyheaders.go`. |
 | A check over git history says which commits it covers. The push gate checks every new commit. | A check of the last commit only lets an earlier commit of the same push through. | Review, and the tests of `internal/gate`. |
 | Prefer one streaming git process for each request to one process for each object. | A process for each object is slow on a large repository. | Review. Add a benchmark with each new git read. `make bench-compare` checks the limits of `ci/bench.json`. |
 | Fix a bug at its shared cause, with one test there. A change that replaces code deletes the old path in the same pull request. | A fix for each caller misses the next caller. An old path that stays is code that nobody tests. | Review, and `make deadcode`, which must stay empty. |
 | Parallel work owns disjoint packages. Shared contracts are read-only unless the owners agree first. | Two people or agents that change one contract at the same time break each other. | Review. Shared contracts are the exported APIs that other packages use, the config formats and the decisions of `docs/design.md`. |
+
+### Faults that must not come back
+
+Each of these faults was in a release or close to one. Its test keeps it out. `make docs` fails when a test in this table is gone. Thus nobody can remove one without a change of this table.
+
+| Fault | Test |
+|---|---|
+| A repository in a session's work tree ran a command as the gateway's user. | `TestAGitRepositoryInTheWorkTreeRunsNothing`, `TestASessionsWorkTreeGetsOnlyTheCommandsThatStartNoGitInIt` |
+| A session's process could run while a save read its files. | `TestNoUnitStartsInAPause`, `TestAPauseOfASessionThatDoesNotFreezeReadsNothing` |
+| The gateway or the root runner followed a link to another socket. | `TestDialSidecarDoesNotFollowALink` |
+| A page of a peer could change the hub or another peer. | `TestAPeersPageCanChangeNothingOnAnotherHost`, `TestAPeersPageCanChangeNothingOnAnotherPeer` |
+| A header of the owner's sign-in reached a display. | `TestASidecarGetsAndGivesOnlyTheHeadersOfAWebSocket` |
+| Made-up tokens reached the identity provider without a limit. | `TestAFloodOfBadTokensStopsBeforeTheProvider` |
+| A session's secret id was in a commit, a file name or a log. | `TestTheSecretSessionIDIsWrittenNowhere` |
+| Two locks in another order held a session for ever. | `TestARestartDuringTheBindsOfACallDoesNotHangTheSession` |
+
+The VM tests in `nix/tests` keep the isolation of the units: their users, ports, processes and files.
+
+When a review finds a fault, ask first which rule above would have caught it. Fix the shared cause, and add its test. If the fault is of a new kind, add a rule here with a check that a tool runs.

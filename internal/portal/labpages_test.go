@@ -52,7 +52,7 @@ func TestOverviewCountsTheSessionsOfEveryHost(t *testing.T) {
 
 	hub.portal.PollPeers(t.Context())
 
-	contains(t, hub.get("/", http.StatusOK), "Sessions, all hosts", "3 of 16", "local 1, rea 2", "2 hosts, 3 sessions, 6 projects")
+	contains(t, hub.get("/", http.StatusOK), "3 sessions on 2 hosts, 6 projects", `1 of 8<span class="sr-only"> sessions`, `2 of 8<span class="sr-only"> sessions`)
 }
 
 func TestOverviewOfAPortalWithoutPeersCountsItsOwnHost(t *testing.T) {
@@ -61,7 +61,7 @@ func TestOverviewOfAPortalWithoutPeersCountsItsOwnHost(t *testing.T) {
 
 	page := e.get("/", http.StatusOK)
 
-	contains(t, page, "1 host, 0 sessions, 2 projects", "0 of 6", "local 0")
+	contains(t, page, "0 sessions on 1 host, 2 projects", "0 of 6")
 }
 
 func TestOverviewListsEachHostWithItsState(t *testing.T) {
@@ -71,7 +71,7 @@ func TestOverviewListsEachHostWithItsState(t *testing.T) {
 
 	hosts := sectionOf(t, hub.get("/", http.StatusOK), "hosts-h")
 
-	contains(t, hosts, `href="/local/sessions">local</a>`, "hub", `href="/rea/sessions">rea</a>`, "browser, cad", "Up", `href="/hosts"`)
+	contains(t, hosts, `href="/local/sessions">local</a>`, "hub", `href="/rea/sessions">rea</a>`, "browser, cad", "Up")
 }
 
 func TestOverviewShowsAHostThatStoppedAnsweringAsUnreachable(t *testing.T) {
@@ -97,10 +97,9 @@ func TestOverviewShowsAHostThatNeverAnsweredWithoutValues(t *testing.T) {
 	page := hub.get("/", http.StatusOK)
 
 	hosts := sectionOf(t, page, "hosts-h")
-	contains(t, hosts, "<td data-label=\"Host\" class=\"mono\">rea", "Unreachable")
-	contains(t, page, "local 0")
-	if strings.Contains(page, "rea 0") {
-		t.Error("the sessions tile counts a host that never answered")
+	contains(t, hosts, `<span class="mono">rea</span>`, "Unreachable", "No kinds known")
+	if strings.Count(hosts, `<span class="sr-only"> sessions</span>`) != 1 {
+		t.Error("the board counts the sessions of a host that never answered")
 	}
 }
 
@@ -136,7 +135,7 @@ func TestHostAPIGivesTheSessionsAndRelayOfEachProject(t *testing.T) {
 
 	page := e.get("/api/v1/host", http.StatusOK)
 
-	contains(t, page, `{"name":"fw","kind":"flaky","pushes":true,"live":1,"max":3,"relay":{}}`)
+	contains(t, page, `{"name":"fw","kind":"flaky","live":1,"max":3,"relay":{}}`)
 }
 
 func TestHostsPageCountsItsGateways(t *testing.T) {
@@ -157,7 +156,7 @@ func TestOverviewCountsTheKindsOfEveryHost(t *testing.T) {
 
 	page := hub.get("/", http.StatusOK)
 
-	contains(t, page, `<p class="tile-label">Kinds</p><p class="tile-value">18</p>`)
+	contains(t, page, "18 kinds</p>")
 }
 
 func TestOverviewMarksTheProjectsOfAnUnreachableHostAsLastKnown(t *testing.T) {
@@ -195,5 +194,5 @@ func TestOverviewCountsTheParkedSessionsOfAProjectOnAPeer(t *testing.T) {
 	hub.portal.PollPeers(t.Context())
 
 	projects := sectionOf(t, hub.get("/", http.StatusOK), "projects-h")
-	contains(t, projects, `href="/rea/projects/fw"`, "</span> 1 parked")
+	contains(t, projects, `href="/rea/projects/fw"`, "</svg> 1 parked")
 }

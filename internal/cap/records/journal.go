@@ -27,8 +27,7 @@ func journalKey(project, id string) string { return project + "/" + id }
 // write gives a record the session's next number and puts it in the journal. It gives the record with its id.
 func (b *Book) write(ctx context.Context, project string, r records.Record, rejected bool) (records.Record, error) {
 	err := b.states.Store.Update(ctx, func(tx *state.Tx) error {
-		n := 0
-		err := journal.Each(tx, journalKey(project, r.Session)+"/", func(string, journalEntry) error { n++; return nil })
+		n, err := journal.Count(tx, journalKey(project, r.Session)+"/")
 		if err != nil {
 			return err
 		}

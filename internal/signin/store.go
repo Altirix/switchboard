@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/guard"
@@ -73,10 +74,9 @@ func (s Store) Load(name string) (Profile, error) {
 	return p, nil
 }
 
-// Save writes a profile, at once and whole.
+// Save writes a profile, after a refresh that runs. So the refresh of an old sign-in cannot replace a new one.
 func (s Store) Save(name string, p Profile) error {
-	base, err := file(name)
-	if err != nil {
+	if _, err := file(name); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
@@ -87,6 +87,20 @@ func (s Store) Save(name string, p Profile) error {
 		return err
 	} else if info.Mode().Perm()&0o077 != 0 {
 		return fmt.Errorf("the folder %s has mode %o: run chmod 700 on it", s.Dir, info.Mode().Perm())
+	}
+	unlock, err := s.lock(name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return s.write(name, p)
+}
+
+// write writes a profile, at once and whole. The caller holds its lock.
+func (s Store) write(name string, p Profile) error {
+	base, err := file(name)
+	if err != nil {
+		return err
 	}
 	b, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
@@ -111,29 +125,68 @@ const early = time.Minute
 
 // Fresh gives an access token of a profile that lasts at least a minute more. It refreshes the token when not, and
 // saves the new one.
+//
+// One caller refreshes at a time, in this process or another: a provider may take a refresh token only once, and may
+// end the whole sign-in when it sees the token again. The others then find the new token in the file. For the same
+// reason, a refresh goes on when ctx ends, such as when the proxy's client leaves: else the new token would be lost.
+// The timeout of c.HTTP bounds it.
 func (s Store) Fresh(ctx context.Context, c *Client, name string) (string, error) {
 	p, err := s.Load(name)
+	if err != nil || p.Token.lasts(c.Now()) {
+		return p.Token.AccessToken, err
+	}
+	unlock, err := s.lock(name)
 	if err != nil {
-		return "", err
-	}
-	t := p.Token
-	if t.AccessToken != "" && (t.Expiry.IsZero() || c.Now().Add(early).Before(t.Expiry)) {
-		return t.AccessToken, nil
-	}
-	c.Provider, c.ID, c.Scope = p.Provider, p.ClientID, p.Scope
-	if t, err = c.Refresh(ctx, t.RefreshToken); err != nil {
 		return "", fmt.Errorf("profile %s: %w", name, err)
 	}
-	p.Token = t
-	return t.AccessToken, s.Save(name, p)
+	defer unlock()
+	if p, err = s.Load(name); err != nil || p.Token.lasts(c.Now()) {
+		return p.Token.AccessToken, err
+	}
+	c.Provider, c.ID, c.Scope = p.Provider, p.ClientID, p.Scope
+	if p.Token, err = c.Refresh(context.WithoutCancel(ctx), p.Token.RefreshToken); err != nil {
+		return "", fmt.Errorf("profile %s: %w", name, err)
+	}
+	return p.Token.AccessToken, s.write(name, p)
+}
+
+// lasts reports whether the access token can serve a request that starts now.
+func (t Token) lasts(now time.Time) bool {
+	return t.AccessToken != "" && (t.Expiry.IsZero() || now.Add(early).Before(t.Expiry))
+}
+
+// lock waits for the lock of a profile, by its valid name, and holds it until unlock. The kernel frees the lock of a process
+// that ends.
+func (s Store) lock(name string) (unlock func(), err error) {
+	root, err := os.OpenRoot(s.Dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.OpenFile(name+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return func() { _ = f.Close() }, nil
 }
 
 // ProxySecret gives the proxy secret of a profile. It makes one, and saves it, when the profile has none.
 func (s Store) ProxySecret(name string) (string, error) {
+	if _, err := s.Load(name); err != nil {
+		return "", err
+	}
+	unlock, err := s.lock(name)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	p, err := s.Load(name)
 	if err != nil || p.ProxySecret != "" {
 		return p.ProxySecret, err
 	}
 	p.ProxySecret = random()
-	return p.ProxySecret, s.Save(name, p)
+	return p.ProxySecret, s.write(name, p)
 }

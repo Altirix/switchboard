@@ -56,7 +56,6 @@ func (b *Book) State(ctx context.Context, project string) (State, error) {
 	var out State
 	err := b.with(ctx, project, func(st *State) bool {
 		out = *st
-		out.Conflicts, out.Picks = slices.Clone(st.Conflicts), slices.Clone(st.Picks)
 		return false
 	})
 	return out, err
@@ -88,7 +87,7 @@ func (st *State) holds(id string) bool {
 // with runs f on a project's state under the lock, and saves it when f reports a change. With unchanged, a run that
 // changes nothing gives that error.
 func (b *Book) with(ctx context.Context, project string, f func(st *State) bool, unchanged ...error) error {
-	return b.states.With(ctx, project, func(st *State, _ bool) (bool, error) {
+	return b.states.With(ctx, project, func(st *State) (bool, error) {
 		if f(st) {
 			return true, nil
 		}

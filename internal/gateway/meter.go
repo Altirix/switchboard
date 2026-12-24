@@ -52,8 +52,8 @@ func (s *Server) Sample() {
 	}
 	var now []SessionUse
 	cpu := map[string]cpuMark{}
-	s.meter.mu.Lock()
-	defer s.meter.mu.Unlock()
+	marks := locked(&s.meter.mu, func() map[string]cpuMark { return s.meter.cpu })
+	// The read of a server on a remote runner may take seconds, so it holds no lock that the portal waits for.
 	for _, sess := range s.all() {
 		proc := locked(&sess.mu, func() *child.Process { return sess.proc })
 		if proc == nil {
@@ -63,7 +63,7 @@ func (s *Server) Sample() {
 		pt.Sessions++
 		if u, err := s.opt.Usage(proc); err == nil {
 			use := SessionUse{Session: sess.id, Project: sess.project.Name, Memory: u.Memory}
-			if last, ok := s.meter.cpu[sess.id]; ok && at.After(last.at) {
+			if last, ok := marks[sess.id]; ok && at.After(last.at) {
 				use.CPU = max(0, float64(u.CPU-last.cpu)/float64(at.Sub(last.at)))
 			}
 			cpu[sess.id] = cpuMark{at: at, cpu: u.CPU}
@@ -73,6 +73,8 @@ func (s *Server) Sample() {
 		}
 		points[sess.project.Name] = pt
 	}
+	s.meter.mu.Lock()
+	defer s.meter.mu.Unlock()
 	s.meter.cpu, s.meter.now = cpu, now
 	// Only the projects of now keep a history, so that the history of a removed project goes.
 	history := make(map[string][]UsePoint, len(points))

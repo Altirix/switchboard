@@ -17,6 +17,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -81,24 +82,17 @@ type Portal struct {
 	// stateDir and git read the projects' caches, for the branches and the evidence.
 	stateDir string
 	git      gitx.Git
-	// gitKinds holds the kinds with a git workspace.
-	gitKinds map[string]bool
-	// relayKinds holds the kinds that use the relay, whose projects have a deploy key.
-	relayKinds map[string]bool
 	// evidence holds where each kind with evidence keeps it.
 	evidence map[string]evidenceKind
-	// budget is the memory budget, and reserve the memory that each session of a kind reserves against it.
-	budget  int64
-	reserve map[string]int64
-	// stores holds the kinds with the store capability.
-	stores map[string]bool
-	// caches holds the cache config of each kind with the cache capability.
-	caches map[string]*gateway.CacheConfig
+	// budget is the memory budget.
+	budget int64
+	// kinds are the kinds of the config. hasStore, hasGit and hasViews are true when one of them has the store, a git
+	// workspace or a view.
+	kinds                      map[string]gateway.Kind
+	hasStore, hasGit, hasViews bool
 	// csp is the Content-Security-Policy of each answer. It lets a page frame the views' origins only: frames.
 	csp    string
 	frames []string
-	// views is true when a kind has a view.
-	views bool
 	// renders makes the images of the render views, or is nil when no kind has one.
 	renders *render.Manager
 	// hub is, on a peer, the hub that may call this portal. hosts are, on the hub, the gateways it shows.
@@ -149,33 +143,19 @@ func New(ctx context.Context, srv *gateway.Server, cfg gateway.Config, st *store
 		return nil, err
 	}
 	p := &Portal{
-		srv: srv, cfg: *cfg.Portal, store: st, opt: opt, trusted: trusted, key: key, pages: pg, stores: map[string]bool{}, caches: map[string]*gateway.CacheConfig{},
-		stateDir: cfg.StateDir, git: gitx.Git{Path: cfg.Git}, gitKinds: map[string]bool{}, relayKinds: map[string]bool{},
-		evidence: evidenceKinds(cfg), budget: cfg.MemoryBudget, reserve: map[string]int64{},
+		srv: srv, cfg: *cfg.Portal, store: st, opt: opt, trusted: trusted, key: key, pages: pg, kinds: cfg.Kinds,
+		stateDir: cfg.StateDir, git: gitx.Git{Path: cfg.Git}, evidence: evidenceKinds(cfg), budget: cfg.MemoryBudget,
 	}
-	for name, k := range cfg.Kinds {
-		p.reserve[name] = k.MemoryReserve
-		if k.Workspace == "git" {
-			p.gitKinds[name] = true
-		}
-		if k.Has("store") {
-			p.stores[name] = true
-		}
-		if k.Has("relay") && opt.Relay != nil {
-			p.relayKinds[name] = true
-		}
-		if k.Has("cache") {
-			p.caches[name] = k.Cache
-		}
-		if k.View != nil {
-			p.views = true
-		}
+	for _, k := range cfg.Kinds {
+		p.hasStore = p.hasStore || k.Has("store")
+		p.hasGit = p.hasGit || k.Workspace == "git"
+		p.hasViews = p.hasViews || k.View != nil
 		if k.View != nil && k.View.Type == gateway.ViewRender && p.renders == nil {
 			p.renders = render.New(&cfg, p.git, srv.BuildRunner())
 			p.renders.Log, p.renders.Now = opt.Log, opt.Now
 		}
 	}
-	p.frames = strings.Fields(frameSources(cfg))
+	p.frames = frameSources(cfg)
 	p.csp = pageCSP(p.frames)
 	if err := p.initScopes(ctx, cfg); err != nil {
 		return nil, err
@@ -214,6 +194,10 @@ func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.scopes.ServeHTTP(w, r)
 		return
 	}
+	if !viaHub && !p.ownName(r.Host) {
+		http.Error(w, "The portal does not answer to this host name. Its owner can add the name to portal.publicNames.", http.StatusMisdirectedRequest)
+		return
+	}
 	u := strings.TrimSpace(r.Header.Get(HeaderUser))
 	if u == "" || len(u) > 200 || strings.ContainsFunc(u, func(c rune) bool { return c < ' ' || c == 0x7f }) {
 		http.Error(w, "No signed-in user. The edge must set "+HeaderUser+".", http.StatusUnauthorized)
@@ -231,10 +215,11 @@ func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.URL.Path, r.URL.RawPath = "/api/"+rest, ""
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		if status, err := p.checkChange(w, r, u); err != nil {
+		if status, err := p.checkChange(w, r, p.token(u)); err != nil {
 			http.Error(w, "Refused: "+err.Error(), status)
 			return
 		}
+		r = whole(r)
 	}
 	p.secure(w.Header())
 	p.mux.ServeHTTP(w, r)
@@ -261,6 +246,19 @@ func pageCSP(frames []string) string {
 	return csp
 }
 
+// ownName reports whether a request's Host names the portal: a name of portal.publicNames, the name in mcpBase,
+// localhost or an IP address. A site that points its own name at the portal (DNS rebinding) always sends that name,
+// so a page of it never counts as the portal's own.
+func (p *Portal) ownName(host string) bool {
+	u := url.URL{Host: host}
+	name := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if _, err := netip.ParseAddr(name); err == nil || name == "localhost" || slices.Contains(p.cfg.PublicNames, name) {
+		return true
+	}
+	base, err := url.Parse(p.cfg.MCPBase)
+	return err == nil && name != "" && name == strings.ToLower(base.Hostname())
+}
+
 func (p *Portal) fromEdge(r *http.Request) bool { return gateway.FromPrefixes(r, p.trusted) }
 
 // maxForm is the largest body of a page form. Only the upload of a sample may be larger.
@@ -269,8 +267,8 @@ const maxForm = 1 << 20
 // checkChange is the CSRF defence: the Origin, or else the Referer, must be the portal's own, and a change must
 // carry the X-Portal-Request header (API) or the form token (pages). A page form other than the upload must be a
 // URL-encoded body of at most maxForm, which it reads whole, so that no handler reads a part of it. It gives the
-// status of a refusal.
-func (p *Portal) checkChange(w http.ResponseWriter, r *http.Request, u string) (int, error) {
+// status of a refusal. token is the form token that a page must send.
+func (p *Portal) checkChange(w http.ResponseWriter, r *http.Request, token string) (int, error) {
 	src := r.Header.Get("Origin")
 	if src == "" {
 		src = r.Header.Get("Referer")
@@ -287,7 +285,8 @@ func (p *Portal) checkChange(w http.ResponseWriter, r *http.Request, u string) (
 		return 0, nil
 	}
 	tok := r.URL.Query().Get("csrf")
-	if _, pattern := p.mux.Handler(r); pattern != p.uploadPattern() {
+	// The upload of a sample is a file, not a form. A hub without samples of its own passes on an upload to a peer too.
+	if r.URL.Path != "/"+p.cfg.Host+"/samples" {
 		if ct := r.Header.Get("Content-Type"); ct != "" && !strings.HasPrefix(ct, "application/x-www-form-urlencoded") {
 			return http.StatusUnsupportedMediaType, errors.New("a page form must be URL-encoded")
 		}
@@ -301,7 +300,7 @@ func (p *Portal) checkChange(w http.ResponseWriter, r *http.Request, u string) (
 		tok = cmp.Or(tok, r.PostFormValue("csrf"))
 	}
 	// A change through the hub was checked by the hub, with its own form token.
-	if !viaHub(r.Context()) && !hmac.Equal([]byte(tok), []byte(p.token(u))) {
+	if !viaHub(r.Context()) && !hmac.Equal([]byte(tok), []byte(token)) {
 		return http.StatusForbidden, errors.New("the form is old or from another site. Reload the page and try again")
 	}
 	return 0, nil
@@ -311,29 +310,33 @@ func (p *Portal) checkChange(w http.ResponseWriter, r *http.Request, u string) (
 // with its own form token. The peer trusts the hub.
 func (p *Portal) servePeer(w http.ResponseWriter, r *http.Request, u string, pe *peer) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		if status, err := p.checkPeerChange(w, r, u, pe); err != nil {
+		if status, err := p.checkPeerChange(w, r, p.peerToken(u, pe), pe); err != nil {
 			http.Error(w, "Refused: "+err.Error(), status)
 			return
 		}
 	}
 	if _, pattern := p.peerMux.Handler(r); pattern != "" {
 		p.secure(w.Header())
-		p.peerMux.ServeHTTP(w, r)
+		p.peerMux.ServeHTTP(w, whole(r))
 		return
 	}
 	p.passToPeer(w, r, pe)
 }
 
+// whole gives a request for a change that goes on when the owner closes the page. A change can have more than one step,
+// such as a removed project and then its scopes, and the owner's browser must not stop it between two of them.
+func whole(r *http.Request) *http.Request { return r.WithContext(context.WithoutCancel(r.Context())) }
+
 // checkPeerChange is checkChange for a change of a peer's page or API through the hub. It checks the request as if
 // it were for this portal's own path, then gives the peer the form that it read.
-func (p *Portal) checkPeerChange(w http.ResponseWriter, r *http.Request, u string, pe *peer) (int, error) {
+func (p *Portal) checkPeerChange(w http.ResponseWriter, r *http.Request, token string, pe *peer) (int, error) {
 	rest := strings.TrimPrefix(r.URL.Path, "/"+pe.name)
 	own := r.Clone(r.Context())
 	own.URL.Path, own.URL.RawPath = "/"+p.cfg.Host+rest, ""
 	if after, ok := strings.CutPrefix(rest, "/api/"); ok {
 		own.URL.Path = "/api/" + after
 	}
-	status, err := p.checkChange(w, own, u)
+	status, err := p.checkChange(w, own, token)
 	if err == nil && own.PostForm != nil {
 		body := own.PostForm.Encode()
 		r.Body, r.ContentLength = io.NopCloser(strings.NewReader(body)), int64(len(body))
@@ -341,9 +344,6 @@ func (p *Portal) checkPeerChange(w http.ResponseWriter, r *http.Request, u strin
 	}
 	return status, err
 }
-
-// uploadPattern is the route of the page's upload of a sample, whose body is a file.
-func (p *Portal) uploadPattern() string { return "POST /" + p.cfg.Host + "/samples" }
 
 // sameSite checks that src, an Origin or a Referer, names the host of the request: the portal's own page.
 func sameSite(r *http.Request, src string) error {
@@ -359,6 +359,11 @@ func (p *Portal) token(u string) string {
 	m.Write([]byte(u))
 	return hex.EncodeToString(m.Sum(nil))
 }
+
+// peerToken is the form token of a user on the pages of a peer. The peer chooses what such a page shows, so its forms
+// can change nothing but that peer: the hub and each other peer refuse this token. A user holds no control character,
+// so no user's own token is the same.
+func (p *Portal) peerToken(u string, pe *peer) string { return p.token(u + "\x00" + pe.name) }
 
 func (p *Portal) audit(r *http.Request, e gateway.AuditEntry) {
 	e.Actor = user(r.Context())
@@ -381,7 +386,8 @@ func (p *Portal) recordAs(actor string, e gateway.AuditEntry, result string, err
 	return err
 }
 
-// link is a path of a page under the portal's host.
+// link is a path under the portal's host: of a page, or of the API that a page links to. The hub passes it on to the
+// right peer.
 func (p *Portal) link(path string) string {
 	return "/" + p.cfg.Host + path
 }
@@ -402,17 +408,22 @@ func (p *Portal) mcpBase() string {
 // endpointAddresses gives the address of each named endpoint of a project's kind, by name (docs/gateway.md,
 // section 3.1). A kind without endpoints gives nil.
 func (p *Portal) endpointAddresses(pr gateway.Project) map[string]string {
-	var out map[string]string
-	for _, k := range p.srv.Kinds() {
-		if k.Name != pr.Kind {
-			continue
-		}
-		for name := range k.Endpoints {
-			if out == nil {
-				out = map[string]string{}
-			}
-			out[name] = p.mcpAddress(pr.Name + "/" + name)
-		}
+	k := p.kind(pr.Kind)
+	if len(k.Endpoints) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(k.Endpoints))
+	for name := range k.Endpoints {
+		out[name] = p.mcpAddress(pr.Name + "/" + name)
 	}
 	return out
 }
+
+// kind gives the config of a kind. A kind that is not in the config has nothing.
+func (p *Portal) kind(name string) *gateway.Kind {
+	k := p.kinds[name]
+	return &k
+}
+
+// usesRelay reports whether a kind uses the relay, so that its projects have a deploy key.
+func (p *Portal) usesRelay(kind string) bool { return p.opt.Relay != nil && p.kind(kind).Has("relay") }

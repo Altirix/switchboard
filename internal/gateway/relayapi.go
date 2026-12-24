@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/gate"
 	"github.com/Altirix/switchboard/internal/gitx"
 
@@ -150,9 +151,7 @@ func (p *project) policy(ctx context.Context, branch string, pol *gate.Policy) e
 
 func (a *RelayAPI) report(w http.ResponseWriter, r *http.Request) {
 	var rep relayapi.Report
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&rep); err != nil {
+	if err := conf.DecodeFrom(http.MaxBytesReader(w, r.Body, 64<<10), &rep); err != nil {
 		http.Error(w, "report: "+err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -266,6 +265,9 @@ func (a *RelayAPI) git(w http.ResponseWriter, r *http.Request) {
 		Stderr: &logWriter{log: a.srv.opt.Log, session: "relay-git"},
 		Logger: slog.NewLogLogger(a.srv.opt.Log.Handler(), slog.LevelError),
 	}
+	// Git sends a push of over 1 MiB in chunks. Package cgi refuses that encoding, but the server has decoded it: the
+	// body has no length, and http-backend reads it to its end.
+	r.TransferEncoding = nil
 	h.ServeHTTP(w, r)
 }
 

@@ -28,11 +28,8 @@ import (
 // Name is the capability's name.
 const Name = "workspace"
 
-// The modes.
-const (
-	ModeScratch = "scratch"
-	ModeGit     = "git"
-)
+// ModeGit is the workspace that is a clone of the project's repository. The other one is "scratch".
+const ModeGit = "git"
 
 const valueKey = "workspace"
 
@@ -131,11 +128,7 @@ type request struct {
 }
 
 func get(s *gateway.Session) *state {
-	if st, ok := s.Value(valueKey).(*state); ok {
-		return st
-	}
-	st := &state{}
-	s.SetValue(valueKey, st)
+	st, _ := s.Value(valueKey, func() any { return &state{} }).(*state)
 	return st
 }
 

@@ -67,8 +67,9 @@ func (m *Manager) submitChecks(kind string) []SubmitCheck {
 	return out
 }
 
-// discovered is the units of a project's base branch at one commit.
+// discovered is the units of a project's base branch at one commit, by the rules of one kind.
 type discovered struct {
+	kind   string
 	commit string
 	units  []units.Unit
 	// planErr says why the plan on the base branch was left out, or is nil.
@@ -89,7 +90,7 @@ const claimTables state.Coll[claimsFile] = state.ProjectScope + "claims"
 // NewManager makes the manager of a gateway, its store, its sample store and the relay's book. Main makes one, for
 // every kind and the portal.
 func NewManager(cfg *gateway.Config, st *state.Store, samples *store.Store, relay *relaycap.Book) *Manager {
-	return &Manager{
+	m := &Manager{
 		cfg: cfg, git: gitx.Git{Path: cfg.Git}, store: samples, relay: relay, Now: time.Now,
 		found: map[string]discovered{}, checks: map[string]map[string]SubmitCheck{},
 		tables: &kit.States[claimsFile]{
@@ -103,6 +104,15 @@ func NewManager(cfg *gateway.Config, st *state.Store, samples *store.Store, rela
 			},
 		},
 	}
+	// No session lives through a gateway restart in this version, so the first use after a start parks every claim.
+	m.tables.First = func(f *claimsFile) bool {
+		changed := false
+		for _, c := range f.Claims {
+			changed = f.Park(c.Session, m.Now().UTC()) || changed
+		}
+		return changed
+	}
+	return m
 }
 
 // gitTimeout bounds the git calls of unit discovery.
@@ -133,7 +143,7 @@ func (m *Manager) Units(ctx context.Context, p gateway.Project) ([]units.Unit, e
 		for _, s := range samples {
 			in = append(in, units.Sample{Name: s.Name, SHA256: s.SHA256})
 		}
-		list = append(list, units.ForSamples(in, *k.Units.Samples)...)
+		list = slices.Concat(list, units.ForSamples(in, *k.Units.Samples)) // Every caller shares the discovered list.
 	}
 	return list, nil
 }
@@ -152,7 +162,7 @@ func (m *Manager) discover(ctx context.Context, p gateway.Project, rules []units
 	m.mu.Lock()
 	d, ok := m.found[p.Name]
 	m.mu.Unlock()
-	if ok && d.commit == commit {
+	if ok && d.commit == commit && d.kind == p.Kind {
 		return d.units, nil
 	}
 	out, err := m.git.Run(ctx, cache, "ls-tree", "-r", "-z", "--name-only", commit)
@@ -163,22 +173,24 @@ func (m *Manager) discover(ctx context.Context, p gateway.Project, rules []units
 	list := units.Discover(files, rules)
 	var planErr error
 	if slices.Contains(files, units.PlanFile) {
+		// A read that fails, such as at the end of a request, says nothing of the plan. Units without the plan would
+		// open its paths at the gate.
+		b, err := m.git.Run(ctx, cache, "cat-file", "blob", commit+":"+units.PlanFile)
+		if err != nil {
+			return nil, err
+		}
 		var plan units.Plan
-		plan, planErr = m.plan(ctx, cache, commit)
+		plan, planErr = parsePlan(b)
 		list = units.Merge(list, plan)
 	}
 	m.mu.Lock()
-	m.found[p.Name] = discovered{commit: commit, units: list, planErr: planErr}
+	m.found[p.Name] = discovered{kind: p.Kind, commit: commit, units: list, planErr: planErr}
 	m.mu.Unlock()
 	return list, nil
 }
 
-// plan reads the plan at a commit. A plan that is not valid is left out whole: the error says why.
-func (m *Manager) plan(ctx context.Context, cache, commit string) (units.Plan, error) {
-	b, err := m.git.Run(ctx, cache, "cat-file", "blob", commit+":"+units.PlanFile)
-	if err != nil {
-		return units.Plan{}, err
-	}
+// parsePlan reads a plan. A plan that is not valid is left out whole: the error says why.
+func parsePlan(b string) (units.Plan, error) {
 	if len(b) > maxPlanBytes {
 		return units.Plan{}, fmt.Errorf("%s is over %d KiB", units.PlanFile, maxPlanBytes>>10)
 	}
@@ -206,25 +218,18 @@ type claimsFile struct {
 }
 
 // with runs f on a project's claim table in one transaction. When f reports a change, with saves the table. When f
-// fails, nothing is saved. The first use after a start parks every claim: no session lives through a gateway restart
-// in this version.
+// fails, nothing is saved.
 func (m *Manager) with(ctx context.Context, project string, f func(t *Table) (bool, error)) error {
-	return m.tables.With(ctx, project, func(cf *claimsFile, loaded bool) (bool, error) {
-		t, now, changed := &cf.Table, m.Now().UTC(), false
-		if loaded {
-			for _, c := range t.Claims {
-				changed = t.Park(c.Session, now) || changed
-			}
-		}
-		changed = t.Expire(now) || changed
-		did, err := f(t)
-		return changed || did, err
+	return m.tables.With(ctx, project, func(cf *claimsFile) (bool, error) {
+		expired := cf.Expire(m.Now().UTC())
+		did, err := f(&cf.Table)
+		return expired || did, err
 	})
 }
 
 // Prepare readies a project's claim table for TableIn. It parks the claims at the first use after a start.
 func (m *Manager) Prepare(ctx context.Context, project string) error {
-	return m.read(ctx, project, func(*Table) {})
+	return m.tables.Prepare(ctx, project)
 }
 
 // TableIn reads a project's claim table in a transaction of another capability, so that the capability can check a
@@ -295,6 +300,13 @@ func (m *Manager) LeadOf(ctx context.Context, project string) (*Lead, error) {
 		}
 	})
 	return l, err
+}
+
+// IsLead reports whether a session is its project's lead.
+func (m *Manager) IsLead(ctx context.Context, s *gateway.Session) (bool, error) {
+	lead := false
+	err := m.read(ctx, s.Project().Name, func(t *Table) { lead = t.IsLead(s.ID()) })
+	return lead, err
 }
 
 // Reservations gives the project's reservations, for the portal.

@@ -3,14 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -27,7 +23,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	testcmd.Main(testcmd.Commands{"agentgateway": fakeGateway(false), "agentgateway-leaky": fakeGateway(true)})
+	testcmd.Main(testcmd.Commands{
+		"agentgateway": fakeGateway(false), "agentgateway-leaky": fakeGateway(true), "agentgateway-broken": brokenGateway,
+	})
 	os.Exit(m.Run())
 }
 
@@ -48,7 +46,7 @@ func TestEveryCasePassesBehindAGoodEdge(t *testing.T) {
 	}
 }
 
-// TestALeakyEdgeFails runs the cases behind a fake agentgateway that keeps the headers an agent sent.
+// TestALeakyEdgeFails runs the cases behind a fake agentgateway that keeps the headers an agent sent, its token too.
 func TestALeakyEdgeFails(t *testing.T) {
 	t.Parallel()
 	bin := filepath.Join(t.TempDir(), "agentgateway-leaky")
@@ -57,11 +55,12 @@ func TestALeakyEdgeFails(t *testing.T) {
 
 	err := run(t.Context(), bin, &out)
 
-	if err == nil || !strings.Contains(err.Error(), "1 cases failed") {
-		t.Fatalf("run: %v, want 1 cases failed\n%s", err, out.String())
+	if err == nil || !strings.Contains(err.Error(), "2 cases failed") {
+		t.Fatalf("run: %v, want 2 cases failed\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "FAIL: forged headers are replaced") || !strings.Contains(out.String(), "leaky edge") {
-		t.Errorf("output %q, want the failed case and the edge's log", out.String())
+	if !strings.Contains(out.String(), "FAIL: forged headers are replaced") ||
+		!strings.Contains(out.String(), "FAIL: alice opens her scope: the token reached the upstream") || !strings.Contains(out.String(), "leaky edge") {
+		t.Errorf("output %q, want the failed cases and the edge's log", out.String())
 	}
 }
 
@@ -77,7 +76,45 @@ func TestAnEdgeThatDoesNotStartFails(t *testing.T) {
 	}
 }
 
-// fakeGateway is a small agentgateway for the config that config writes: JWT check, HTTP extAuthz, one backend.
+func TestAnEdgeThatIsNeverReadyFailsWithItsLog(t *testing.T) {
+	t.Parallel()
+	bin := filepath.Join(t.TempDir(), "agentgateway-broken")
+	testcmd.Link(t, bin)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	var out bytes.Buffer
+
+	err := run(ctx, bin, &out)
+
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(out.String(), "bad config") {
+		t.Errorf("run: %v, output %q, want a timeout and the edge's log", err, out.String())
+	}
+}
+
+// brokenGateway ends at once.
+func brokenGateway([]string) int {
+	_, _ = fmt.Fprintln(os.Stderr, "bad config")
+	return 1
+}
+
+// TestEachRunHasPortsOfItsOwnAddress stops another run, or another program on 127.0.0.1, from taking a port of this one.
+func TestEachRunHasPortsOfItsOwnAddress(t *testing.T) {
+	t.Parallel()
+	hosts := map[string]bool{"127.0.0.1": true}
+	for range 2 {
+		ports, err := freePorts(t.Context(), 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		host, _, _ := strings.Cut(ports[0], ":")
+		if hosts[host] || slices.ContainsFunc(ports, func(p string) bool { return !strings.HasPrefix(p, host+":") }) {
+			t.Errorf("the ports %q are not on an address of their own", ports)
+		}
+		hosts[host] = true
+	}
+}
+
+// fakeGateway is a small agentgateway for the config that config writes: HTTP extAuthz, one backend.
 // leaky keeps the headers of the request where the check's headers must replace them.
 func fakeGateway(leaky bool) testcmd.Func {
 	return func(args []string) int {
@@ -92,11 +129,17 @@ func fakeGateway(leaky bool) testcmd.Func {
 		if leaky {
 			_, _ = fmt.Fprintln(os.Stderr, "leaky edge")
 		}
+		// The edge listens before the readiness address answers, so no case comes too early.
+		ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(cfg["bindAddress"], cfg["port"]))
+		if err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
 		ready := &http.Server{ReadHeaderTimeout: time.Second, Addr: cfg["readinessAddr"], Handler: http.HandlerFunc(
 			func(http.ResponseWriter, *http.Request) {})}
 		go func() { _ = ready.ListenAndServe() }()
-		edge := &http.Server{ReadHeaderTimeout: time.Second, Addr: cfg["bindAddress"] + ":" + cfg["port"], Handler: edgeHandler(cfg, leaky)}
-		_, _ = fmt.Fprintln(os.Stderr, edge.ListenAndServe())
+		edge := &http.Server{ReadHeaderTimeout: time.Second, Handler: edgeHandler(cfg, leaky)}
+		_, _ = fmt.Fprintln(os.Stderr, edge.Serve(ln))
 		return 1
 	}
 }
@@ -123,16 +166,9 @@ func readConfig(path string) (map[string]string, error) {
 
 func edgeHandler(cfg map[string]string, leaky bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		claims, ok := verify(cfg, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-		if !ok {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
 		check, _ := http.NewRequestWithContext(r.Context(), http.MethodGet, "http://"+cfg["checkHost"]+"/_scope/check", nil)
 		check.Header.Set("X-Original-Uri", r.URL.Path)
-		check.Header.Set("X-Switchboard-Identity", cfg["x-switchboard-identity"])
-		check.Header.Set("X-Switchboard-User", fmt.Sprint(claims["sub"]))
-		check.Header.Set("X-Switchboard-Grant", fmt.Sprint(claims["scope"]))
+		check.Header["Authorization"] = r.Header["Authorization"]
 		resp, err := http.DefaultClient.Do(check)
 		if err != nil {
 			w.WriteHeader(http.StatusBadGateway)
@@ -146,6 +182,9 @@ func edgeHandler(cfg map[string]string, leaky bool) http.HandlerFunc {
 		target := &url.URL{Scheme: "http", Host: cfg["host"]}
 		proxy := &httputil.ReverseProxy{Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
+			if !leaky {
+				pr.Out.Header.Del("Authorization")
+			}
 			for _, h := range []string{"X-Switchboard-Scope", "X-Switchboard-User"} {
 				if leaky {
 					pr.Out.Header.Add(h, resp.Header.Get(h))
@@ -156,67 +195,6 @@ func edgeHandler(cfg map[string]string, leaky bool) http.HandlerFunc {
 		}}
 		proxy.ServeHTTP(w, r)
 	}
-}
-
-// verify checks an ES256 JWT against the JWKS file, the issuer, the audience and the expiry, and gives its claims.
-func verify(cfg map[string]string, token string) (map[string]any, bool) {
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return nil, false
-	}
-	pub, err := readKey(cfg["file"])
-	if err != nil {
-		return nil, false
-	}
-	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
-	if err != nil || len(sig) != 64 {
-		return nil, false
-	}
-	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	if !ecdsa.Verify(pub, sum[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])) {
-		return nil, false
-	}
-	body, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return nil, false
-	}
-	var claims map[string]any
-	if json.Unmarshal(body, &claims) != nil {
-		return nil, false
-	}
-	exp, _ := claims["exp"].(float64)
-	auds, _ := claims["aud"].(string)
-	return claims, claims["iss"] == cfg["issuer"] && slices.Contains(strings.Split(auds, ","), cfg["audiences"]) &&
-		int64(exp) > time.Now().Unix()
-}
-
-func readKey(path string) (*ecdsa.PublicKey, error) {
-	b, err := readFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var set struct {
-		Keys []struct {
-			X string `json:"x"`
-			Y string `json:"y"`
-		} `json:"keys"`
-	}
-	if err := json.Unmarshal(b, &set); err != nil {
-		return nil, err
-	}
-	if len(set.Keys) != 1 {
-		return nil, fmt.Errorf("jwks: %d keys, want 1", len(set.Keys))
-	}
-	x, err := base64.RawURLEncoding.DecodeString(set.Keys[0].X)
-	if err != nil {
-		return nil, err
-	}
-	y, err := base64.RawURLEncoding.DecodeString(set.Keys[0].Y)
-	if err != nil {
-		return nil, err
-	}
-	raw := append(append([]byte{4}, x...), y...)
-	return ecdsa.ParseUncompressedPublicKey(elliptic.P256(), raw)
 }
 
 // readFile reads a file that run wrote in its folder.
@@ -272,7 +250,7 @@ func TestCasesFindAnEdgeThatChecksNothing(t *testing.T) {
 	}))
 	defer edge.Close()
 
-	fails := cases(t.Context(), edge.URL, rec, func(map[string]any) string { return "token" })
+	fails := cases(t.Context(), edge.URL, rec)
 
 	want := []string{
 		`alice opens her scope: upstream got scope [] user [], want "s" "alice"`,
@@ -281,6 +259,7 @@ func TestCasesFindAnEdgeThatChecksNothing(t *testing.T) {
 		"no token: the request reached the upstream",
 		"a token without sb: status 200, want 401",
 		"a token of another audience: status 200, want 401",
+		"an unknown token: status 200, want 401",
 		"a forged user without a token: the request reached the upstream",
 	}
 	if !slices.Equal(fails, want) {

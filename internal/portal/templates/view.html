@@ -1,7 +1,7 @@
 {{define "content"}}{{$v := .}}{{$d := .Data}}
 <p class="back"><a href="/{{.Host}}/views">← Views</a></p>
 {{if $d.PerSession}}
-<div class="page-head"><div><h1>{{$d.Kind}}</h1><p class="sub">Each session has its own display. Open the display of a session.</p></div></div>
+<div class="page-head"><div><h1>{{$d.Kind}}</h1></div></div>
 <section aria-labelledby="sessions-h">
   <div class="section-head"><h2 id="sessions-h">Sessions with a display</h2></div>
   {{if $d.Live}}<div class="card"><table class="list" data-cards>
@@ -17,7 +17,7 @@
   {{else}}{{template "empty" (dict "Title" "No displays." "Text" "No session of this kind is live now.")}}{{end}}
 </section>
 {{else}}
-<div class="page-head"><div><h1>{{$d.Kind}}</h1><p class="sub">The live display. It takes your keyboard and mouse, so the agent sees what you do.</p></div>
+<div class="page-head"><div><h1>{{$d.Kind}}</h1><p class="sub">This display takes your keyboard and mouse.</p></div>
   <div class="actions"><button class="btn" type="button" data-focus="display" title="Send your keys to the display">Keyboard</button><a class="btn" href="{{$d.URL}}" rel="noopener noreferrer" target="_blank">Open in new tab ↗</a></div></div>
 <iframe id="display" class="display" src="{{$d.URL}}" title="Display of {{$d.Kind}}" allow="clipboard-read; clipboard-write; fullscreen"></iframe>
 <section aria-labelledby="sessions-h">
