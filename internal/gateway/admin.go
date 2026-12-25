@@ -35,6 +35,8 @@ type Call struct {
 	// Args are the call's arguments, cut to maxArgs. They stay out of the JSON: the portal shows them only after
 	// the owner asks, and audits that (docs/portal.md, PD12).
 	Args string `json:"-"`
+	// ArgsSize is the size of the whole arguments, in bytes.
+	ArgsSize int `json:"-"`
 }
 
 // maxCalls is how many calls a session keeps.
