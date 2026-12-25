@@ -332,7 +332,7 @@ Each of these faults was in a release or close to one. Its test keeps it out. `m
 |---|---|
 | A repository in a session's work tree ran a command as the gateway's user. | `TestAGitRepositoryInTheWorkTreeRunsNothing`, `TestASessionsWorkTreeGetsOnlyTheCommandsThatStartNoGitInIt` |
 | A session's process could run while a save read its files. | `TestNoUnitStartsInAPause`, `TestAPauseOfASessionThatDoesNotFreezeReadsNothing` |
-| After a gateway crash, a save could start while the session's server still ran. | `TestASaveAfterAGatewayCrashWaitsUntilTheRunnerStoppedTheServer` |
+| After a crash, a save could start while a process of the session still ran. | `TestASaveAfterAGatewayCrashWaitsUntilTheRunnerStoppedTheServer`, `TestASessionThatEndsAfterAKillOfTheRunnerIsSavedOnceItsUnitsStopped`, `TestASessionWhoseServerEndedIsNotSavedWhileItsSidecarRuns` |
 | The gateway or the root runner followed a link to another socket. | `TestDialSidecarDoesNotFollowALink` |
 | A page of a peer could change the hub or another peer. | `TestAPeersPageCanChangeNothingOnAnotherHost`, `TestAPeersPageCanChangeNothingOnAnotherPeer` |
 | A header of the owner's sign-in reached a display. | `TestASidecarGetsAndGivesOnlyTheHeadersOfAWebSocket` |

@@ -148,7 +148,7 @@ func (s *Server) recoverOne(dir string) (bool, error) {
 	}
 	sess := newSession(s, p, rec.ID, rec.Client, rec.Version, nil)
 	sess.created, sess.workdir, sess.prepared = rec.Created, rec.Workdir, true
-	sess.orphan.Store(sess.LocksEnforced())
+	sess.units.unsure.Store(true)
 	// An endpoint that the config no longer has leaves the project's own: the end path starts no server.
 	if ep, ok := p.kind.endpoints[rec.Endpoint]; ok {
 		sess.endpoint = ep

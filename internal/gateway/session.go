@@ -91,8 +91,8 @@ type Session struct {
 	notices []string
 	// following is set while the gateway reads the lines of the session's sidecars on a remote runner.
 	following atomic.Bool
-	// orphan is set while the processes of a session of an earlier gateway may still run on the runner (orphan.go).
-	orphan atomic.Bool
+	// units are the units of the session that may run on its runner.
+	units unitsLeft
 }
 
 func newSession(srv *Server, p *project, id, client, version string, init json.RawMessage) *Session {
