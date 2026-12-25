@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/child"
+	"github.com/Altirix/switchboard/internal/logtext"
 	"github.com/Altirix/switchboard/internal/sidecar"
 )
 
@@ -97,7 +98,7 @@ type Session struct {
 func newSession(srv *Server, p *project, id, client, version string, init json.RawMessage) *Session {
 	now := srv.opt.Now()
 	return &Session{
-		srv: srv, project: p, endpoint: p.kind.main(), id: id, client: bounded(client, maxClient), version: version, init: init, created: now,
+		srv: srv, project: p, endpoint: p.kind.main(), id: id, client: logtext.Bound(client, maxClient), version: version, init: init, created: now,
 		state: StateNew, lastActive: now, inflight: map[string]context.CancelCauseFunc{}, values: map[string]any{},
 	}
 }
@@ -130,7 +131,7 @@ func handleOf(sid string) string {
 	return h
 }
 
-// Client is the client's name, made safe by bounded: from the edge's X-MCP-Client header, else from clientInfo.
+// Client is the client's name, made safe by logtext.Bound: from the edge's X-MCP-Client header, else from clientInfo.
 func (s *Session) Client() string { return s.client }
 
 // actor is the session's actor in the audit: scope:<name>, or client:<name>. The prefix keeps an agent's chosen name

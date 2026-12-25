@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/calllog"
 )
 
 // callLine is the line of one call in the log.
@@ -26,7 +28,7 @@ type callLine struct {
 }
 
 // callLogEnv is an env whose log the test reads, with a callLog setting.
-func callLogEnv(t *testing.T, mode string, change func(*Config)) (*env, *lockedLog) {
+func callLogEnv(t *testing.T, mode calllog.Mode, change func(*Config)) (*env, *lockedLog) {
 	t.Helper()
 	log := &lockedLog{}
 	return newEnv(t, func(c *Config, o *Options) {
@@ -132,7 +134,7 @@ func TestTheCallLogBoundsTheArguments(t *testing.T) {
 
 func TestTheCallLogWithoutArguments(t *testing.T) {
 	t.Parallel()
-	e, log := callLogEnv(t, CallLogNoArguments, nil)
+	e, log := callLogEnv(t, calllog.NoArguments, nil)
 
 	e.call(e.open(), "tools/call", `{"name":"echo","arguments":{"text":"private"}}`)
 
@@ -146,7 +148,7 @@ func TestTheCallLogWithoutArguments(t *testing.T) {
 
 func TestTheCallLogCanBeOff(t *testing.T) {
 	t.Parallel()
-	e, log := callLogEnv(t, CallLogOff, nil)
+	e, log := callLogEnv(t, calllog.Off, nil)
 
 	e.tool(e.open(), "whoami")
 

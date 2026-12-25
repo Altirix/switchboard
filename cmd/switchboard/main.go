@@ -1,5 +1,5 @@
 // Command switchboard is the one binary of Switchboard. Its sub-commands are the roles of docs/design.md,
-// section 4. So far: "gateway", "relay", "runner", "remote-runner" and "version". Each role checks its config only,
+// section 4. So far: "gateway", "relay", "runner", "remote-runner", "edge" and "version". Each role checks its config only,
 // without a start, with -check.
 package main
 
@@ -40,6 +40,7 @@ const usage = `usage:
   switchboard relay -config <file> [-check]           run the relay that pushes session branches
   switchboard runner -config <file> [-check]          run the root runner that starts servers as systemd units
   switchboard remote-runner -config <file> [-check]   run a runner on another host, which dials the gateway
+  switchboard edge -config <file> [-check]            run the MCP endpoints of servers outside Switchboard, at the edge
   switchboard auth <login|token|header|proxy> ...     sign a command-line client in with OAuth
   switchboard version                                 print the version
   switchboard init -- <command> [args...]             run a unit's command; the runner starts it as a unit's PID 1
@@ -91,6 +92,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return runnerCommand(ctx, "runner", args[1:], stdout, stderr)
 	case "remote-runner":
 		return runnerCommand(ctx, "remote-runner", args[1:], stdout, stderr)
+	case "edge":
+		return edgeCommand(ctx, args[1:], stdout, stderr)
 	}
 	_, _ = fmt.Fprintln(stderr, usage)
 	return 2

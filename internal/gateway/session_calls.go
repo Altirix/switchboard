@@ -9,6 +9,7 @@ import (
 
 	"github.com/Altirix/switchboard/internal/child"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
+	"github.com/Altirix/switchboard/internal/logtext"
 )
 
 // This file is how a session handles the client's messages: requests, notifications and the replies of its server.
@@ -82,11 +83,11 @@ func (s *Session) request(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 func callOf(m, reply jsonrpc.Message, start, end time.Time) Call {
 	name, args, _ := callParams(m.Params)
 	c := Call{
-		Time: start.UTC(), Tool: bounded(name, maxTool), Duration: end.Sub(start), Size: len(reply.Result), Result: "ok",
-		Args: bounded(string(args), maxArgs), ArgsSize: len(args),
+		Time: start.UTC(), Tool: logtext.Bound(name, maxTool), Duration: end.Sub(start), Size: len(reply.Result), Result: "ok",
+		Args: logtext.Bound(string(args), maxArgs), ArgsSize: len(args),
 	}
 	if reply.Error != nil {
-		c.Result, c.Detail = "failed", bounded(reply.Error.Message, maxDetail)
+		c.Result, c.Detail = "failed", logtext.Bound(reply.Error.Message, maxDetail)
 		return c
 	}
 	var r struct {
