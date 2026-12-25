@@ -83,7 +83,7 @@ jobs:
   # ---- pr and release tiers ---------------------------------------------------------------------------------------
 
   # Format, tidy, lint, dead code, known vulnerabilities, docs, the lint suppression count, the
-  # transactions and the design map.
+  # transactions, the design map and the portal's colours.
   static:
     if: ${{ (github.event_name != 'push' || github.ref == 'refs/heads/main') && !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
@@ -109,7 +109,7 @@ jobs:
         run: make nolint
       - name: No slow work in a transaction
         run: make txcheck
-      - name: Design map
+      - name: Design map and colours
         run: make design
       - name: Workflows
         run: make workflows

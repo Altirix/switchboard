@@ -668,7 +668,7 @@ The same method as Balance (its `design/README.md`), in `design/` at the root of
 |---|---|---|
 | Every route has a board or a listed gap | `make design` | A route is in neither list, a listed route is gone, or a board has no picture. |
 | The page shows what its board shows | `make e2e`, Playwright on the demo portal | An element of a board is missing, or an element with a `drift` note now shows. |
-| Colour tokens and contrast | Planned: Go test over the CSS | A token has no dark value, or text is below 4.5:1 in a theme. |
+| Colour tokens and contrast | `make design` (`ci/cmd/contrast`), over the CSS | A token has no dark value, or text is below 4.5:1 in a theme. |
 | Accessibility | `make e2e`, axe-core on the demo portal | axe finds a WCAG 2.2 AA problem. |
 
 On a pull request, CI also uploads each screen next to its board, as the `design-compare` artifact.
@@ -705,7 +705,7 @@ prop set. The canvas therefore has no copies to keep in step.
 ## 9. Visual tokens
 
 From the boards. The CSS defines these as custom properties in one file (`theme.css` on the canvas), light on
-`:root` and dark on `.t-dark` and `.equip`. `style-check` fails on a colour outside them.
+`:root` and dark on `.t-dark` and `.equip`. `make design` fails on a text colour outside them.
 
 One accent (PD22): slate marks action and place. Green, amber, red and magenta mark state only. Conflict moved from
 violet to magenta so that it is not read as the accent.
@@ -772,6 +772,10 @@ Contrast of the accent in light mode: 7.6:1 on a card, 6.9:1 on the page. In dar
 the page. The lowest text pair of the tokens is 4.5:1. The line under a field is at least 3:1 on the
 field and on the card. Each screen has a light and a dark board.
 
+`make design` reads both style sheets and checks each text on what is behind it, also under the pointer. An opacity on
+text takes contrast away, so a page part turns pale with `--muted` and not with an opacity. What the sheets cannot say
+is in the `Portal` settings of `ci/contrast/contrast.go`. An example is a rule that colours something with no text.
+
 ## 10. UX rules
 
 ### Live indicator
@@ -779,7 +783,7 @@ field and on the card. Each screen has a light and a dark board.
 | State | Mark | Meaning |
 |---|---|---|
 | Live | ● live | The event stream is connected. |
-| Reconnecting | ◌ reconnecting | Lost. Retries with backoff. Tables keep the last data, dimmed after 10 s. |
+| Reconnecting | ◌ reconnecting | Lost. Retries with backoff. The page keeps the last data, in the muted colour after 10 s. |
 | Off | ○ not live | No JavaScript, or stopped. A "Refresh" link shows. |
 
 ### Empty states
