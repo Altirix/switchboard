@@ -37,16 +37,15 @@ let
   named = builtins.filter (pkgs.lib.hasInfix "no effect for: brwoser.") misnamed.warnings;
 
   server = [ "${pkgs.coreutils}/bin/true" ];
+  presets = import ../presets.nix {
+    inherit pkgs;
+    inherit (pkgs) lib;
+  };
   # A browser kind from the preset, with a second endpoint.
-  browser =
-    (import ../presets.nix {
-      inherit pkgs;
-      inherit (pkgs) lib;
-    }).browser
-      {
-        inherit server;
-        endpoints.firefox = server;
-      };
+  browser = presets.browser {
+    inherit server;
+    endpoints.firefox = server;
+  };
 
   good = checksOf {
     gateway = {
@@ -55,16 +54,43 @@ let
       settings = {
         listen = "127.0.0.1:8411";
         relay.listen = "127.0.0.1:8412";
-        kinds.code = {
-          capabilities = [
-            "workspace"
-            "relay"
-          ];
-          workspace = "git";
-          projects = true;
-          server.command = server;
+        kinds = {
+          code = {
+            capabilities = [
+              "workspace"
+              "relay"
+            ];
+            workspace = "git";
+            projects = true;
+            server.command = server;
+          };
+          browser = browser.kind;
+          # The server alone, then the parts that vm-presets does not have.
+          re = (presets.reverseEngineering { inherit server; }).kind;
+          eda = (presets.eda { inherit server; }).kind;
+          re-full =
+            (presets.reverseEngineering {
+              inherit server;
+              endpoints.cli = server;
+              cache = {
+                command = server ++ [
+                  "{sample}"
+                  "{out}"
+                ];
+                version = "1";
+              };
+              records = [
+                {
+                  tool = "rename";
+                  record = "name";
+                  addr = "address";
+                  value = "name";
+                }
+              ];
+              # A part that the preset has no argument for: its capability comes with it.
+              extra.sidecars.helper.command = server;
+            }).kind;
         };
-        kinds.browser = browser.kind;
       };
     };
     runner = {
