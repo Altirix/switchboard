@@ -19,7 +19,8 @@ const (
 	CallLogOff = "off"
 )
 
-// logCall writes the line of one call. The strings in c are bounded, so an agent cannot make a line of any size.
+// logCall writes the line of one call. The strings in c are bounded, so an agent cannot make a line of any size. bounded
+// leaves no line break in them either. Clean says so to CodeQL, which knows it but not bounded.
 func (s *Session) logCall(c Call) {
 	mode := s.srv.cfg.CallLog
 	if mode == CallLogOff {
@@ -27,12 +28,12 @@ func (s *Session) logCall(c Call) {
 	}
 	attrs := []any{
 		slog.String("actor", logtext.Clean(s.actor())), slog.String("user", logtext.Clean(s.edge.user)),
-		slog.String("project", s.project.Name), slog.String("endpoint", s.endpoint.name), slog.String("session", s.id),
-		slog.String("tool", c.Tool), slog.String("result", c.Result), slog.String("detail", c.Detail),
+		slog.String("project", logtext.Clean(s.project.Name)), slog.String("endpoint", s.endpoint.name), slog.String("session", s.id),
+		slog.String("tool", logtext.Clean(c.Tool)), slog.String("result", c.Result), slog.String("detail", logtext.Clean(c.Detail)),
 		slog.Float64("seconds", c.Duration.Seconds()), slog.Int("size", c.Size),
 	}
 	if mode != CallLogNoArguments {
-		attrs = append(attrs, slog.String("arguments", c.Args), slog.Int("argumentsSize", c.ArgsSize))
+		attrs = append(attrs, slog.String("arguments", logtext.Clean(c.Args)), slog.Int("argumentsSize", c.ArgsSize))
 	}
 	s.srv.opt.Log.Info("tool call", attrs...)
 }
