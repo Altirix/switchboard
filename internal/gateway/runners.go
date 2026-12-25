@@ -39,8 +39,10 @@ type remoteRunners struct {
 type runnerState struct {
 	// client is the runner's connection, or nil when it is not connected.
 	client *remote.Client
-	hello  remote.Hello
-	since  time.Time
+	// back is closed when the runner connects next.
+	back  chan struct{}
+	hello remote.Hello
+	since time.Time
 	// refused is why the gateway refused the runner's last try, if it did.
 	refused string
 	// servers are the servers that run on the runner, by session. They outlive a broken connection.
@@ -74,7 +76,7 @@ func newRemoteRunners(s *Server) (*remoteRunners, error) {
 			return nil, fmt.Errorf("runner %s: %w", name, err)
 		}
 		r.tokens[name] = t
-		r.state[name] = &runnerState{servers: map[string]*remote.Server{}}
+		r.state[name] = &runnerState{servers: map[string]*remote.Server{}, back: make(chan struct{})}
 	}
 	if rc != nil && !rc.Insecure {
 		cert, err := tls.LoadX509KeyPair(rc.CertFile, rc.KeyFile)
@@ -209,6 +211,8 @@ func (r *remoteRunners) connected(ctx context.Context, h remote.Hello, c *remote
 	st := r.state[h.Name]
 	old := st.client
 	st.client, st.hello, st.since, st.refused = c, h, r.srv.opt.Now(), ""
+	close(st.back)
+	st.back = make(chan struct{})
 	if st.lost != nil {
 		st.lost.Stop()
 		st.lost = nil
@@ -322,6 +326,23 @@ func (r *remoteRunners) client(name string) (*remote.Client, error) {
 		return st.client, nil
 	}
 	return nil, errRunnerAway
+}
+
+// await gives the connection of a runner of the config, and waits for it until ctx ends.
+func (r *remoteRunners) await(ctx context.Context, name string) (*remote.Client, error) {
+	for {
+		r.mu.Lock()
+		c, back := r.state[name].client, r.state[name].back
+		r.mu.Unlock()
+		if c != nil {
+			return c, nil
+		}
+		select {
+		case <-back:
+		case <-ctx.Done():
+			return nil, errRunnerAway
+		}
+	}
 }
 
 // capOf gives the cap of a remote kind's units, as its runner said when it last connected.

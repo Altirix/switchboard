@@ -67,6 +67,9 @@ func (s *Session) finishEnd(reason string, proc *child.Process, stream chan []by
 	// Wait for a bind that runs: it stops the process that it started, so no server outlives the session.
 	s.bindLock.Lock()
 	s.bindLock.Unlock() //nolint:staticcheck // SA2001: the lock is a wait for bind, not a guard.
+	if !s.endOrphan(s.srv.base) {
+		return
+	}
 	// The sidecars stop before the end steps, so the files that they write are complete in the WIP commit.
 	s.stopSidecars()
 	final := StateEnded

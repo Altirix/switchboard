@@ -1357,6 +1357,11 @@ Each session has a private directory, `<stateDir>/projects/<project>/private/<se
 | `workspace.json` names a branch that a session may not write | Parked, with the reason `orphaned`. The branch does not move. |
 | A private directory with no session directory | Deleted. It is left from a crash in the end path. |
 
+With the runner, an orphan's server can still run after the crash. The runner keeps it for its reconnect grace. So the end path first waits until the runner is back and has stopped the orphan's units. Only then does it save the work.
+
+- When the runner does not come back in 10 minutes, the session parks. Its directory stays.
+- When the gateway stops during the wait, the session stays an orphan. The next start runs its end path.
+
 A parked session keeps its directory for `parkedRetention`, a week by default, from when it ended. After a restart, that time still counts from the end in the store. A session that the gateway parks at start counts from the start. The session page in the portal shows when the time ends. Then the gateway deletes the session's directories, with the work in them. The audit log gets `session.discard`, with the actor `gateway`. To keep the work, push it by hand, or set `parkedRetention` to `0s`.
 
 The audit log has `session.start` and `session.end` for each session, with the client as the actor. The session's record names its endpoint. A recovered session keeps it. When the config no longer has the endpoint, the end path runs as for the project's own endpoint.

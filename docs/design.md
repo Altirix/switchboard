@@ -318,7 +318,8 @@ The session cannot write to either. Recovery reads only these, and it checks the
 `workspace_checkout`. A saved branch that is protected or outside `agent/` parks the session.
 
 1. Gateway restart: the manager scans the session directories. A session without a live unit is `orphaned`.
-2. Orphaned sessions run the end path (5.5, steps 3 to 7, skipping the SIGTERM). Their MCP session ids are dead.
+2. Orphaned sessions run the end path (5.5, steps 3 to 7, skipping the SIGTERM). With the runner, the gateway first waits
+   until the runner has stopped their units. Their MCP session ids are dead.
 3. A client that sends a dead `Mcp-Session-Id` gets HTTP 404. The MCP spec tells it to initialize again. The new session
    can rejoin the old branch with `workspace_checkout(<branch>)`. The old WIP commit is its starting point.
 4. A server process that dies alone (OOM, bug) leaves the session `broken`. The next call returns an error that says so.
