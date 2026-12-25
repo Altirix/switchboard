@@ -36,6 +36,28 @@ let
   };
   named = builtins.filter (pkgs.lib.hasInfix "no effect for: brwoser.") misnamed.warnings;
 
+  # A remote runner whose host has no fixed DNS server, and a kind with `lan` that has the user of the others.
+  unfenced = systemOf {
+    runner.remote = {
+      enable = true;
+      gateway = "https://gateway.example:8403";
+      name = "web";
+      tokenFile = "/run/secrets/runner-web";
+      caFile = "/run/secrets/ca.pem";
+      kinds = {
+        web = browser.runner;
+        tool = {
+          user = "switchboard-web";
+          lan = true;
+          server.command = server;
+        };
+      };
+    };
+  };
+  refused = pkgs.lib.concatMapStrings (a: a.message) (
+    builtins.filter (a: !a.assertion) unfenced.assertions
+  );
+
   server = [ "${pkgs.coreutils}/bin/true" ];
   presets = import ../presets.nix {
     inherit pkgs;
@@ -181,7 +203,7 @@ let
 in
 pkgs.runCommandLocal "switchboard-config-check"
   {
-    inherit good goodRemote;
+    inherit good goodRemote refused;
     failed = map pkgs.testers.testBuildFailure (bad ++ badRemote);
   }
   ''
@@ -191,6 +213,9 @@ pkgs.runCommandLocal "switchboard-config-check"
     test ${toString (builtins.length bad)} -eq 3
     test ${toString (builtins.length badRemote)} -eq 1
     test ${toString (builtins.length named)} -eq 1
+    for problem in "runner.nameservers is empty" "runner.remote: a kind that may not reach the local network"; do
+      grep -qF "$problem" <<<"$refused"
+    done
     log=$(for f in $failed; do cat "$f/testBuildFailure.log"; done)
     for problem in "listen is empty" "kind code: server.command" "kind code: memoryMax" \
       "gateway \"ftp://127.0.0.1\"" "sshCommand must name no key" \

@@ -491,7 +491,7 @@ Threat model:
 | The gateway | Start, stop and signal sessions of the runner's kinds. Read their memory and CPU. Talk to their servers and sidecars. | Run another command, user or environment on the runner's host. Start a kind that the runner does not offer. Pass the runner's caps. Reach a unit that the runner did not start. |
 | The runner | Run any command as root on its own host. Answer the gateway's calls for its kinds with false data. | Reach the gateway's other kinds, projects, project keys, deploy keys or other runners. Run a command on the gateway's host. Connect without its token. |
 | The network between | Stop the connection | Read or change it, when TLS and the pin or the CA hold. |
-| A session's server on the runner | What a local server can, in its unit | Reach the runner's token or the gateway's port, when the host's firewall holds. |
+| A session's server on the runner | What a local server can, in its unit | Reach the runner's token or the gateway's port, or the local network without `lan`, when the host's firewall holds. |
 
 When the connection drops, the runner keeps its sessions for `reconnectGrace`, 2 minutes by default. Each server goes
 on, and its output waits on the runner. A call in the meantime gets a retryable error. When the runner is back, the
@@ -1250,7 +1250,7 @@ owner to check "I reviewed all N files" before Accept, and the audit records it.
 | Session from gateway state | The store, `db`, `audit` and other sessions are not in the session's mount namespace. Nor is the session's own private directory, with its git directory and recovery records. |
 | Session from the key | Deploy keys are on the key VM, behind the sync user. Neither the session nor the gateway reads them. |
 | Gateway files from a session | The units have the group `switchboard-units`, not the gateway's own group (0.9). An ACL on `projects` shares the files there. The setgid bit cannot: `RestrictSUIDSGID` makes a copy of a folder with that bit fail in a unit. |
-| Local network from a kind that reads the web | On the gateway's host, such a kind runs as a user of its own (0.9). The firewall refuses that user the private networks and the host's own services. The owner can allow it for each kind. |
+| Local network from a kind that reads the web | Such a kind runs as a user of its own (0.9). So does each kind of a remote runner, whose host cannot know what reads the web (0.10). The firewall refuses that user the private networks and the host's own ports. It also refuses each DNS server that is not the host's (0.10). The owner can allow it for each kind. |
 | Gateway from root | Gateway is unprivileged. The runner (root) takes only validated, small requests. |
 | VM hardening | The `hardening.nix` set (`ProtectSystem=strict`, no capabilities, `RestrictNamespaces`) applies to every session unit. |
 

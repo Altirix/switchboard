@@ -132,7 +132,7 @@ let
       ]
     )
   );
-  # The group of the local runner's units, and the user of its kinds that cannot reach the local network.
+  # The group of the local runner's units, and the user of the kinds that cannot reach the local network.
   unitGroup = "switchboard-units";
   webUser = "switchboard-web";
   # The kinds that the local runner runs. A remote runner runs the others.
@@ -147,60 +147,144 @@ let
   lanUsers = lib.mapAttrsToList userOf (removeAttrs localKinds (lib.attrNames noLanKinds));
   # The users of the local runner's units.
   localUnitUsers = lib.unique ([ cfg.runner.user ] ++ lib.mapAttrsToList userOf localKinds);
-  isV6 = lib.hasInfix ":";
-  localNetworks4 = lib.filter (n: !isV6 n) cfg.runner.localNetworks;
-  localNetworks6 = lib.filter isV6 cfg.runner.localNetworks;
-  # The ports of this host that a kind with no LAN cannot reach. A server and its own helpers may speak on a port
-  # that the kernel chose, which is above these.
-  fixedPorts = "0-32767";
-  skuid = users: "meta skuid { ${lib.concatStringsSep ", " users} }";
-  localRules =
-    lib.optional (
-      gatewayPorts != [ ]
-    ) "${skuid localUnitUsers} tcp dport { ${lib.concatStringsSep ", " gatewayPorts} } reject"
-    ++ lib.optionals (noLanUsers != [ ]) (
-      # The host's DNS server is often on the local network.
-      [ "${skuid noLanUsers} meta l4proto { tcp, udp } th dport 53 accept" ]
-      ++ lib.optional (
-        localNetworks4 != [ ]
-      ) "${skuid noLanUsers} ip daddr { ${lib.concatStringsSep ", " localNetworks4} } reject"
-      ++ lib.optional (
-        localNetworks6 != [ ]
-      ) "${skuid noLanUsers} ip6 daddr { ${lib.concatStringsSep ", " localNetworks6} } reject"
-      ++ [
-        "${skuid noLanUsers} fib daddr type local meta l4proto { tcp, udp } th dport ${fixedPorts} reject"
-      ]
+  # The kinds of the remote runner. Its host does not know which of them read the web: the gateway's config says it.
+  # So each kind cannot reach the local network, unless remote.kinds.<name>.lan says so.
+  remoteNoLan = k: !(k.lan or false);
+  remoteUserOf = k: k.user or (if remoteNoLan k then webUser else remote.user);
+  remoteUsersOf =
+    noLan:
+    lib.unique (
+      map remoteUserOf (lib.filter (k: remoteNoLan k == noLan) (lib.attrValues remote.kinds))
     );
-  # The same rules for iptables, for one user.
-  iptablesRules =
+  isV6 = lib.hasInfix ":";
+  # The firewall of one runner's units, local or remote, as a part of the system's config: its assertions, and a
+  # table of nftables or a chain of the NixOS firewall.
+  # - option: the runner's options, for the messages. on: its option firewall.
+  # - chain: the name of the table or chain.
+  # - users: the users of all its units. They cannot reach the gateway's ports.
+  # - fenced: those that cannot reach the local network. shared: those of the kinds that may.
+  fence =
+    {
+      option,
+      on,
+      chain,
+      ports,
+      users,
+      fenced,
+      shared,
+    }:
     let
-      rule = tool: user: match: target: ''
-        ${tool} -A switchboard-units -m owner --uid-owner ${user} ${match} -j ${target}
+      nftables = config.networking.nftables.enable;
+      networks4 = lib.filter (n: !isV6 n) cfg.runner.localNetworks;
+      networks6 = lib.filter isV6 cfg.runner.localNetworks;
+      nameservers4 = lib.filter (n: !isV6 n) cfg.runner.nameservers;
+      nameservers6 = lib.filter isV6 cfg.runner.nameservers;
+      set = items: "{ ${lib.concatStringsSep ", " items} }";
+      skuid = names: "meta skuid ${set names}";
+      dns = "meta l4proto { tcp, udp } th dport 53";
+      nftRules =
+        lib.optional (ports != [ ]) "${skuid users} tcp dport ${set ports} reject"
+        ++ lib.optionals (fenced != [ ]) (
+          map (rule: "${skuid fenced} ${rule}") (
+            # The host's DNS servers are often on the local network, or on the host itself. No other one may answer.
+            lib.optional (nameservers4 != [ ]) "ip daddr ${set nameservers4} ${dns} accept"
+            ++ lib.optional (nameservers6 != [ ]) "ip6 daddr ${set nameservers6} ${dns} accept"
+            ++ [ "${dns} reject" ]
+            ++ lib.optional (networks4 != [ ]) "ip daddr ${set networks4} reject"
+            ++ lib.optional (networks6 != [ ]) "ip6 daddr ${set networks6} reject"
+            ++ [ "fib daddr type local reject" ]
+          )
+        );
+      # The same rules for iptables, for one user in each.
+      iptablesRules =
+        let
+          rule = tool: user: match: target: ''
+            ${tool} -A ${chain} -m owner --uid-owner ${user} ${match} -j ${target}
+          '';
+          each = f: lib.concatMapStrings f;
+          each6 = f: items: lib.optionalString config.networking.enableIPv6 (each f items);
+          protocols = [
+            "tcp"
+            "udp"
+          ];
+        in
+        each (u: each (port: rule "ip46tables" u "-p tcp --dport ${port}" "REJECT") ports) users
+        + each (
+          u:
+          each (
+            p:
+            each (n: rule "iptables" u "-d ${n} -p ${p} --dport 53" "RETURN") nameservers4
+            + each6 (n: rule "ip6tables" u "-d ${n} -p ${p} --dport 53" "RETURN") nameservers6
+            + rule "ip46tables" u "-p ${p} --dport 53" "REJECT"
+          ) protocols
+          + each (n: rule "iptables" u "-d ${n}" "REJECT") networks4
+          + each6 (n: rule "ip6tables" u "-d ${n}" "REJECT") networks6
+          + rule "ip46tables" u "-m addrtype --dst-type LOCAL" "REJECT"
+        ) fenced;
+      removeChain = ''
+        ip46tables -D OUTPUT -j ${chain} 2>/dev/null || true
+        ip46tables -F ${chain} 2>/dev/null || true
+        ip46tables -X ${chain} 2>/dev/null || true
       '';
-      each = f: lib.concatMapStrings f;
-      protocols = [
-        "tcp"
-        "udp"
-      ];
     in
-    each (
-      u: each (port: rule "ip46tables" u "-p tcp --dport ${port}" "REJECT") gatewayPorts
-    ) localUnitUsers
-    + each (
-      u:
-      each (p: rule "ip46tables" u "-p ${p} --dport 53" "RETURN") protocols
-      + each (n: rule "iptables" u "-d ${n}" "REJECT") localNetworks4
-      + lib.optionalString config.networking.enableIPv6 (
-        each (n: rule "ip6tables" u "-d ${n}" "REJECT") localNetworks6
-      )
-      + each (
-        p:
-        rule "ip46tables" u "-p ${p} --dport ${
-          lib.replaceStrings [ "-" ] [ ":" ] fixedPorts
-        } -m addrtype --dst-type LOCAL" "REJECT"
-      ) protocols
-    ) noLanUsers;
-  localFirewall = cfg.runner.enable && cfg.runner.firewall;
+    {
+      assertions = [
+        {
+          assertion = lib.intersectLists fenced shared == [ ];
+          message = ''
+            services.switchboard.${option}: a kind that may not reach the local network needs a user that no other kind
+            has, as the firewall knows a unit by its user. Leave its `user` out, or give it one of its own.
+          '';
+        }
+        {
+          assertion = !on || fenced == [ ] || cfg.runner.nameservers != [ ];
+          message = ''
+            services.switchboard.runner.nameservers is empty: a kind that may not reach the local network could then
+            look up no name. Set it to the DNS servers in this host's /etc/resolv.conf.
+          '';
+        }
+        {
+          assertion = !on || nftables || config.networking.firewall.enable;
+          message = ''
+            services.switchboard.${option}.firewall needs networking.nftables.enable or networking.firewall.enable:
+            without it, a session's server can reach the gateway's ports and the local network. Set
+            ${option}.firewall = false only when another firewall refuses the units' users these.
+          '';
+        }
+      ];
+
+      networking.nftables = lib.mkIf (on && nftables) {
+        tables.${chain} = {
+          family = "inet";
+          content = ''
+            chain output {
+              type filter hook output priority 0; policy accept;
+              ${lib.concatStringsSep "\n    " nftRules}
+            }
+          '';
+        };
+        # nft finds each user by its name when it checks the rules at build time. The build sandbox has no such users,
+        # so the check sees the user nobody in their place. The host loads the rule with the real users.
+        preCheckRuleset =
+          lib.concatMapStrings
+            (names: ''
+              sed -i 's|${skuid names}|${skuid [ "nobody" ]}|' ruleset.conf
+            '')
+            [
+              users
+              fenced
+            ];
+      };
+      networking.firewall = lib.mkIf (on && !nftables && config.networking.firewall.enable) {
+        extraCommands = ''
+          ${removeChain}
+          ip46tables -N ${chain}
+          ${iptablesRules}
+          ip46tables -A OUTPUT -j ${chain}
+        '';
+        extraStopCommands = removeChain;
+      };
+    };
   # The kinds that a remote runner runs. The local runner does not start them.
   remoteKinds = lib.concatMap (r: r.kinds or [ ]) (lib.attrValues (runnersSettings.remote or { }));
   # The runner's config (docs/nixos.md, section 4): a shared runner that dials the gateway's socket, and each kind of
@@ -233,7 +317,7 @@ let
     group = "switchboard-runner";
     systemdRun = "${config.systemd.package}/bin/systemd-run";
     systemctl = "${config.systemd.package}/bin/systemctl";
-    kinds = lib.mapAttrs (_: k: { inherit (remote) user; } // k) remote.kinds;
+    kinds = lib.mapAttrs (_: k: { user = remoteUserOf k; } // removeAttrs k [ "lan" ]) remote.kinds;
   };
   relaySettings = cfg.relay.settings // {
     secretFile = credential relayUnit "relay-secret";
@@ -552,8 +636,8 @@ in
                 default = null;
                 example = true;
                 description = ''
-                  Whether this kind's servers may reach the local network: `runner.localNetworks`, and the services of
-                  this host. The default is false for a kind with `web`, and true for the others. A kind that may not
+                  Whether this kind's servers may reach the local network: `runner.localNetworks`, each port of this
+                  host, and any DNS server. The default is false for a kind with `web`, and true for the others. A kind that may not
                   runs as the user switchboard-web, unless it sets `user`. The rule needs `runner.firewall`.
                 '';
               };
@@ -625,6 +709,26 @@ in
           The networks that a kind with no LAN cannot reach (`runner.kinds.<name>.lan`): the private, link-local and
           multicast ranges. When your local network has public addresses, such as an IPv6 prefix of your provider, set
           the whole list with your network added.
+        '';
+      };
+
+      nameservers = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default =
+          if config.services.resolved.enable then
+            [ "127.0.0.53" ]
+          else if config.networking.resolvconf.useLocalResolver then
+            [
+              "127.0.0.1"
+              "::1"
+            ]
+          else
+            config.networking.nameservers;
+        defaultText = lib.literalMD "the local resolver of this host when it has one, else `networking.nameservers`";
+        example = [ "192.0.2.53" ];
+        description = ''
+          The addresses of the DNS servers that a kind with no LAN may ask (`runner.kinds.<name>.lan`). The firewall
+          refuses it each other DNS server. Set them when the host gets its DNS servers from DHCP.
         '';
       };
 
@@ -701,8 +805,8 @@ in
           type = lib.types.str;
           default = "switchboard-server";
           description = ''
-            The user of each unit, unless a kind sets its own. The module makes it, in the group
-            switchboard-runner.
+            The user of the units of each kind with `lan`, unless the kind sets its own. The module makes it, in the
+            group switchboard-runner. The other kinds run as switchboard-web, unless they set `user`.
           '';
         };
 
@@ -717,7 +821,8 @@ in
           };
           description = ''
             The kinds of this runner, as in docs/gateway.md, section 16: `user`, `memoryMax`, `tasksMax`, `server`,
-            `sidecars` and `sharedTmp`. The commands come from here, never from the gateway.
+            `sidecars` and `sharedTmp`. The commands come from here, never from the gateway. With `lan = true`, the
+            kind's servers may reach the local network, as with `runner.kinds.<name>.lan`. The default is false.
           '';
         };
 
@@ -725,8 +830,9 @@ in
           type = lib.types.bool;
           default = true;
           description = ''
-            With nftables, refuse each connection of the units' users to the port of the gateway. A session's server
-            can then not speak to the gateway as the runner.
+            Refuse each connection of the units' users to the port of the gateway. A session's server can then not
+            speak to the gateway as the runner. It also keeps the kinds without `lan` from the local network. As
+            `runner.firewall`, it needs nftables or the NixOS firewall.
           '';
         };
       };
@@ -882,6 +988,19 @@ in
       };
     })
 
+    # The gateway trusts the edge by its address, often 127.0.0.1. A session's server runs on this host in the host's
+    # network, so it must not reach the gateway's ports: it could send the edge's headers and act as the owner in the
+    # portal, or name any scope (docs/nixos.md, section 4).
+    (lib.mkIf cfg.runner.enable (fence {
+      option = "runner";
+      on = cfg.runner.firewall;
+      chain = "switchboard-units";
+      ports = gatewayPorts;
+      users = localUnitUsers;
+      fenced = noLanUsers;
+      shared = [ cfg.runner.user ] ++ lanUsers;
+    }))
+
     (lib.mkIf cfg.runner.enable {
       assertions = [
         {
@@ -893,22 +1012,6 @@ in
             localUnitUsers ++ lib.catAttrs "user" (lib.attrValues cfg.runner.kinds)
           );
           message = "services.switchboard.runner: no kind may run as root or as the gateway's user switchboard.";
-        }
-        {
-          assertion = lib.intersectLists noLanUsers ([ cfg.runner.user ] ++ lanUsers) == [ ];
-          message = ''
-            services.switchboard.runner: a kind that may not reach the local network needs a user that no other kind
-            has, as the firewall knows a unit by its user. Leave its `user` out, or give it one of its own.
-          '';
-        }
-        {
-          assertion =
-            !cfg.runner.firewall || config.networking.nftables.enable || config.networking.firewall.enable;
-          message = ''
-            services.switchboard.runner.firewall needs networking.nftables.enable or networking.firewall.enable:
-            without it, a session's server can reach the gateway's ports and act as the edge. Set
-            runner.firewall = false only when another firewall refuses the units' users these ports.
-          '';
         }
       ];
 
@@ -924,49 +1027,6 @@ in
         '';
 
       system.checks = lib.optional cfg.checkConfig (checkConfig "runner" runnerConfig);
-
-      # The gateway trusts the edge by its address, often 127.0.0.1. A session's server runs on this host in the
-      # host's network, so it must not reach the gateway's ports: it could send the edge's headers and act as the
-      # owner in the portal, or name any scope (docs/nixos.md, section 4).
-      networking.nftables = lib.mkIf (localFirewall && config.networking.nftables.enable) {
-        tables.switchboard-units = {
-          family = "inet";
-          content = ''
-            chain output {
-              type filter hook output priority 0; policy accept;
-              ${lib.concatStringsSep "\n    " localRules}
-            }
-          '';
-        };
-        # nft finds each user by its name when it checks the rules at build time. The build sandbox has no such users,
-        # so the check sees the user nobody in their place. The host loads the rule with the real users.
-        preCheckRuleset =
-          lib.concatMapStrings
-            (users: ''
-              sed -i 's|${skuid users}|${skuid [ "nobody" ]}|' ruleset.conf
-            '')
-            [
-              localUnitUsers
-              noLanUsers
-            ];
-      };
-      networking.firewall =
-        lib.mkIf (localFirewall && !config.networking.nftables.enable && config.networking.firewall.enable)
-          {
-            extraCommands = ''
-              ip46tables -D OUTPUT -j switchboard-units 2>/dev/null || true
-              ip46tables -F switchboard-units 2>/dev/null || true
-              ip46tables -X switchboard-units 2>/dev/null || true
-              ip46tables -N switchboard-units
-              ${iptablesRules}
-              ip46tables -A OUTPUT -j switchboard-units
-            '';
-            extraStopCommands = ''
-              ip46tables -D OUTPUT -j switchboard-units 2>/dev/null || true
-              ip46tables -F switchboard-units 2>/dev/null || true
-              ip46tables -X switchboard-units 2>/dev/null || true
-            '';
-          };
 
       users.users =
         lib.genAttrs ([ cfg.runner.user ] ++ lib.optional (lib.elem webUser noLanUsers) webUser)
@@ -1024,6 +1084,18 @@ in
       };
     })
 
+    # Only the runner speaks to the gateway, so its units' users must not reach the gateway's port. The runner's own
+    # sockets are unix sockets in its state folder, which the units cannot open.
+    (lib.mkIf remote.enable (fence {
+      option = "runner.remote";
+      on = remote.firewall;
+      chain = "switchboard-runner";
+      ports = [ (portOf (lib.removeSuffix "/" remote.gateway)) ];
+      users = lib.unique ([ remote.user ] ++ remoteUsersOf true ++ remoteUsersOf false);
+      fenced = remoteUsersOf true;
+      shared = [ remote.user ] ++ remoteUsersOf false;
+    }))
+
     (lib.mkIf remote.enable {
       assertions = [
         {
@@ -1045,46 +1117,17 @@ in
         }
       ];
 
-      warnings = lib.optional (remote.firewall && !config.networking.nftables.enable) ''
-        services.switchboard.runner.remote.firewall needs networking.nftables.enable: the units' users can reach the
-        gateway's port.
-      '';
-
       system.checks = lib.optional cfg.checkConfig (checkConfig "remote-runner" remoteConfig);
 
-      users.users.${remote.user} = {
-        isSystemUser = true;
-        group = "switchboard-runner";
-      };
+      users.users =
+        lib.genAttrs ([ remote.user ] ++ lib.optional (lib.elem webUser (remoteUsersOf true)) webUser)
+          (_: {
+            isSystemUser = true;
+            group = "switchboard-runner";
+          });
       users.groups.switchboard-runner = { };
 
       systemd.slices.switchboard = slice;
-
-      # The units' users must not reach the gateway's port: only the runner speaks to the gateway. The runner's own
-      # sockets are unix sockets in its state folder, which the units cannot open.
-      networking.nftables =
-        let
-          on = remote.firewall && config.networking.nftables.enable;
-          users = lib.unique ([ remote.user ] ++ lib.catAttrs "user" (lib.attrValues remote.kinds));
-          port = lib.last (lib.splitString ":" (lib.removeSuffix "/" remote.gateway));
-          rule = "meta skuid { ${lib.concatStringsSep ", " users} } tcp dport ${port} reject";
-        in
-        {
-          tables.switchboard-runner = lib.mkIf on {
-            family = "inet";
-            content = ''
-              chain output {
-                type filter hook output priority 0; policy accept;
-                ${rule}
-              }
-            '';
-          };
-          # nft finds each user by its name when it checks the rules at build time. The build sandbox has no such
-          # users, so the check sees the user nobody in their place. The host loads the rule with the real users.
-          preCheckRuleset = lib.mkIf on ''
-            sed -i 's|${rule}|meta skuid nobody tcp dport ${port} reject|' ruleset.conf
-          '';
-        };
 
       # The runner runs as root, so it can start units as another user. It dials the gateway and opens no port. It
       # starts only the commands of its own config (docs/design.md, section 6.6).
