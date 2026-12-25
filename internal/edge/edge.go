@@ -112,7 +112,8 @@ func (e *Edge) serve(w http.ResponseWriter, r *http.Request, l Listener) {
 		return
 	}
 	req := request{
-		path: r.URL.Path, cfg: cfg, client: cmp.Or(l.Client, logtext.Bound(r.Header.Get(headerClient), maxName)),
+		// The path is one of the config. Clean says so to CodeQL.
+		path: logtext.Clean(r.URL.Path), cfg: cfg, client: cmp.Or(l.Client, logtext.Bound(r.Header.Get(headerClient), maxName)),
 		scope: logtext.Bound(r.Header.Get(headerScope), maxName), user: logtext.Bound(r.Header.Get(headerUser), maxName),
 	}
 	if req.client == "" {
