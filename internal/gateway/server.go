@@ -116,6 +116,9 @@ type Server struct {
 	probeRetry time.Duration
 	// runners are the remote runners, or nil when the config has none.
 	runners *remoteRunners
+	// stopping is closed when Shutdown starts, which stop does.
+	stopping chan struct{}
+	stop     func()
 }
 
 // kindState is a kind with what the gateway made for it: the probe result, its capabilities and its tools.
@@ -140,6 +143,8 @@ func New(cfg Config, opt Options) (*Server, error) {
 		cfg: cfg, opt: opt, kinds: map[string]*kindState{}, events: newEventLog(10000), base: context.Background(), projects: map[string]*project{}, sessions: map[string]*Session{},
 		parked: map[string]SessionInfo{}, drainingProjects: map[string]bool{}, meter: meter{history: map[string][]UsePoint{}}, audit: &auditLog{path: filepath.Join(cfg.StateDir, "audit", "audit.jsonl")},
 	}
+	s.stopping = make(chan struct{})
+	s.stop = sync.OnceFunc(func() { close(s.stopping) })
 	if err := cfg.checkViewFolders(); err != nil {
 		return nil, err
 	}
