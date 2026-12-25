@@ -37,14 +37,11 @@ func newMetrics() *metrics {
 // labels writes pairs of a name and a value as Prometheus labels.
 func labels(pairs ...string) string {
 	escape := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
-	var b strings.Builder
-	for i := 0; i+1 < len(pairs); i += 2 {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		b.WriteString(pairs[i] + `="` + escape.Replace(pairs[i+1]) + `"`)
+	out := make([]string, 0, len(pairs)/2)
+	for pair := range slices.Chunk(pairs, 2) {
+		out = append(out, pair[0]+`="`+escape.Replace(pair[1])+`"`)
 	}
-	return b.String()
+	return strings.Join(out, ",")
 }
 
 // called counts a tools/call that ended.
