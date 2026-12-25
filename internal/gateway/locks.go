@@ -70,8 +70,7 @@ func (s *Session) SetWritable(ctx context.Context, paths []string, writable bool
 // Paused runs fn while the server and the sidecars of the session stand still, so that they cannot swap a file for a
 // link while fn reads the work directory. fn must use the context that it gets, and must not call the server. Without
 // the runner it only runs fn: the server then has the gateway's user, and can read the same files itself. It does so
-// too when the session ends and the runner is away: the runner stops the server itself. But it never does so for an
-// orphan, whose server the runner may keep.
+// too when the runner is away and has said that the session's units ended.
 func (s *Session) Paused(ctx context.Context, fn func(context.Context) error) error {
 	if !s.LocksEnforced() {
 		return fn(ctx)
@@ -80,7 +79,7 @@ func (s *Session) Paused(ctx context.Context, fn func(context.Context) error) er
 	switch {
 	case err == nil:
 		return c.Paused(ctx, s.id, fn)
-	case s.State() == StateBound || s.orphan.Load():
+	case s.State() == StateBound || s.unitsMayRun():
 		return err
 	}
 	return fn(ctx)
