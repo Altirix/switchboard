@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -138,9 +137,9 @@ func httpURL(s string) bool {
 
 // LoadConfig reads, checks and completes a config file.
 func LoadConfig(path string) (Config, error) {
-	b, err := os.ReadFile(path) //nolint:gosec // G304: the path comes from the command line of the service.
+	b, err := conf.ReadFile(path)
 	if err != nil {
-		return Config{}, fmt.Errorf("config: %w", err)
+		return Config{}, err
 	}
 	return ParseConfig(b)
 }

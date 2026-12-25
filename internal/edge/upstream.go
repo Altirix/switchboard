@@ -66,9 +66,7 @@ type upstreamSession struct {
 // newClient makes the HTTP client for the servers. It uses no proxy from the environment and follows no redirect: a
 // server must not choose where the edge connects to.
 func newClient() *http.Client {
-	t := http.DefaultTransport.(*http.Transport).Clone() //nolint:forcetypeassert // The standard library sets it.
-	t.Proxy = nil
-	t.MaxIdleConnsPerHost = 16
+	t := &http.Transport{MaxIdleConnsPerHost: 16, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second, ForceAttemptHTTP2: true}
 	return &http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
