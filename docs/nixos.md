@@ -314,6 +314,79 @@ in
 
 Check the server's own arguments for headed mode.
 
+### 4.3 A reverse engineering kind from the preset
+
+`services.switchboard.presets.reverseEngineering` makes a kind for a server such as REA (docs/design.md, section 14d).
+Its result has only `kind`: a git workspace cannot run on a remote runner.
+
+| The preset sets | Value |
+|---|---|
+| Workspace | `git`, with projects and the relay. The gateway needs `relay.listen`. |
+| `store` | The owner uploads the samples, and each session reads them in the folder `SWITCHBOARD_SAMPLES` |
+| `data` | `true`, so a scope with it cannot read the web (gateway.md, section 10.4) |
+| `units` | One for each sample, with the folder `notes/<first 8 of its sha256>/` |
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `server` | Required | The server: an absolute path, then the arguments |
+| `endpoints` | None | More endpoints, by name, each with its own server command |
+| `env` | None | The servers' environment. The preset adds `HOME`. |
+| `claims`, `readOnly` | None | The tools whose argument a claim must cover, and the tools that change nothing (gateway.md, section 11) |
+| `records` | None | The tools whose calls become records in the sample's notes. It is `records.tools` of gateway.md, section 11.5. |
+| `cache` | None | How to build the analysis cache of a sample (gateway.md, section 9.1) |
+| `extra` | None | More values of the kind. They win over the preset's. |
+
+```nix
+services.switchboard.gateway.settings.kinds.rea =
+  (config.services.switchboard.presets.reverseEngineering {
+    server = [ "${rea}/bin/rea" "mcp" ];
+    env.GHIDRA_HEADLESS_MAXMEM = "2G";
+    extra.maxSessions = 4;
+  }).kind;
+```
+
+Without `claims` and `readOnly`, a session can call each tool of the server with no unit. It then calls `claim_unit`
+before it writes the notes of a sample. With `readOnly`, a tool in neither list needs a unit.
+
+A capability with a section of its own comes with that section. For example, `extra.sidecars` also turns on `sidecars`.
+A list in `extra` replaces the preset's list.
+
+### 4.4 An EDA kind from the preset
+
+`services.switchboard.presets.eda` makes a kind for a server such as KiCad's. Its result has only `kind`, too. It sets
+a `git` workspace, with projects and the relay. It also takes `server`, `endpoints`, `env`, `claims`, `readOnly` and
+`extra`, as in section 4.3.
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `engine` | None | The headless engine of each session, as a sidecar: `command`, and `env`, `ready` or `startTimeout`. Its socket is `{sidecar.engine.socket}`. |
+| `boards` | None | Patterns of the board files. Each board gives the unit `board:<file name without its ending>`, which covers the board's folder. |
+| `interfaces` | None | Patterns of the interface files. Each file is the shared unit `iface:<file name without its ending>`, which every board needs. |
+| `checks` | None | The server's tools that must pass before a unit is ready (gateway.md, section 11.3) |
+| `render` | None | How to draw the images of a commit: `command`, `env` and `version` (gateway.md, section 10.3) |
+
+```nix
+services.switchboard.gateway.settings.kinds.kicad =
+  (config.services.switchboard.presets.eda {
+    server = [ "${kicad-mcp}/bin/kicad-mcp" ];
+    env.KICAD_API_SOCKET = "ipc://{sidecar.engine.socket}";
+    claims = [ { tool = "file_write"; arg = "path"; kind = "path"; } ];
+    engine = {
+      command = [ "${kicad}/bin/kicad-cli" "api-server" "--socket" "{sidecar.engine.socket}" ];
+      startTimeout = "2m";
+    };
+    boards = [ "boards/*/*.kicad_pcb" ];
+    interfaces = [ "interfaces/*.json" ];
+  }).kind;
+```
+
+Rules for the files:
+
+1. Give each board a folder of its own. Two boards in one folder give units that overlap.
+2. Put each board and interface file in a folder. A file at the top of the repository gives no unit, so nothing guards
+   it.
+3. Give each board its own file name, and each interface too. Of two files with one name, only the first gives a unit.
+
 ## 5. Secrets
 
 The module writes each config to the Nix store. Every user of the host can read the Nix store, so put no secret in `settings`. The module loads each secret file as a systemd credential. The config then names the credential's path in `/run/credentials`. A secret file must not be in the Nix store: the module refuses it.
@@ -353,7 +426,7 @@ A relay that does not call is only a warning in the body. It does not give HTTP 
 
 ## 7. The VM test
 
-`nix flake check` runs `checks.<system>.vm`, `checks.<system>.vm-runner`, `checks.<system>.vm-remote` and `checks.<system>.vm-browser`. It also runs `checks.<system>.config-check`, with no VM. That check builds a system with a good config of each service, and one with a bad config. The bad config must fail the build, and the log must name each problem. One VM runs the gateway, the relay and a bare repository for the remote. In `vm-runner`, the runner starts each server.
+`nix flake check` runs `checks.<system>.vm`, `checks.<system>.vm-runner`, `checks.<system>.vm-remote`, `checks.<system>.vm-presets` and `checks.<system>.vm-browser`. It also runs `checks.<system>.config-check`, with no VM. That check builds a system with a good config of each service, and one with a bad config. The bad config must fail the build, and the log must name each problem. One VM runs the gateway, the relay and a bare repository for the remote. In `vm-runner`, the runner starts each server.
 
 | Step | Check |
 |---|---|
@@ -377,6 +450,19 @@ A relay that does not call is only a warning in the body. It does not give HTTP 
 | 5 | The units' user cannot connect to the gateway's port. The runner's own user can. |
 | 6 | The end of the session stops its units and deletes its folders on `remote` |
 | 7 | The audit names the runner of the session |
+
+`vm-presets` runs a kind of `presets.reverseEngineering` and one of `presets.eda`, with the relay and the local runner.
+Small servers stand in for REA and KiCad:
+
+| Step | Check |
+|---|---|
+| 1 | The portal API adds a project of each kind |
+| 2 | A session opens a sample and holds its unit. Another session cannot open it. A tool in no list needs a unit. |
+| 3 | A call of a mapped tool becomes a record in the sample's notes. A submit brings it to the remote. |
+| 4 | A session holds the board that it edits. Another session cannot edit it, but can edit the other board. |
+| 5 | A change request for an interface shows in the other session |
+| 6 | A submit runs the check through the engine, and the board reaches the remote |
+| 7 | The portal renders the commit |
 
 `vm-browser` runs a browser kind from `presets.browser`, with Playwright's MCP server and the local runner:
 

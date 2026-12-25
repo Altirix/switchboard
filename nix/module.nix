@@ -352,7 +352,8 @@ in
       description = ''
         The presets of kinds (docs/design.md, section 14d). `presets.browser { server = [ ... ]; }` gives a browser
         kind with a live view of each session: `kind` for the gateway's own runner, `gateway` and `runner` for a
-        remote runner. `presets.display` is the display helper that it uses.
+        remote runner. `presets.display` is the display helper that it uses. `presets.reverseEngineering` and
+        `presets.eda` give `kind` for a server such as REA or KiCad's (docs/nixos.md, sections 4.3 and 4.4).
       '';
     };
 

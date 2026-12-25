@@ -1104,8 +1104,10 @@ The actor of a client is `client:<name>`. The agent chooses the name, so the pre
 With `X-MCP-Client` from the edge, the name is the token's name. Without it, the agent chooses the name.
 
 Logged: session start, bind, claim, release, break, end (reason), push result, upload, delete, download, tag change,
-role change, drain, change request and resolution, any rejected claim check, any gate refusal. Tool arguments are not
-logged here. The edge's agentgateway already logs full tool calls.
+role change, drain, change request and resolution, any rejected claim check, any gate refusal. Tool calls are not
+in the audit. The gateway writes each one to its log, with the first 2 KiB of the arguments (0.10). An edge that proxies
+the projects as plain HTTP sees no tool calls, so its log cannot replace this one. See
+[gateway.md](gateway.md), section 12.4.
 
 ### 12.5 Endpoints page: read-only, built on the monitoring stack
 
@@ -1309,7 +1311,7 @@ In this repo (generic, no lab values), exported by its `flake.nix`:
 | Package | `nix/package.nix` (`buildGoModule`, one binary) |
 | NixOS module | `nix/module.nix`, exported as `nixosModules.default` |
 | Capabilities | `internal/cap/<name>` (`workspace`, `sidecars`, `relay`, `units`, `shared`, `store`, `cache`), one Go package each |
-| Presets | `nix/presets.nix`, as `services.switchboard.presets`. Built: `browser` (0.8). Planned: `reverseEngineering`, `eda`, `tool` (14d) |
+| Presets | `nix/presets.nix`, as `services.switchboard.presets`. Built: `browser` (0.8), `reverseEngineering` and `eda` (0.10). Planned: `tool` (14d) |
 | Adapters | Declarative in the module options. Go only for family logic that data cannot say: the records reducer, `internal/reduce/records` |
 | README | `README.md` (usage). `docs/design.md` stays the design record. |
 | Checks | `nix/checks.nix`: unit tests, a VM test with a local "GitHub" bare repo |
@@ -1486,17 +1488,17 @@ server.
 
 | Preset | Family | Fixed by the preset | The variant gives |
 |---|---|---|---|
-| `presets.reverseEngineering` | REA and alike | `workspace = git`, `relay`, `units` per sample, `shared` with the records reducer, `store`, `cache`, evidence layout `notes/<sample>/` | Server command, how it opens a sample, its claim rules, its tool-to-record map |
-| `presets.eda` | KiCad and alike | `workspace = git`, `relay`, `units` per board or sheet, `shared` with owners and change requests (no merge), `view = render`, read-only mounts outside the claim | Server command, sidecar (the headless engine), unit discovery globs, interface file globs, render command |
+| `presets.reverseEngineering` (built in 0.10) | REA and alike | `workspace = git`, `relay`, `store`, `data`, `units` per sample with the notes in `notes/<sha8>/` | Server command, its claim rules, its tool-to-record map (`records`), the cache's builder |
+| `presets.eda` (built in 0.10) | KiCad and alike | `workspace = git`, `relay`, `units` per board, `shared` with owners and change requests (no merge) per interface file. Read-only mounts outside the claim come with `units`. | Server command, `engine` (the headless engine, a sidecar), board globs, interface file globs, checks of a submit, render command |
 | `presets.browser` (built in 0.8) | The playwrights | `workspace = scratch`, projects, `web`, a `display` sidecar (Xvnc and websockify, the helper `switchboard-display`), `sharedTmp`, `view = vnc` with noVNC | Server command, more endpoints such as `firefox`, display size |
 | `presets.tool` | A single-tenant tool | `transport`, `workspace = scratch` | Server command |
 
 A kind uses one:
 
 ```nix
-services.switchboard.kinds.ghidra-mcp = cfg.presets.reverseEngineering {
-  server.command = lib.getExe pkgs.ghidra-mcp;
-  server.args = [ "--project" "{workspace}/.ghidra" "--binary" "{sample.path}" ];
+services.switchboard.gateway.settings.kinds.ghidra-mcp = (cfg.presets.reverseEngineering {
+  # The server reads the samples in the folder SWITCHBOARD_SAMPLES.
+  server = [ (lib.getExe pkgs.ghidra-mcp) "--project" "{workspace}/.ghidra" ];
   # Which tool arguments a claim must cover.
   claims = [
     { tool = "rename_function"; arg = "address"; kind = "range"; }
@@ -1508,7 +1510,7 @@ services.switchboard.kinds.ghidra-mcp = cfg.presets.reverseEngineering {
     { tool = "set_type";        record = "type";    addr = "address"; value = "type"; }
     { tool = "set_comment";     record = "comment"; addr = "address"; value = "comment"; }
   ];
-};
+}).kind;
 ```
 
 An EDA variant is the same shape with `presets.eda`: its engine as a sidecar, its file globs for boards and interfaces,
@@ -1526,15 +1528,15 @@ and a render command.
 3. **Tool lists come from the server.** The gateway reads `tools/list` and adds its own tools. A variant never lists
    its tools in Nix except in `claims`, `records` and an optional `readOnly` list.
 4. **The portal follows capabilities.** A variant gets the same pages as its family. The Kinds page shows its preset.
-5. **A test per family.** `nix/checks.nix` has one test per preset with a fake server that speaks the family's
-   shape (opens a sample, writes records; or edits board files). A variant adds one line to run it with its own
-   `claims` and `records`, plus its real server's smoke test.
+5. **A test per family.** `nix/tests/vm-presets.nix` starts a project of each family but the browser. Its fake server speaks
+   the family's shape: it opens a sample and writes records, or edits board files. `nix/tests/vm-browser.nix` tests the
+   browser family. The smoke test of a variant's real server is in the repo of the variant.
 
 ### Steps for a variant
 
 1. Package the server in nix-packages.
 2. Pick the preset and write the kind: command, args, `claims`, `records` or file globs.
-3. Add the family test line.
+3. Add a smoke test of the real server.
 4. Deploy once. Projects of the new kind are then added in the portal (14b).
 
 If no preset fits, use the capabilities directly (14c). If two kinds start to share more than a preset gives, that is
