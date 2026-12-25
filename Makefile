@@ -96,8 +96,9 @@ vuln: ## Known vulnerabilities in the code paths that run.
 docs: ## Writing rules of ci/docs-lint.json.
 	$(GO) run ./ci/cmd/docslint
 
-design: ## Every board in design/screens.json has its picture, and each element of a board is well formed.
+design: ## Each board of design/screens.json has its picture, and the portal's colours have a dark value and enough contrast.
 	$(GO) run ./ci/cmd/designmap
+	$(GO) run ./ci/cmd/contrast
 
 design-review: ## Review sheets of the design screens in design-review/: Before, After and Board (design/README.md).
 	$(GO) run ./ci/cmd/designreview $(ARGS)

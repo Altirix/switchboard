@@ -27,15 +27,10 @@ The method is the same as in Balance's `design/` folder.
 | Check | Where it runs | Fails when |
 |---|---|---|
 | Every route has a board or a listed gap | `make design` (`ci/cmd/designmap`), in the `static` job | A route is in neither list, a listed route is gone, or a board has no picture. An element is not well formed. |
+| Colour tokens and contrast | `make design` (`ci/cmd/contrast`), in the `static` job | A token has no dark value, or text is below 4.5:1 in a theme. It reads the CSS, so it also covers a row under the pointer and a page that lost its connection. |
 | The page shows what its board shows | `make e2e`, spec `ci/e2e/tests/design-match.spec.ts` | An element of a board is missing on the page, or an element with a `drift` note now shows. A screen with a dark board is checked in light and in dark. |
 | Page and board side by side | The `e2e` job on pull requests | Never. It uploads one picture per screen as the `design-compare` artifact, for review. |
 | Accessibility | `make e2e`, spec `ci/e2e/tests/pages.spec.ts` | axe finds a WCAG 2.2 AA problem on a page, in light or in dark. |
-
-This check is still planned:
-
-| Check | Fails when |
-|---|---|
-| Colour tokens and contrast | A token has no dark value, or text is below 4.5:1 in a theme. |
 
 ## Elements and drift
 
@@ -72,7 +67,7 @@ CI stays the final gate. While you work, these are quicker:
 
 | Command | Takes | What it gives |
 |---|---|---|
-| `make design` | A few seconds, no browser | The map check of the first table. |
+| `make design` | A few seconds, no browser | The map check and the colour check of the first table. |
 | `cd ci/e2e && npx playwright test --project design` | About 10 seconds | The element check of each screen, without the other browser checks. |
 | `make design-review` | About 30 seconds, or a minute more the first time on a new base | One review sheet per screen in `design-review/`. |
 
