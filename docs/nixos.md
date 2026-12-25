@@ -199,7 +199,7 @@ To allow a kind to reach the local network, set `lan`:
 services.switchboard.runner.kinds.playwright.lan = true;
 ```
 
-You can set `lan = false` for another kind too. The build warns when `runner.kinds` names a kind that this runner does not run, as the setting then does nothing. If your network has public addresses, such as an IPv6 prefix of your provider, add them to `runner.localNetworks`. The option replaces the default list, so give the whole list. The rule is a part of `runner.firewall`. A remote runner has no such rule: use the firewall of its host.
+You can set `lan = false` for another kind too. The build warns when `runner.kinds` names a kind that this runner does not run, as the setting then does nothing. If your network has public addresses, such as an IPv6 prefix of your provider, add them to `runner.localNetworks`. The option replaces the default list, so give the whole list. The rule is a part of `runner.firewall`. A remote runner has the same rules (section 4.1).
 
 With the runner, each sidecar also runs in a unit of its own, as the servers' user. See docs/gateway.md, section 15.
 
@@ -240,7 +240,6 @@ On the runner's host, set `runner.remote`. The kinds have their commands here, n
 
 ```nix
 {
-  networking.nftables.enable = true;
   services.switchboard.runner.remote = {
     enable = true;
     gateway = "https://gateway.example.internal:8403";
@@ -265,13 +264,16 @@ On the runner's host, set `runner.remote`. The kinds have their commands here, n
 | `runner.remote.insecure` | `false` | Plain TCP, for tests only |
 | `runner.remote.stateDir` | `/var/lib/switchboard-runner` | The sessions' folders and sockets |
 | `runner.remote.reconnectGrace` | `2m` | How long the sessions wait for the gateway when the connection drops |
-| `runner.remote.user` | `switchboard-server` | The user of each unit, unless a kind sets its own. The module makes it, in the group `switchboard-runner`. |
+| `runner.remote.user` | `switchboard-server` | The user of the kinds with `lan`, unless a kind sets its own. The module makes it, in the group `switchboard-runner`. |
 | `runner.remote.kinds.<name>` | None | `user`, `memoryMax`, `tasksMax`, `server`, `sidecars` and `sharedTmp`, as in gateway.md, section 16 |
-| `runner.remote.firewall` | `true` | With nftables, the units' users cannot connect to the gateway's port |
+| `runner.remote.kinds.<name>.lan` | `false` | The kind's servers may reach the local network, each port of this host, and any DNS server |
+| `runner.remote.firewall` | `true` | The units' users cannot connect to the gateway's port, and the kinds without `lan` cannot reach the local network. It needs nftables or the NixOS firewall. |
 
 The runner opens no port. It loads the token and the CA file as systemd credentials. Its units are in `switchboard.slice`, with the limits of `runner.slice`. The build checks the runner's config with `switchboard remote-runner -check`.
 
-The firewall rule needs `networking.nftables.enable`. Without it, the module gives a warning. The rule rejects each connection to the gateway's port from the users of the kinds. Thus a session's server cannot speak to the gateway in the runner's place.
+The firewall rejects each connection to the gateway's port from the users of the kinds. Thus a session's server cannot speak to the gateway in the runner's place. With nftables, the rules are in the table `switchboard-runner`. Else they are in a chain of the NixOS firewall with that name. With neither, the build fails until you set `runner.remote.firewall = false`.
+
+The runner's host does not know which kinds read the web: only the gateway's config says it. So no kind of a remote runner can reach the local network, unless you set its `lan`. The rules are those of "Kinds that read the web" in section 4, with the same `runner.localNetworks` and `runner.nameservers`. Such a kind runs as the user `switchboard-web`.
 
 ### 4.2 A browser kind from the preset
 

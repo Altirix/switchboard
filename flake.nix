@@ -54,6 +54,11 @@
           inherit pkgs;
           module = self.nixosModules.default;
         };
+        vm-browser-remote = import ./nix/tests/vm-browser.nix {
+          inherit pkgs;
+          module = self.nixosModules.default;
+          remote = true;
+        };
       });
 
       # Go and make at the versions of nixpkgs. The other tools come from tools/go.mod (`make help`).
