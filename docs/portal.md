@@ -829,7 +829,7 @@ end without push." No codes alone. The full error is in a "Details" fold.
 | PO5 | Push notifications to the phone for needs-you items, or only the monitoring alerts? | Monitoring alerts only, at first. |
 | PO6 | Should the owner be able to send a message to a session (a notice) from Session details? | Yes, queued as a notice for its next call. |
 | PO7 | One portal for all hosts at one address, or one per host? | One, served by the hub, which reads its peers' API (design.md 12.7). |
-| PO8 | Show tool arguments at all, given the agentgateway logs already hold them? | Yes, behind the toggle, for the last 50 calls only. |
+| PO8 | Show tool arguments at all, given the gateway's call log already holds them? | Yes, behind the toggle, for the last 50 calls only. |
 | PO9 | Are the dark tokens of section 9 right? | Checked on four dark boards. Other screens are covered by the token checks, not boards. |
 | PO11 | Which host runs the hub? | kicad: it may reach the other hosts, and rea has no egress. A host with untrusted pages (tools) should not hold the peer tokens. |
 | PO12 | Are the size limits right (300 files or 20,000 lines inline, 400 lines per file, 20 open files, 50 rows a page)? | Start with these. They are module options, so they can change without a code change. |

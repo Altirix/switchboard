@@ -1103,8 +1103,10 @@ The actor of a client is `client:<name>`. The agent chooses the name, so the pre
 With `X-MCP-Client` from the edge, the name is the token's name. Without it, the agent chooses the name.
 
 Logged: session start, bind, claim, release, break, end (reason), push result, upload, delete, download, tag change,
-role change, drain, change request and resolution, any rejected claim check, any gate refusal. Tool arguments are not
-logged here. The edge's agentgateway already logs full tool calls.
+role change, drain, change request and resolution, any rejected claim check, any gate refusal. Tool calls are not
+in the audit. The gateway writes each one to its log, with the first 2 KiB of the arguments (0.10). An edge that proxies
+the projects as plain HTTP sees no tool calls, so its log cannot replace this one. See
+[gateway.md](gateway.md), section 12.4.
 
 ### 12.5 Endpoints page: read-only, built on the monitoring stack
 

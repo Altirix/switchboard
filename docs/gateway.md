@@ -110,6 +110,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `maxSessionsPerClient` | None | The live sessions that one client, named by the edge, can hold in all projects. See section 12.1. |
 | `sessionsPerClientBy` | `client` | `client` or `user`. With `user`, `maxSessionsPerClient` counts the sessions of a token's user, in all scopes. See section 10.4. |
 | `scopes` | `optional` | `optional` or `required`. With `required`, each request needs a scope from the edge that holds its project. See section 10.4. |
+| `callLog` | `full` | `full`, `no-arguments` or `off`. What the log holds of each tool call. See section 12.4. |
 | `stateDir` | Required | An absolute path. It holds projects, caches and session directories. |
 | `allowedOrigins` | None | Browser origins that may call the gateway. A request without an `Origin` header is always allowed. |
 | `maxBody` | 4 MiB | The largest request body, in bytes |
@@ -1341,6 +1342,37 @@ The relay long-polls the events for 25 seconds at a time. So a live relay calls 
 Each remote runner runs at least one kind. While a runner is away, a new session of its kinds cannot start. So `runners` is a check, not a warning. A runner within its reconnect grace also fails `runners`. Its sessions wait for it, but a new session of its kinds is refused until it is back. A gateway that has just started fails `runners` until each runner connects.
 
 The hub's Hosts page shows "Not ready" and the failed checks for each host that is not ready. It shows "Warning" and the failed warnings, such as `relay`. A host that drains shows "Draining" only. `GET /api/v1/host` gives the result in `ready`, with the reasons. A gateway older than 0.5 gives no `ready`.
+
+### 12.4 The call log
+
+The gateway writes one line to its log for each `tools/call`, when the call ends. The journal keeps the line after the session is gone. The session's page in the portal shows only the last 50 calls of a live session.
+
+| Field | Value |
+|---|---|
+| `msg` | `tool call` |
+| `actor` | `scope:<name>` or `client:<name>`, as in the audit |
+| `user` | The user of an OAuth token, or empty |
+| `project`, `endpoint`, `session` | Where the call ran. `session` is the handle, which does not open the session. |
+| `tool` | The name of the tool, also of the gateway's own tools |
+| `result` | `ok`, `error` when the tool gave an error, or `failed` when the call gave a JSON-RPC error |
+| `detail` | The message of a failed call |
+| `seconds`, `size` | The time of the call, and the size of its result in bytes |
+| `arguments` | The first 2 KiB of the arguments. A character that is not printable, such as a line break, is a space. |
+| `argumentsSize` | The size of the whole arguments, in bytes. Above 2048, the line does not have all of them. |
+
+Read the calls of today with their arguments:
+
+```bash
+journalctl -u switchboard-gateway --since today -o cat | jq 'select(.msg == "tool call")'
+```
+
+The line never holds the result of a tool. Arguments can hold file text, shell commands and secrets that an agent typed. The log keeps them as long as the journal does, and so does each place that the journal goes to. Set `callLog` to `no-arguments` to leave them out, or to `off` for no lines.
+
+Limits of the call log:
+
+- A call that still runs when the gateway crashes has no line.
+- Only calls through the gateway have a line. A program that an agent starts in its session can do more than the calls show.
+- Root on the gateway's host can write false lines. Send the journal to another host to keep the lines that are already written.
 
 ## 13. Crash recovery
 

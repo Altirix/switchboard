@@ -70,18 +70,20 @@ func (s *Session) request(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 	case "tools/call":
 		start := s.srv.opt.Now()
 		reply := s.call(ctx, m)
-		s.recordCall(callOf(m, reply, start, s.srv.opt.Now()))
+		c := callOf(m, reply, start, s.srv.opt.Now())
+		s.recordCall(c)
+		s.logCall(c)
 		return s.withNotices(reply)
 	}
 	return s.forward(ctx, m, nil)
 }
 
-// callOf describes a tools/call and its reply for the portal.
+// callOf describes a tools/call and its reply for the portal and the call log.
 func callOf(m, reply jsonrpc.Message, start, end time.Time) Call {
 	name, args, _ := callParams(m.Params)
 	c := Call{
 		Time: start.UTC(), Tool: bounded(name, maxTool), Duration: end.Sub(start), Size: len(reply.Result), Result: "ok",
-		Args: bounded(string(args), maxArgs),
+		Args: bounded(string(args), maxArgs), ArgsSize: len(args),
 	}
 	if reply.Error != nil {
 		c.Result, c.Detail = "failed", bounded(reply.Error.Message, maxDetail)
