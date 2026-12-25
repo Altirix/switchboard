@@ -844,49 +844,97 @@ For each agent request, the edge asks the hub with a subrequest. It sends the ke
 | 200, with `X-Switchboard-Scope: <name>` | The scope opens the path: `<prefix>/<project>/` and below for each project, or a path of a granted profile. Thus a project's endpoints (`<prefix>/<project>/<endpoint>/mcp`, section 3.2) open with it. |
 | 401 | No key, or a key that the hub does not know. The answer is the same for each path, so it does not tell whether a project exists. |
 | 403 | A good key on a path that its scope does not open. A path with a `.` or `..` part, a `//` or a bad escape is refused too. So is a backslash, a NUL or a `#`. |
-| 429 | More than 200 failed checks at once, then more than 20 each second. A good key is never limited. A token that was good in the last hour is not either. During a flood, a new token can get 429 before the hub asks the provider. The client then tries again. nginx turns 429 into 500. |
+| 429 | More than 200 failed checks at once, then more than 20 each second. A good key is never limited. A token that was good in the last hour is not either. During a flood, a new token can get 429 before the hub asks the provider. The client then tries again. |
 
 The prefix of the hub's own host is the path of its `portal.mcpBase`, or `/<host>` without one. The prefix of a peer comes from the hub's config: `portal.peers.<host>.prefix`, or `/<host>`. A host added on the Hosts page has `/<host>`. The hub does not use the `mcpBase` that a peer reports. A peer runs hostile samples, and could claim any path behind the edge. The hub also does not trust a peer's project names alone. Some paths are held by another host's project, or by the fixed start of a profile's path. A peer's project does not open such a path, and a path that holds one. The hub's own projects and profiles win. The check finds the scope by a map read of the key's SHA-256. It starts no session and writes no file.
 
 The check is on the portal listener. The edge can already reach it, and the scopes are on the hub. MCP traffic still goes to each host's own gateway.
 
-An nginx example. It caches each answer for 30 seconds, by key and path. Thus a new key or a removed scope stops the old key within 30 seconds.
+This is an nginx example. The first part goes in `http`, the second part in the `server` of the MCP site.
 
 ```nginx
-proxy_cache_path /run/nginx/scope keys_zone=scope:1m max_size=10m inactive=1m;
+map $sb_status $sb_challenge {
+    default "";
+    401     'Bearer scope="sb"';
+}
+```
 
+```nginx
 location /lab/ {
     auth_request /_scope;
-    auth_request_set $scope $upstream_http_x_switchboard_scope;
+    auth_request_set $sb_status $upstream_status;
+    auth_request_set $sb_scope $upstream_http_x_switchboard_scope;
     auth_request_set $sb_user $upstream_http_x_switchboard_user;
-    proxy_set_header X-Switchboard-Scope $scope;
+    error_page 403 = @refused;
+    error_page 500 = @check_failed;
+
+    proxy_set_header X-Switchboard-Scope $sb_scope;
     proxy_set_header X-Switchboard-User $sb_user;
     proxy_set_header Authorization "";
+    proxy_buffering off;
+    proxy_read_timeout 1h;
     proxy_pass http://192.0.2.10:8411/;
 }
 
 location = /_scope {
     internal;
     proxy_pass http://192.0.2.10:8413/_scope/check;
+    proxy_method GET;
     proxy_pass_request_body off;
-    proxy_set_header Content-Length "";
+    proxy_pass_request_headers off;
+    proxy_set_header Authorization $http_authorization;
     proxy_set_header X-Original-URI $request_uri;
-    proxy_cache scope;
-    proxy_cache_key "$http_authorization $request_uri";
-    proxy_cache_valid 200 401 403 30s;
+    proxy_intercept_errors on;
+    error_page 401 =418 /_none;
+}
+
+location = /_none {
+    internal;
+    return 418;
+}
+
+location @refused {
+    internal;
+    default_type application/json;
+    return 403 '{"error":"no scope of yours opens this path, or the token must name one scope"}';
+}
+
+location @check_failed {
+    internal;
+    default_type application/json;
+    add_header WWW-Authenticate $sb_challenge always;
+    if ($sb_status = 401) {
+        return 401 '{"error":"sign in"}';
+    }
+    if ($sb_status = 429) {
+        return 429 '{"error":"too many failed checks"}';
+    }
+    return 503 '{"error":"the check gave no answer"}';
 }
 ```
 
-Set the edge's own `proxy_set_header X-Switchboard-Scope` on each MCP location, so that an agent cannot send its own.
-Do the same for `X-Switchboard-User`. The check sends it empty for a key, so the edge replaces an agent's own copy.
-Without it, an agent with a key can name any user in the audit. It can also fill another user's session limit.
+Set `X-Switchboard-Scope` and `X-Switchboard-User` on each MCP location, so that an agent cannot send its own.
+The check sends the user empty for a key, and nginx then sends no user at all.
+Without this line, an agent with a key can name any user in the audit. It can also fill another user's session limit.
 This one path serves keys and OAuth tokens. It needs no secret.
 
 | Part of the example | Why |
 |---|---|
 | `proxy_set_header Authorization ""` | A key or a token can open projects of other hosts too. Without this line, each peer and each server of a profile gets it, and a peer runs hostile samples. The gateway does not need it. |
-| `proxy_cache_key` | It must hold each header that the check reads. With another `portal.keyHeader`, such as `X-Key`, add `$http_x_key` to it and clear `X-Key` on each MCP location. Else a request with no key gets the cached answer of a good key. |
-| `proxy_cache_path` | nginx writes the cache key, with the key or the token in it, to the cache files in clear text. Use a folder in memory, such as one below `/run`, that only nginx can read. |
+| `@check_failed` | `auth_request` knows only 2xx, 401 and 403. It turns each other answer into 500. This location gives the client the 401, 429 or 503 of the check again. A hub that is down gives 503. |
+| `error_page 401 =418 /_none` | Without it, nginx copies the `WWW-Authenticate` of the hub to the client. The client then gets two when the edge sets its own. |
+| `$sb_challenge` | The answer that starts a sign-in. An edge for OAuth clients adds `resource_metadata` with the address of its metadata here (RFC 9728). |
+| `@refused` | nginx does not pass on the hub's own text of a 403. This location gives a short one, in place of nginx's HTML page. |
+| `proxy_pass_request_headers off` | The check gets only the headers that it reads. With another `portal.keyHeader`, such as `X-Key`, send `X-Key $http_x_key` to the check too. Then clear `X-Key` on each MCP location. |
+| `proxy_buffering off` | The event streams of a session reach the client at once. |
+
+The example has no cache, so a new key or a removed scope stops the old key at once. The check reads only memory
+for a key. When you add a cache, its key must hold each header that the check reads, and the path. Else a request
+with no key gets the cached answer of a good key. nginx also writes that key, with the token in it, to its cache
+files in clear text. Use a folder in memory that only nginx can read.
+
+`make extauthz` runs this example with nginx, a stub identity provider and a stub upstream. It reads the example
+from this page. CI runs it for each pull request.
 
 #### An OAuth token in place of a key
 
@@ -924,7 +972,7 @@ The check reads no user from a header, so an agent cannot name one.
 | 401, with `WWW-Authenticate: Bearer scope="sb"` | The token is not valid, is for another client, or does not hold `sb`. A key of an `oauthOnly` scope gets 401 too. |
 | 403 | No scope of the user opens the path, or the token names more than one `sb:<name>`. |
 | 403 | The token names no `sb:<name>`, and the user's scopes together mix web reading with data or git. |
-| 503 | The provider gave no answer in 5 seconds, or an answer that the hub cannot read. The gateway's log has the reason. nginx turns it into 500. Keys still work. |
+| 503 | The provider gave no answer in 5 seconds, or an answer that the hub cannot read. The gateway's log has the reason. Keys still work. |
 
 Each request has one scope only. But a token that names no scope reaches each scope of its user, one for each request.
 So one agent could read the web with one request and reach your data with the next. Thus the rule of scopes also
@@ -955,8 +1003,7 @@ By default the HTTP protocol sends only `Authorization` to the check, which is w
 `includeResponseHeaders` then replaces an agent's own copies. agentgateway 1.8.1 runs `requestHeaderModifier` after
 `extAuthz`. So it can remove `Authorization`, which else reaches each server with the key or the token in it. Do not
 remove the two `X-Switchboard` headers with it: the scope from the check goes too, and the gateway refuses each request.
-`make extauthz` runs this setup with agentgateway 1.8.1, a stub identity provider and a stub upstream. CI runs it for
-each pull request.
+`make extauthz` runs this setup too, with agentgateway 1.8.1.
 
 #### The gateway's own check
 

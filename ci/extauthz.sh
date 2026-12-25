@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-# make extauthz: fetch the pinned agentgateway release, check its SHA-256, then run ci/cmd/extauthz with it
-# (docs/gateway.md, section 10.4). The binary stays in coverage/agentgateway-<version> for the next run.
+# make extauthz: run ci/cmd/extauthz with nginx, then fetch the pinned agentgateway release, check its SHA-256, and run it
+# with that too (docs/gateway.md, section 10.4). The agentgateway binary stays in coverage/agentgateway-<version> for the next run.
 set -euo pipefail
 
 version="${AGENTGATEWAY_VERSION:?}"
 sum="${AGENTGATEWAY_SHA256:?}"
 go="${GO:-go}"
 bin="coverage/agentgateway-${version}"
+
+if ! nginx="$(PATH="$PATH:/usr/sbin" command -v "${NGINX:-nginx}")"; then
+	echo "extauthz: no nginx: install it, or set NGINX" >&2
+	exit 1
+fi
+"$go" run ./ci/cmd/extauthz -nginx "$nginx"
 
 if [ ! -x "$bin" ] || ! echo "$sum  $bin" | sha256sum -c --quiet -; then
 	mkdir -p coverage

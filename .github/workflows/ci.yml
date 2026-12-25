@@ -349,7 +349,7 @@ jobs:
       - name: Short load run
         run: make load | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # The hub's scope check behind a real agentgateway with its extAuthz policy and a signed token, as in
+  # The hub's scope check behind the nginx of the runner image and behind a real agentgateway, with the examples of
   # docs/gateway.md, section 10.4. It fails when a scope or a user is wrong, or a forged header gets through.
   extauthz:
     if: ${{ (github.event_name != 'push' || github.ref == 'refs/heads/main') && !github.event.pull_request.draft }}
@@ -360,7 +360,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - name: The scope check behind agentgateway
+      - name: The scope check behind nginx and agentgateway
         run: make extauthz
 
   # ---- release tier: the full slow checks ------------------------------------------------------------------------

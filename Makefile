@@ -191,7 +191,7 @@ badges: ## The README badge files from the last test and mutation runs, in cover
 	@$(GO) run ./ci/cmd/badges coverage/badges -coverage $(COVER) -mutation coverage/mutation.json \
 		-lighthouse ci/e2e/reports/lighthouse/manifest.json
 
-extauthz: ## The hub's scope check behind the pinned agentgateway, with a stub identity provider (docs/gateway.md, section 10.4).
+extauthz: ## The hub's scope check behind nginx (NGINX, or nginx on the PATH) and the pinned agentgateway (docs/gateway.md, section 10.4).
 	GO="$(GO)" AGENTGATEWAY_VERSION=$(AGENTGATEWAY_VERSION) AGENTGATEWAY_SHA256=$(AGENTGATEWAY_SHA256) ci/extauthz.sh
 
 fuzz: ## Every fuzz target, or FUZZ_TARGET only, for FUZZTIME.

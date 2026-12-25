@@ -148,7 +148,7 @@ A draft pull request runs no job of its own. Its pushes get the dev tier. Mark i
 | `quick-stress` | pr | `make stress-changed BASE=HEAD^1 STRESS=3` in two jobs: the changed packages six times in all |
 | `quick-fuzz` | pr | `make fuzz-changed BASE=HEAD^1 FUZZTIME=10s`: each fuzz target of the changed packages for ten seconds |
 | `quick-load` | pr | `make load`: the load run of section 12 for its short default time |
-| `extauthz` | pr, release | `make extauthz`: the hub's scope check behind the pinned agentgateway release, with a stub identity provider. It fails when a scope or a user is wrong, or a forged header gets through. |
+| `extauthz` | pr, release | `make extauthz`: the hub's scope check behind nginx, with the example of the gateway guide, and behind the pinned agentgateway release. The identity provider is a stub. It fails when a scope or a user is wrong, or a forged header gets through. |
 
 The release tier also runs the full slow checks of section 9. The `quick-` jobs are short runs of these slow checks. They find plain faults early. The release tier does not run the `quick-` jobs. A pull request into a release branch merges when its pr tier passes. The pull request of a release branch into `main` runs the release tier.
 

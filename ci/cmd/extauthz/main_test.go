@@ -13,18 +13,19 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/Altirix/switchboard/internal/guard"
 	"github.com/Altirix/switchboard/internal/testcmd"
 )
 
 func TestMain(m *testing.M) {
 	testcmd.Main(testcmd.Commands{
 		"agentgateway": fakeGateway(false), "agentgateway-leaky": fakeGateway(true), "agentgateway-broken": brokenGateway,
+		"nginx": fakeNginx,
 	})
 	os.Exit(m.Run())
 }
@@ -37,7 +38,7 @@ func TestEveryCasePassesBehindAGoodEdge(t *testing.T) {
 	testcmd.Link(t, bin)
 	var out bytes.Buffer
 
-	err := run(t.Context(), bin, &out)
+	err := run(t.Context(), agentgatewayEdge(bin), &out)
 	if err != nil {
 		t.Fatalf("run: %v\n%s", err, out.String())
 	}
@@ -53,10 +54,10 @@ func TestALeakyEdgeFails(t *testing.T) {
 	testcmd.Link(t, bin)
 	var out bytes.Buffer
 
-	err := run(t.Context(), bin, &out)
+	err := run(t.Context(), agentgatewayEdge(bin), &out)
 
-	if err == nil || !strings.Contains(err.Error(), "2 cases failed") {
-		t.Fatalf("run: %v, want 2 cases failed\n%s", err, out.String())
+	if err == nil || !strings.Contains(err.Error(), "3 cases failed") {
+		t.Fatalf("run: %v, want 3 cases failed\n%s", err, out.String())
 	}
 	if !strings.Contains(out.String(), "FAIL: forged headers are replaced") ||
 		!strings.Contains(out.String(), "FAIL: alice opens her scope: the token reached the upstream") || !strings.Contains(out.String(), "leaky edge") {
@@ -69,7 +70,7 @@ func TestAnEdgeThatDoesNotStartFails(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 
-	err := run(ctx, filepath.Join(t.TempDir(), "missing"), io.Discard)
+	err := run(ctx, agentgatewayEdge(filepath.Join(t.TempDir(), "missing")), io.Discard)
 
 	if err == nil {
 		t.Fatal("run with no binary gave no error")
@@ -84,7 +85,7 @@ func TestAnEdgeThatIsNeverReadyFailsWithItsLog(t *testing.T) {
 	defer cancel()
 	var out bytes.Buffer
 
-	err := run(ctx, bin, &out)
+	err := run(ctx, agentgatewayEdge(bin), &out)
 
 	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(out.String(), "bad config") {
 		t.Errorf("run: %v, output %q, want a timeout and the edge's log", err, out.String())
@@ -129,19 +130,39 @@ func fakeGateway(leaky bool) testcmd.Func {
 		if leaky {
 			_, _ = fmt.Fprintln(os.Stderr, "leaky edge")
 		}
-		// The edge listens before the readiness address answers, so no case comes too early.
-		ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(cfg["bindAddress"], cfg["port"]))
-		if err != nil {
-			_, _ = fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		ready := &http.Server{ReadHeaderTimeout: time.Second, Addr: cfg["readinessAddr"], Handler: http.HandlerFunc(
-			func(http.ResponseWriter, *http.Request) {})}
-		go func() { _ = ready.ListenAndServe() }()
-		edge := &http.Server{ReadHeaderTimeout: time.Second, Handler: edgeHandler(cfg, leaky)}
-		_, _ = fmt.Fprintln(os.Stderr, edge.Serve(ln))
+		return serveEdge(net.JoinHostPort(cfg["bindAddress"], cfg["port"]), cfg["readinessAddr"], cfg, leaky)
+	}
+}
+
+// serveEdge serves the fake edge until it is killed. It listens before the readiness address answers, so no case comes
+// too early.
+func serveEdge(addr, readiness string, cfg map[string]string, leaky bool) int {
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	ready := &http.Server{ReadHeaderTimeout: time.Second, Addr: readiness, Handler: http.HandlerFunc(
+		func(http.ResponseWriter, *http.Request) {})}
+	go func() { _ = ready.ListenAndServe() }()
+	edge := &http.Server{ReadHeaderTimeout: time.Second, Handler: edgeHandler(cfg, leaky)}
+	_, _ = fmt.Fprintln(os.Stderr, edge.Serve(ln))
+	return 1
+}
+
+// fakeNginx is a small nginx for the config that nginxConfig writes: it finds the addresses in it.
+func fakeNginx(args []string) int {
+	b, err := readFile(args[len(args)-1])
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	addrs := regexp.MustCompile(`127\.[0-9.]+:[0-9]+`).FindAllString(string(b), -1)
+	if len(addrs) != 4 {
+		_, _ = fmt.Fprintln(os.Stderr, "want 4 addresses, got", addrs)
+		return 1
+	}
+	return serveEdge(addrs[1], addrs[0], map[string]string{"host": addrs[2], "checkHost": addrs[3]}, false)
 }
 
 // readConfig takes the values that the fake needs from the config, by key. The two host keys are extAuthz and backend.
@@ -171,11 +192,12 @@ func edgeHandler(cfg map[string]string, leaky bool) http.HandlerFunc {
 		check.Header["Authorization"] = r.Header["Authorization"]
 		resp, err := http.DefaultClient.Do(check)
 		if err != nil {
-			w.WriteHeader(http.StatusBadGateway)
+			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
 		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
+			w.Header()["Www-Authenticate"] = resp.Header["Www-Authenticate"]
 			w.WriteHeader(resp.StatusCode)
 			return
 		}
@@ -197,25 +219,10 @@ func edgeHandler(cfg map[string]string, leaky bool) http.HandlerFunc {
 	}
 }
 
-// readFile reads a file that run wrote in its folder.
-func readFile(path string) ([]byte, error) {
-	root, err := os.OpenRoot(filepath.Dir(path))
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = root.Close() }()
-	f, err := root.Open(filepath.Base(path))
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	return guard.ReadAll(f, 64<<10)
-}
-
 func TestMainWithNoBinaryShowsTheUsage(t *testing.T) {
 	t.Parallel()
 
-	for _, args := range [][]string{nil, {"-nope"}} {
+	for _, args := range [][]string{nil, {"-nope"}, {"-nginx", "a", "-agentgateway", "b"}} {
 		if code := mainCode(args); code != 2 {
 			t.Errorf("mainCode(%q) = %d, want 2", args, code)
 		}
@@ -237,6 +244,58 @@ func TestMainGivesTheResultOfTheRun(t *testing.T) {
 	}
 }
 
+// example is a page with the two nginx blocks that fakeNginx reads.
+const example = "```nginx\nmap a b {}\n```\n```nginx\nproxy_pass http://192.0.2.10:8411/;\n" +
+	"proxy_pass http://192.0.2.10:8413/_scope/check;\n```\n"
+
+func TestMainRunsTheNginxExampleOfThePage(t *testing.T) {
+	t.Parallel()
+	bin := filepath.Join(t.TempDir(), "nginx")
+	testcmd.Link(t, bin)
+	page := filepath.Join(t.TempDir(), "page.md")
+	if err := os.WriteFile(page, []byte(example), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := mainCode([]string{"-nginx", bin, "-docs", page}); code != 0 {
+		t.Errorf("mainCode with nginx = %d, want 0", code)
+	}
+}
+
+func TestMainFailsWithoutTheNginxExample(t *testing.T) {
+	t.Parallel()
+	page := filepath.Join(t.TempDir(), "page.md")
+	if err := os.WriteFile(page, []byte("no example"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, docs := range []string{page, page + ".missing"} {
+		if code := mainCode([]string{"-nginx", "nginx", "-docs", docs}); code != 1 {
+			t.Errorf("mainCode with the page %s = %d, want 1", docs, code)
+		}
+	}
+}
+
+// TestNoDecisionFindsPlainNginx runs the checks against an edge that turns each answer it does not know into 500.
+func TestNoDecisionFindsPlainNginx(t *testing.T) {
+	t.Parallel()
+	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer edge.Close()
+
+	fails := noDecision(t.Context(), edge.URL, func() {})
+
+	want := []string{
+		"the provider is broken: status 500, <nil>, want 503",
+		"too many failed checks: status 500, <nil>, want 429",
+		"the hub is down: status 500, <nil>, want 503",
+	}
+	if !slices.Equal(fails, want) {
+		t.Errorf("noDecision gave\n%s\nwant\n%s", strings.Join(fails, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 // TestCasesFindAnEdgeThatChecksNothing runs the cases against an edge that passes each request with a token, and
 // refuses the rest after the upstream saw it.
 func TestCasesFindAnEdgeThatChecksNothing(t *testing.T) {
@@ -250,11 +309,12 @@ func TestCasesFindAnEdgeThatChecksNothing(t *testing.T) {
 	}))
 	defer edge.Close()
 
-	fails := cases(t.Context(), edge.URL, rec)
+	fails := cases(t.Context(), edge.URL, "key", rec)
 
 	want := []string{
 		`alice opens her scope: upstream got scope [] user [], want "s" "alice"`,
 		`forged headers are replaced: upstream got scope ["t"] user ["mallory"], want "s" "alice"`,
+		`a key opens its scope and names no user: upstream got scope ["t"] user ["mallory"], want "s" ""`,
 		"alice cannot open bob's project: status 200, want 403",
 		"no token: the request reached the upstream",
 		"a token without sb: status 200, want 401",
