@@ -21,57 +21,63 @@ in
 pkgs.testers.runNixOSTest {
   name = "switchboard-edge";
 
-  nodes.tools = server;
-  nodes.other = server;
+  nodes = {
+    tools = server;
+    other = server;
 
-  nodes.edge =
-    { nodes, ... }:
-    {
-      imports = [ module ];
+    edge =
+      { nodes, ... }:
+      {
+        imports = [ module ];
 
-      services.switchboard.edge = {
-        enable = true;
-        sockets = {
-          mcp.group = "nginx";
-          probe = {
-            group = "probe";
-            client = "probe";
-          };
-        };
-        allowedAddresses = [ nodes.tools.networking.primaryIPAddress ];
-        settings = {
-          metrics = "127.0.0.1:15020";
-          servers = {
-            tools = {
-              url = "http://tools:8090/mcp";
-              deny = [ "wipe" ];
+        services.switchboard.edge = {
+          enable = true;
+          sockets = {
+            mcp.group = "nginx";
+            probe = {
+              group = "probe";
+              client = "probe";
             };
-            other.url = "http://other:8090/mcp";
           };
-          paths = {
-            "/tools/mcp".servers = [ "tools" ];
-            "/other/mcp".servers = [ "other" ];
+          allowedAddresses = [ nodes.tools.networking.primaryIPAddress ];
+          settings = {
+            metrics = "127.0.0.1:15020";
+            servers = {
+              tools = {
+                url = "http://tools:8090/mcp";
+                deny = [ "wipe" ];
+              };
+              other.url = "http://other:8090/mcp";
+            };
+            paths = {
+              "/tools/mcp".servers = [ "tools" ];
+              "/other/mcp".servers = [ "other" ];
+            };
           };
         };
-      };
 
-      services.nginx = {
-        enable = true;
-        virtualHosts.mcp.locations."/" = {
-          proxyPass = "http://unix:/run/switchboard-edge/mcp.sock";
-          extraConfig = "proxy_set_header X-MCP-Client alice;";
+        services.nginx = {
+          enable = true;
+          virtualHosts.mcp.locations."/" = {
+            proxyPass = "http://unix:/run/switchboard-edge/mcp.sock";
+            extraConfig = "proxy_set_header X-MCP-Client alice;";
+          };
         };
-      };
 
-      users.groups.probe = { };
-      users.users.probe = {
-        isSystemUser = true;
-        group = "probe";
-      };
-      users.users.stranger.isNormalUser = true;
+        users = {
+          groups.probe = { };
+          users = {
+            probe = {
+              isSystemUser = true;
+              group = "probe";
+            };
+            stranger.isNormalUser = true;
+          };
+        };
 
-      environment.systemPackages = [ pkgs.curl ];
-    };
+        environment.systemPackages = [ pkgs.curl ];
+      };
+  };
 
   testScript = builtins.readFile ./vm-edge.py;
 }
