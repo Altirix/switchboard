@@ -1,8 +1,14 @@
-# The script of the browser smoke test (nix/tests/vm-browser.nix). `machine` and `start_all` come from the NixOS test
-# driver.
+# The script of the browser smoke test (nix/tests/vm-browser.nix). `machine`, `website` and `start_all` come from
+# the NixOS test driver. vm-browser.nix sets REMOTE, and `host`: the machine that runs the browser.
 import json
 import shlex
 
+# The runner's service, its table or chain in the firewall, and the group of its units.
+RUNNER, CHAIN, GROUP = (
+    ("switchboard-remote-runner.service", "switchboard-runner", "switchboard-runner")
+    if REMOTE
+    else ("switchboard-runner.service", "switchboard-units", "switchboard-units")
+)
 GATEWAY = "http://127.0.0.1:8411"
 PORTAL = "http://127.0.0.1:8413"
 HEADERS = "-H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream'"
@@ -80,11 +86,11 @@ start_all()
 
 with subtest("the gateway and the page start"):
     machine.wait_for_unit("switchboard-gateway.service")
-    machine.wait_for_unit("switchboard-runner.service")
+    host.wait_for_unit(RUNNER)
     machine.wait_for_open_port(8411)
     machine.wait_for_open_port(8413)
-    machine.wait_for_open_port(8099)
-    machine.wait_for_open_port(40099)
+    host.wait_for_open_port(8099)
+    host.wait_for_open_port(40099)
     website.wait_for_open_port(8099)
     website.wait_for_open_port(53)
     portal("POST", "/api/v1/projects", {"name": "web", "kind": "playwright"})
@@ -104,43 +110,46 @@ lan6 = "[fd00::2]"
 
 def check_firewall():
     """Checks what the browser, and the user of the units, can reach."""
-    machine.succeed("ip addr replace fd00::1/64 dev eth1 nodad")
+    host.succeed("ip addr replace fd00::1/64 dev eth1 nodad")
     website.succeed("ip addr replace fd00::2/64 dev eth1 nodad")
     own = [f"{address}:{port}" for address in ["127.0.0.1", "[::1]", "203.0.113.1"] for port in [8099, 40099]]
     for address in [f"{lan}:8099", f"{lan6}:8099", *own]:
         # The page is there for another user of the host, but not for the browser.
-        machine.succeed(f"curl -sfg -m 10 -o /dev/null http://{address}/")
+        host.succeed(f"curl -sfg -m 10 -o /dev/null http://{address}/")
         text, failed = navigate(mcp, sid, f"http://{address}/")
         assert failed and "net::ERR_" in text, (address, text)
     # The name shows that the browser still has the host's DNS server.
     text, failed = navigate(mcp, sid, "http://smoke.test:8099/")
     assert not failed and "Switchboard smoke" in text, text
     for user in ["switchboard-server", "switchboard-web"]:
-        unit_user = f"setpriv --reuid={user} --regid=switchboard-units --clear-groups"
-        for port in [8411, 8413]:
-            machine.fail(f"{unit_user} curl -s -m 5 -o /dev/null http://127.0.0.1:{port}/")
-    web_user = "setpriv --reuid=switchboard-web --regid=switchboard-units --clear-groups"
+        unit_user = f"setpriv --reuid={user} --regid={GROUP} --clear-groups"
+        for address in ["machine:8403"] if REMOTE else ["127.0.0.1:8411", "127.0.0.1:8413"]:
+            # curl exits with 7 when it cannot connect. The runners' port closes a connection that is no runner's.
+            dial = f"curl -s -m 5 -o /dev/null http://{address}/ || rc=$?"
+            host.succeed(f"rc=0; {dial}; test $rc -ne 7")
+            host.succeed(f"rc=0; {unit_user} {dial}; test $rc -eq 7")
+    web_user = f"setpriv --reuid=switchboard-web --regid={GROUP} --clear-groups"
     for proto in ["+notcp", "+tcp"]:
         dig = f"dig {proto} +short +tries=1 +time=5 smoke.test"
-        assert machine.succeed(f"{web_user} {dig} @{lan}").strip() == "203.0.113.2", proto
+        assert host.succeed(f"{web_user} {dig} @{lan}").strip() == "203.0.113.2", proto
         # The same server on another address answers another user of the host only.
         for server in ["203.0.113.2", "fd00::2"]:
-            assert machine.succeed(f"{dig} @{server}").strip() == "203.0.113.2", (proto, server)
-            machine.fail(f"{web_user} {dig} @{server}")
+            assert host.succeed(f"{dig} @{server}").strip() == "203.0.113.2", (proto, server)
+            host.fail(f"{web_user} {dig} @{server}")
 
 
 with subtest("the browser cannot reach the local network or this host"):
     check_firewall()
     unit = f"switchboard-{sid.split('.')[0].lower()}.service"
-    assert machine.succeed(f"systemctl show -p User --value {unit}").strip() == "switchboard-web"
+    assert host.succeed(f"systemctl show -p User --value {unit}").strip() == "switchboard-web"
 
 with subtest("the same with nftables"):
-    machine.fail("nft list table inet switchboard-units")
-    machine.succeed("/run/current-system/specialisation/nftables/bin/switch-to-configuration test")
-    machine.wait_for_unit("nftables.service")
-    machine.succeed("nft list table inet switchboard-units | grep -q skuid")
+    host.fail(f"nft list table inet {CHAIN}")
+    host.succeed("/run/current-system/specialisation/nftables/bin/switch-to-configuration test")
+    host.wait_for_unit("nftables.service")
+    host.succeed(f"nft list table inet {CHAIN} | grep -q skuid")
     # The rules of iptables are gone, so the checks show what those of nftables do.
-    machine.fail("nft list ruleset | grep -q 'chain switchboard-units'")
+    host.fail(f"nft list ruleset | grep -q 'chain {CHAIN}'")
     check_firewall()
 
 with subtest("the portal passes the session's display WebSocket on"):
@@ -157,5 +166,5 @@ with subtest("the portal passes the session's display WebSocket on"):
 
 with subtest("the display takes no client without the session's cookie"):
     # Xvnc has no TCP port and no abstract socket.
-    machine.fail("ss -lx | grep -q '@/tmp/.X11-unix'")
-    machine.fail("ss -ltn | grep -q ':60[0-9][0-9] '")
+    host.fail("ss -lx | grep -q '@/tmp/.X11-unix'")
+    host.fail("ss -ltn | grep -q ':60[0-9][0-9] '")
