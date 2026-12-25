@@ -124,6 +124,14 @@ let
       secretFile = "/run/secrets/relay";
       settings.gateway = "http://127.0.0.1:8412";
     };
+    edge = {
+      enable = true;
+      sockets.mcp.group = "nginx";
+      settings = {
+        servers.time.url = "http://192.0.2.1:8090/mcp";
+        paths."/time/mcp".servers = [ "time" ];
+      };
+    };
   };
 
   # A gateway with a remote runner, and the remote runner's host.
@@ -188,6 +196,14 @@ let
         deployKeys = true;
       };
     };
+    edge = {
+      enable = true;
+      sockets.mcp.group = "nginx";
+      settings = {
+        servers.time.url = "http://192.0.2.1:8090/mcp";
+        paths."/time/mcp".servers = [ "clock" ];
+      };
+    };
   };
 
   badRemote = checksOf {
@@ -208,9 +224,9 @@ pkgs.runCommandLocal "switchboard-config-check"
   }
   ''
     set -euo pipefail
-    test ${toString (builtins.length good)} -eq 3
+    test ${toString (builtins.length good)} -eq 4
     test ${toString (builtins.length goodRemote)} -eq 2
-    test ${toString (builtins.length bad)} -eq 3
+    test ${toString (builtins.length bad)} -eq 4
     test ${toString (builtins.length badRemote)} -eq 1
     test ${toString (builtins.length named)} -eq 1
     for problem in "runner.nameservers is empty" "runner.remote: a kind that may not reach the local network"; do
@@ -220,7 +236,7 @@ pkgs.runCommandLocal "switchboard-config-check"
     for problem in "listen is empty" "kind code: server.command" "kind code: memoryMax" \
       "gateway \"ftp://127.0.0.1\"" "sshCommand must name no key" \
       "workspace git cannot run on a remote runner" "gateway \"https://gateway.example\"" \
-      "kind web: server.command"; do
+      "kind web: server.command" "there is no server \"clock\""; do
       if ! grep -qF "$problem" <<<"$log"; then
         echo "the build log does not name: $problem"
         echo "$log"

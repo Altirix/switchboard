@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/Altirix/switchboard/internal/logtext"
 	"github.com/Altirix/switchboard/internal/names"
 	"github.com/Altirix/switchboard/internal/state"
 )
@@ -162,7 +163,7 @@ func (s *Server) callerOf(r *http.Request) (caller, error) {
 			return caller{}, fmt.Errorf("the header %s comes more than once", h.name)
 		}
 	}
-	c.client = bounded(c.client, maxClient)
+	c.client = logtext.Bound(c.client, maxClient)
 	if c.scope == "" || len(c.user) > maxUser {
 		c.user = ""
 	}

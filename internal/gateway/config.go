@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/calllog"
 	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/remote"
 )
@@ -44,9 +44,9 @@ type Config struct {
 	SessionsPerClientBy string `json:"sessionsPerClientBy,omitempty"`
 	// Scopes is ScopesOptional (the default) or ScopesRequired (docs/gateway.md, section 12.3).
 	Scopes string `json:"scopes,omitempty"`
-	// CallLog is what the log holds of each tools/call: CallLogFull (the default), CallLogNoArguments or CallLogOff
+	// CallLog is what the log holds of each tools/call: calllog.Full (the default), calllog.NoArguments or calllog.Off
 	// (docs/gateway.md, section 12.4).
-	CallLog string `json:"callLog,omitempty"`
+	CallLog calllog.Mode `json:"callLog,omitempty"`
 	// StateDir holds projects, sessions and the store. It must survive a reboot (docs/design.md, section 5.7).
 	StateDir string `json:"stateDir"`
 	// AllowedOrigins lists the browser origins that may call the gateway. A request without an Origin header is
@@ -137,9 +137,9 @@ func httpURL(s string) bool {
 
 // LoadConfig reads, checks and completes a config file.
 func LoadConfig(path string) (Config, error) {
-	b, err := os.ReadFile(path) //nolint:gosec // G304: the path comes from the command line of the service.
+	b, err := conf.ReadFile(path)
 	if err != nil {
-		return Config{}, fmt.Errorf("config: %w", err)
+		return Config{}, err
 	}
 	return ParseConfig(b)
 }
@@ -251,12 +251,8 @@ func (c *Config) completeTop() error {
 	default:
 		return fmt.Errorf("scopes %q: use %s or %s", c.Scopes, ScopesOptional, ScopesRequired)
 	}
-	switch c.CallLog {
-	case "":
-		c.CallLog = CallLogFull
-	case CallLogFull, CallLogNoArguments, CallLogOff:
-	default:
-		return fmt.Errorf("callLog %q: use %s, %s or %s", c.CallLog, CallLogFull, CallLogNoArguments, CallLogOff)
+	if err := c.CallLog.Complete(); err != nil {
+		return err
 	}
 	if c.MaxBody == 0 {
 		c.MaxBody = DefaultMaxBody

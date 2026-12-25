@@ -9,10 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/Altirix/switchboard/internal/logtext"
 	"github.com/Altirix/switchboard/internal/state"
@@ -49,18 +47,6 @@ const (
 	maxDetail = 512
 	maxArgs   = 2048
 )
-
-// bounded makes a string from an agent or its server safe to keep and show. It cuts s to at most n bytes, drops
-// bytes that are not UTF-8, and makes each rune that is not printable a space. Bidi and zero-width runes are not
-// printable.
-func bounded(s string, n int) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsPrint(r) {
-			return r
-		}
-		return ' '
-	}, strings.ToValidUTF8(s[:min(len(s), n)], ""))
-}
 
 // SessionInfo is a session as the portal shows it.
 type SessionInfo struct {

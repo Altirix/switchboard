@@ -191,7 +191,7 @@ var errUnknownRunner = errors.New("the runner's name is not in the gateway's con
 
 // refused records a runner that the gateway did not let in, in the audit.
 func (r *remoteRunners) refused(addr, name string, err error) {
-	name = bounded(logtext.Clean(name), maxClient)
+	name = logtext.Bound(logtext.Clean(name), maxClient)
 	r.srv.opt.Log.Warn("runner refused", "address", addr, "runner", name, "error", err.Error())
 	if !errors.Is(err, remote.ErrRefused) {
 		return // The connection broke before the runner said who it is.
@@ -224,7 +224,7 @@ func (r *remoteRunners) connected(ctx context.Context, h remote.Hello, c *remote
 		_ = old.Close()
 	}
 	r.srv.opt.Log.Info("runner connected", "runner", h.Name, "version", logtext.Clean(h.Version), "servers", len(servers))
-	r.srv.Audit(AuditEntry{Actor: "runner:" + h.Name, Action: "runner.connect", Detail: "version " + bounded(h.Version, maxClient)})
+	r.srv.Audit(AuditEntry{Actor: "runner:" + h.Name, Action: "runner.connect", Detail: "version " + logtext.Bound(h.Version, maxClient)})
 	for id, srv := range servers {
 		if err := srv.Reattach(ctx, c); err != nil {
 			r.srv.opt.Log.Warn("the runner did not give the server back", "runner", h.Name, "session", id, "error", err.Error())

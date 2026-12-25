@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"time"
 )
 
@@ -38,6 +39,15 @@ func (d Duration) String() string { return time.Duration(d).String() }
 
 // errTrailing refuses more JSON after the value.
 var errTrailing = errors.New("there is more after the JSON value")
+
+// ReadFile reads the config file of a role.
+func ReadFile(path string) ([]byte, error) {
+	b, err := os.ReadFile(path) //nolint:gosec // G304: the path comes from the command line of the service.
+	if err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	return b, nil
+}
 
 // Decode reads b, one JSON value, into v. See DecodeFrom.
 func Decode(b []byte, v any) error { return DecodeFrom(bytes.NewReader(b), v) }

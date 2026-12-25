@@ -55,6 +55,10 @@
           inherit pkgs;
           module = self.nixosModules.default;
         };
+        vm-edge = import ./nix/tests/vm-edge.nix {
+          inherit pkgs;
+          module = self.nixosModules.default;
+        };
         vm-browser = import ./nix/tests/vm-browser.nix {
           inherit pkgs;
           module = self.nixosModules.default;
