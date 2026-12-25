@@ -432,7 +432,7 @@ A relay that does not call is only a warning in the body. It does not give HTTP 
 
 ## 7. The VM test
 
-`nix flake check` runs `checks.<system>.vm`, `checks.<system>.vm-runner`, `checks.<system>.vm-remote`, `checks.<system>.vm-presets` and `checks.<system>.vm-browser`. It also runs `checks.<system>.config-check`, with no VM. That check builds a system with a good config of each service, and one with a bad config. The bad config must fail the build, and the log must name each problem. One VM runs the gateway, the relay and a bare repository for the remote. In `vm-runner`, the runner starts each server.
+`nix flake check` runs `checks.<system>.vm`, `checks.<system>.vm-runner`, `checks.<system>.vm-remote`, `checks.<system>.vm-presets`, `checks.<system>.vm-edge` and `checks.<system>.vm-browser`. It also runs `checks.<system>.config-check`, with no VM. That check builds a system with a good config of each service, and one with a bad config. The bad config must fail the build, and the log must name each problem. One VM runs the gateway, the relay and a bare repository for the remote. In `vm-runner`, the runner starts each server.
 
 | Step | Check |
 |---|---|
@@ -470,6 +470,17 @@ Small servers stand in for REA and KiCad:
 | 6 | A submit runs the check through the engine, and the board reaches the remote |
 | 7 | The portal renders the commit |
 
+`vm-edge` has nginx and the edge on one machine, and two small MCP servers on two others:
+
+| Step | Check |
+|---|---|
+| 1 | A call goes through nginx and the edge to its server. No header of the client goes with it. |
+| 2 | A denied tool is not in the list, and a call to it is refused |
+| 3 | Only the group of a socket can connect |
+| 4 | The edge cannot reach a server that is not in `allowedAddresses` |
+| 5 | The journal and the metrics name the client and the tool |
+| 6 | A request to a stopped edge starts it. After a restart of the server, the next call works. |
+
 `vm-browser` runs a browser kind from `presets.browser`, with Playwright's MCP server and the local runner:
 
 | Step | Check |
@@ -482,3 +493,39 @@ Small servers stand in for REA and KiCad:
 | 6 | Xvnc has no abstract X socket and no TCP port |
 
 The test needs KVM. On a host without KVM, it is very slow.
+
+## 8. The edge
+
+The edge serves MCP servers outside Switchboard, behind the reverse proxy ([edge.md](edge.md)). Run it on the host of the reverse proxy.
+
+```nix
+{
+  services.switchboard.edge = {
+    enable = true;
+    sockets.mcp.group = "nginx";
+    sockets.probe = {
+      group = "probe";
+      client = "probe";
+    };
+    allowedAddresses = [ "192.0.2.20" ];
+    settings = {
+      metrics = "127.0.0.1:15020";
+      servers.time.url = "http://192.0.2.20:8090/mcp";
+      paths."/time/mcp" = {
+        servers = [ "time" ];
+        requestsPerMinute = 120;
+      };
+    };
+  };
+}
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `edge.enable` | `false` | Runs the `switchboard-edge` service as a dynamic user |
+| `edge.settings` | None | The config of [edge.md](edge.md), section 2, as Nix, without `listeners` |
+| `edge.sockets.<name>.group` | Required | The group that can connect to `/run/switchboard-edge/<name>.sock` |
+| `edge.sockets.<name>.client` | `null` | The name of each caller of the socket. `null` takes it from `X-MCP-Client`. |
+| `edge.allowedAddresses` | `null` | The addresses that the edge may reach. `null` sets no limit. Add your DNS server when a `url` has a host name. |
+
+systemd holds the sockets. During a restart of the edge, new requests wait, and running calls get 30 seconds to end.

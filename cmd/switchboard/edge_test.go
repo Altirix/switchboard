@@ -35,7 +35,10 @@ func TestTheEdgeServesUntilItsContextEnds(t *testing.T) {
 	addresses := map[string]string{}
 	dec := json.NewDecoder(logR)
 	for len(addresses) < 2 {
-		var line struct{ Listener, Address string }
+		var line struct {
+			Listener string `json:"listener"`
+			Address  string `json:"address"`
+		}
 		if err := dec.Decode(&line); err != nil {
 			t.Fatal(err)
 		}

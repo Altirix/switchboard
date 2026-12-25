@@ -198,7 +198,8 @@ flowchart LR
 | git relay | The sync user (key holder) | Moves refs between the project's cache, the push gate and GitHub. |
 | adapters | Compiled in | REA and KiCad specifics (section 3). |
 
-One binary, three roles (`gateway`, `runner`, `relay`), chosen by sub-command. This keeps packaging simple.
+One binary, with the roles `gateway`, `runner`, `relay` and `edge` (0.10), chosen by sub-command. This keeps packaging
+simple. The edge serves MCP servers outside Switchboard, which agentgateway did before. See edge.md.
 
 ## 5. Session lifecycle
 

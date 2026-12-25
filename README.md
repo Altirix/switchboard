@@ -211,6 +211,7 @@ The gateway speaks Streamable HTTP to the clients and stdio to the servers. It k
 | [Design](docs/design.md) | How is the gateway built? What are its capabilities, git design, claims and security? |
 | [Gateway](docs/gateway.md) | How do I run the gateway today? What does it do, and what is not done yet? |
 | [Relay](docs/relay.md) | How do session branches reach the remote? How do I run the relay? |
+| [Edge](docs/edge.md) | How do I put MCP servers outside Switchboard behind one address, with one log? |
 | [NixOS module](docs/nixos.md) | How do I run the gateway and the relay on NixOS? |
 | [Portal](docs/portal.md) | What does each portal screen show, and how does the owner use it? |
 | [Screenshots](docs/screenshots) | All portal pages, made with `make screenshots` from the demo data |

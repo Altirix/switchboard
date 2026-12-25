@@ -1,4 +1,4 @@
-# The NixOS module: the gateway, the runner and the relay as systemd services (docs/nixos.md).
+# The NixOS module: the gateway, the runner, the relay and the edge as systemd services (docs/nixos.md).
 #
 # Each service gets its config as one JSON file in the Nix store. Secrets never go in it: the module loads each
 # secret file as a systemd credential, and the config names the credential's path.
@@ -15,6 +15,7 @@ let
 
   gatewayUnit = "switchboard-gateway";
   relayUnit = "switchboard-relay";
+  edgeUnit = "switchboard-edge";
   runnerUnit = "switchboard-runner";
   remoteUnit = "switchboard-remote-runner";
   remote = cfg.runner.remote;
@@ -327,6 +328,14 @@ let
   gatewayConfig = json.generate "gateway.json" gatewaySettings;
   runnerConfig = json.generate "runner.json" runnerSettings;
   relayConfig = json.generate "relay.json" relaySettings;
+  edgeConfig = json.generate "edge.json" (
+    cfg.edge.settings
+    // {
+      listeners = lib.mapAttrs (
+        _: s: { address = "systemd"; } // lib.optionalAttrs (s.client != null) { inherit (s) client; }
+      ) cfg.edge.sockets;
+    }
+  );
   remoteConfig = json.generate "remote-runner.json" remoteSettings;
 
   # The slice of the runner's units, local or remote (internal/runner: Slice). Its limits are for all the units
@@ -862,6 +871,54 @@ in
         description = "Groups of the relay's user, such as a group that may read the deploy keys.";
       };
     };
+
+    edge = {
+      enable = lib.mkEnableOption "the Switchboard edge: MCP endpoints for servers outside Switchboard";
+
+      settings = lib.mkOption {
+        inherit (json) type;
+        default = { };
+        description = ''
+          The edge's config, as in docs/edge.md, section 2. The module sets `listeners` from `sockets`. Put no secret
+          here: the config goes in the Nix store.
+        '';
+      };
+
+      sockets = lib.mkOption {
+        type = lib.types.attrsOf (
+          lib.types.submodule {
+            options = {
+              group = lib.mkOption {
+                type = lib.types.str;
+                example = "nginx";
+                description = "The group that may connect. It is trusted to name the client.";
+              };
+              client = lib.mkOption {
+                type = lib.types.nullOr lib.types.str;
+                default = null;
+                example = "probe";
+                description = "The name of each caller of this socket. null takes the name from the header X-MCP-Client.";
+              };
+            };
+          }
+        );
+        default = { };
+        example = {
+          mcp.group = "nginx";
+        };
+        description = "The unix sockets for clients, by name. The path is /run/switchboard-edge/<name>.sock.";
+      };
+
+      allowedAddresses = lib.mkOption {
+        type = lib.types.nullOr (lib.types.listOf lib.types.str);
+        default = null;
+        example = [ "192.0.2.20" ];
+        description = ''
+          The addresses and networks that the edge may reach, as IPAddressAllow of systemd takes them. Loopback is
+          always allowed. null sets no limit.
+        '';
+      };
+    };
   };
 
   config = lib.mkMerge [
@@ -1198,6 +1255,65 @@ in
             LoadCredential = [ "relay-secret:${cfg.relay.secretFile}" ];
           };
       };
+    })
+
+    (lib.mkIf cfg.edge.enable {
+      assertions = [
+        {
+          assertion = cfg.edge.sockets != { };
+          message = "services.switchboard.edge.sockets is empty: no client could connect.";
+        }
+        {
+          assertion = !(cfg.edge.settings ? listeners);
+          message = "services.switchboard.edge: set sockets, not settings.listeners.";
+        }
+      ];
+
+      system.checks = lib.optional cfg.checkConfig (checkConfig "edge" edgeConfig);
+
+      # systemd holds the sockets, so a client that connects during a restart of the edge waits.
+      systemd.sockets = lib.mapAttrs' (
+        name: s:
+        lib.nameValuePair "${edgeUnit}-${name}" {
+          description = "Switchboard edge, the socket ${name}";
+          wantedBy = [ "sockets.target" ];
+          socketConfig = {
+            ListenStream = "/run/${edgeUnit}/${name}.sock";
+            FileDescriptorName = name;
+            Service = "${edgeUnit}.service";
+            SocketMode = "0660";
+            SocketGroup = s.group;
+            DirectoryMode = "0755";
+            RemoveOnStop = true;
+          };
+        }
+      ) cfg.edge.sockets;
+
+      systemd.services.${edgeUnit} =
+        let
+          sockets = map (name: "${edgeUnit}-${name}.socket") (lib.attrNames cfg.edge.sockets);
+        in
+        {
+          description = "Switchboard edge";
+          wantedBy = [ "multi-user.target" ];
+          wants = [ "network-online.target" ];
+          after = [ "network-online.target" ] ++ sockets;
+          requires = sockets;
+          serviceConfig =
+            hardening
+            // filtered
+            // {
+              ExecStart = "${lib.getExe cfg.package} edge -config ${edgeConfig}";
+              Sockets = sockets;
+              DynamicUser = true;
+              # Running calls get 30 seconds (cmd/switchboard/edge.go).
+              TimeoutStopSec = "40s";
+            }
+            // lib.optionalAttrs (cfg.edge.allowedAddresses != null) {
+              IPAddressDeny = "any";
+              IPAddressAllow = [ "localhost" ] ++ cfg.edge.allowedAddresses;
+            };
+        };
     })
   ];
 }
