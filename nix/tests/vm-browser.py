@@ -81,18 +81,19 @@ start_all()
 with subtest("the gateway and the page start"):
     machine.wait_for_unit("switchboard-gateway.service")
     machine.wait_for_unit("switchboard-runner.service")
-    machine.wait_for_unit("smoke-page.service")
     machine.wait_for_open_port(8411)
     machine.wait_for_open_port(8413)
     machine.wait_for_open_port(8099)
+    machine.wait_for_open_port(40099)
     website.wait_for_open_port(8099)
+    website.wait_for_open_port(53)
     portal("POST", "/api/v1/projects", {"name": "web", "kind": "playwright"})
 
 mcp = f"{GATEWAY}/web/mcp"
 
 with subtest("the browser opens a page through MCP, on the session's display"):
     sid = open_session(mcp)
-    text = call(mcp, sid, "browser_navigate", {"url": "http://203.0.113.2:8099/"})
+    text = call(mcp, sid, "browser_navigate", {"url": "http://smoke.test:8099/"})
     assert "Switchboard smoke" in text, text
     snap = call(mcp, sid, "browser_snapshot", {})
     assert "Hello from the smoke page" in snap, snap
@@ -105,17 +106,27 @@ def check_firewall():
     """Checks what the browser, and the user of the units, can reach."""
     machine.succeed("ip addr replace fd00::1/64 dev eth1 nodad")
     website.succeed("ip addr replace fd00::2/64 dev eth1 nodad")
-    for address in [lan, lan6, "127.0.0.1", "203.0.113.1"]:
+    own = [f"{address}:{port}" for address in ["127.0.0.1", "[::1]", "203.0.113.1"] for port in [8099, 40099]]
+    for address in [f"{lan}:8099", f"{lan6}:8099", *own]:
         # The page is there for another user of the host, but not for the browser.
-        machine.succeed(f"curl -sfg -m 10 -o /dev/null http://{address}:8099/")
-        text, failed = navigate(mcp, sid, f"http://{address}:8099/")
+        machine.succeed(f"curl -sfg -m 10 -o /dev/null http://{address}/")
+        text, failed = navigate(mcp, sid, f"http://{address}/")
         assert failed and "net::ERR_" in text, (address, text)
-    text, failed = navigate(mcp, sid, "http://203.0.113.2:8099/")
+    # The name shows that the browser still has the host's DNS server.
+    text, failed = navigate(mcp, sid, "http://smoke.test:8099/")
     assert not failed and "Switchboard smoke" in text, text
     for user in ["switchboard-server", "switchboard-web"]:
         unit_user = f"setpriv --reuid={user} --regid=switchboard-units --clear-groups"
         for port in [8411, 8413]:
             machine.fail(f"{unit_user} curl -s -m 5 -o /dev/null http://127.0.0.1:{port}/")
+    web_user = "setpriv --reuid=switchboard-web --regid=switchboard-units --clear-groups"
+    for proto in ["+notcp", "+tcp"]:
+        dig = f"dig {proto} +short +tries=1 +time=5 smoke.test"
+        assert machine.succeed(f"{web_user} {dig} @{lan}").strip() == "203.0.113.2", proto
+        # The same server on another address answers another user of the host only.
+        for server in ["203.0.113.2", "fd00::2"]:
+            assert machine.succeed(f"{dig} @{server}").strip() == "203.0.113.2", (proto, server)
+            machine.fail(f"{web_user} {dig} @{server}")
 
 
 with subtest("the browser cannot reach the local network or this host"):

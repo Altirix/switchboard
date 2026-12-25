@@ -151,8 +151,9 @@ The runner starts each session's server in a transient systemd unit of its own. 
 | `runner.enable` | `false` | Runs the `switchboard-runner` service as root. It dials a socket of the gateway. |
 | `runner.user` | `switchboard-server` | The user of each server. The module makes it, in the group `switchboard-units`. |
 | `runner.kinds.<name>.user` | `runner.user` | The user of this kind's servers. You make this user, in the group `switchboard-units`. It cannot be root or `switchboard`. |
-| `runner.kinds.<name>.lan` | `false` for a kind with `web`, else `true` | The kind's servers may reach the local network and the services of this host. See "Kinds that read the web" below. |
+| `runner.kinds.<name>.lan` | `false` for a kind with `web`, else `true` | The kind's servers may reach the local network, each port of this host, and any DNS server. See "Kinds that read the web" below. |
 | `runner.localNetworks` | The private, link-local and multicast ranges | The networks that a kind without `lan` cannot reach |
+| `runner.nameservers` | The local resolver of this host, else `networking.nameservers` | The DNS servers that a kind without `lan` may ask |
 | `runner.kinds.<name>.memoryMax` | None | The cap of `MemoryMax` of each unit of the kind. The owner can set a lower limit in the portal. |
 | `runner.kinds.<name>.tasksMax` | None | The cap of `TasksMax` of each unit of the kind. The owner can set a lower limit in the portal. |
 | `runner.slice.memoryMax` | `80%` | The `MemoryMax` of `switchboard.slice`, for all the runner's units together. `null` sets no limit. |
@@ -185,9 +186,12 @@ The file system of the state folder must support POSIX ACLs. ext4, XFS and Btrfs
 A browser opens pages that you do not trust. A hostile page could use it to attack the other machines of your network, such as the router. So a kind with `web = true` cannot reach these from the runner of the gateway's host:
 
 - The networks of `runner.localNetworks`
-- The ports of this host below 32768, on each of its addresses
+- Each port of this host, on each of its addresses
+- Each DNS server that is not in `runner.nameservers`
 
-It can still use the DNS server, and the higher ports of this host for its own helper processes. The firewall knows a unit by its user. So such a kind runs as the user `switchboard-web`, not as `runner.user`. When you set its `user`, no kind that may reach the local network can have the same user.
+So a server of such a kind cannot speak to its own helper processes on a port. Use pipes or a unix socket, as Playwright and the browser preset do. If the host gets its DNS servers from DHCP, set `runner.nameservers`. The build fails while the list is empty.
+
+The firewall knows a unit by its user. So such a kind runs as the user `switchboard-web`, not as `runner.user`. When you set its `user`, no kind that may reach the local network can have the same user.
 
 To allow a kind to reach the local network, set `lan`:
 

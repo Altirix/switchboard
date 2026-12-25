@@ -150,26 +150,30 @@ let
   isV6 = lib.hasInfix ":";
   localNetworks4 = lib.filter (n: !isV6 n) cfg.runner.localNetworks;
   localNetworks6 = lib.filter isV6 cfg.runner.localNetworks;
-  # The ports of this host that a kind with no LAN cannot reach. A server and its own helpers may speak on a port
-  # that the kernel chose, which is above these.
-  fixedPorts = "0-32767";
+  nameservers4 = lib.filter (n: !isV6 n) cfg.runner.nameservers;
+  nameservers6 = lib.filter isV6 cfg.runner.nameservers;
   skuid = users: "meta skuid { ${lib.concatStringsSep ", " users} }";
+  dns = "meta l4proto { tcp, udp } th dport 53";
   localRules =
     lib.optional (
       gatewayPorts != [ ]
     ) "${skuid localUnitUsers} tcp dport { ${lib.concatStringsSep ", " gatewayPorts} } reject"
     ++ lib.optionals (noLanUsers != [ ]) (
-      # The host's DNS server is often on the local network.
-      [ "${skuid noLanUsers} meta l4proto { tcp, udp } th dport 53 accept" ]
+      # The host's DNS servers are often on the local network, or on the host itself. No other one may answer.
+      lib.optional (
+        nameservers4 != [ ]
+      ) "${skuid noLanUsers} ip daddr { ${lib.concatStringsSep ", " nameservers4} } ${dns} accept"
+      ++ lib.optional (
+        nameservers6 != [ ]
+      ) "${skuid noLanUsers} ip6 daddr { ${lib.concatStringsSep ", " nameservers6} } ${dns} accept"
+      ++ [ "${skuid noLanUsers} ${dns} reject" ]
       ++ lib.optional (
         localNetworks4 != [ ]
       ) "${skuid noLanUsers} ip daddr { ${lib.concatStringsSep ", " localNetworks4} } reject"
       ++ lib.optional (
         localNetworks6 != [ ]
       ) "${skuid noLanUsers} ip6 daddr { ${lib.concatStringsSep ", " localNetworks6} } reject"
-      ++ [
-        "${skuid noLanUsers} fib daddr type local meta l4proto { tcp, udp } th dport ${fixedPorts} reject"
-      ]
+      ++ [ "${skuid noLanUsers} fib daddr type local reject" ]
     );
   # The same rules for iptables, for one user.
   iptablesRules =
@@ -188,17 +192,19 @@ let
     ) localUnitUsers
     + each (
       u:
-      each (p: rule "ip46tables" u "-p ${p} --dport 53" "RETURN") protocols
+      each (
+        p:
+        each (n: rule "iptables" u "-d ${n} -p ${p} --dport 53" "RETURN") nameservers4
+        + lib.optionalString config.networking.enableIPv6 (
+          each (n: rule "ip6tables" u "-d ${n} -p ${p} --dport 53" "RETURN") nameservers6
+        )
+        + rule "ip46tables" u "-p ${p} --dport 53" "REJECT"
+      ) protocols
       + each (n: rule "iptables" u "-d ${n}" "REJECT") localNetworks4
       + lib.optionalString config.networking.enableIPv6 (
         each (n: rule "ip6tables" u "-d ${n}" "REJECT") localNetworks6
       )
-      + each (
-        p:
-        rule "ip46tables" u "-p ${p} --dport ${
-          lib.replaceStrings [ "-" ] [ ":" ] fixedPorts
-        } -m addrtype --dst-type LOCAL" "REJECT"
-      ) protocols
+      + rule "ip46tables" u "-m addrtype --dst-type LOCAL" "REJECT"
     ) noLanUsers;
   localFirewall = cfg.runner.enable && cfg.runner.firewall;
   # The kinds that a remote runner runs. The local runner does not start them.
@@ -551,8 +557,8 @@ in
                 default = null;
                 example = true;
                 description = ''
-                  Whether this kind's servers may reach the local network: `runner.localNetworks`, and the services of
-                  this host. The default is false for a kind with `web`, and true for the others. A kind that may not
+                  Whether this kind's servers may reach the local network: `runner.localNetworks`, each port of this
+                  host, and any DNS server. The default is false for a kind with `web`, and true for the others. A kind that may not
                   runs as the user switchboard-web, unless it sets `user`. The rule needs `runner.firewall`.
                 '';
               };
@@ -624,6 +630,26 @@ in
           The networks that a kind with no LAN cannot reach (`runner.kinds.<name>.lan`): the private, link-local and
           multicast ranges. When your local network has public addresses, such as an IPv6 prefix of your provider, set
           the whole list with your network added.
+        '';
+      };
+
+      nameservers = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default =
+          if config.services.resolved.enable then
+            [ "127.0.0.53" ]
+          else if config.networking.resolvconf.useLocalResolver then
+            [
+              "127.0.0.1"
+              "::1"
+            ]
+          else
+            config.networking.nameservers;
+        defaultText = lib.literalMD "the local resolver of this host when it has one, else `networking.nameservers`";
+        example = [ "192.0.2.53" ];
+        description = ''
+          The addresses of the DNS servers that a kind with no LAN may ask (`runner.kinds.<name>.lan`). The firewall
+          refuses it each other DNS server. Set them when the host gets its DNS servers from DHCP.
         '';
       };
 
@@ -898,6 +924,13 @@ in
           message = ''
             services.switchboard.runner: a kind that may not reach the local network needs a user that no other kind
             has, as the firewall knows a unit by its user. Leave its `user` out, or give it one of its own.
+          '';
+        }
+        {
+          assertion = !cfg.runner.firewall || noLanUsers == [ ] || cfg.runner.nameservers != [ ];
+          message = ''
+            services.switchboard.runner.nameservers is empty: a kind that may not reach the local network could then
+            look up no name. Set it to the DNS servers in this host's /etc/resolv.conf.
           '';
         }
         {
