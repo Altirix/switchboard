@@ -325,6 +325,53 @@ func TestEachClientHasItsOwnLimitOnAPath(t *testing.T) {
 	}
 }
 
+func TestManyClientsDoNotResetALimit(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 25, 8, 0, 0, 0, time.UTC)
+	e := twoServers(t, edge.Options{Now: func() time.Time { return now }}, &upstream{}, &upstream{}, `,"requestsPerMinute":1`)
+	ping := `{"jsonrpc":"2.0","id":1,"method":"ping"}`
+	e.post("/lab/mcp", ping)
+
+	// More clients than the limiter keeps without a look for full buckets.
+	for i := range 1100 {
+		e.post("/lab/mcp", ping, "X-MCP-Client", fmt.Sprintf("client-%d", i))
+	}
+	r := e.post("/lab/mcp", ping)
+
+	if r.msg.Error == nil || !strings.Contains(r.body, "Try again in 61 s") {
+		t.Errorf("alice got %s", r.body)
+	}
+}
+
+func TestTheHistogramOfTheCallTimes(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 25, 8, 0, 0, 0, time.UTC)
+	took := make(chan time.Duration, 2)
+	clock := &upstream{tools: []string{"now"}, call: func(*http.Request, string, json.RawMessage) string {
+		mu.Lock()
+		defer mu.Unlock()
+		now = now.Add(<-took)
+		return `{"content":[]}`
+	}}
+	e := twoServers(t, edge.Options{Now: func() time.Time { mu.Lock(); defer mu.Unlock(); return now }}, clock, &upstream{}, "")
+	took <- 500 * time.Millisecond
+	took <- 2 * time.Second
+
+	e.post("/lab/mcp", callBody("time_now", `{}`))
+	e.post("/lab/mcp", callBody("time_now", `{}`))
+
+	m := e.scrape()
+	for _, want := range []string{
+		`_bucket{path="/lab/mcp",le="0.25"} 0`, `_bucket{path="/lab/mcp",le="0.5"} 1`, `_bucket{path="/lab/mcp",le="1"} 1`,
+		`_bucket{path="/lab/mcp",le="2.5"} 2`, `_sum{path="/lab/mcp"} 2.5`, `_count{path="/lab/mcp"} 2`,
+	} {
+		if !strings.Contains(m, "switchboard_edge_call_seconds"+want+"\n") {
+			t.Errorf("the metrics do not have %s:\n%s", want, m)
+		}
+	}
+}
+
 func TestTheCallLogAndTheMetricsOfACall(t *testing.T) {
 	t.Parallel()
 	clock := &upstream{tools: []string{"now"}, call: func(_ *http.Request, tool string, _ json.RawMessage) string {

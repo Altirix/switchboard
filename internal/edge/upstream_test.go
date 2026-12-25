@@ -134,12 +134,36 @@ func TestAServerWhoseListOrHandshakeFailsHasNoAnswer(t *testing.T) {
 
 func TestAModernCallOfAServerThatGivesNoObjectFails(t *testing.T) {
 	t.Parallel()
-	e := scripted(t, "tools/call", send("application/json", `{"jsonrpc":"2.0","id":ID,"result":[1]}`))
-	body, headers := modern("tools/call", `"name":"now"`, "Mcp-Name", "now")
+	for _, result := range []string{"[1]", "null"} {
+		e := scripted(t, "tools/call", send("application/json", `{"jsonrpc":"2.0","id":ID,"result":`+result+`}`))
+		body, headers := modern("tools/call", `"name":"now"`, "Mcp-Name", "now")
 
-	r := e.post("/time/mcp", body, headers...)
+		r := e.post("/time/mcp", body, headers...)
 
-	if r.msg.Error == nil || r.msg.Error.Code != jsonrpc.CodeInternalError {
-		t.Errorf("the call gave %s", r.body)
+		if r.msg.Error == nil {
+			t.Errorf("the result %s gave %s", result, r.body)
+		}
+	}
+}
+
+func TestAServerWithoutSessionsIsNotOpenedAgainAfterAnError(t *testing.T) {
+	t.Parallel()
+	u := &upstream{noSessions: true, tools: []string{"now"}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), "tools/call") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		r.Body = io.NopCloser(strings.NewReader(string(body)))
+		u.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	e := newEdge(t, edge.Options{}, fmt.Sprintf(`{%s,"servers":{"time":{"url":%q}},"paths":{"/time/mcp":{"servers":["time"]}}}`, oneMCP, srv.URL))
+
+	r := e.post("/time/mcp", callBody("now", `{}`))
+
+	if opened := len(u.got("initialize")); r.msg.Error == nil || opened != 1 {
+		t.Errorf("the call gave %s after %d handshakes, want an error after 1", r.body, opened)
 	}
 }

@@ -57,3 +57,15 @@ func TestLoadConfigSetsTheDefaults(t *testing.T) {
 		t.Error("a missing file gave no error")
 	}
 }
+
+func TestTheLongestTimeoutIsADay(t *testing.T) {
+	t.Parallel()
+	for timeout, valid := range map[string]bool{"1s": true, "24h": true, "24h1s": false} {
+		_, err := edge.ParseConfig([]byte(`{"listeners":{"mcp":{"address":"systemd"}},"servers":{"a":{"url":"http://192.0.2.1/mcp"}},` +
+			`"paths":{"/a/mcp":{"servers":["a"],"timeout":"` + timeout + `"}}}`))
+
+		if (err == nil) != valid {
+			t.Errorf("the timeout %s gave %v", timeout, err)
+		}
+	}
+}
