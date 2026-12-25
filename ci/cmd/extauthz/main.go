@@ -1,11 +1,13 @@
-// Command extauthz checks the hub's scope check behind a real agentgateway, with its HTTP extAuthz policy, as
-// docs/gateway.md, section 10.4, shows it. It runs a stub identity provider that knows a few tokens, the check of
-// internal/authz, and a stub upstream that records the headers that reach it. Then it sends requests through
-// agentgateway, and fails when a scope or a user is wrong, or when a header that an agent forged or its token gets through.
+// Command extauthz checks the hub's scope check behind a real edge: nginx, or agentgateway with its HTTP extAuthz
+// policy, as docs/gateway.md, section 10.4, shows them. It takes the nginx config from that page. It runs a stub
+// identity provider that knows a few tokens, the check of internal/authz, and a stub upstream that records the headers
+// that reach it. Then it sends requests through the edge. It fails when an answer, a scope or a user is wrong, or when a
+// header that an agent forged or its token gets through.
 //
+//	extauthz -nginx <path of the nginx binary> [-docs docs/gateway.md]
 //	extauthz -agentgateway <path of the agentgateway binary>
 //
-// make extauthz fetches the pinned agentgateway release and runs it (docs/developer-guide.md, section 8).
+// make extauthz runs both, with the pinned agentgateway release (docs/developer-guide.md, section 8).
 package main
 
 import (
@@ -21,6 +23,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -40,30 +43,66 @@ func main() { os.Exit(mainCode(os.Args[1:])) }
 
 func mainCode(args []string) int {
 	fs := flag.NewFlagSet("extauthz", flag.ContinueOnError)
-	bin := fs.String("agentgateway", "", "the agentgateway binary")
-	if err := fs.Parse(args); err != nil || *bin == "" {
-		fmt.Fprintln(os.Stderr, "usage: extauthz -agentgateway <path>")
+	agentgateway := fs.String("agentgateway", "", "the agentgateway binary")
+	nginx := fs.String("nginx", "", "the nginx binary")
+	docs := fs.String("docs", "docs/gateway.md", "the page with the nginx example")
+	if err := fs.Parse(args); err != nil || (*agentgateway == "") == (*nginx == "") {
+		fmt.Fprintln(os.Stderr, "usage: extauthz -nginx <path> [-docs <page>] | -agentgateway <path>")
 		return 2
+	}
+	e := agentgatewayEdge(*agentgateway)
+	if *nginx != "" {
+		page, err := readFile(*docs)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "extauthz:", err)
+			return 1
+		}
+		e = nginxEdge(*nginx, string(page))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if err := run(ctx, *bin, os.Stdout); err != nil {
+	if err := run(ctx, e, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "extauthz:", err)
 		return 1
 	}
 	return 0
 }
 
-// hosts is a hub with the project app at /sb and the project other.
+// edge is a program that asks the check about each request.
+type edge struct {
+	bin  string
+	args func(cfg string) []string
+	// config is the edge's config. ports are free addresses: the first is the edge's, the third answers 200 when it is ready.
+	config func(ports []string, checkAddr, upAddr string) (string, error)
+	// answersForCheck means that the edge gives an answer of its own when the check cannot decide: 429, 503 or none.
+	answersForCheck bool
+}
+
+func agentgatewayEdge(bin string) edge {
+	return edge{bin: bin, args: func(cfg string) []string { return []string{"-f", cfg} }, config: agentgatewayConfig}
+}
+
+// nginxEdge is nginx with the example of the page docs.
+func nginxEdge(bin, docs string) edge {
+	return edge{
+		bin: bin, answersForCheck: true,
+		args: func(cfg string) []string { return []string{"-e", "stderr", "-p", filepath.Dir(cfg), "-c", cfg} },
+		config: func(ports []string, checkAddr, upAddr string) (string, error) {
+			return nginxConfig(docs, ports, checkAddr, upAddr)
+		},
+	}
+}
+
+// hosts is a hub with the project app at /lab and the project other.
 type hosts struct{}
 
 func (hosts) Self() string    { return "hub" }
 func (hosts) Peers() []string { return nil }
 func (hosts) Facts(string) authz.Facts {
-	return authz.Facts{Known: true, Prefix: "/sb", Projects: map[string]authz.Project{"app": {Kind: "code"}, "other": {Kind: "code"}}}
+	return authz.Facts{Known: true, Prefix: "/lab", Projects: map[string]authz.Project{"app": {Kind: "code"}, "other": {Kind: "code"}}}
 }
 
-// recorder is the stub upstream. It keeps the headers of each request, by path.
+// recorder is the stub upstream. It keeps the headers of each request, by path, with or without the prefix.
 type recorder struct {
 	mu   sync.Mutex
 	seen map[string]http.Header
@@ -71,7 +110,7 @@ type recorder struct {
 
 func (rec *recorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rec.mu.Lock()
-	rec.seen[r.URL.Path] = r.Header.Clone()
+	rec.seen[strings.TrimPrefix(r.URL.Path, "/lab")] = r.Header.Clone()
 	rec.mu.Unlock()
 	_, _ = w.Write([]byte("upstream\n"))
 }
@@ -84,7 +123,7 @@ func (rec *recorder) take(path string) (http.Header, bool) {
 	return h, ok
 }
 
-func run(ctx context.Context, bin string, out io.Writer) error {
+func run(ctx context.Context, e edge, out io.Writer) error {
 	dir, err := os.MkdirTemp("", "extauthz-")
 	if err != nil {
 		return err
@@ -96,7 +135,7 @@ func run(ctx context.Context, bin string, out io.Writer) error {
 		return err
 	}
 	defer stopIDP()
-	check, err := newCheck(ctx, dir, "http://"+idpAddr)
+	check, key, err := newCheck(ctx, dir, "http://"+idpAddr)
 	if err != nil {
 		return err
 	}
@@ -116,29 +155,36 @@ func run(ctx context.Context, bin string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	cfg := filepath.Join(dir, "agentgateway.yaml")
-	if err := os.WriteFile(cfg, []byte(config(ports, checkAddr, upAddr)), 0o600); err != nil {
-		return err
-	}
-	agw := guard.Command(ctx, []string{"PATH=/usr/bin:/bin"}, bin, "-f", cfg)
-	logFile, err := os.CreateTemp(dir, "agentgateway-*.log")
+	text, err := e.config(ports, checkAddr, upAddr)
 	if err != nil {
 		return err
 	}
-	agw.Stdout, agw.Stderr = logFile, logFile
-	if err := agw.Start(); err != nil {
+	cfg := filepath.Join(dir, "edge.conf")
+	if err := os.WriteFile(cfg, []byte(text), 0o600); err != nil {
+		return err
+	}
+	cmd := guard.Command(ctx, []string{"PATH=/usr/bin:/bin"}, e.bin, e.args(cfg)...)
+	logFile, err := os.CreateTemp(dir, "edge-*.log")
+	if err != nil {
+		return err
+	}
+	cmd.Stdout, cmd.Stderr = logFile, logFile
+	if err := cmd.Start(); err != nil {
 		return err
 	}
 	defer func() {
-		_ = agw.Process.Kill()
-		_ = agw.Wait()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 	}()
-	edge := "http://" + ports[0]
+	addr := "http://" + ports[0]
 	if err := waitReady(ctx, "http://"+ports[2]+"/healthz/ready"); err != nil {
 		return errors.Join(err, showLog(dir, logFile.Name(), out))
 	}
 
-	failures := cases(ctx, edge, rec)
+	failures := cases(ctx, addr, key, rec)
+	if e.answersForCheck {
+		failures = append(failures, noDecision(ctx, addr, stopCheck)...)
+	}
 	for _, f := range failures {
 		_, _ = fmt.Fprintln(out, "FAIL:", f)
 	}
@@ -156,10 +202,15 @@ var tokens = map[string]string{
 	"other-client": `{"active":true,"iss":"` + issuer + `","aud":"other","sub":"alice","scope":"openid sb"}`,
 }
 
-// introspect is the token introspection of the stub identity provider (RFC 7662).
+// introspect is the token introspection of the stub identity provider (RFC 7662). It breaks on the token "broken".
 func introspect(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-	answer, ok := tokens[r.PostFormValue("token")]
+	token := r.PostFormValue("token")
+	if token == "broken" {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	answer, ok := tokens[token]
 	if !ok {
 		answer = `{"active":false}`
 	}
@@ -167,11 +218,11 @@ func introspect(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, answer)
 }
 
-// newCheck makes the hub's check with two scopes: s holds app for alice, t holds other for bob.
-func newCheck(ctx context.Context, dir, idp string) (*authz.Authz, error) {
+// newCheck makes the hub's check with two scopes: s holds app for alice, t holds other for bob. It gives the key of s.
+func newCheck(ctx context.Context, dir, idp string) (*authz.Authz, string, error) {
 	st, err := state.Open(filepath.Join(dir, "state.db"))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	az, err := authz.Open(ctx, st, dir, authz.Config{
 		Hosts: hosts{}, Now: time.Now, Identity: &authz.Identity{
@@ -179,22 +230,58 @@ func newCheck(ctx context.Context, dir, idp string) (*authz.Authz, error) {
 		},
 	})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
+	var key string
 	for name, c := range map[string]struct{ project, user string }{"s": {"app", "alice"}, "t": {"other", "bob"}} {
-		if _, err := az.Create(ctx, name, []authz.Member{{Host: "hub", Project: c.project}}, nil); err != nil {
-			return nil, err
+		k, err := az.Create(ctx, name, []authz.Member{{Host: "hub", Project: c.project}}, nil)
+		if err != nil {
+			return nil, "", err
+		}
+		if name == "s" {
+			key = k
 		}
 		users := []string{c.user}
 		if _, err := az.Update(ctx, name, authz.Edit{Users: &users}); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
-	return az, nil
+	return az, key, nil
 }
 
-// config is the agentgateway config of docs/gateway.md, section 10.4, on loopback ports.
-func config(ports []string, checkAddr, upAddr string) string {
+// nginxExample finds the nginx blocks of the page.
+var nginxExample = regexp.MustCompile("(?s)```nginx\n(.*?)```")
+
+// nginxConfig is the nginx example of docs/gateway.md, section 10.4, on loopback ports.
+func nginxConfig(docs string, ports []string, checkAddr, upAddr string) (string, error) {
+	blocks := nginxExample.FindAllStringSubmatch(docs, -1)
+	if len(blocks) != 2 {
+		return "", fmt.Errorf("the page has %d nginx blocks, want one for http and one for server", len(blocks))
+	}
+	example := strings.NewReplacer("192.0.2.10:8411", upAddr, "192.0.2.10:8413", checkAddr)
+	return fmt.Sprintf(`daemon off;
+master_process off;
+pid nginx.pid;
+error_log stderr;
+events {}
+http {
+access_log off;
+client_body_temp_path body;
+proxy_temp_path proxy;
+fastcgi_temp_path fastcgi;
+uwsgi_temp_path uwsgi;
+scgi_temp_path scgi;
+%s
+server { listen %s; location / { return 200; } }
+server { listen %s;
+%s
+}
+}
+`, example.Replace(blocks[0][1]), ports[2], ports[0], example.Replace(blocks[1][1])), nil
+}
+
+// agentgatewayConfig is the agentgateway config of docs/gateway.md, section 10.4, on loopback ports.
+func agentgatewayConfig(ports []string, checkAddr, upAddr string) (string, error) {
 	host := func(addr string) string { h, _, _ := net.SplitHostPort(addr); return h }
 	port := func(addr string) string { _, p, _ := net.SplitHostPort(addr); return p }
 	return fmt.Sprintf(`config:
@@ -222,33 +309,36 @@ routes:
       - authorization
   backends:
   - host: %[7]s
-`, ports[1], ports[2], ports[3], host(ports[0]), port(ports[0]), checkAddr, upAddr)
+`, ports[1], ports[2], ports[3], host(ports[0]), port(ports[0]), checkAddr, upAddr), nil
 }
 
-// cases sends each request through agentgateway, and gives what went wrong.
-func cases(ctx context.Context, edge string, rec *recorder) []string {
+// cases sends each request through the edge, and gives what went wrong. key is the key of the scope s.
+func cases(ctx context.Context, edge, key string, rec *recorder) []string {
 	var fails []string
 	for _, c := range []struct {
 		name    string
 		path    string
 		headers map[string]string
 		status  int
-		// scope and user are what the upstream must get. "" with a status of 200 is a bug of the case.
+		// scope and user are what the upstream must get. An empty user may also be no header at all.
 		scope, user string
 	}{
-		{"alice opens her scope", "/sb/app/mcp", map[string]string{"Authorization": "Bearer alice"}, 200, "s", "alice"},
-		{"forged headers are replaced", "/sb/app/mcp", map[string]string{
+		{"alice opens her scope", "/lab/app/mcp", map[string]string{"Authorization": "Bearer alice"}, 200, "s", "alice"},
+		{"forged headers are replaced", "/lab/app/mcp", map[string]string{
 			"Authorization": "Bearer alice", gateway.HeaderAgentUser: "mallory", gateway.HeaderScope: "t",
 		}, 200, "s", "alice"},
-		{"alice cannot open bob's project", "/sb/other/mcp", map[string]string{"Authorization": "Bearer alice"}, 403, "", ""},
-		{"no token", "/sb/app/mcp", nil, 401, "", ""},
-		{"a token without sb", "/sb/app/mcp", map[string]string{"Authorization": "Bearer no-sb"}, 401, "", ""},
-		{"a token of another audience", "/sb/app/mcp", map[string]string{"Authorization": "Bearer other-client"}, 401, "", ""},
-		{"an unknown token", "/sb/app/mcp", map[string]string{"Authorization": "Bearer unknown"}, 401, "", ""},
-		{"a forged user without a token", "/sb/app/mcp", map[string]string{gateway.HeaderAgentUser: "alice", gateway.HeaderScope: "s"}, 401, "", ""},
+		{"a key opens its scope and names no user", "/lab/app/mcp", map[string]string{
+			"Authorization": "Bearer " + key, gateway.HeaderAgentUser: "mallory", gateway.HeaderScope: "t",
+		}, 200, "s", ""},
+		{"alice cannot open bob's project", "/lab/other/mcp", map[string]string{"Authorization": "Bearer alice"}, 403, "", ""},
+		{"no token", "/lab/app/mcp", nil, 401, "", ""},
+		{"a token without sb", "/lab/app/mcp", map[string]string{"Authorization": "Bearer no-sb"}, 401, "", ""},
+		{"a token of another audience", "/lab/app/mcp", map[string]string{"Authorization": "Bearer other-client"}, 401, "", ""},
+		{"an unknown token", "/lab/app/mcp", map[string]string{"Authorization": "Bearer unknown"}, 401, "", ""},
+		{"a forged user without a token", "/lab/app/mcp", map[string]string{gateway.HeaderAgentUser: "alice", gateway.HeaderScope: "s"}, 401, "", ""},
 	} {
-		status, err := get(ctx, edge+c.path, c.headers)
-		got, reached := rec.take(c.path)
+		status, challenges, err := get(ctx, edge+c.path, c.headers)
+		got, reached := rec.take(strings.TrimPrefix(c.path, "/lab"))
 		switch {
 		case err != nil:
 			fails = append(fails, fmt.Sprintf("%s: %v", c.name, err))
@@ -256,8 +346,10 @@ func cases(ctx context.Context, edge string, rec *recorder) []string {
 			fails = append(fails, fmt.Sprintf("%s: status %d, want %d", c.name, status, c.status))
 		case c.status != http.StatusOK && reached:
 			fails = append(fails, c.name+": the request reached the upstream")
+		case c.status == http.StatusUnauthorized && len(challenges) != 1:
+			fails = append(fails, fmt.Sprintf("%s: WWW-Authenticate %q, want one", c.name, challenges))
 		case c.status == http.StatusOK && (got.Get(gateway.HeaderScope) != c.scope || got.Get(gateway.HeaderAgentUser) != c.user ||
-			len(got.Values(gateway.HeaderScope)) != 1 || len(got.Values(gateway.HeaderAgentUser)) != 1):
+			len(got.Values(gateway.HeaderScope)) != 1 || len(got.Values(gateway.HeaderAgentUser)) > 1):
 			fails = append(fails, fmt.Sprintf("%s: upstream got scope %q user %q, want %q %q", c.name,
 				got.Values(gateway.HeaderScope), got.Values(gateway.HeaderAgentUser), c.scope, c.user))
 		case got.Get("Authorization") != "":
@@ -267,20 +359,44 @@ func cases(ctx context.Context, edge string, rec *recorder) []string {
 	return fails
 }
 
-func get(ctx context.Context, u string, headers map[string]string) (int, error) {
+// noDecision checks what the client gets when the check cannot decide: the provider is broken, there were too many
+// failed checks, or the hub is down. It stops the check.
+func noDecision(ctx context.Context, edge string, stopCheck func()) []string {
+	var fails []string
+	try := func(name, token string, want int) {
+		status, _, err := get(ctx, edge+"/lab/app/mcp", map[string]string{"Authorization": "Bearer " + token})
+		if err != nil || status != want {
+			fails = append(fails, fmt.Sprintf("%s: status %d, %v, want %d", name, status, err, want))
+		}
+	}
+	try("the provider is broken", "broken", http.StatusServiceUnavailable)
+	// The check allows 200 failed checks at once, and 20 more each second.
+	for range 2000 {
+		if status, _, err := get(ctx, edge+"/lab/app/mcp", nil); err != nil || status != http.StatusUnauthorized {
+			break
+		}
+	}
+	try("too many failed checks", "unknown", http.StatusTooManyRequests)
+	stopCheck()
+	try("the hub is down", "alice", http.StatusServiceUnavailable)
+	return fails
+}
+
+// get gives the status and the WWW-Authenticate headers of the answer.
+func get(ctx context.Context, u string, headers map[string]string) (int, []string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	_ = resp.Body.Close()
-	return resp.StatusCode, nil
+	return resp.StatusCode, resp.Header.Values("WWW-Authenticate"), nil
 }
 
 // serve serves h on a loopback port, and gives the address and a stop.
@@ -295,7 +411,7 @@ func serve(ctx context.Context, h http.Handler) (string, func(), error) {
 }
 
 // freePorts gives n free ports of a loopback address that this run has for itself. So no other process takes a port, or
-// answers on it, before agentgateway listens there. Linux and Windows have all of 127.0.0.0/8.
+// answers on it, before the edge listens there. Linux and Windows have all of 127.0.0.0/8.
 func freePorts(ctx context.Context, n int) ([]string, error) {
 	b := make([]byte, 3)
 	_, _ = rand.Read(b)                                                         // It never fails.
@@ -318,38 +434,43 @@ func freePorts(ctx context.Context, n int) ([]string, error) {
 	return out, nil
 }
 
-// waitReady waits until agentgateway's readiness address answers 200.
+// waitReady waits until the edge's readiness address answers 200.
 func waitReady(ctx context.Context, u string) error {
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	deadline := time.After(30 * time.Second)
 	for {
-		if status, err := get(ctx, u, nil); err == nil && status == http.StatusOK {
+		if status, _, err := get(ctx, u, nil); err == nil && status == http.StatusOK {
 			return nil
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-deadline:
-			return errors.New("agentgateway is not ready after 30 s")
+			return errors.New("the edge is not ready after 30 s")
 		case <-tick.C:
 		}
 	}
 }
 
-// showLog prints agentgateway's log, a file of dir.
+// showLog prints the edge's log, a file of dir.
 func showLog(dir, path string, out io.Writer) error {
-	root, err := os.OpenRoot(dir)
+	b, err := readFile(filepath.Join(dir, filepath.Base(path)))
+	_, _ = fmt.Fprintln(out, strings.TrimSpace(string(b)))
+	return err
+}
+
+// readFile reads a file of at most 1 MiB.
+func readFile(path string) ([]byte, error) {
+	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = root.Close() }()
 	f, err := root.Open(filepath.Base(path))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	b, err := guard.ReadAll(f, 64<<10)
-	_, _ = fmt.Fprintln(out, strings.TrimSpace(string(b)))
-	return err
+	return guard.ReadAll(f, 1<<20)
 }
