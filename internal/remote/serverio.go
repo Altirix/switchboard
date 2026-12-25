@@ -15,14 +15,16 @@ import (
 // maxLineBytes is the longest line of a server that the runner passes on: the gateway's own limit.
 const maxLineBytes = 16 << 20
 
-// outLines is how many lines of a server wait while no stream takes them. Then the server waits on its output.
+// outLines is how many lines of a server wait while no stream takes them, with at most maxLineBytes in all. Then the
+// server waits on its output.
 const outLines = 256
 
 // serverIO is a server unit's standard input and output.
 type serverIO struct {
 	unit  *unit
 	stdin io.WriteCloser
-	// out has each whole line of the server's output. It is closed when the output ends.
+	// out has each whole line of the server's output. put fills it, and each receiver calls took. It is closed when the
+	// output ends.
 	out chan []byte
 
 	// inMu keeps the lines of two streams apart: an old stream may still write its last line.
@@ -30,17 +32,11 @@ type serverIO struct {
 
 	mu       sync.Mutex
 	attached bool
+	// held is the size of the lines that wait in out. room tells put that it went down.
+	held int
+	room *sync.Cond
 	// orphan stops the unit when no stream takes it again within the grace.
 	orphan *time.Timer
-}
-
-// readLines passes each whole line of r to out, then closes out.
-func readLines(r io.Reader, out chan<- []byte) {
-	defer close(out)
-	_ = eachLine(r, func(line []byte) error {
-		out <- line
-		return nil
-	})
 }
 
 // eachLine calls fn with each whole line of r, its end included, until r ends or fn fails. A line longer than
@@ -76,6 +72,33 @@ func eachLine(r io.Reader, fn func(line []byte) error) error {
 	}
 }
 
+// newServerIO gives the input and output of a server that a stream has.
+func newServerIO(u *unit, stdin io.WriteCloser) *serverIO {
+	s := &serverIO{unit: u, stdin: stdin, out: make(chan []byte, outLines), attached: true}
+	s.room = sync.NewCond(&s.mu)
+	return s
+}
+
+// put passes a line of the server to out, once there is room for it. One line always has room.
+func (s *serverIO) put(line []byte) error {
+	s.mu.Lock()
+	for s.held > 0 && s.held+len(line) > maxLineBytes {
+		s.room.Wait()
+	}
+	s.held += len(line)
+	s.mu.Unlock()
+	s.out <- line
+	return nil
+}
+
+// took makes room for the next lines, after a line was received from out.
+func (s *serverIO) took(line []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.held -= len(line)
+	s.room.Signal()
+}
+
 // take marks the server as taken by a stream. It reports false when a stream has it already.
 func (s *serverIO) take() bool {
 	s.mu.Lock()
@@ -91,12 +114,28 @@ func (s *serverIO) take() bool {
 	return true
 }
 
-// release marks the server as free. Unless a stream takes it within grace, stop runs.
-func (s *serverIO) release(grace time.Duration, stop func()) {
+// release marks the server as free. Unless a stream takes it within grace, the server ends. With no grace, the caller
+// ends it.
+func (s *serverIO) release(grace time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.attached = false
-	s.orphan = time.AfterFunc(grace, stop)
+	if grace > 0 {
+		s.orphan = time.AfterFunc(grace, s.end)
+	}
+}
+
+// end stops the server's unit, and waits for its end. When no stream has the server, none can take it from now on, and
+// the rest of its output goes.
+func (s *serverIO) end() {
+	if s.take() {
+		go func() {
+			for line := range s.out {
+				s.took(line)
+			}
+		}()
+	}
+	s.unit.stop()
 }
 
 // serve carries the server's input and output on one stream, until the server's output ends or the stream breaks.
@@ -113,6 +152,7 @@ func (s *serverIO) serve(w http.ResponseWriter, r *http.Request) (broke bool) {
 			if !ok {
 				return false
 			}
+			s.took(line)
 			if _, err := w.Write(line); err != nil || rc.Flush() != nil {
 				return true
 			}

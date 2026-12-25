@@ -24,7 +24,7 @@ func (p *Portal) changeRoutes(m *http.ServeMux, host string) {
 // file path never holds the name from the request.
 func (p *Portal) sharedProject(name string) (string, error) {
 	pr, err := p.project(name)
-	if err == nil && !p.hasCapability(pr.Kind, sharedcap.Name) {
+	if err == nil && !p.kind(pr.Kind).Has(sharedcap.Name) {
 		err = errNoProject
 	}
 	return pr.Name, err
@@ -78,12 +78,12 @@ type changesPage struct {
 }
 
 func (p *Portal) changesPage(w http.ResponseWriter, r *http.Request) {
-	projects, project := p.pickProject(r, func(kind string) bool { return p.hasCapability(kind, sharedcap.Name) })
+	projects, project := p.pickProject(r, func(kind string) bool { return p.kind(kind).Has(sharedcap.Name) })
 	data := changesPage{Projects: projects, Project: project}
 	if project != "" {
 		list, err := p.changesOf(r.Context(), project)
 		if err != nil {
-			p.render(w, r, statusOf(err), "notfound", "Not found", "changes", "That project does not exist, or has no shared units.")
+			p.missing(w, r, statusOf(err), "changes", "That project does not exist, or has no shared units.")
 			return
 		}
 		data.Changes = list

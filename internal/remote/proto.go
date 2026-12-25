@@ -11,17 +11,15 @@
 package remote
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/logtext"
 	"github.com/Altirix/switchboard/internal/runner"
 )
@@ -51,6 +49,10 @@ const (
 	PathView = "/v1/view"
 	// PathBind makes a path read only, or writable again, in each unit of a session. The body is a BindRequest.
 	PathBind = "/v1/bind"
+	// PathPause stops the processes of a session's units while the gateway reads the session's files. The header
+	// HeaderPause holds the PauseRequest. The answer starts once they are stopped, and they go on when the request's body
+	// ends. Then the body of the answer is pauseHeld: without it, they did not stand still to the end.
+	PathPause = "/v1/pause"
 	// PathBuild runs a build and answers when it ends, with a BuildResult. The body is a BuildRequest. When the
 	// gateway cancels the request, the runner kills the build.
 	PathBuild = "/v1/build"
@@ -61,6 +63,7 @@ const (
 	HeaderStart = "Switchboard-Start"
 	HeaderUnit  = "Switchboard-Unit"
 	HeaderView  = "Switchboard-View"
+	HeaderPause = "Switchboard-Pause"
 )
 
 // MinToken is the shortest token, in characters.
@@ -72,16 +75,28 @@ const maxLine = 1 << 16
 var (
 	nameRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 	sessionRE = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
-	sidecarRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 )
 
 // ValidName reports whether s may name a runner or a kind: 1 to 63 of a-z, 0-9 and -, not starting with -.
 func ValidName(s string) bool { return nameRE.MatchString(s) }
 
+// services are the ids that are no session ids, in lower case: the unit of such a session would have the name of a
+// service of Switchboard, such as switchboard-relay.service, and a signal to the unit would reach the service.
+var services = []string{"gateway", "relay", "runner"}
+
 // sessionID gives s when it is a session id, for a path or a log line. The gateway sent it: the check is here again,
 // where it becomes a folder's name, and the cleaning keeps a log line whole whatever a later change lets through.
 func sessionID(s string) (string, bool) {
-	if !sessionRE.MatchString(s) {
+	if !sessionRE.MatchString(s) || slices.Contains(services, strings.ToLower(s)) {
+		return "", false
+	}
+	return logtext.Clean(s), true
+}
+
+// projectName gives s when it names a project, for a path or a log line. The check is here again, where the name
+// becomes a folder's name, as for sessionID.
+func projectName(s string) (string, bool) {
+	if !nameRE.MatchString(s) {
 		return "", false
 	}
 	return logtext.Clean(s), true
@@ -148,6 +163,14 @@ type BindRequest struct {
 	ReadOnly bool   `json:"readOnly,omitempty"`
 }
 
+// PauseRequest names the session of PathPause. A shared runner only.
+type PauseRequest struct {
+	Session string `json:"session"`
+}
+
+// pauseHeld is the answer of PathPause after a pause that held until the gateway ended it.
+const pauseHeld = "held"
+
 // BuildRequest runs a builder of a kind for a project, in the build folder of ID. A shared runner only. The runner
 // takes the builder's command from its own config, and checks each var.
 type BuildRequest struct {
@@ -179,7 +202,7 @@ type ViewRequest struct {
 // ParseView reads a ViewRequest. Unknown fields are refused, as for a start.
 func ParseView(b []byte) (ViewRequest, error) {
 	var r ViewRequest
-	if err := decodeStrict(bytes.NewReader(b), &r); err != nil {
+	if err := conf.Decode(b, &r); err != nil {
 		return ViewRequest{}, fmt.Errorf("view: %w", err)
 	}
 	if !sessionRE.MatchString(r.Session) || !ValidName(r.Sidecar) {
@@ -192,6 +215,9 @@ func ParseView(b []byte) (ViewRequest, error) {
 type EndRequest struct {
 	Session string `json:"session"`
 	Remove  bool   `json:"remove,omitempty"`
+	// Open is the session's project. With it, a shared runner opens the session's folder to the gateway, also when it
+	// does not know the session any more: the gateway reads and deletes the folder itself.
+	Open string `json:"open,omitempty"`
 }
 
 // SidecarLine is one line that a sidecar wrote.
@@ -206,17 +232,10 @@ const maxClient = 128
 // ParseStart reads a StartRequest strictly: a field that it does not know, such as a command, is an error.
 func ParseStart(b []byte) (StartRequest, error) {
 	var r StartRequest
-	if err := decodeStrict(bytes.NewReader(b), &r); err != nil {
+	if err := conf.Decode(b, &r); err != nil {
 		return StartRequest{}, fmt.Errorf("start request: %w", err)
 	}
 	return r, r.check()
-}
-
-// decodeStrict reads one JSON value from r into v. A field that v does not have, such as a command, is an error.
-func decodeStrict(r io.Reader, v any) error {
-	d := json.NewDecoder(r)
-	d.DisallowUnknownFields()
-	return d.Decode(v)
 }
 
 // check refuses a start that is not well formed.
@@ -224,7 +243,7 @@ func (r *StartRequest) check() error {
 	switch {
 	case !ValidName(r.Kind):
 		return fmt.Errorf("kind %q is not a name", r.Kind)
-	case r.Endpoint != "" && !sidecarRE.MatchString(r.Endpoint):
+	case r.Endpoint != "" && !runner.ShortName(r.Endpoint):
 		return fmt.Errorf("endpoint %q is not a name", r.Endpoint)
 	case r.Probe && (r.Project != "" || r.Session != ""):
 		return errors.New("a probe has no project and no session")
@@ -236,11 +255,11 @@ func (r *StartRequest) check() error {
 		return errors.New("the client's name holds a control character")
 	case r.Grace < 0:
 		return errors.New("grace is below zero")
-	case r.Workdir != "" && !cleanPath(r.Workdir):
+	case r.Workdir != "" && !runner.Clean(r.Workdir):
 		return errors.New("the working folder is not a clean absolute path")
 	}
 	for _, p := range r.Locked {
-		if !cleanPath(p) {
+		if !runner.Clean(p) {
 			return fmt.Errorf("locked path %q is not a clean absolute path", p)
 		}
 	}
@@ -261,9 +280,4 @@ func atMost(v, capValue int64) int64 {
 		return min(v, capValue)
 	}
 	return v
-}
-
-// cleanPath reports whether p is an absolute path in its shortest form, on one line.
-func cleanPath(p string) bool {
-	return filepath.IsAbs(p) && filepath.Clean(p) == p && !strings.ContainsAny(p, "\n\x00")
 }

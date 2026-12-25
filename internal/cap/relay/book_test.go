@@ -77,14 +77,14 @@ func TestTheRelayStateFollowsTheReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, ok := e.relayState()
-	if !ok || st.Fetched.IsZero() || !st.OK() {
+	if !ok || st.Fetched.IsZero() || st.SyncError != "" || st.Refused != 0 {
 		t.Errorf("after a sync = %+v, %v", st, ok)
 	}
 	fetched := st.Fetched
 	if err := e.send(relayapi.Report{Type: relayapi.ReportSynced, Detail: "failed: no route to host"}); err != nil {
 		t.Fatal(err)
 	}
-	if st, _ = e.relayState(); !st.Fetched.Equal(fetched) || st.SyncError != "failed: no route to host" || st.OK() {
+	if st, _ = e.relayState(); !st.Fetched.Equal(fetched) || st.SyncError != "failed: no route to host" {
 		t.Errorf("after a failed sync = %+v", st)
 	}
 	refused := relayapi.Report{Type: relayapi.ReportRefused, Branch: "agent/x", Commit: "c", Detail: "rejected"}

@@ -9,8 +9,10 @@ import (
 	"iter"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/child"
@@ -35,6 +37,11 @@ const (
 	// StateEnded is gone.
 	StateEnded State = "ended"
 )
+
+// leaving reports whether a session in this state has started its end path, or finished it.
+func (st State) leaving() bool {
+	return slices.Contains([]State{StateEnding, StateEnded, StateParked}, st)
+}
 
 var errClientCancelled = errors.New("the client cancelled the request")
 
@@ -82,7 +89,9 @@ type Session struct {
 	// notices wait for the next tools/call result (notices.go).
 	notices []string
 	// following is set while the gateway reads the lines of the session's sidecars on a remote runner.
-	following bool
+	following atomic.Bool
+	// orphan is set while the processes of a session of an earlier gateway may still run on the runner (orphan.go).
+	orphan atomic.Bool
 }
 
 func newSession(srv *Server, p *project, id, client, version string, init json.RawMessage) *Session {
@@ -162,16 +171,16 @@ func (s *Session) SetWorkdir(dir string) {
 	s.mu.Unlock()
 }
 
-// Value gives a capability's value for this session, or nil.
-func (s *Session) Value(key string) any {
-	return locked(&s.mu, func() any { return s.values[key] })
-}
-
-// SetValue keeps a capability's value for this session.
-func (s *Session) SetValue(key string, v any) {
-	s.mu.Lock()
-	s.values[key] = v
-	s.mu.Unlock()
+// Value gives a capability's value for this session. first makes it for the first caller, and must not use the session.
+func (s *Session) Value(key string, first func() any) any {
+	return locked(&s.mu, func() any {
+		v, ok := s.values[key]
+		if !ok {
+			v = first()
+			s.values[key] = v
+		}
+		return v
+	})
 }
 
 // State is the session's state.
@@ -212,8 +221,7 @@ func (s *Session) active(delta int) {
 // leaving reports whether the session has started its end path, or finished it. A session that ended stays in the
 // server's list until its end path takes the server's lock to remove it.
 func (s *Session) leaving() bool {
-	st := s.State()
-	return st == StateEnding || st == StateEnded || st == StateParked
+	return s.State().leaving()
 }
 
 // locked runs f with mu held and gives its result.

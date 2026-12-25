@@ -70,10 +70,8 @@ func LoadConfig(path string) (Config, error) {
 // ParseConfig reads and checks a config. Unknown fields are errors. It checks the config only: it reads no file, so
 // the secret file and the state folder are checked when the relay starts. The error joins every problem that it finds.
 func ParseConfig(b []byte) (Config, error) {
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
 	var c Config
-	if err := d.Decode(&c); err != nil {
+	if err := conf.Decode(b, &c); err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
 	}
 	if err := c.check(); err != nil {
@@ -173,6 +171,7 @@ func (r *Relay) Run(ctx context.Context) error {
 		}
 		for _, c := range cmds {
 			if !r.handle(ctx, c) {
+				r.wait(ctx, "the command stays in the outbox", fmt.Errorf("command %d has no report", c.ID))
 				after = 0
 				break
 			}
@@ -373,13 +372,15 @@ func (r *Relay) commands(ctx context.Context, after int64) ([]relayapi.Command, 
 	return c.Commands, err
 }
 
-// report sends a report to the gateway. It tells whether the gateway took it.
+// report sends a report to the gateway. It tells whether the relay is done with it: the gateway took it, or answered
+// 404. Then the project does not use the relay any more, so no report can ever answer, and the next commands go on.
 func (r *Relay) report(ctx context.Context, rep relayapi.Report) bool {
 	b, _ := json.Marshal(rep) // A Report holds only strings and numbers, so it always encodes.
 	resp, err := r.do(ctx, http.MethodPost, "/v1/reports", bytes.NewReader(b))
 	if err != nil {
 		r.log.Warn("cannot report to the gateway", "type", rep.Type, "project", rep.Project, "error", err.Error())
-		return false
+		se, ok := errors.AsType[*StatusError](err)
+		return ok && se.Status == http.StatusNotFound
 	}
 	_ = resp.Body.Close()
 	return true

@@ -17,6 +17,7 @@ import (
 	recordscap "github.com/Altirix/switchboard/internal/cap/records"
 	sharedcap "github.com/Altirix/switchboard/internal/cap/shared"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
+	"github.com/Altirix/switchboard/internal/conf"
 
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/render"
@@ -43,14 +44,14 @@ func (p *Portal) routes() {
 	if p.cfg.Endpoints != nil {
 		p.endpointRoutes(m)
 	}
-	if len(p.stores) > 0 {
+	if p.hasStore {
 		p.sampleRoutes(m, h)
 	}
 	if p.opt.Units != nil {
 		p.unitRoutes(m, h)
 		p.recordRoutes(m)
 	}
-	if p.views {
+	if p.hasViews {
 		p.viewRoutes(m, h)
 	}
 	m.HandleFunc("/", p.notFound)
@@ -130,9 +131,7 @@ func jsonAPI[T any](what string, status int, do func(r *http.Request, body T) (a
 
 // decodeJSON reads a small JSON body with known fields only into v.
 func decodeJSON(w http.ResponseWriter, r *http.Request, what string, v any) error {
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	d.DisallowUnknownFields()
-	if err := d.Decode(v); err != nil {
+	if err := conf.DecodeFrom(http.MaxBytesReader(w, r.Body, 64<<10), v); err != nil {
 		return badRequest("%s: %s", what, err.Error())
 	}
 	return nil
@@ -198,19 +197,22 @@ type ProjectInfo struct {
 }
 
 func (p *Portal) project(name string) (gateway.Project, error) {
-	for _, pr := range p.srv.Projects() {
-		if pr.Name == name {
-			return pr, nil
-		}
+	pr, ok := p.srv.Project(name)
+	if !ok {
+		return pr, errNoProject
 	}
-	return gateway.Project{}, errNoProject
+	return pr, nil
+}
+
+func (p *Portal) projectInfo(pr gateway.Project) ProjectInfo {
+	return ProjectInfo{Project: pr, Live: p.srv.Live(pr.Name), MCPAddress: p.mcpAddress(pr.Name), Endpoints: p.endpointAddresses(pr)}
 }
 
 func (p *Portal) apiProjects(w http.ResponseWriter, _ *http.Request) {
 	projects := p.srv.Projects()
 	out := make([]ProjectInfo, 0, len(projects))
 	for _, pr := range projects {
-		out = append(out, ProjectInfo{Project: pr, Live: p.srv.Live(pr.Name), MCPAddress: p.mcpAddress(pr.Name), Endpoints: p.endpointAddresses(pr)})
+		out = append(out, p.projectInfo(pr))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -239,7 +241,7 @@ func (p *Portal) apiAddProject(r *http.Request, pr gateway.Project) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	created := ProjectCreated{ProjectInfo: ProjectInfo{Project: added, MCPAddress: p.mcpAddress(added.Name)}}
+	created := ProjectCreated{ProjectInfo: p.projectInfo(added)}
 	created.Scope, created.ScopeError = p.projectScope(r, p.cfg.Host, added.Name)
 	return created, nil
 }
@@ -272,7 +274,7 @@ func (p *Portal) updateProject(r *http.Request, name string, edit projectEdit) (
 
 func (p *Portal) apiUpdateProject(r *http.Request, edit projectEdit) (any, error) {
 	updated, err := p.updateProject(r, r.PathValue("project"), edit)
-	return ProjectInfo{Project: updated, Live: p.srv.Live(updated.Name), MCPAddress: p.mcpAddress(updated.Name)}, err
+	return p.projectInfo(updated), err
 }
 
 // removeProjectNamed removes a project, then its samples, so that a new project with the same name starts empty.

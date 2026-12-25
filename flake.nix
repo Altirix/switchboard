@@ -30,7 +30,8 @@
         };
 
       # `nix flake check` builds the package, which runs the Go tests, checks the module's build-time config check, and
-      # runs the module's VM tests, without and with the runner, and with a remote runner.
+      # runs the module's VM tests, without and with the runner, with a remote runner, and
+      # with a kind of each preset.
       checks = forAllSystems (pkgs: {
         inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) switchboard;
         vm = import ./nix/tests/vm.nix {
@@ -47,6 +48,10 @@
           runner = true;
         };
         vm-remote = import ./nix/tests/vm-remote.nix {
+          inherit pkgs;
+          module = self.nixosModules.default;
+        };
+        vm-presets = import ./nix/tests/vm-presets.nix {
           inherit pkgs;
           module = self.nixosModules.default;
         };

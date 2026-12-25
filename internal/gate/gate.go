@@ -194,8 +194,11 @@ func checkChange(p Policy, c Change) *Refusal {
 // policy, in lower case, as a remote on a case-insensitive file system reads them.
 var infraPaths = []string{".github/", ".gitlab-ci.yml", ".gitmodules"}
 
-// isInfra reports whether a path is in infraPaths.
-func isInfra(path string) bool { return Covered(infraPaths, strings.ToLower(path)) }
+// isInfra reports whether a path is in infraPaths. A file or a link in place of a folder counts too.
+func isInfra(path string) bool {
+	path = strings.ToLower(path)
+	return Covered(infraPaths, path) || slices.Contains(infraPaths, path+"/")
+}
 
 func checkRef(p Policy, u Update) *Refusal {
 	branch, ok := strings.CutPrefix(u.Ref, branchRefPrefix)

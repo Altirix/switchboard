@@ -52,7 +52,9 @@ const (
 	CodeDraining      = -32007
 	CodeReplyTooLarge = -32008
 	CodeClientLimit   = -32009
-	CodeNoScope       = -32010
+	// CodeRunnerAway answers a request for a kind whose runner is not connected. The client may try again later.
+	CodeRunnerAway = -32010
+	CodeNoScope    = -32011
 )
 
 // maxBatch is the most messages in one POST.
@@ -91,10 +93,12 @@ type Server struct {
 	events *eventLog
 	// base is the context of work that no request owns, such as the end steps of a session.
 	base context.Context //nolint:containedctx // Work that outlives a request, such as the end steps of a session, needs a context of its own.
-	// ending counts the end paths that run in the background, so that Shutdown waits for them too.
+	// ending counts the end paths that run, so that Shutdown waits for those that others started too.
 	ending sync.WaitGroup
 	// meter keeps what the servers use (docs/gateway.md, section 12).
 	meter meter
+	// projectsFile orders the writes of projects.json.
+	projectsFile sync.Mutex
 
 	mu       sync.Mutex
 	projects map[string]*project
@@ -108,8 +112,13 @@ type Server struct {
 	// nanoseconds, or 0.
 	ready     *readyBook
 	relaySeen atomic.Int64
+	// probeRetry is the first wait before a failed probe on a runner runs again. New sets it to firstProbeRetry.
+	probeRetry time.Duration
 	// runners are the remote runners, or nil when the config has none.
 	runners *remoteRunners
+	// stopping is closed when Shutdown starts, which stop does.
+	stopping chan struct{}
+	stop     func()
 }
 
 // kindState is a kind with what the gateway made for it: the probe result, its capabilities and its tools.
@@ -134,6 +143,8 @@ func New(cfg Config, opt Options) (*Server, error) {
 		cfg: cfg, opt: opt, kinds: map[string]*kindState{}, events: newEventLog(10000), base: context.Background(), projects: map[string]*project{}, sessions: map[string]*Session{},
 		parked: map[string]SessionInfo{}, drainingProjects: map[string]bool{}, meter: meter{history: map[string][]UsePoint{}}, audit: &auditLog{path: filepath.Join(cfg.StateDir, "audit", "audit.jsonl")},
 	}
+	s.stopping = make(chan struct{})
+	s.stop = sync.OnceFunc(func() { close(s.stopping) })
 	if err := cfg.checkViewFolders(); err != nil {
 		return nil, err
 	}
@@ -143,7 +154,8 @@ func New(cfg Config, opt Options) (*Server, error) {
 	if err := errors.Join(loadLimits(s.base, opt.State, cfg.StateDir), loadScopes(s.base, opt.State, cfg.StateDir)); err != nil {
 		return nil, err
 	}
-	s.ready = s.newReadyBook()
+	s.ready = &readyBook{checks: []*slowCheck{{name: CheckState, run: s.checkState}, {name: CheckSpace, run: s.checkSpace}}}
+	s.probeRetry = firstProbeRetry
 	if s.runners, err = newRemoteRunners(s); err != nil {
 		return nil, err
 	}
@@ -195,7 +207,7 @@ func (s *Server) newKind(name string, k Kind) (*kindState, error) {
 		if f == nil {
 			return nil, fmt.Errorf("kind %s: capability %s is not built into this gateway", name, c)
 		}
-		capability, err := f(CapabilityEnv{KindName: name, Kind: k, Config: &s.cfg, State: s.opt.State, Log: s.opt.Log.With("kind", name, "capability", c), Builds: s.BuildRunner()})
+		capability, err := f(CapabilityEnv{KindName: name, Kind: k, Config: &s.cfg, Builds: s.BuildRunner()})
 		if err != nil {
 			return nil, fmt.Errorf("kind %s: capability %s: %w", name, c, err)
 		}

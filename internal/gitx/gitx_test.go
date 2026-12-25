@@ -218,15 +218,15 @@ func TestRepoIgnoresAGitFolderInTheWorkTree(t *testing.T) {
 		}
 	}
 	r := g.Repo(gitDir, work)
-	if err := r.RunSteps(ctx, work, []string{"add", "--all"}, []string{"commit", "--quiet", "-m", "c"}); err != nil {
+	if _, err := r.RunInput(ctx, work, nil, strings.NewReader("."), "add", "--all", "--pathspec-from-file=-"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Error("the filter of the planted .git ran")
 	}
-	out, err := r.Run(ctx, work, "ls-tree", "-r", "--name-only", "HEAD")
+	out, err := r.Run(ctx, work, "ls-files")
 	if err != nil || out != ".gitattributes\nf\n" {
-		t.Errorf("the commit holds %q, %v", out, err)
+		t.Errorf("the index holds %q, %v", out, err)
 	}
 	// A symbolic link in place of either folder is refused before git runs.
 	link := filepath.Join(root, "link")
@@ -234,13 +234,51 @@ func TestRepoIgnoresAGitFolderInTheWorkTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, bad := range []Git{g.Repo(link, work), g.Repo(gitDir, link), g.Repo(filepath.Join(root, "none"), work)} {
-		if _, err := bad.Run(ctx, work, "status"); !errors.Is(err, ErrNotAFolder) {
+		if _, err := bad.Run(ctx, work, "ls-files"); !errors.Is(err, ErrNotAFolder) {
 			t.Errorf("Run with %s, %s: %v", bad.gitDir, bad.workTree, err)
 		}
 	}
 	file := filepath.Join(work, "f")
-	if _, err := g.Repo(gitDir, file).Run(ctx, work, "status"); !errors.Is(err, ErrNotAFolder) {
+	if _, err := g.Repo(gitDir, file).Run(ctx, work, "ls-files"); !errors.Is(err, ErrNotAFolder) {
 		t.Errorf("a file as the work tree: %v", err)
+	}
+}
+
+func TestASessionsWorkTreeGetsOnlyTheCommandsThatStartNoGitInIt(t *testing.T) {
+	t.Parallel()
+	gitDir, work := t.TempDir(), t.TempDir()
+	for name, args := range map[string][]string{
+		"a commit that looks at the work tree": {"commit", "--all", "-m", "x"},
+		"a status that looks into submodules":  {"status", "--porcelain=v1"},
+		"a diff of the work tree":              {"diff", "--quiet"},
+		"an add with no list of paths":         {"add", "--all"},
+		"a command that nobody thought of":     {"submodule", "update"},
+		"a commit after an option":             {"-c", "core.bare=false", "commit", "--all", "-m", "x"},
+		"an option with no command":            {"-c", "core.bare=false"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Git{}.Repo(gitDir, work).Run(t.Context(), work, args...)
+
+			if !errors.Is(err, ErrTreeCommand) {
+				t.Errorf("git %v = %v, want ErrTreeCommand", args, err)
+			}
+		})
+	}
+}
+
+func TestASafeCommandForAWorkTreeMayHaveOptionsInFront(t *testing.T) {
+	t.Parallel()
+	gitDir, work := t.TempDir(), t.TempDir()
+	if _, err := (Git{}).Run(t.Context(), work, "init", "--quiet", "--bare", gitDir); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := Git{}.Repo(gitDir, work).Run(t.Context(), work, "-c", "core.bare=false", "-c", "core.quotePath=false", "ls-files")
+
+	if out != "" || err != nil {
+		t.Errorf("ls-files of an empty repository = %q, %v", out, err)
 	}
 }
 
@@ -261,6 +299,37 @@ func TestAnErrorHidesTheTokenInAnAddress(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "https://example.invalid/x.git") {
 		t.Errorf("the error no longer names the address: %s", err)
+	}
+}
+
+func TestAnErrorHidesATokenThatIsCutOrHoldsAnAt(t *testing.T) {
+	t.Parallel()
+	for name, parts := range map[string][2]string{
+		"the cut is in the token": {strings.Repeat("x", 1980) + " ", "s3cret-word"},
+		"an @ in the token":       {"", "a@s3cret-word"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := &Error{Stderr: parts[0] + "https://user:" + parts[1] + "@example.invalid/x.git", Err: errors.New("exit status 128")}
+
+			for _, text := range []string{err.Error(), Reason(err)} {
+				if strings.Contains(text, "user") || strings.Contains(text, "s3cret") {
+					t.Errorf("the error shows the token: %s", text)
+				}
+			}
+		})
+	}
+}
+
+func TestReasonIsWhatGitWrote(t *testing.T) {
+	t.Parallel()
+	failed := errors.New("exit status 128")
+
+	wrote := Reason(&Error{Args: []string{"fetch"}, Stderr: "fatal: no such ref\n", Err: failed})
+	silent := Reason(&Error{Args: []string{"fetch"}, Err: failed})
+
+	if wrote != "fatal: no such ref" || !strings.Contains(silent, "exit status 128") {
+		t.Errorf("Reason = %q, and %q when git wrote nothing", wrote, silent)
 	}
 }
 
@@ -345,9 +414,9 @@ func TestStreamWritesTheOutput(t *testing.T) {
 	}
 	var out strings.Builder
 
-	err = g.Stream(ctx, dir, &out, "cat-file", "blob", strings.TrimSpace(id))
+	err = g.Stream(ctx, dir, strings.NewReader(id), &out, "cat-file", "--batch=%(objecttype)")
 
-	if err != nil || out.String() != "content\n" {
+	if err != nil || out.String() != "blob\ncontent\n\n" {
 		t.Errorf("Stream = %q, %v", out.String(), err)
 	}
 }

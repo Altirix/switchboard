@@ -37,7 +37,7 @@ IDs: decisions PD01 to PD25, features PF01 to PF16, open questions PO1 to PO12.
 | PD01 | Desktop first, usable on a phone. Tables become cards below 720 px. | The owner manages sessions at a desk. A browser challenge can come while away from it. |
 | PD02 | Server-rendered HTML (Go `html/template`). Small plain JavaScript for live updates, dialogs and filters. No framework, no build step. | One Go binary. Works without JavaScript, only less live. |
 | PD03 | Live updates by server-sent events (`GET /api/v1/events`). A changed row updates in place. No page reload. | The tables change every few seconds. |
-| PD04 | Lab pages (Overview, Hosts, Endpoints, and Sessions for all hosts) show every host. Other pages show one host. A host switcher in the header has "All hosts" and each host. The path carries the host: `/rea/...`, `/kicad/...`. | Each host is its own gateway, but the owner asks "what needs me" once, not per host. Links stay stable. |
+| PD04 | Lab pages (Overview, Hosts, Endpoints, and Sessions for all hosts) show every host. Other pages show one host. A host switcher in the nav rail has each host. The path carries the host: `/rea/...`, `/kicad/...`. | Each host is its own gateway, but the owner asks "what needs me" once, not per host. Links stay stable. |
 | PD05 | Every page is also a JSON resource under `/api/v1/`. The UI uses only that API. | Scripts and agents of the owner can do what the UI does. |
 | PD06 | Destructive actions need a confirm dialog that names the target. Drain and delete need the name typed. | Most actions lose work or samples. |
 | PD07 | The safe action is the default and the first button: "End with WIP push", never "End without push". | Avoid lost work by a wrong click. |
@@ -49,16 +49,19 @@ IDs: decisions PD01 to PD25, features PF01 to PF16, open questions PO1 to PO12.
 | PD13 | Times are relative in tables ("4 min ago") with the absolute time on hover and in details. 24-hour clock, local time zone. | Quick to scan, exact when needed. |
 | PD14 | Every list has filters in the URL query (`?project=&state=`). | Links to a filtered view can be shared and bookmarked. |
 | PD15 | Keyboard: every action has a focusable button. `/` focuses the filter. `g s`, `g u`, `g e` go to Sessions, Units, Endpoints. | Fast for the owner. |
-| PD17 | Card titles sit above their cards, as small uppercase headings. The card holds only content. | Owner feedback on the first boards. |
+| PD17 | Card titles sit above their cards, as headings in sentence case. The card holds only content. | Owner feedback on the first boards. |
 | PD18 | Notes, legends and explanations sit outside the boards, as canvas notes. A board shows only what the page shows. | Owner feedback. Boards stay true pictures of the page. |
 | PD19 | No sign-in, password or token screens. The edge's SSO signs the owner in. The owner menu shows the SSO name and a "Sign out" link to the edge's sign-out address. | The portal is only reachable behind SSO (design.md 12.3). |
 | PD20 | Setup is Nix, user data is the portal's (design.md 14a). Projects belong to the gateway alone, never to Nix. Hosts added on the Hosts page are user data too. So are the limits of a kind's units below the cap of Nix. The tokens of those hosts are not user data: each one is a file in the hub's token folder, and the page names the file. Kinds, the hosts of `portal.peers` and other settings belong to Nix. They show read-only, tagged "Managed by Nix", with the option path. | One source of truth per setting. The portal never writes Nix. A token stays with the secrets tool, not in the portal's data. |
 | PD21 | One portal for all hosts, served by the hub. A host that does not answer keeps its last known values, in muted text with "last known" and an "Unreachable" badge. Its actions are off, with the reason on hover. | A down host must not hide what was on it, and must not look live. |
-| PD22 | One accent colour (indigo) marks what the owner can act on and where they are: links, primary buttons, the current nav item, focus, and meters. Status colours (ok, warn, danger, conflict) mark state only, in badges and status text, never on links or buttons, except the destructive button of a confirm dialog and the border of a danger zone. | Owner feedback: the first boards used colour without a rule. |
+| PD22 | One accent colour (slate) marks what the owner can act on and where they are: links, primary buttons, the current nav item, focus, and meters. Status colours (ok, warn, danger, conflict) mark state only, in badges and status text, never on links or buttons, except the destructive button of a confirm dialog and the button of a danger zone. The accent is close to the text colour. So a link in the content also has a thin line under it. | Owner feedback: the first boards used colour without a rule. The owner chose slate on 2026-12-22. |
 | PD23 | Large content has limits, and the page says so: diffs, file lists and tables page or fold past a limit (section 10, "Size limits"). The page shows the totals first and offers the full data as a download or a link. | A change request of 300 files must not freeze the page or hide what is in it. |
-| PD24 | Pages are built from a small set of shared parts (header, side nav, page head, table, stat tiles, banner, empty state, key and value list, diff, buttons) fed by data. A page adds its own layout only where no part fits: the browser view, the render view and the Resources chart. | The same parts give the same behaviour everywhere, and the Go templates map one to one. |
+| PD24 | Pages are built from a small set of shared parts (nav rail, page head, table, figures, feed, banner, empty state, key and value list, diff, buttons) fed by data. A page adds its own layout only where no part fits: the browser view, the render view and the Resources chart. | The same parts give the same behaviour everywhere, and the Go templates map one to one. |
 | PD25 | Each page state (normal, empty, many rows, error, host down, dark, phone) is a state of one board, not a copy. | A fix to a page fixes all its states. |
 | PD26 | Text is never squeezed into a thin column, at desktop or phone size. A short value wraps to two lines at most. Longer text keeps three words a line or more. A time, a state and a value with its unit stay on one line. No page scrolls sideways. The e2e check `layout.spec.ts` checks each page. | A squeezed cell is hard to read and looks broken. |
+| PD27 | Four parts are "equipment": the nav rail, the board of the Overview, the panel of a new key and the frame of a display. They are dark in both themes. All other content is on a light or dark page that follows the system setting. | The frame stays the same, and what you read stands out from it. |
+| PD28 | A Material look. Corners are 4 px. Surfaces lift by a shadow, not by an outline. A field is a filled box on a line. A choice of one from a few is a row of tabs. Only the marks that stand for sockets are round. | The owner asked for squarer cards and selectors. |
+| PD29 | A page does not explain itself. It has no text on what the page, a part or a term is: that is in these docs. A text stays when it states a changing fact, a loss, what a field takes, or the next step. | The owner knows the system. Text that never changes hides what does. |
 | PD16 | Boards first: no screen is built until its board is drawn and the owner agrees (as in Balance's UI rules). | No guessing of layout. |
 
 ## 3. Features
@@ -149,9 +152,8 @@ flowchart TD
 
 | Part | Desktop (at least 720 px) | Phone |
 |---|---|---|
-| Header | Product name, host switcher (All hosts, then each host), live indicator, owner menu | Menu button, product name, host switcher, live indicator |
-| Navigation | Left rail in two groups. Lab: Overview, Hosts, Scopes, Endpoints. Host: Sessions, Projects, Kinds, Units, Changes, Branches, Evidence, Samples, Views, Resources, Audit | Drawer from the menu button |
-| Content | Tables with a filter bar | The same tables, scrolled sideways inside their card |
+| Nav rail | A dark column at the left. The product name is at the top. The lab pages come next: Overview, Hosts, Scopes, Endpoints. Under the host switcher are the host pages, in three groups. The first has Sessions, Projects, Units, Changes and Branches. The second has Evidence, Samples and Views. The third has Kinds, Resources and Audit. The live indicator and the owner menu are at the foot | A bar at the top: menu button, product name, live indicator, owner menu. The menu button opens the pages and the host switcher. |
+| Content | Tables with a filter bar. The page of one thing has a second column, 320 px wide, with its facts and its recent events | The same tables as cards. The facts go under the content |
 | Dialogs | Centred, 480 px | Full screen sheet |
 
 ### Routes
@@ -209,8 +211,8 @@ The wireframes are first sketches. The boards (section 8) win where they differ.
 | # | Element | Purpose |
 |---|---|---|
 | 1 to 3 | Needs-you items | One line per waiting item, most urgent first, with the action that fixes it. |
-| 4 | Summary | Sessions on all hosts against their caps, hosts up, endpoints up, open changes. |
-| 4a | Hosts | One row per host: kinds, sessions, memory, gateway version, state. Memory is a share of the gateway's memory budget, or a size without one. A host that does not answer shows "Unreachable" and its rows show last known values (PD21). |
+| 4 | Board | One bay per host, with a jack for each session that the host can hold. A jack shows the state of its session and opens it. An empty jack is a free place. A bay shows 24 jacks at most, and says how many more there are. The last bay has a jack for each endpoint, down first. |
+| 4a | Facts of a bay | Live sessions against the limit, kinds, memory, gateway version, state. Memory is a share of the gateway's memory budget, or a size without one. A host that does not answer shows "Unreachable" and its jacks are paler, with the last known values (PD21). |
 | 5 | Project rows | The projects of all hosts: host, session count against the cap, and the relay state. A row opens the project on its host. |
 | 6 | Recent activity | The last 5 audit events. "More" opens Audit. |
 
@@ -232,8 +234,8 @@ Order of the needs-you list: host down, endpoint down, parked session, browser c
 
 | # | Element | Purpose |
 |---|---|---|
-| 1 | Filter bar | A section head "All hosts" with the count, host chips and the State select. "All hosts" opens `/sessions`, and a host chip opens `/<host>/sessions`. A project filter from a link shows as a chip that clears it. Values go into the URL (PD14). |
-| 2 | Table | Host, project, client, branch, unit, state, idle and memory. Each host's sessions are sorted by state (parked first), then last activity. The unit column names the units that the session holds, or "(none)". The sessions of a peer are as the hub last read them. A peer that does not answer shows them as "last known". The row menu of a peer's session has only Details: its actions are on the peer's own page. Idle counts down to the idle timeout. A lead has a "Lead" tag. A session of a named endpoint shows the endpoint after the project, such as "fw / cli". |
+| 1 | Filter bar | A tab for all hosts and one for each host, and the State select. "All hosts" opens `/sessions`, and the tab of a host opens `/<host>/sessions`. A project filter from a link shows as a tab that clears it. Values go into the URL (PD14). |
+| 2 | Tables | One table for each host with sessions, under its name and count. The columns are state, branch, project, client, unit, idle and memory. Each host's sessions are sorted by state (parked first), then last activity. The unit column names the units that the session holds, or "(none)". The sessions of a peer are as the hub last read them. A peer that does not answer shows them as "last known". The row menu of a peer's session has only Details: its actions are on the peer's own page. Idle counts down to the idle timeout. A lead has a "Lead" tag. A session of a named endpoint shows the endpoint after the project, such as "fw / cli". |
 | 3 | Row menu | Actions in safe order (PD07). "End without push" is last, separated, and opens a confirm dialog. |
 
 States and their marks:
@@ -312,7 +314,7 @@ deploy key. The relay deletes the old key. The panel then shows the new key and 
 │   playwright-chromium  ✔ Up    22     0.9s   130      3       web  [View]│
 │   kicad-palmremote     ✔ Up    48     0.4s   8        0       hw   [Sessions]│
 │   jlcpcb               ✖ Down  -      -      0        -       hw   17 min│
-│ ③ Data from the metrics store, 18:05:00. Probe every 5 min.        │
+│ ③ Read at 18:05:00                                                 │
 └────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -494,7 +496,7 @@ by 100. Export as JSON lines.
 | 2 | Name | Checked as typed: free, lower case, letters, digits and `-`. It becomes the address path. |
 | 3 | Repository | An SSH URL. Checked for form only until "Check access". |
 | 4 | Caps | Defaults from the kind. Can be lower than the kind's limits, never higher. Memory per session is off when the host starts sessions without the runner. A hint says the kind's limits. |
-| 5 | Deploy key | The public key from the relay, with copy, and a link built from the repo URL. "With write access" is stated, because GitHub's default is read-only. |
+| 5 | Deploy key | The public key from the relay, with copy, and a link built from the repo URL. It says "with write access". |
 | 6 | Check access | Runs `git ls-remote` and a dry-run push of a test ref through the relay. States: Waiting, Read only (key added without write), OK, Refused (with the reason). |
 | 7 | MCP address | Shown when the check passes. The project is live from then. |
 
@@ -510,7 +512,6 @@ A project left at "Waiting" for 7 days is removed, with its key, and the audit s
   │               shared store cache                                  │
   │ ghidra-shell  workspace                    /rea/ghidra-shell   0  │
   └──────────────────────────────────────────────────────────────────┘
-  To add a kind: services.switchboard.kinds.<name> (design.md 14c)
 ```
 
 The page lists the kinds of all hosts under "Kinds on all hosts". A row has the host, capabilities, runner, projects, address and live sessions. A peer's own page lists its kinds and links to the hub's. The kinds are read-only (PD20). With the runner, a "Unit limits" section under the table has a form for each kind: memory and tasks. Each form shows the cap from Nix and the limits that apply now. An empty field takes the cap. A value above the cap is refused, and the banner says why. The board shows each kind's preset (design.md 14d), for example `reverseEngineering`. The gateway does not know the preset yet, so the page has no Preset column. Each kind's name opens the "Details" card: host, server command, sidecars, caps, workspace, tools and endpoints. The card shows the first kind when none is picked.
@@ -520,19 +521,21 @@ The page lists the kinds of all hosts under "Kinds on all hosts". A row has the 
 ```
   Hosts
   Hosts come from portal.peers in the Nix config, or from this page.
-  ① Host                     Kinds              Sessions  Memory  CPU  Gateway  Last contact  State
-    rea    192.0.2.14:8102   rea, ghidra-shell  5 of 12   41%     18%  0.3.0    2 s           ● Up              [Drain…]
-           Managed by Nix
-    kicad                    kicad              2 of 6    22%     9%   0.3.0    This portal   ● Up              [Drain…]
-    tools  192.0.2.16:8102   playwright-*       2 of 8    30%     12%  0.2.9    3 s           ⚠ Older gateway   [Drain…]
-    lab5   192.0.2.17:8102   -                  -         -       -    -        Never         ⚠ Token file
-                                                                                              token file lab5: there is no such file
+  ① Host                     Kinds              Sessions  Memory  CPU  Gateway  State
+    rea    192.0.2.14:8102   rea, ghidra-shell  5 of 12   41%     18%  0.3.0    ● Up              [Drain…]
+           Managed by Nix                                                       seen 2 s ago
+    kicad                    kicad              2 of 6    22%     9%   0.3.0    ● Up              [Drain…]
+                                                                                This portal
+    tools  192.0.2.16:8102   playwright-*       2 of 8    30%     12%  0.2.9    ⚠ Older gateway   [Drain…]
+                                                                                seen 3 s ago
+    lab5   192.0.2.17:8102   -                  -         -       -    -        ⚠ Token file
+                                                                                token file lab5: there is no such file
+                                                                                never seen
   ② Added in the portal
     tools   Address [ http://192.0.2.16:8102 ]  Token file [ tools ]  [Save tools]
             Remove: type tools [      ]  [Remove tools…]
   ③ Add a host
     Name [      ]  Address [      ]  Token file [      ]  [Add host]
-  ④ This portal: kicad (hub) · peers polled every 15 s · each peer checks the hub's token
 ```
 
 | # | Element | Purpose |
@@ -540,7 +543,6 @@ The page lists the kinds of all hosts under "Kinds on all hosts". A row has the 
 | 1 | Host rows | Under the head "Gateways" with their count. One per peer and the hub itself. A host that does not answer shows "Unreachable N min", its values as last known, and Drain off. An older gateway shows a warning with what is hidden for it. A host of `portal.peers` has the "Managed by Nix" tag (PD20). A host whose token file is missing or bad shows "Token file" and the reason, and Drain off. |
 | 2 | Added in the portal | One card for each host that the owner added. Change its address or the name of its token file. Remove needs the host's name typed. |
 | 3 | Add a host | Name, address and token file of a peer. The name is the peer's `portal.host`. The token file is a file name in the hub's token folder, which the hint shows. The page never asks for a token. |
-| 4 | Hub facts | Where the portal runs and how it reads its peers. Read-only (PD20). |
 
 A gateway that is not a peer is a hub, also with no peers yet. So its Hosts page can add the first peer. A peer has no Hosts page of its own.
 
@@ -666,12 +668,12 @@ The same method as Balance (its `design/README.md`), in `design/` at the root of
 |---|---|---|
 | Every route has a board or a listed gap | `make design` | A route is in neither list, a listed route is gone, or a board has no picture. |
 | The page shows what its board shows | `make e2e`, Playwright on the demo portal | An element of a board is missing, or an element with a `drift` note now shows. |
-| Colour tokens and contrast | Planned: Go test over the CSS | A token has no dark value, or text is below 4.5:1 in a theme. |
+| Colour tokens and contrast | `make design` (`ci/cmd/contrast`), over the CSS | A token has no dark value, or text is below 4.5:1 in a theme. |
 | Accessibility | `make e2e`, axe-core on the demo portal | axe finds a WCAG 2.2 AA problem. |
 
 On a pull request, CI also uploads each screen next to its board, as the `design-compare` artifact.
 
-Per PD16, the boards were drawn first, from the wireframes of section 6. The owner approved them on 2026-12-15.
+Per PD16, the boards were drawn first, from the wireframes of section 6. The owner approved this look on 2026-12-22.
 Templates follow the boards. A change to a page starts with a change to its board, and the owner approves it again.
 
 States each board set needs: normal, empty, loading (live indicator reconnecting), error (API or metrics down), and
@@ -679,23 +681,23 @@ narrow (phone). With several hosts also: host down (PD21). Lists that can grow a
 
 ### Shared parts
 
-The boards are built from these parts (PD24). Each is a board of its own on the canvas, and each maps to one Go
-template. A page passes them data and adds no colours of its own.
+The boards are built from these parts (PD24). A page passes them data and adds no colours of its own.
 
 | Part | Takes | Notes |
 |---|---|---|
-| App header | Host, live state, host states | Host switcher lists "All hosts" and each host, with "(down)" after a host that does not answer. Phone: menu button. |
-| Side nav | Current page, host | Two groups: Lab and the host. Pages a host cannot serve are left out. |
+| Nav rail | Current page, host, live state, owner | Each page is a socket, and the current one is lit. Pages that a host cannot serve are left out. |
+| Board | Hosts with their sessions, endpoints | Only on the Overview (PD27). |
 | Page head | Title, back link, badge, tag, actions | One `h1`. "Managed by Nix" is a tag, not a button. |
 | Data table | Title, columns with widths, rows of cells, footer with pager, empty text | A cell is text, a link, a badge, or a button, with an optional second line. Long text is clipped with the full text on hover. Rows can be `dim` (last known) or `warn`. |
-| Stat tiles | Label, value, meter, note | Meters use the accent. A status tile may use a status colour for its value. |
+| Figures | Label, value, meter, note | One row between two lines, with no card. Meters use the accent. |
+| Feed | Time and text | The recent audit entries and the commits, with no card. |
 | Banner | Tone, title, text, actions, details | One line of what happened and what to do. The details fold holds the raw error. |
 | Empty state | Title, text, codes to copy, actions | Codes are the MCP addresses where they help. |
-| Key and value list | Title, items | For details pages. |
+| Key and value list | Title, items | For details pages. Beside the content it has no card. |
 | Diff | File, counts, lines, or a fold reason | Removed and added lines carry a screen reader word, not only a colour. |
 | Buttons | Label, kind (default, primary, danger, quiet), link or action, disabled | At most one primary per group. |
 | Form | Fields, buttons | The buttons sit on the left, under the last field. |
-| Danger zone | Title, text, the name to type, button | One row in a card with a danger border: the text on the left, the field and the danger button on the right. On a phone it wraps. |
+| Danger zone | Title, text, the name to type, button | One row in a card: the text on the left, the field and the danger button on the right. On a phone it wraps. |
 
 States are props of one board (PD25): a dark board or a state board on the canvas only shows the page board with a
 prop set. The canvas therefore has no copies to keep in step.
@@ -703,69 +705,76 @@ prop set. The canvas therefore has no copies to keep in step.
 ## 9. Visual tokens
 
 From the boards. The CSS defines these as custom properties in one file (`theme.css` on the canvas), light on
-`:root` and dark on `.t-dark`. `style-check` fails on a colour outside them.
+`:root` and dark on `.t-dark` and `.equip`. `make design` fails on a text colour outside them.
 
-One accent (PD22): indigo marks action and place. Green, amber, red and magenta mark state only. Conflict moved from
+One accent (PD22): slate marks action and place. Green, amber, red and magenta mark state only. Conflict moved from
 violet to magenta so that it is not read as the accent.
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `--bg` | #F6F7F9 | #0F1216 | Page |
-| `--surface` | #FFFFFF | #171B21 | Cards, header |
-| `--border` | #E3E6EB | #2A3039 | Card and table borders |
-| `--rule` | #EEF0F3 | #20252D | Row separators |
-| `--text` | #14171C | #E8EBEF | Body text |
-| `--muted` | #5B6472 | #9AA3B0 | Labels, card titles, times |
-| `--accent` | #4338CA | #A5B4FC | Links, primary buttons, current nav item, focus ring, meters |
-| `--accent-soft` | #ECEBFF | #262553 | Current nav item background |
+| `--bg` | #F4F4F2 | #131411 | Page |
+| `--surface` | #FFFFFF | #1F211C | Cards, menus |
+| `--border` | #DFDFDA | #30322B | Lines between parts and in table heads |
+| `--rule` | #ECECE8 | #2A2C26 | Row separators |
+| `--text` | #171814 | #ECEDE7 | Body text |
+| `--muted` | #5C5E56 | #A3A599 | Labels, card titles, times |
+| `--accent` | #475569 | #CBD5E1 | Links, primary buttons, current nav item, focus ring, meters |
+| `--accent-soft` | #E8ECF1 | #2B313A | Soft background of the accent |
 | `--ok` | #1F7A4D | #5CC491 | Up, active, OK |
-| `--warn` | #B54708 | #F2A45C | Parked, stale, failed push |
+| `--warn` | #A84308 | #F2A45C | Parked, stale, failed push |
 | `--danger` | #B42318 | #FF8A80 | Down, refused, destructive buttons |
 | `--conflict` | #A11A8E | #F29AE0 | Conflicts |
 | `--danger-soft` | #FDE7E5 | #3A1E1D | Badge background for danger |
-| `--warn-soft` | #FDEBD8 | #3A2A17 | Badge background for warnings, parked rows |
+| `--warn-soft` | #FDEBD8 | #3A2A17 | Badge background for warnings |
 | `--conflict-soft` | #FBE8F7 | #3A1C35 | Badge background for conflicts |
-| `--control` | #CBD1D9 | #3B4350 | Input and button borders (non-text, no contrast minimum) |
-| `--accent-hover` | #3127A8 | #C7D2FE | Link hover |
-| `--on-accent` | #FFFFFF | #0F1216 | Text on primary and destructive buttons (white fails on the light dark-theme accent) |
-| `--ok-soft` | #E3F3EA | #16301F | Added lines in diffs, OK badge background |
-| `--neutral-soft` | #EEF0F3 | #20252D | Badge background for neutral states (challenge, archived, text type) |
+| `--control` | #C4C5BD | #44473D | Tag borders and the ring of a free jack |
+| `--accent-hover` | #334155 | #E2E8F0 | Link hover |
+| `--on-accent` | #FFFFFF | #131411 | Text on primary and destructive buttons (white fails on the light dark-theme accent) |
+| `--ok-soft` | #E1F2E8 | #16301F | Added lines in diffs, OK badge background |
+| `--neutral-soft` | #EBEBE7 | #2A2C26 | Badge background for neutral states (challenge, archived, text type) |
 | `--diff-add` | #14532D | #8FDDB4 | Text of added diff lines |
 | `--diff-del` | #8A1C12 | #FF8A80 | Text of removed diff lines |
+| `--hover` | #F8F8F6 | #25271F | The row under the pointer |
+| `--field` | #EAEAE6 | #2A2C26 | The fill of a field |
+| `--field-line` | #7D7F76 | #8B8E82 | The line under a field, and the border of a button |
+| `--equip` | #171813 | #0B0C09 | Nav rail, board, new key and display frame (PD27) |
+| `--equip-line` | #2E3029 | #262822 | Lines on them |
+| `--lift-1`, `--lift-2` | Two shadows | Two darker shadows | Cards, then the rail, the board and menus |
 
 | Scale | Value |
 |---|---|
-| Type | Inter. 24 page title, 16 section text, 14 body, 13 secondary, 12 table heads and badges. Card titles 13, uppercase, 0.04em tracking. JetBrains Mono for code, addresses, ids, branches, hashes and times in lists. |
-| Space | 4 px steps. Page padding 24 to 32, card padding 16 to 20, row height 40 to 48. |
-| Radius | Cards 10, buttons and inputs 6, badges full. |
+| Type | Pragmasevka for all text, in weight 400 and 700. 24 page title, 20 figures, 15 card titles, 13 body, 12 secondary, table heads and badges. |
+| Space | 4 px steps. Page padding 32 to 40, card padding 18 to 22, row height 38 to 48. |
+| Radius | Cards, buttons and fields 4, badges and tags 2. A field is square at its lower corners. |
 | Targets | Buttons at least 36 px high on desktop, 44 px on a phone. |
 
 ### Fonts
 
-The portal serves its two fonts itself. A gateway host often has no internet access. A font of the system would change
+The portal serves its font itself. A gateway host often has no internet access. A font of the system would change
 the look on each device.
 
-| Font | Use | File |
+| Font | Use | Files |
 |---|---|---|
-| Inter 4.1, variable | All text, buttons and form fields | `static/fonts/inter.woff2` |
-| JetBrains Mono 2.304, variable | `code`, `pre` and the `mono` class: addresses, ids, branches, hashes, times | `static/fonts/jetbrains-mono.woff2` |
+| Pragmasevka, weights 400 and 700 | All text, buttons and form fields | `static/fonts/pragmasevka-regular.woff2`, `static/fonts/pragmasevka-bold.woff2` |
 
-1. Both fonts use the SIL Open Font License 1.1. The licence texts, the source and the subset are in
+1. The font uses the SIL Open Font License 1.1. The licence text, the source and the subset are in
    `internal/portal/static/fonts/README.md`.
-2. Each file is a subset: Latin, Greek and Cyrillic, with the symbols that the pages use. The weights are 400 to 700.
+2. Each file is a subset: Latin, Greek and Cyrillic, with the symbols that the pages use.
 3. `fonts.css` has the `@font-face` rules, with `font-display: block`. Text waits for the font, up to 3 s, so a font
-   of the system does not show first. The layout preloads Inter.
-4. The CSS names no font of the system. Each portal font is the other's fallback, for a mark that only one of them
-   has.
-5. Neither font has ✔, ✖, ⏸, ◐ or ☰. The pages draw these marks as icons of `static/icons.svg`, with the word beside
-   them as before.
+   of the system does not show first. The layout preloads both files.
+4. The CSS names no font of the system, and only the two weights that the font has.
+5. The pages draw ✔, ✖, ⚠, ⏸, ◐ and ☰ as icons of `static/icons.svg`, with the word beside them. An icon stays clear at a
+   small size.
 6. A static file has an entity tag. The browser keeps a font and asks again only to check that it did not change.
 7. `ci/e2e/tests/fonts.spec.ts` asks Chromium which font drew each glyph of each page. Any other font fails it.
 
-Contrast of the accent: 7.9:1 on white, 7.4:1 on `--bg`, 9.4:1 dark on `--bg`. Every badge pair (status on its soft
-background) is at least 4.6:1 in both themes. The dark values were checked on the dark boards (Overview, Sessions,
-Changes, New project): every text pair is at least 4.5:1, the lowest 5.2:1. Diff text: removed #FF8A80 on #3A1E1D 6.7:1, added #8FDDB4 on #16301F 8.9:1. The other screens get no dark board each. They use the same tokens, and the token and contrast
-checks of section 8 cover them (PO9).
+Contrast of the accent in light mode: 7.6:1 on a card, 6.9:1 on the page. In dark mode: 10.9:1 on a card, 12.5:1 on
+the page. The lowest text pair of the tokens is 4.5:1. The line under a field is at least 3:1 on the
+field and on the card. Each screen has a light and a dark board.
+
+`make design` reads both style sheets and checks each text on what is behind it, also under the pointer. An opacity on
+text takes contrast away, so a page part turns pale with `--muted` and not with an opacity. What the sheets cannot say
+is in the `Portal` settings of `ci/contrast/contrast.go`. An example is a rule that colours something with no text.
 
 ## 10. UX rules
 
@@ -774,7 +783,7 @@ checks of section 8 cover them (PO9).
 | State | Mark | Meaning |
 |---|---|---|
 | Live | ● live | The event stream is connected. |
-| Reconnecting | ◌ reconnecting | Lost. Retries with backoff. Tables keep the last data, dimmed after 10 s. |
+| Reconnecting | ◌ reconnecting | Lost. Retries with backoff. The page keeps the last data, in the muted colour after 10 s. |
 | Off | ○ not live | No JavaScript, or stopped. A "Refresh" link shows. |
 
 ### Empty states
@@ -824,7 +833,7 @@ end without push." No codes alone. The full error is in a "Details" fold.
 | PO5 | Push notifications to the phone for needs-you items, or only the monitoring alerts? | Monitoring alerts only, at first. |
 | PO6 | Should the owner be able to send a message to a session (a notice) from Session details? | Yes, queued as a notice for its next call. |
 | PO7 | One portal for all hosts at one address, or one per host? | One, served by the hub, which reads its peers' API (design.md 12.7). |
-| PO8 | Show tool arguments at all, given the agentgateway logs already hold them? | Yes, behind the toggle, for the last 50 calls only. |
+| PO8 | Show tool arguments at all, given the gateway's call log already holds them? | Yes, behind the toggle, for the last 50 calls only. |
 | PO9 | Are the dark tokens of section 9 right? | Checked on four dark boards. Other screens are covered by the token checks, not boards. |
 | PO11 | Which host runs the hub? | kicad: it may reach the other hosts, and rea has no egress. A host with untrusted pages (tools) should not hold the peer tokens. |
 | PO12 | Are the size limits right (300 files or 20,000 lines inline, 400 lines per file, 20 open files, 50 rows a page)? | Start with these. They are module options, so they can change without a code change. |

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Altirix/switchboard/internal/gateway"
+	"github.com/Altirix/switchboard/internal/runner"
 )
 
 // The states of an output.
@@ -176,7 +177,7 @@ func (b *Builder) run(dir string, j Job) error {
 	b.slots <- struct{}{}
 	defer func() { <-b.slots }()
 	id := strings.ToUpper(rand.Text())
-	work := Dir(gateway.ProjectDir(b.cfg.StateDir, j.Project.Name), id)
+	work := runner.BuildDir(gateway.ProjectDir(b.cfg.StateDir, j.Project.Name), id)
 	out := filepath.Join(work, "out")
 	if err := os.MkdirAll(out, 0o770); err != nil { //nolint:gosec // G301: the build's user writes it through the group.
 		return err

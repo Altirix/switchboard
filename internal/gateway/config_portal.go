@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -28,6 +29,9 @@ type PortalListener struct {
 	// MCPBase is the address that agents use for this gateway, such as "https://edge.example/rea". The portal shows
 	// <MCPBase>/<project>/mcp.
 	MCPBase string `json:"mcpBase,omitempty"`
+	// PublicNames are the host names that browsers use for the portal at the edge, such as "portal.example". The
+	// portal refuses a request for another name, except the name in MCPBase, localhost and an IP address.
+	PublicNames []string `json:"publicNames,omitempty"`
 	// SignOutURL is the edge's sign-out address.
 	SignOutURL string `json:"signOutURL,omitempty"`
 	// Hub, on a peer, is the gateway whose portal shows this one (docs/design.md, section 12.7).
@@ -45,8 +49,8 @@ type PortalListener struct {
 	// KeyHeader, on the hub, is the header of the edge's check request that carries the scope's key. The default
 	// is Authorization.
 	KeyHeader string `json:"keyHeader,omitempty"`
-	// Identity, on the hub, lets the edge's check take a user that the edge verified, such as the subject of an
-	// OAuth token, in place of a scope's key (docs/design.md, section 12.3). Without it, the check takes keys only.
+	// Identity, on the hub, lets the edge's check take an OAuth access token in place of a scope's key
+	// (docs/design.md, section 12.3). Without it, the check takes keys only.
 	Identity *PortalIdentity `json:"identity,omitempty"`
 	// ViewWeb, on the hub, holds noVNC's files for the displays of the peers' sessions. The hub serves them itself,
 	// so a peer runs no script on the portal's origin. Without it, the hub uses the view.web of its first kind.
@@ -65,11 +69,15 @@ type Profile struct {
 	Data bool `json:"data,omitempty"`
 }
 
-// PortalIdentity is how the edge tells the check which user signed in.
+// PortalIdentity is the identity provider whose access tokens the check takes.
 type PortalIdentity struct {
-	// TokenFile holds a secret that the edge's token check sends in X-Switchboard-Identity. The check takes
-	// X-Switchboard-User and X-Switchboard-Grant only from a request with this secret. It is not in the Nix store.
-	TokenFile string `json:"tokenFile"`
+	// Issuer is the issuer that a token must have, exactly as the provider writes it.
+	Issuer string `json:"issuer"`
+	// Audience is the OAuth client that a token must be for.
+	Audience string `json:"audience"`
+	// IntrospectionURL is the provider's token introspection endpoint (RFC 7662). The hub asks it about each token,
+	// so the hub must reach it. It must answer without a client secret, as Kanidm's does.
+	IntrospectionURL string `json:"introspectionUrl"`
 	// Scope is the OAuth scope that a token must hold to reach Switchboard. The default is "sb". A token may also
 	// hold one "<scope>:<name>" to ask for the Switchboard scope of that name.
 	Scope string `json:"scope,omitempty"`
@@ -92,6 +100,20 @@ type PortalPeer struct {
 	// Prefix is the path of the peer's MCP addresses at the edge, such as "/lab". The default is "/<name>". The
 	// edge's check opens the paths of the peer's projects only under it, whatever mcpBase the peer reports.
 	Prefix string `json:"prefix,omitempty"`
+	// Kinds say what the peer's kinds read and hold, by kind, for the rule of scopes. The hub never takes this from
+	// the peer. A kind that is not here can be in a scope, but not with anything that reads the web, holds the
+	// owner's data or pushes to git.
+	Kinds map[string]PeerKind `json:"kinds,omitempty"`
+}
+
+// PeerKind is what the hub's config says of a kind of a peer.
+type PeerKind struct {
+	// Web marks a kind whose servers read untrusted content from the web.
+	Web bool `json:"web,omitempty"`
+	// Data marks a kind that holds the owner's private data.
+	Data bool `json:"data,omitempty"`
+	// Pushes marks a kind that pushes to git through the relay.
+	Pushes bool `json:"pushes,omitempty"`
 }
 
 // CheckPrefix checks the edge path of a peer: "/" and a clean path, with no "/" at the end.
@@ -140,6 +162,9 @@ func (p *PortalListener) Prefixes() ([]netip.Prefix, error) { return ParsePrefix
 // reservedHosts are the first parts of the portal's own paths, so a host cannot use them.
 var reservedHosts = []string{"api", "static", "hosts", "endpoints", "scopes"}
 
+// hostName is a host name at the edge, in lower case.
+var hostName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
+
 func (p *PortalListener) complete(stateDir string) error {
 	if p.Listen == "" || len(p.TrustedProxies) == 0 {
 		return errors.New("portal: listen and trustedProxies are required")
@@ -154,6 +179,9 @@ func (p *PortalListener) complete(stateDir string) error {
 		return fmt.Errorf("portal: host %q: use 1 to 63 of a-z, 0-9 and -, but not %s", p.Host, strings.Join(reservedHosts, " or "))
 	}
 	p.MCPBase = strings.TrimSuffix(p.MCPBase, "/")
+	if i := slices.IndexFunc(p.PublicNames, func(name string) bool { return !hostName.MatchString(name) }); i >= 0 {
+		return fmt.Errorf("portal: publicNames: %q is not a host name in lower case, without a scheme, port or path", p.PublicNames[i])
+	}
 	if p.HostTokenDir == "" {
 		p.HostTokenDir = filepath.Join(stateDir, "host-tokens")
 	}
@@ -208,8 +236,11 @@ func (p *PortalListener) checkIdentity() error {
 	if id == nil {
 		return nil
 	}
-	if !filepath.IsAbs(id.TokenFile) || strings.HasPrefix(filepath.Clean(id.TokenFile), "/nix/store/") {
-		return fmt.Errorf("portal: identity.tokenFile %q must be an absolute path outside the Nix store", id.TokenFile)
+	if id.Issuer == "" || id.Audience == "" {
+		return errors.New("portal: identity needs the issuer and the audience of the tokens")
+	}
+	if !tokenURL(id.IntrospectionURL) {
+		return errors.New("portal: identity.introspectionUrl must be an https address, or http on a loopback address")
 	}
 	if id.Scope == "" {
 		id.Scope = "sb"
@@ -218,6 +249,16 @@ func (p *PortalListener) checkIdentity() error {
 		return fmt.Errorf("portal: identity.scope %q is not an OAuth scope without a colon", id.Scope)
 	}
 	return nil
+}
+
+// tokenURL reports whether an address may get a user's token: only over TLS, or on this host.
+func tokenURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" {
+		return false
+	}
+	ip, _ := netip.ParseAddr(u.Hostname())
+	return u.Scheme == "https" || (u.Scheme == "http" && ip.IsLoopback())
 }
 
 // checkHub checks the hub of a peer and the peers of a hub (docs/design.md, section 12.7).
@@ -231,16 +272,32 @@ func (p *PortalListener) checkHub() error {
 		if err := CheckPeerName(name, p.Host); err != nil {
 			return fmt.Errorf("portal: peer %q: %w", name, err)
 		}
-		if err := CheckPeerURL(peer.URL); err != nil {
+		if err := peer.check(); err != nil {
 			return fmt.Errorf("portal: peer %s: %w", name, err)
 		}
-		if !filepath.IsAbs(peer.TokenFile) {
-			return fmt.Errorf("portal: peer %s: an absolute tokenFile is required", name)
+	}
+	return nil
+}
+
+// check checks a peer of the config, other than its name.
+func (peer *PortalPeer) check() error {
+	if err := CheckPeerURL(peer.URL); err != nil {
+		return err
+	}
+	if !filepath.IsAbs(peer.TokenFile) {
+		return errors.New("an absolute tokenFile is required")
+	}
+	if peer.Prefix != "" {
+		if err := CheckPrefix(peer.Prefix); err != nil {
+			return err
 		}
-		if peer.Prefix != "" {
-			if err := CheckPrefix(peer.Prefix); err != nil {
-				return fmt.Errorf("portal: peer %s: %w", name, err)
-			}
+	}
+	for kind, k := range peer.Kinds {
+		if !names.Valid(kind) {
+			return fmt.Errorf("kind %q: use 1 to 63 of a-z, 0-9 and -", kind)
+		}
+		if k.Web && (k.Data || k.Pushes) {
+			return fmt.Errorf("kind %s: a kind cannot be web and also have data or pushes", kind)
 		}
 	}
 	return nil

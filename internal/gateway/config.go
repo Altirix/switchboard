@@ -1,8 +1,6 @@
 package gateway
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -41,11 +39,14 @@ type Config struct {
 	// client that the edge named with X-MCP-Client counts. Zero means no limit.
 	MaxSessionsPerClient int `json:"maxSessionsPerClient,omitempty"`
 	// SessionsPerClientBy is ClientByName (the default) or ClientByUser. With ClientByUser, maxSessionsPerClient
-	// counts the sessions of a user that the edge verified, across scopes. A session without a user counts by its
+	// counts the sessions of the user of an OAuth token, across scopes. A session without a user counts by its
 	// client name.
 	SessionsPerClientBy string `json:"sessionsPerClientBy,omitempty"`
 	// Scopes is ScopesOptional (the default) or ScopesRequired (docs/gateway.md, section 12.3).
 	Scopes string `json:"scopes,omitempty"`
+	// CallLog is what the log holds of each tools/call: CallLogFull (the default), CallLogNoArguments or CallLogOff
+	// (docs/gateway.md, section 12.4).
+	CallLog string `json:"callLog,omitempty"`
 	// StateDir holds projects, sessions and the store. It must survive a reboot (docs/design.md, section 5.7).
 	StateDir string `json:"stateDir"`
 	// AllowedOrigins lists the browser origins that may call the gateway. A request without an Origin header is
@@ -166,10 +167,8 @@ func (c *Config) Warnings() []string {
 // the config itself, not the host: it reads no file and opens no port. The error joins every problem that it finds,
 // one for each part of the config, so a fix of one problem does not only show the next.
 func ParseConfig(b []byte) (Config, error) {
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
 	var c Config
-	if err := d.Decode(&c); err != nil {
+	if err := conf.Decode(b, &c); err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
 	}
 	if problems := c.completeAll(); len(problems) > 0 {
@@ -180,9 +179,6 @@ func ParseConfig(b []byte) (Config, error) {
 	}
 	return c, nil
 }
-
-// complete checks and completes the config. Its error joins every problem of completeAll.
-func (c *Config) complete() error { return errors.Join(c.completeAll()...) }
 
 // completeAll checks and completes each part of the config, and gives the problem of each part that has one.
 func (c *Config) completeAll() []error {
@@ -254,6 +250,13 @@ func (c *Config) completeTop() error {
 	case ScopesOptional, ScopesRequired:
 	default:
 		return fmt.Errorf("scopes %q: use %s or %s", c.Scopes, ScopesOptional, ScopesRequired)
+	}
+	switch c.CallLog {
+	case "":
+		c.CallLog = CallLogFull
+	case CallLogFull, CallLogNoArguments, CallLogOff:
+	default:
+		return fmt.Errorf("callLog %q: use %s, %s or %s", c.CallLog, CallLogFull, CallLogNoArguments, CallLogOff)
 	}
 	if c.MaxBody == 0 {
 		c.MaxBody = DefaultMaxBody

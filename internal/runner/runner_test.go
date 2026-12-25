@@ -145,7 +145,7 @@ func TestBuilderCommandTakesOnlyValuesThatItChecks(t *testing.T) {
 
 func TestLockableLeavesOutWhatSystemdWouldReadAsAList(t *testing.T) {
 	t.Parallel()
-	got := Lockable(quiet, "/w", []string{"/w/board", "/w/x:/etc", "/w/a b", "/other", "/w/q\"x"})
+	got := Lockable(quiet, "/w", []string{"/w/board", "/w/x:/etc", "/w/a b", "/w/a\rb", "/other", "/w/q\"x"})
 	if !slices.Equal(got, []string{"/w/board"}) {
 		t.Errorf("locked = %q", got)
 	}
@@ -236,5 +236,34 @@ func TestEachUnitHasItsOwnProcesses(t *testing.T) {
 		if !slices.Contains(args, "--property=PrivatePIDs=yes") {
 			t.Errorf("build %v: no PrivatePIDs in %v", build, args)
 		}
+	}
+}
+
+// systemd-run fills in $NAME and ${NAME} of a command by default. A sample's name may hold one, and the gateway's own
+// child processes get their arguments as they are.
+func TestSystemdLeavesTheCommandAsItIs(t *testing.T) {
+	t.Parallel()
+	args := UnitArgs(UnitSpec{Unit: "u", Command: []string{"/bin/x", "${HOME}.bin"}})
+	if i := slices.Index(args, "--"); !slices.Contains(args[:i], "--expand-environment=no") {
+		t.Errorf("systemd expands the command: %v", args)
+	}
+}
+
+func TestThawSliceThawsOnlyASliceThatIsNotRunning(t *testing.T) {
+	t.Parallel()
+	for state, thaws := range map[string]bool{"frozen": true, "freezing": true, "running": false, "": false} {
+		ctl, fake, _ := bindEnv(t)
+		if err := os.WriteFile(filepath.Join(fake, Slice+".freezer-state"), []byte(state), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		err := ThawSlice(ctl)
+
+		if _, serr := os.Stat(filepath.Join(fake, Slice+".freezer")); err != nil || (serr == nil) != thaws {
+			t.Errorf("a slice that is %q: err %v, thawed %v, want %v", state, err, serr == nil, thaws)
+		}
+	}
+	if err := ThawSlice("/no/such/systemctl"); err == nil {
+		t.Error("ThawSlice hid the error of systemctl")
 	}
 }

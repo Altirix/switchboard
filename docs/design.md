@@ -276,7 +276,7 @@ The git directory of a session clone is not in the work tree (decided after an a
 
 1. The clone is made with `--separate-git-dir`. The git directory is `<state>/projects/<p>/private/<id>/git`.
 2. The gateway deletes the `.git` file that clone writes in the work tree. The session sees files, not a repository.
-3. Every gateway command in the clone sets `GIT_DIR` and `GIT_WORK_TREE`. Git then reads no `.git` in the work tree.
+3. Every gateway command in the clone sets `GIT_DIR` and `GIT_WORK_TREE`. Git then takes no `.git` in the work tree for the repository of the session. A save also starts no git in a repository that the session makes in a folder.
 4. Before each command, the gateway checks that both folders are real folders, not symbolic links.
 5. The private directory is outside `sessions/<id>`, so the session unit does not see it (section 13.1).
 
@@ -318,7 +318,8 @@ The session cannot write to either. Recovery reads only these, and it checks the
 `workspace_checkout`. A saved branch that is protected or outside `agent/` parks the session.
 
 1. Gateway restart: the manager scans the session directories. A session without a live unit is `orphaned`.
-2. Orphaned sessions run the end path (5.5, steps 3 to 7, skipping the SIGTERM). Their MCP session ids are dead.
+2. Orphaned sessions run the end path (5.5, steps 3 to 7, skipping the SIGTERM). With the runner, the gateway first waits
+   until the runner has stopped their units. Their MCP session ids are dead.
 3. A client that sends a dead `Mcp-Session-Id` gets HTTP 404. The MCP spec tells it to initialize again. The new session
    can rejoin the old branch with `workspace_checkout(<branch>)`. The old WIP commit is its starting point.
 4. A server process that dies alone (OOM, bug) leaves the session `broken`. The next call returns an error that says so.
@@ -452,6 +453,7 @@ The runner:
    `StandardOutputFileDescriptor`, and sends the other end to the gateway with `SCM_RIGHTS`. This is the stdio bridge.
 6. Starts each sidecar of a session in a unit of its own, with the same settings as the server's unit. The units of a
    session share the session's socket folder. The runner stops a sidecar's unit when the gateway's connection closes.
+   At its start, a runner first stops the units that an earlier run left. It knows them by their text in systemd.
    With `sharedTmp`, they also share one private `/tmp` in that folder, such as for an X display and a browser.
 7. Refuses memory and task limits above the kind's cap in its own config. Lower limits in a request apply to the
    unit. The owner sets them in the portal (gateway.md 15.1).
@@ -480,7 +482,7 @@ connection. The gateway uses the remote runner as it uses the local one.
 | Workspace | `scratch` only | A `git` work tree and the samples are on the gateway's host. A later version can sync them. |
 
 The gateway probes a remote kind when its runner connects, not at start. Until then, a new session of the kind gets a
-retryable error.
+retryable error. The gateway tries a failed probe again, with longer waits, until the connection ends.
 
 Threat model:
 
@@ -801,7 +803,8 @@ The filter at commit (9.2) is its second layer.
 A change request is a small record: `{id, target, from_session, text, patch?, status, resolution}`. Targets are an
 interface, library or rules unit (KiCad), or a region owner (REA). Status values: `open`, `accepted`, `rejected`,
 `superseded`. The portal lists them. Tools: `request_change`, `list_changes`, `resolve_change`. Workers can open and read.
-Only the owner of the target, the lead, or the portal can resolve.
+Only the owner of the target, the lead, or the portal can resolve. The state keeps the last 100 resolved requests.
+Each check of the policy reads the state, so it must not grow for ever.
 
 ### 9.6 Lead role and plan
 
@@ -1018,6 +1021,8 @@ The edge's `sso` site pattern: SSO sign-in at the edge, then the upstream gets `
 3. The edge site sets `sso.groups` to an owner group. Only that group reaches the portal. The portal does not check groups itself.
 4. Mutating calls need a CSRF defence: a custom header (`X-Portal-Request: 1`) and an `Origin` check. The sign-in cookie
    is `SameSite=Lax` at the edge.
+   The portal answers only to its own host names (`publicNames`, 0.9). Without that, a site could point its own name
+   at the portal, and its page would pass the `Origin` check.
 5. The relay listener (pull relay, REA) has its own port and a shared secret or mTLS. It only serves git and the event
    stream.
 6. The router rules allow the edge to the MCP and portal ports, and the key VM to the relay port. Nothing else.
@@ -1050,6 +1055,8 @@ scope closes that gap and keeps the setup without a deploy: scopes, keys and mem
    refuses such a scope. When a config change breaks the rule, the check opens none of the scope's profiles.
    A kind can be marked `web` too, such as a browser (0.8). Its projects count as web reading. When a config change
    makes the projects alone break the rule, the check opens nothing of the scope.
+   For a peer's kind, the hub's own config gives these flags (`peers.<host>.kinds`, 0.9). A kind that is not in it
+   goes with nothing that the rule is about.
 4. The edge's check: nginx `auth_request` asks the hub with the key and the original path. The hub answers 200 with
    `X-Switchboard-Scope`. It answers 401 for a bad key or none, and 403 for a path that the scope does not open. The edge
    caches each answer for 30 seconds, so a new key stops the old one within that time.
@@ -1064,10 +1071,10 @@ scope closes that gap and keeps the setup without a deploy: scopes, keys and mem
    working. Set `required` when the edge does the check for every project.
 8. Code (0.7): the package `internal/authz` holds the scopes, the keys, the rule and the check. It renders no page and
    writes no audit. The portal shows and changes scopes through it, and writes the audit.
-9. Users (0.8): the edge can verify an OAuth token and send its user to the check, in place of a key. The identity
-   provider grants one coarse scope (`sb`). The portal keeps the users of each scope, so a new scope needs no deploy.
-   The check reads a user only with the edge's secret. A request has one scope, so the rule holds. The audit names the
-   user, and `maxSessionsPerClient` can count by user. A scope can refuse its key (`oauthOnly`).
+9. Users (0.8, 0.9): the check takes an OAuth access token in place of a key, and finds its user. The hub asks the
+   identity provider about the token (RFC 7662). The provider grants one coarse scope (`sb`). The portal keeps the
+   users of each scope, so a new scope needs no deploy. A request has one scope, so the rule holds. The audit names
+   the user, and `maxSessionsPerClient` can count by user. A scope can refuse its key (`oauthOnly`).
 
 Decisions in this design, and why:
 
@@ -1079,10 +1086,11 @@ Decisions in this design, and why:
 | The key header of the check is `portal.keyHeader` | An edge may use `Authorization` for its own token. This is the small part of a configurable client header. |
 | The gateway does not see the key | The edge checks the key. The gateway checks only the scope's name, from the edge's address. A peer thus holds no secret of a scope. |
 | Scopes are a package of their own | The rule and the check are the security boundary. Their tests run without the portal, and the portal cannot skip the rule. |
-| A failed check is limited, a good one is not | A key has 256 bits, so guessing fails anyway. The limit bounds the work and the log of a flood. |
+| A failed check is limited, a good one is not | A key has 256 bits, so guessing fails anyway. The limit bounds the work and the log of a flood. A token counts before the hub asks the provider, unless it was good in the last hour. |
 | `scopes` is a gateway setting, not one for each kind | The edge checks each host as a whole. One setting is simpler to reason about during an upgrade. |
 | Scope users are in the portal, not in the identity provider (0.8) | A group for each scope would need a deploy of the identity provider for each new scope. |
-| The check reads a user only with the edge's secret (0.8) | nginx's `auth_request` passes an agent's headers on. An address check cannot tell two edge paths on one host apart. |
+| The hub checks the token, not the edge (0.9) | In 0.8 the edge verified it, and named the user with a shared secret. Now the edge has one path for keys and tokens, and no secret. |
+| The hub asks the provider, and does not read the token (0.9) | The next Kanidm (1.13) encrypts the access tokens of OpenID clients, so a check with its public keys would stop. The provider also knows when a sign-in ended early. |
 | One scope for each request, also for a user (0.8) | A token with two scopes could otherwise join a web scope with a data scope, and break the rule. |
 
 ### 12.4 Audit log
@@ -1096,8 +1104,10 @@ The actor of a client is `client:<name>`. The agent chooses the name, so the pre
 With `X-MCP-Client` from the edge, the name is the token's name. Without it, the agent chooses the name.
 
 Logged: session start, bind, claim, release, break, end (reason), push result, upload, delete, download, tag change,
-role change, drain, change request and resolution, any rejected claim check, any gate refusal. Tool arguments are not
-logged here. The edge's agentgateway already logs full tool calls.
+role change, drain, change request and resolution, any rejected claim check, any gate refusal. Tool calls are not
+in the audit. The gateway writes each one to its log, with the first 2 KiB of the arguments (0.10). An edge that proxies
+the projects as plain HTTP sees no tool calls, so its log cannot replace this one. See
+[gateway.md](gateway.md), section 12.4.
 
 ### 12.5 Endpoints page: read-only, built on the monitoring stack
 
@@ -1136,9 +1146,17 @@ No live desktop for REA or KiCad:
 A headed browser with a display for each session keeps the agents apart: one agent's window does not hide another's. The display is then one per session, in one of two ways:
 
 1. The view address holds `{session}`. The edge or another host serves each session's display at its own address.
-2. A sidecar of the session runs the display: Xvnc, and websockify on the sidecar's unix socket. The server, the browser, draws on that Xvnc. The portal passes the display's WebSocket on to the socket of the session. No TCP port is open, and the socket folder is shared only through the gateway's group.
+2. A sidecar of the session runs the display: Xvnc, and websockify on the sidecar's unix socket. The server, the browser, draws on that Xvnc. The portal passes the display's WebSocket on to the socket of the session. No TCP port is open, and the socket folder is shared only through the units' group.
 
-With a sidecar, the display is part of the portal's own site. But a session's server and its sidecar run as one user, and both can write the socket folder. Agent code in the server can thus replace the sidecar's socket. A page from that socket would run as the portal's site, with the owner's sign-in. It could call the portal's API. So the portal trusts only the bytes of the WebSocket from the sidecar. It serves noVNC's page and files itself, from a folder of the gateway's config (`view.web`). It checks the owner, the session, and the Origin of the WebSocket. It sets its own security headers on the display.
+With a sidecar, the display comes from the portal's own address. But a session's server and its sidecar run as one user, and both can write the socket folder. Agent code in the server can thus replace the sidecar's socket. A page from that socket would run as the portal's site, with the owner's sign-in. It could call the portal's API. So the portal trusts only the bytes of the WebSocket from the sidecar. It serves noVNC's page and files itself, from a folder of the gateway's config (`view.web`). It checks the owner, the session, and the Origin of the WebSocket. It sets its own security headers on the display.
+
+noVNC itself still reads the bytes of a hostile session. A bug in it could give a script on the portal's site. So the page runs in a sandbox with an origin of its own (0.9):
+
+1. The `sandbox` policy is on the answer too, so it also holds in a tab of its own. The page has no sign-in, no portal page and no connection.
+2. Such a page sends no sign-in cookie, so the edge would refuse each file that it loads. The portal thus gives the page as one document, with its modules in an import map.
+3. The page cannot open the WebSocket either. The portal's page around it opens it and passes the bytes through a message port. The page in the sandbox does not choose the address.
+
+A second host name for displays gives the same, but each edge would need one more site and certificate.
 
 `view` is a capability like the others in section 3. A project or endpoint names its kind. The Endpoints page shows a
 view link where one exists.
@@ -1164,7 +1182,8 @@ portal for all hosts. It is the hub. The others are its peers.
      script, style and fonts from the portal's site only, no inline script, no eval, no worker and no plugin. A peer's
      page frames only the hub's views, the peer's sidecar displays and the plain origins of its view addresses.
    - A peer's HTML never reaches the portal's origin. The hub refuses a page as HTML and a page that it does not
-     know. It also refuses page data that does not fit the page's type. Its templates escape each value.
+     know. It also refuses page data that does not fit the page's type. Its templates escape each value. It refuses a
+     page with a form, an upload or a frame at the address of another host.
    - The hub checks each change through a peer's page or API with its own form token and Origin test. The peer
      trusts a change that comes with the hub's token, and audits it as the owner's.
    - It passes on only page data, JSON, the event stream, plain text, an image and a download. Each one that is not a
@@ -1230,6 +1249,8 @@ owner to check "I reviewed all N files" before Accept, and the audit records it.
 | Session from session (same project) | New: one transient unit per session. Each sees only its own `sessions/<id>`, the shared read-only mounts, and nothing else. Per-session socket for git. Own `PrivateTmp`. Same user is acceptable because the mounts hide the others and each unit has its own PID namespace (`PrivatePIDs`). Without it, a process could open `/proc/<pid>/root` of another unit of the same user. Per-session `DynamicUser` is an option if this is not enough. |
 | Session from gateway state | The store, `db`, `audit` and other sessions are not in the session's mount namespace. Nor is the session's own private directory, with its git directory and recovery records. |
 | Session from the key | Deploy keys are on the key VM, behind the sync user. Neither the session nor the gateway reads them. |
+| Gateway files from a session | The units have the group `switchboard-units`, not the gateway's own group (0.9). An ACL on `projects` shares the files there. The setgid bit cannot: `RestrictSUIDSGID` makes a copy of a folder with that bit fail in a unit. |
+| Local network from a kind that reads the web | On the gateway's host, such a kind runs as a user of its own (0.9). The firewall refuses that user the private networks and the host's own services. The owner can allow it for each kind. |
 | Gateway from root | Gateway is unprivileged. The runner (root) takes only validated, small requests. |
 | VM hardening | The `hardening.nix` set (`ProtectSystem=strict`, no capabilities, `RestrictNamespaces`) applies to every session unit. |
 
@@ -1290,7 +1311,7 @@ In this repo (generic, no lab values), exported by its `flake.nix`:
 | Package | `nix/package.nix` (`buildGoModule`, one binary) |
 | NixOS module | `nix/module.nix`, exported as `nixosModules.default` |
 | Capabilities | `internal/cap/<name>` (`workspace`, `sidecars`, `relay`, `units`, `shared`, `store`, `cache`), one Go package each |
-| Presets | `nix/presets.nix`, as `services.switchboard.presets`. Built: `browser` (0.8). Planned: `reverseEngineering`, `eda`, `tool` (14d) |
+| Presets | `nix/presets.nix`, as `services.switchboard.presets`. Built: `browser` (0.8), `reverseEngineering` and `eda` (0.10). Planned: `tool` (14d) |
 | Adapters | Declarative in the module options. Go only for family logic that data cannot say: the records reducer, `internal/reduce/records` |
 | README | `README.md` (usage). `docs/design.md` stays the design record. |
 | Checks | `nix/checks.nix`: unit tests, a VM test with a local "GitHub" bare repo |
@@ -1467,17 +1488,17 @@ server.
 
 | Preset | Family | Fixed by the preset | The variant gives |
 |---|---|---|---|
-| `presets.reverseEngineering` | REA and alike | `workspace = git`, `relay`, `units` per sample, `shared` with the records reducer, `store`, `cache`, evidence layout `notes/<sample>/` | Server command, how it opens a sample, its claim rules, its tool-to-record map |
-| `presets.eda` | KiCad and alike | `workspace = git`, `relay`, `units` per board or sheet, `shared` with owners and change requests (no merge), `view = render`, read-only mounts outside the claim | Server command, sidecar (the headless engine), unit discovery globs, interface file globs, render command |
+| `presets.reverseEngineering` (built in 0.10) | REA and alike | `workspace = git`, `relay`, `store`, `data`, `units` per sample with the notes in `notes/<sha8>/` | Server command, its claim rules, its tool-to-record map (`records`), the cache's builder |
+| `presets.eda` (built in 0.10) | KiCad and alike | `workspace = git`, `relay`, `units` per board, `shared` with owners and change requests (no merge) per interface file. Read-only mounts outside the claim come with `units`. | Server command, `engine` (the headless engine, a sidecar), board globs, interface file globs, checks of a submit, render command |
 | `presets.browser` (built in 0.8) | The playwrights | `workspace = scratch`, projects, `web`, a `display` sidecar (Xvnc and websockify, the helper `switchboard-display`), `sharedTmp`, `view = vnc` with noVNC | Server command, more endpoints such as `firefox`, display size |
 | `presets.tool` | A single-tenant tool | `transport`, `workspace = scratch` | Server command |
 
 A kind uses one:
 
 ```nix
-services.switchboard.kinds.ghidra-mcp = cfg.presets.reverseEngineering {
-  server.command = lib.getExe pkgs.ghidra-mcp;
-  server.args = [ "--project" "{workspace}/.ghidra" "--binary" "{sample.path}" ];
+services.switchboard.gateway.settings.kinds.ghidra-mcp = (cfg.presets.reverseEngineering {
+  # The server reads the samples in the folder SWITCHBOARD_SAMPLES.
+  server = [ (lib.getExe pkgs.ghidra-mcp) "--project" "{workspace}/.ghidra" ];
   # Which tool arguments a claim must cover.
   claims = [
     { tool = "rename_function"; arg = "address"; kind = "range"; }
@@ -1489,7 +1510,7 @@ services.switchboard.kinds.ghidra-mcp = cfg.presets.reverseEngineering {
     { tool = "set_type";        record = "type";    addr = "address"; value = "type"; }
     { tool = "set_comment";     record = "comment"; addr = "address"; value = "comment"; }
   ];
-};
+}).kind;
 ```
 
 An EDA variant is the same shape with `presets.eda`: its engine as a sidecar, its file globs for boards and interfaces,
@@ -1507,15 +1528,15 @@ and a render command.
 3. **Tool lists come from the server.** The gateway reads `tools/list` and adds its own tools. A variant never lists
    its tools in Nix except in `claims`, `records` and an optional `readOnly` list.
 4. **The portal follows capabilities.** A variant gets the same pages as its family. The Kinds page shows its preset.
-5. **A test per family.** `nix/checks.nix` has one test per preset with a fake server that speaks the family's
-   shape (opens a sample, writes records; or edits board files). A variant adds one line to run it with its own
-   `claims` and `records`, plus its real server's smoke test.
+5. **A test per family.** `nix/tests/vm-presets.nix` starts a project of each family but the browser. Its fake server speaks
+   the family's shape: it opens a sample and writes records, or edits board files. `nix/tests/vm-browser.nix` tests the
+   browser family. The smoke test of a variant's real server is in the repo of the variant.
 
 ### Steps for a variant
 
 1. Package the server in nix-packages.
 2. Pick the preset and write the kind: command, args, `claims`, `records` or file globs.
-3. Add the family test line.
+3. Add a smoke test of the real server.
 4. Deploy once. Projects of the new kind are then added in the portal (14b).
 
 If no preset fits, use the capabilities directly (14c). If two kinds start to share more than a preset gives, that is

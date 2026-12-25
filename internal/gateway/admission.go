@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Altirix/switchboard/internal/jsonrpc"
 )
 
 // This file is admission control and drain (docs/design.md, sections 11.2 and 5.7).
@@ -24,10 +26,14 @@ func (s *Server) admit(sess *Session) (int, error) {
 		s.mu.Unlock()
 		return CodeDraining, err
 	}
-	if cur := s.projects[sess.project.Name]; cur != nil && cur != sess.project && cur.kind == sess.project.kind {
-		// The owner changed the project after the request looked it up. The session starts with the change.
-		sess.project = cur
+	// The owner may have changed or removed the project after the request looked it up. The session starts with the
+	// project as it is now.
+	cur := s.projects[sess.project.Name]
+	if cur == nil || cur.kind != sess.project.kind {
+		s.mu.Unlock()
+		return jsonrpc.CodeInvalidRequest, fmt.Errorf("project %s: not found", sess.project.Name)
 	}
+	sess.project = cur
 	// A reserve above the whole budget never fits. Refuse before the loop, which would evict idle sessions for nothing.
 	if k := sess.project.kind; s.cfg.MemoryBudget > 0 && k.MemoryReserve > s.cfg.MemoryBudget {
 		s.mu.Unlock()
@@ -90,7 +96,7 @@ func (s *Session) sameClient(other *Session) bool {
 	return s.edge.named() && other.edge.named() && s.limitName() == other.limitName()
 }
 
-// limitName is the name that maxSessionsPerClient counts: the user that the edge verified, with
+// limitName is the name that maxSessionsPerClient counts: the user of the OAuth token, with
 // sessionsPerClientBy "user", or else the client.
 func (s *Session) limitName() string {
 	if s.srv.cfg.SessionsPerClientBy == ClientByUser && s.edge.user != "" {
@@ -225,16 +231,22 @@ func (s *Server) Drained(project string) DrainStatus {
 	if project == "" {
 		return DrainStatus{Draining: s.draining, Live: len(s.sessions), Parked: len(s.parked)}
 	}
-	d := DrainStatus{Draining: s.draining || s.drainingProjects[project], HostDrains: s.draining}
+	live, parked := s.countIn(project)
+	return DrainStatus{Draining: s.draining || s.drainingProjects[project], HostDrains: s.draining, Live: live, Parked: parked}
+}
+
+// countIn counts the live and the parked sessions of a project. It needs s.mu. It compares names, not pointers: a
+// session keeps the project as it was when the session started, and an edit puts a new one in the table.
+func (s *Server) countIn(project string) (live, parked int) {
 	for _, sess := range s.sessions {
 		if sess.project.Name == project {
-			d.Live++
+			live++
 		}
 	}
 	for _, info := range s.parked {
 		if info.Project == project {
-			d.Parked++
+			parked++
 		}
 	}
-	return d
+	return live, parked
 }

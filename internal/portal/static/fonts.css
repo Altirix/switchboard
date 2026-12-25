@@ -1,17 +1,17 @@
-/* The portal's fonts, served from the portal itself (docs/portal.md, section 9). Both are variable, weights 400 to 700.
-   block, not swap: the text waits for the font, so a system font never shows. Both files are small and come from the
-   portal, and the page preloads Inter, so the wait is short. After a 3 s block the browser shows the text anyway. */
+/* The portal's font, served from the portal itself (docs/portal.md, section 9), in two weights.
+   block, not swap: the text waits for the font, so a system font never shows. The files are small and come from the
+   portal, and the page preloads both, so the wait is short. After a 3 s block the browser shows the text anyway. */
 @font-face {
-  font-family: Inter;
-  src: url("fonts/inter.woff2") format("woff2");
-  font-weight: 400 700;
+  font-family: Pragmasevka;
+  src: url("fonts/pragmasevka-regular.woff2") format("woff2");
+  font-weight: 400;
   font-style: normal;
   font-display: block;
 }
 @font-face {
-  font-family: "JetBrains Mono";
-  src: url("fonts/jetbrains-mono.woff2") format("woff2");
-  font-weight: 400 700;
+  font-family: Pragmasevka;
+  src: url("fonts/pragmasevka-bold.woff2") format("woff2");
+  font-weight: 700;
   font-style: normal;
   font-display: block;
 }

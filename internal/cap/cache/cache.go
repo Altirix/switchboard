@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/Altirix/switchboard/internal/build"
 	"github.com/Altirix/switchboard/internal/cap/kit"
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/store"
@@ -92,7 +93,7 @@ func (c *Capability) build(_ context.Context, s *gateway.Session, raw json.RawMe
 	if err != nil {
 		return "", notFound(err, name)
 	}
-	if e.State == StateReady {
+	if e.State == build.StateReady {
 		return "The cache of " + name + " is ready at " + e.Path + ".", nil
 	}
 	return "The cache of " + name + " is building. Call cache_lookup later.", nil

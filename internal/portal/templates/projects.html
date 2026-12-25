@@ -1,6 +1,6 @@
 {{define "content"}}{{$v := .}}{{$d := .Data}}
 <div class="page-head">
-  <div><h1>Projects</h1><p class="sub">Host {{.Host}}. A project is data: add one here, no deploy needed.</p></div>
+  <div><h1>Projects</h1><p class="sub">Host {{.Host}}</p></div>
   <div class="actions"><a class="btn" href="/{{.Host}}/drain">Drain host…</a><a class="btn" href="/{{.Host}}/api/v1/projects" download="projects.json">Export</a><a class="btn primary" href="/{{.Host}}/projects/new">New project</a></div>
 </div>
 {{if $d.Projects}}
@@ -11,14 +11,13 @@
     <td data-label="Project"><a href="/{{$v.Host}}/projects/{{.Name}}">{{.Name}}</a></td>
     <td data-label="Kind">{{.Kind}}</td>
     <td data-label="Added">{{if .Added.IsZero}}-{{else}}<time datetime="{{iso .Added}}" title="{{when .Added}}">{{day .Added}}</time>{{end}}</td>
-    <td data-label="Sessions">{{.Live}} of {{.MaxSessions}}{{if .Draining}}<div><span class="status tone-warn">{{template "mark" "⏸"}} Draining</span></div>{{else if .Parked}}<div><span class="status tone-warn"><span aria-hidden="true">⚠</span> {{.Parked}} parked</span></div>{{end}}</td>
-    <td data-label="Cache">{{with .Cache}}{{if .building}}<span class="status tone-neutral">{{template "mark" "◐"}} building</span>{{else if .failed}}<span class="status tone-warn"><span aria-hidden="true">⚠</span> {{.failed}} failed</span>{{else if .ready}}<span class="status tone-ok">{{template "mark" "✔"}} {{.ready}} built</span>{{else}}<span class="muted">None built</span>{{end}}{{else}}-{{end}}</td>
+    <td data-label="Sessions">{{.Live}} of {{.MaxSessions}}{{if .Draining}}<div><span class="status tone-warn">{{template "mark" "⏸"}} Draining</span></div>{{else if .Parked}}<div><span class="status tone-warn">{{template "mark" "⚠"}} {{.Parked}} parked</span></div>{{end}}</td>
+    <td data-label="Cache">{{with .Cache}}{{if .building}}<span class="status tone-neutral">{{template "mark" "◐"}} building</span>{{else if .failed}}<span class="status tone-warn">{{template "mark" "⚠"}} {{.failed}} failed</span>{{else if .ready}}<span class="status tone-ok">{{template "mark" "✔"}} {{.ready}} built</span>{{else}}<span class="muted">None built</span>{{end}}{{else}}-{{end}}</td>
     <td data-label="Relay">{{template "relay" .}}</td>
     <td data-label="Fetched" class="mono">{{if and .Relay (not .Relay.Fetched.IsZero)}}<time datetime="{{iso .Relay.Fetched}}" title="{{when .Relay.Fetched}}">{{clock .Relay.Fetched}}</time>{{else}}-{{end}}</td>
   </tr>{{end}}</tbody>
-  <tfoot><tr><td colspan="7" class="muted">{{len $d.Projects}} projects. Export saves them as JSON.</td></tr></tfoot>
 </table></div>
 {{else}}
-{{template "empty" (dict "Title" "No projects yet." "Text" "A project gives agents an MCP address for one repository.")}}
+{{template "empty" (dict "Title" "No projects yet.")}}
 {{end}}
 {{end}}

@@ -1,11 +1,12 @@
 package authz
 
 import (
-	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -13,21 +14,16 @@ import (
 	"github.com/Altirix/switchboard/internal/gateway"
 )
 
-// This file is the edge's check of a scope key or a user (docs/gateway.md, section 10.4). For each agent request,
-// the edge asks the hub whether the key, or the user that the edge verified, opens the request's path. The answer is
-// 200 with the scope and the user, 401 for no key or a bad key, and 403 for a path that no scope of the caller opens.
-// It starts no session and writes no file.
+// This file is the edge's check of a scope key or an OAuth token (docs/gateway.md, section 10.4). For each agent
+// request, the edge asks the hub whether the key, or the user of the token, opens the request's path. The answer is
+// 200 with the scope and the user, 401 for no key or token or a bad one, 403 for a path that no scope of the caller
+// opens, and 503 when the identity provider does not answer. It starts no session and writes no file.
 
 const (
 	// CheckPath is the path of the check on the hub's portal listener. No host name can start with "_".
 	CheckPath = "/_scope/check"
 	// HeaderOriginalURI is the path of the agent's request, as the edge sends it. The docs write it X-Original-URI.
 	HeaderOriginalURI = "X-Original-Uri"
-	// HeaderIdentity carries the secret of the edge's token check. Only with it does the check read HeaderGrant
-	// and gateway.HeaderAgentUser.
-	HeaderIdentity = "X-Switchboard-Identity"
-	// HeaderGrant is the space-separated scopes of the caller's OAuth token, as the edge verified them.
-	HeaderGrant = "X-Switchboard-Grant"
 )
 
 // failLimiter is a token bucket of failed checks: failRate each second, up to failBurst at once. Past it, a failed
@@ -60,13 +56,20 @@ func (l *failLimiter) allow(now time.Time) bool {
 	return true
 }
 
+// giveBack returns what allow took, for a check that turned out good.
+func (l *failLimiter) giveBack() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.tokens = min(failBurst, l.tokens+1)
+}
+
 // cleanPath gives the path of the edge's original URI without its query, or "" when it is not a clean path. The
-// check refuses a path with a dot segment, an empty segment, a backslash or a NUL: a server behind the edge may
-// read it as another path.
+// check refuses a path with a dot segment, an empty segment, a backslash, a NUL or a bare "#": a server behind the
+// edge may read it as another path. nginx cuts a path at "#", but sends the whole path to the check.
 func cleanPath(raw string) string {
 	raw, _, _ = strings.Cut(raw, "?")
 	path, err := url.PathUnescape(raw)
-	if err != nil || strings.Contains(path, "//") || strings.ContainsAny(path, "\\\x00") {
+	if err != nil || strings.Contains(raw, "#") || strings.Contains(path, "//") || strings.ContainsAny(path, "\\\x00") {
 		return ""
 	}
 	for seg := range strings.SplitSeq(path, "/") {
@@ -154,16 +157,17 @@ func compileProfiles(profiles map[string]gateway.Profile) map[string][]*regexp.R
 func (a *Authz) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	now := a.cfg.Now()
 	path := cleanPath(r.Header.Get(HeaderOriginalURI))
-	if a.fromIdentity(r) {
-		a.serveUser(w, r, path, now)
-		return
+	key := presentedKey(r.Header.Get(a.cfg.KeyHeader))
+	if a.cfg.Identity != nil && !strings.HasPrefix(key, KeyPrefix) {
+		if token := bearer(r.Header); token != "" {
+			a.serveToken(w, r, token, path, now)
+			return
+		}
 	}
-	sc, ok := a.book.match(presentedKey(r.Header.Get(a.cfg.KeyHeader)), now)
+	sc, ok := a.book.match(key, now)
 	switch {
-	case !ok && !a.fails.allow(now):
-		answer(w, http.StatusTooManyRequests, map[string]string{"error": "too many failed checks: try again later"})
 	case !ok:
-		a.unauthorized(w, "no valid scope key")
+		a.failed(w, "no valid scope key", now)
 	case sc.OAuthOnly:
 		a.unauthorized(w, "this scope takes a sign-in only, not its key")
 	case !a.opens(sc, path):
@@ -173,30 +177,61 @@ func (a *Authz) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// fromIdentity reports whether a request carries the secret of the edge's token check. Without it, the check does
-// not read the user or the grant: an edge that passes a client's own headers on cannot let a client name a user.
-func (a *Authz) fromIdentity(r *http.Request) bool {
-	id := a.cfg.Identity
-	v := r.Header.Values(HeaderIdentity)
-	return id != nil && len(v) == 1 && subtle.ConstantTimeCompare([]byte(v[0]), id.Token) == 1
-}
-
-// serveUser answers the check of a user that the edge verified. The token must hold the identity's scope, such as
-// "sb". It may also name one Switchboard scope, as "sb:<name>". The check then finds the user's scope that opens
-// the path. A request has one scope only, so the scope rule holds for each request.
-func (a *Authz) serveUser(w http.ResponseWriter, r *http.Request, path string, now time.Time) {
-	users, grants := r.Header.Values(gateway.HeaderAgentUser), r.Header.Values(HeaderGrant)
-	if len(users) != 1 || !validUser(users[0]) || len(grants) > 1 {
-		a.unauthorized(w, "the edge sent no valid user")
+// failed answers a caller that showed no valid key or token: 401, or 429 when too many checks failed.
+func (a *Authz) failed(w http.ResponseWriter, why string, now time.Time) {
+	if !a.fails.allow(now) {
+		tooMany(w)
 		return
 	}
-	user, base := users[0], a.cfg.Identity.Scope
+	a.unauthorized(w, why)
+}
+
+func tooMany(w http.ResponseWriter) {
+	answer(w, http.StatusTooManyRequests, map[string]string{"error": "too many failed checks: try again later"})
+}
+
+// serveToken answers the check of an OAuth token. The identity provider names its user and its grants.
+func (a *Authz) serveToken(w http.ResponseWriter, r *http.Request, token, path string, now time.Time) {
+	// A token that was not good lately counts as a failed check before the question, so that a flood of made-up
+	// tokens does not reach the provider. A good answer gives the count back.
+	known := a.good.has(token, now)
+	if !known && !a.fails.allow(now) {
+		tooMany(w)
+		return
+	}
+	h, err := a.cfg.Identity.introspect(r.Context(), token, now)
+	switch {
+	case errors.Is(err, errToken) && known:
+		a.good.drop(token)
+		a.failed(w, errToken.Error(), now)
+	case errors.Is(err, errToken):
+		a.unauthorized(w, errToken.Error())
+	case err != nil:
+		// For a known token, the limit bounds the log only: its answer stays the same.
+		if r.Context().Err() == nil && (!known || a.fails.allow(now)) {
+			a.cfg.Identity.Log.Error("the identity provider gave no answer about a token", "error", err.Error())
+		}
+		answer(w, http.StatusServiceUnavailable, map[string]string{"error": "the identity provider gave no answer: try again later"})
+	default:
+		a.good.add(token, now)
+		if !known {
+			a.fails.giveBack()
+		}
+		a.serveUser(w, h, path, now)
+	}
+}
+
+// serveUser answers the check of a token's user. The token must hold the identity's scope, such as "sb". It may
+// also name one Switchboard scope, as "sb:<name>". The check then finds the user's scope that opens the path. A
+// request has one scope only, so the scope rule holds for each request.
+func (a *Authz) serveUser(w http.ResponseWriter, h holder, path string, now time.Time) {
+	user, base := h.user, a.cfg.Identity.Scope
 	var held bool
 	var named []string
-	for _, g := range strings.Fields(strings.Join(grants, "")) {
+	for _, g := range h.grants {
 		if g == base {
 			held = true
-		} else if name, ok := strings.CutPrefix(g, base+":"); ok {
+		} else if name, ok := strings.CutPrefix(g, base+":"); ok && name != "" {
 			named = append(named, name)
 		}
 	}
@@ -211,6 +246,12 @@ func (a *Authz) serveUser(w http.ResponseWriter, r *http.Request, path string, n
 	name := ""
 	if len(named) == 1 {
 		name = named[0]
+	} else if a.mixed(user) {
+		answer(w, http.StatusForbidden, map[string]string{
+			"error": "the scopes of this user together mix web reading with data or git: ask for one scope with " + base + ":<name>",
+			"user":  user,
+		})
+		return
 	}
 	sc, ok := a.book.forUser(user, name, now, func(sc Scope) bool { return a.opens(sc, path) })
 	if !ok {
@@ -218,6 +259,22 @@ func (a *Authz) serveUser(w http.ResponseWriter, r *http.Request, path string, n
 		return
 	}
 	a.allow(w, sc.Name, user)
+}
+
+// mixed reports whether the scopes of a user, taken together, break the rule of scopes. A token that names no scope
+// reaches each of them, one scope for each request. So one agent could read the web with one request and reach the
+// owner's data or git with the next. Such a token must name one scope. A scope that opens nothing does not count.
+func (a *Authz) mixed(user string) bool {
+	var members []Member
+	var profiles []string
+	for _, sc := range a.book.all() {
+		if !slices.Contains(sc.Users, user) || a.Problem(sc.Members, nil) != "" {
+			continue
+		}
+		granted, _ := a.Grant(sc)
+		members, profiles = append(members, sc.Members...), append(profiles, granted...)
+	}
+	return a.Problem(members, profiles) != ""
 }
 
 // allow answers 200 with the scope and the user. The user header is there also when it is empty, so that an edge

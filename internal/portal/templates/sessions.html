@@ -4,39 +4,37 @@
   <p class="sub">{{plural $d.Total "session"}}{{if $d.Host}} on host {{$d.Host}}{{else}} on {{plural $d.HostCount "host"}}{{end}}{{with $d.Project}} of project {{.}}{{end}}, parked first</p>
 </div></div>
 
-<section aria-labelledby="sessions-h">
-<div class="section-head">
-  <h2 id="sessions-h">{{if $d.Host}}Host {{$d.Host}}{{else}}All hosts{{end}} <span class="count tone-neutral">{{len $d.Rows}}</span></h2>
-  <form class="filter-bar" method="get">
-    <div class="chips" role="group" aria-label="Host">
-      <a class="chip" href="/sessions{{with $d.State}}?state={{.}}{{end}}"{{if not $d.Host}} aria-current="true"{{end}}>All hosts</a>
-      {{range $d.Hosts}}<a class="chip" href="/{{.}}/sessions{{with $d.State}}?state={{.}}{{end}}"{{if eq . $d.Host}} aria-current="true"{{end}}>{{.}}</a>{{end}}
-      {{with $d.Project}}<a class="chip" href="?{{with $d.State}}state={{.}}{{end}}" aria-current="true" aria-label="Project {{.}}: show all projects">Project {{.}} {{template "mark" "✖"}}</a>{{end}}
-    </div>
-    {{with $d.Project}}<input type="hidden" name="project" value="{{.}}">{{end}}
-    <label class="select-label"><span class="sr-only">State</span>
-      <select name="state" data-autosubmit>
-        <option value="">State: all</option>
-        {{range $d.States}}<option value="{{.}}"{{if eq . $d.State}} selected{{end}}>State: {{.}}</option>{{end}}
-      </select>
-    </label>
-    <noscript><button class="btn" type="submit">Filter</button></noscript>
-  </form>
-</div>
+<form class="filter-bar" method="get">
+  <div class="chips" role="group" aria-label="Host">
+    <a class="chip" href="/sessions{{with $d.State}}?state={{.}}{{end}}"{{if not $d.Host}} aria-current="true"{{end}}>All hosts</a>
+    {{range $d.Hosts}}<a class="chip" href="/{{.}}/sessions{{with $d.State}}?state={{.}}{{end}}"{{if eq . $d.Host}} aria-current="true"{{end}}>{{.}}</a>{{end}}
+    {{with $d.Project}}<a class="chip" href="?{{with $d.State}}state={{.}}{{end}}" aria-current="true" aria-label="Project {{.}}: show all projects">Project {{.}} {{template "mark" "✖"}}</a>{{end}}
+  </div>
+  {{with $d.Project}}<input type="hidden" name="project" value="{{.}}">{{end}}
+  <label class="select-label"><span class="sr-only">State</span>
+    <select name="state" data-autosubmit>
+      <option value="">State: all</option>
+      {{range $d.States}}<option value="{{.}}"{{if eq . $d.State}} selected{{end}}>State: {{.}}</option>{{end}}
+    </select>
+  </label>
+  <noscript><button class="btn" type="submit">Filter</button></noscript>
+</form>
 
 {{if $d.Rows}}
+{{range $d.Groups}}
+<section aria-labelledby="host-{{.Host}}">
+<div class="section-head"><h2 id="host-{{.Host}}"><span class="mono">{{.Host}}</span> <span class="count tone-neutral">{{len .Rows}}</span>{{if .Down}} <span class="muted small">last known</span>{{end}}</h2></div>
 <div class="card"><table class="list" data-cards>
-  <caption class="sr-only">Sessions</caption>
-  <thead><tr><th scope="col">Host</th><th scope="col">Project</th><th scope="col">Client</th><th scope="col">Branch</th><th scope="col">Unit</th><th scope="col">State</th><th scope="col">Idle</th><th scope="col" class="right">Mem</th><th scope="col" class="right">Actions</th></tr></thead>
+  <caption class="sr-only">Sessions on host {{.Host}}</caption>
+  <thead><tr><th scope="col">State</th><th scope="col">Branch</th><th scope="col">Project</th><th scope="col">Client</th><th scope="col">Unit</th><th scope="col" class="right">Idle</th><th scope="col" class="right">Mem</th><th scope="col" class="right"><span class="sr-only">Actions</span></th></tr></thead>
   <tbody>
-  {{range $d.Rows}}{{$st := state .SessionInfo $v.Now}}{{$at := printf "/%s/sessions/%s" .Host .Session}}<tr{{if eq $st.Key "parked"}} class="row-warn"{{end}}>
-    <td data-label="Host" class="mono">{{.Host}}{{if .Down}}<br><span class="muted small">last known</span>{{end}}</td>
+  {{range .Rows}}{{$st := state .SessionInfo $v.Now}}{{$at := printf "/%s/sessions/%s" .Host .Session}}<tr>
+    <td data-label="State">{{template "badge" $st}}</td>
+    <td data-label="Branch" class="mono clip"><a href="{{$at}}" title="{{or .Branch .Session}}">{{or .Branch .Session}}</a>{{if .Lead}} <span class="tag">Lead</span>{{end}}</td>
     <td data-label="Project">{{.Project}}{{with .Endpoint}} <span class="muted small" title="Endpoint">/ {{.}}</span>{{end}}</td>
     <td data-label="Client">{{.Client}}</td>
-    <td data-label="Branch" class="mono clip"><a href="{{$at}}" title="{{or .Branch .Session}}">{{or .Branch .Session}}</a>{{if .Lead}} <span class="tag">Lead</span>{{end}}</td>
     <td data-label="Unit">{{or .Unit "-"}}</td>
-    <td data-label="State">{{template "badge" $st}}</td>
-    <td data-label="Idle">{{if eq $st.Key "parked"}}{{.Error}}{{else if eq $st.Key "ending"}}-{{else}}<span title="Time left before the idle end">{{left .SessionInfo $v.Now}}</span>{{end}}</td>
+    <td data-label="Idle" class="right">{{if eq $st.Key "parked"}}{{.Error}}{{else if eq $st.Key "ending"}}-{{else}}<span title="Time left before the idle end">{{left .SessionInfo $v.Now}}</span>{{end}}</td>
     <td data-label="Mem" class="right nowrap">{{if .Memory}}{{size .Memory}}{{else}}-{{end}}</td>
     <td class="right">
       <details class="row-menu">
@@ -52,12 +50,13 @@
     </td>
   </tr>{{end}}
   </tbody>
-  <tfoot><tr><td colspan="9" class="muted">{{len $d.Rows}} of {{plural $d.Total "session"}}{{if not $d.Host}} on {{plural $d.HostCount "host"}}. The sessions of other hosts are as the hub last read them, and their actions are on their own host's page{{end}}.</td></tr></tfoot>
 </table></div>
+</section>
+{{end}}
+<p class="muted small">{{len $d.Rows}} of {{plural $d.Total "session"}}{{if not $d.Host}} on {{plural $d.HostCount "host"}}{{end}}</p>
 {{else if $d.Total}}
 {{template "empty" (dict "Title" "No session matches the filter." "Text" "Clear the filter to see all sessions.")}}
 {{else}}
-{{template "empty" (dict "Title" "No sessions." "Text" "Agents start one when they connect to a project's MCP address. The addresses are on each project's page.")}}
+{{template "empty" (dict "Title" "No sessions." "Text" "Connect an agent to a project's MCP address.")}}
 {{end}}
-</section>
 {{end}}

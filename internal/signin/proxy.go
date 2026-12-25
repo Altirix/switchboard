@@ -29,7 +29,7 @@ func Proxy(upstream *url.URL, secret string, token func(context.Context) (string
 			pr.Out.URL.RawPath = ""
 			pr.Out.Host = upstream.Host
 			// The client's own cookies and identity headers never reach the edge. Its Authorization is replaced below.
-			for _, h := range []string{"Cookie", "X-Switchboard-User", "X-Switchboard-Grant", "X-Switchboard-Identity", "X-Switchboard-Scope"} {
+			for _, h := range []string{"Cookie", "X-Switchboard-User", "X-Switchboard-Scope"} {
 				pr.Out.Header.Del(h)
 			}
 		},
@@ -44,6 +44,11 @@ func Proxy(upstream *url.URL, secret string, token func(context.Context) (string
 		rest, ok := cutSecret(r.URL.Path, secret)
 		if !ok {
 			http.NotFound(w, r)
+			return
+		}
+		if !cleanRest(rest) {
+			// The edge could read ".." as another path than the client's upstream, with the user's token.
+			http.Error(w, "switchboard auth proxy: the path has a . or .. part", http.StatusBadRequest)
 			return
 		}
 		r.URL.Path, r.URL.RawPath = rest, ""
@@ -74,4 +79,14 @@ func loopbackHost(host string) bool {
 	}
 	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 	return isLoopback(host)
+}
+
+// cleanRest reports whether a path has no "." or ".." part.
+func cleanRest(path string) bool {
+	for seg := range strings.SplitSeq(path, "/") {
+		if seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
 }

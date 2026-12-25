@@ -45,13 +45,9 @@ func SidecarUnit(session, name string) string {
 func BuildUnit(id string) string { return "switchboard-build-" + strings.ToLower(id) + ".service" }
 
 // SocketDir is the folder of a session's sidecar sockets in the state folder. The runner binds it into each unit of
-// the session, so the server and the sidecars reach the sockets.
+// the session, so the server and the sidecars reach the sockets. It is short, because a socket's path must fit in
+// maxSocketPath: a session's own folder holds the project's name and can be too long.
 func SocketDir(stateDir, session string) string { return filepath.Join(stateDir, "sock", session) }
-
-// TmpDir is the private /tmp that a session's server and sidecars share, in the session's socket folder.
-func TmpDir(stateDir, session string) string {
-	return filepath.Join(SocketDir(stateDir, session), "tmp")
-}
 
 // BuildDir is the folder of a build in a project's folder. Only the build unit may write it.
 func BuildDir(projectDir, id string) string { return filepath.Join(projectDir, "cache", ".build", id) }
@@ -100,7 +96,7 @@ func Lockable(log *slog.Logger, work string, paths []string) []string {
 		switch {
 		case !strings.HasPrefix(p, work+"/"):
 			log.Warn("a locked path is outside the working folder", "path", logtext.Clean(p))
-		case strings.ContainsAny(p, " \t:\"'\\"):
+		case strings.ContainsAny(p, " \t\r:\"'\\"):
 			log.Warn("a locked path has a character that systemd reads in a list of paths", "path", logtext.Clean(p))
 		default:
 			out = append(out, p)
@@ -111,7 +107,9 @@ func Lockable(log *slog.Logger, work string, paths []string) []string {
 
 // UnitSpec is what a unit gets.
 type UnitSpec struct {
-	Unit, User, Group             string
+	Unit, User, Group string
+	// Description is the unit's text in systemd.
+	Description                   string
 	Limits                        Limits
 	StateDir, SessionDir, Workdir string
 	// ReadOnly are folders of the state folder bound in read only, such as the samples.
@@ -148,10 +146,12 @@ var hardening = []string{
 }
 
 // UnitArgs gives the arguments of systemd-run for a unit. The state folder is an empty tmpfs in the unit, with the
-// session folder bound in, writable, and the read-only folders bound in when they exist.
+// session folder bound in, writable, and the read-only folders bound in when they exist. systemd leaves a $ in the
+// command as it is: a value of a template, such as a sample's name, may hold one.
 func UnitArgs(u UnitSpec) []string {
 	args := []string{
-		"--pipe", "--quiet", "--collect", "--service-type=exec", "--unit=" + u.Unit, "--slice=" + Slice,
+		"--pipe", "--quiet", "--collect", "--expand-environment=no", "--service-type=exec", "--unit=" + u.Unit, "--slice=" + Slice,
+		"--description=" + u.Description,
 		"--working-directory=" + u.Workdir,
 		"--property=User=" + u.User, "--property=Group=" + u.Group,
 		"--property=TemporaryFileSystem=" + u.StateDir, "--property=BindPaths=" + u.SessionDir,
@@ -229,7 +229,7 @@ func Bind(log *slog.Logger, systemctl string, units []string, dir, path string, 
 			log.Error("cannot thaw the units", "error", err.Error())
 		}
 	}()
-	if err := freeze(systemctl); err != nil {
+	if err := freeze(systemctl, Slice); err != nil {
 		return err
 	}
 	switch resolved, err := filepath.EvalSymlinks(path); {
@@ -251,19 +251,51 @@ func Bind(log *slog.Logger, systemctl string, units []string, dir, path string, 
 	return errors.Join(errs...)
 }
 
-// freeze freezes the units of the slice, and checks that systemd has frozen them all. systemd does nothing, and
+// Pause freezes a unit, and returns once systemd says that it is frozen. Resume thaws it. Both take the lock of the
+// binds: systemd does not thaw a unit while its slice is frozen, and Bind thaws only what it froze.
+func Pause(systemctl, unit string) error {
+	binding.Lock()
+	defer binding.Unlock()
+	return freeze(systemctl, unit)
+}
+
+// Resume thaws a unit that Pause froze.
+func Resume(systemctl, unit string) error {
+	binding.Lock()
+	defer binding.Unlock()
+	return Systemctl(systemctl, "thaw", "--", unit)
+}
+
+// freeze freezes a unit, or the units of a slice, and checks that systemd has frozen them all. systemd does nothing, and
 // answers that it has worked, when a unit cannot be frozen.
-func freeze(systemctl string) error {
-	if err := Systemctl(systemctl, "freeze", "--", Slice); err != nil {
+func freeze(systemctl, unit string) error {
+	if err := Systemctl(systemctl, "freeze", "--", unit); err != nil {
 		return err
 	}
-	// The runner's own arguments. It returns at once.
-	out, err := guard.Detached(os.Environ(), systemctl, "show", "--property=FreezerState", "--value", "--", Slice).Output()
+	state, err := freezerState(systemctl, unit)
 	if err != nil {
-		return fmt.Errorf("the freezer state of %s: %w", Slice, err)
+		return err
 	}
-	if state := strings.TrimSpace(string(out)); state != "frozen" {
-		return fmt.Errorf("the units of %s are %q, not frozen: the runner binds nothing while they run", Slice, state)
+	if state != "frozen" {
+		return fmt.Errorf("%s is %q, not frozen", unit, state)
 	}
 	return nil
+}
+
+func freezerState(systemctl, unit string) (string, error) {
+	// The runner's own arguments. It returns at once.
+	out, err := guard.Detached(os.Environ(), systemctl, "show", "--property=FreezerState", "--value", "--", unit).Output()
+	if err != nil {
+		return "", fmt.Errorf("the freezer state of %s: %w", unit, err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// ThawSlice lets the units of the slice go on when a runner died during a Bind.
+func ThawSlice(systemctl string) error {
+	state, err := freezerState(systemctl, Slice)
+	if err != nil || state == "running" || state == "" {
+		return err
+	}
+	return Systemctl(systemctl, "thaw", "--", Slice)
 }

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Altirix/switchboard/internal/authz"
@@ -34,7 +35,7 @@ type scopeEdit struct {
 	Name     string          `json:"name,omitempty"`
 	Members  *[]authz.Member `json:"members,omitempty"`
 	Profiles *[]string       `json:"profiles,omitempty"`
-	// Users may use the scope with a sign-in that the edge verified. OAuthOnly refuses the scope's key.
+	// Users may use the scope with an OAuth token of their own. OAuthOnly refuses the scope's key.
 	Users     *[]string `json:"users,omitempty"`
 	OAuthOnly *bool     `json:"oauthOnly,omitempty"`
 }
@@ -49,11 +50,9 @@ func (p *Portal) initScopes(ctx context.Context, cfg gateway.Config) error {
 	}
 	var identity *authz.Identity
 	if id := p.cfg.Identity; id != nil {
-		token, err := gateway.ReadSecret(id.TokenFile, "portal identity token")
-		if err != nil {
-			return err
+		identity = &authz.Identity{
+			URL: id.IntrospectionURL, Issuer: id.Issuer, Audience: id.Audience, Scope: id.Scope, Client: p.opt.Client, Log: p.opt.Log,
 		}
-		identity = &authz.Identity{Token: token, Scope: id.Scope}
 	}
 	var err error
 	p.scopes, err = authz.Open(ctx, p.srv.State(), cfg.StateDir, authz.Config{
@@ -184,18 +183,23 @@ func (p *Portal) pruneHost(ctx context.Context, host string, projects []HostProj
 	}
 }
 
-// pushHeld sends each gateway the scopes that hold its projects: this gateway at once, and each peer whose last
-// answer shows other scopes. A peer that does not answer gets them at its next read.
+// pushHeld sends each gateway the scopes that hold its projects: this gateway at once, and at the same time each peer
+// whose last answer shows other scopes. A peer that does not answer gets them at its next read. The change is saved
+// already, so it goes out also when the owner closes the page.
 func (p *Portal) pushHeld(ctx context.Context) {
+	ctx = context.WithoutCancel(ctx)
 	if err := p.srv.SetHeldScopes(ctx, p.scopes.Held(p.cfg.Host)); err != nil {
 		p.opt.Log.Error("scopes of this host", "error", logtext.Clean(err.Error()))
 	}
+	var wg sync.WaitGroup
 	for _, pe := range p.peers() {
-		token, err := p.tokenOf(pe)
-		if err == nil {
-			p.sendHeld(ctx, pe, token)
-		}
+		wg.Go(func() {
+			if token, err := p.tokenOf(pe); err == nil {
+				p.sendHeld(ctx, pe, token)
+			}
+		})
 	}
+	wg.Wait()
 }
 
 // sendHeld sends a peer the scopes that hold its projects, when its last answer shows others.
@@ -209,17 +213,13 @@ func (p *Portal) sendHeld(ctx context.Context, pe *peer, token []byte) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, peerTimeout)
 	defer cancel()
-	if err := p.putHeld(ctx, pe, token, want); err != nil {
+	if err := p.callPeerWith(ctx, pe, token, hubUser, http.MethodPut, "/api/v1/scopes/held", want, nil, http.StatusNoContent); err != nil {
 		p.opt.Log.Warn("scopes of a peer", "host", logtext.Clean(pe.name), "error", logtext.Clean(err.Error()))
 		return
 	}
 	pe.mu.Lock()
 	pe.info.Scopes = want
 	pe.mu.Unlock()
-}
-
-func (p *Portal) putHeld(ctx context.Context, pe *peer, token []byte, held map[string][]string) error {
-	return p.callPeerWith(ctx, pe, token, hubUser, http.MethodPut, "/api/v1/scopes/held", held, nil, http.StatusNoContent)
 }
 
 // apiSetHeld takes, on a peer, the scopes that hold its projects. Only the hub may send them.
@@ -244,12 +244,7 @@ func (p *Portal) flushScopes(ctx context.Context) {
 }
 
 func (p *Portal) apiScopes(w http.ResponseWriter, _ *http.Request) {
-	all := p.scopes.All()
-	out := make([]authz.Info, 0, len(all))
-	for _, sc := range all {
-		out = append(out, p.scopes.Info(sc))
-	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, p.scopes.Infos())
 }
 
 func (p *Portal) apiScope(w http.ResponseWriter, r *http.Request) {

@@ -22,7 +22,6 @@ const (
 // entry is one file of a tree.
 type entry struct {
 	id   string
-	size int64
 	exec bool
 }
 
@@ -57,7 +56,7 @@ func tree(ctx context.Context, g gitx.Git, cache, commit string, paths []string)
 			return nil, fmt.Errorf("ls-tree %q: %w", line, err)
 		}
 		total += size
-		out[name] = entry{id: f[2], size: size, exec: f[0] == "100755"}
+		out[name] = entry{id: f[2], exec: f[0] == "100755"}
 		if len(out) > maxFiles || total > maxBytes {
 			return nil, errTooLarge
 		}
@@ -74,19 +73,47 @@ func ids(files map[string]entry) map[string]string {
 	return out
 }
 
-// write puts the files of a version into the work tree, in place of what is under paths. root keeps every write in
-// the work tree, so a link that the agent made cannot lead the gateway out of it.
+// contents reads the blobs of files with one git process, by object id. The limits of tree bound them.
+func contents(ctx context.Context, g gitx.Git, cache string, files map[string]entry) (map[string]string, error) {
+	var ask strings.Builder
+	for _, e := range files {
+		ask.WriteString(e.id + "\n")
+	}
+	text, err := g.RunInput(ctx, cache, nil, strings.NewReader(ask.String()), "cat-file", "--batch")
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(files))
+	for text != "" {
+		// "<id> SP blob SP <size> LF <content> LF", or "<id> SP missing LF"
+		head, rest, _ := strings.Cut(text, "\n")
+		f := strings.Fields(head)
+		if len(f) != 3 || f[1] != "blob" {
+			return nil, fmt.Errorf("cat-file: %q is not a blob", head)
+		}
+		size, err := strconv.Atoi(f[2])
+		if err != nil || size < 0 || size >= len(rest) {
+			return nil, fmt.Errorf("cat-file: %q is cut off", head)
+		}
+		out[f[0]], text = rest[:size], rest[size+1:]
+	}
+	return out, nil
+}
+
+// write puts the files of a version into the work tree, in place of what is under paths. It reads all of them first,
+// so a read that fails leaves the work tree as it is. root keeps every write in the work tree, so a link that the
+// agent made cannot lead the gateway out of it.
 func write(ctx context.Context, g gitx.Git, cache string, root *os.Root, paths []string, files map[string]entry) error {
+	content, err := contents(ctx, g, cache, files)
+	if err != nil {
+		return err
+	}
 	for _, p := range paths {
 		if err := root.RemoveAll(strings.TrimSuffix(p, "/")); err != nil {
 			return err
 		}
 	}
 	for name, e := range files {
-		content, err := g.Run(ctx, cache, "cat-file", "blob", e.id)
-		if err != nil {
-			return err
-		}
 		if dir := path.Dir(name); dir != "." {
 			if err := root.MkdirAll(dir, 0o770); err != nil {
 				return err
@@ -96,7 +123,7 @@ func write(ctx context.Context, g gitx.Git, cache string, root *os.Root, paths [
 		if e.exec {
 			mode = 0o770
 		}
-		if err := workspace.WriteFile(root, name, []byte(content), mode); err != nil {
+		if err := workspace.WriteFile(root, name, []byte(content[e.id]), mode); err != nil {
 			return errors.Join(fmt.Errorf("write %s", name), err)
 		}
 	}

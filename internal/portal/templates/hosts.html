@@ -1,25 +1,23 @@
 {{define "content"}}{{$v := .}}{{$d := .Data}}
-<div class="page-head"><div><h1>Hosts</h1><p class="sub">Hosts come from <code>portal.peers</code> in the Nix config, or from this page.</p></div></div>
+<div class="page-head"><div><h1>Hosts</h1></div></div>
 {{with $d.Form.Problem}}<div class="banner tone-danger" role="alert"><strong>{{if $d.Form.Host}}Host {{$d.Form.Host}} was not changed.{{else}}The host was not added.{{end}}</strong> <span>{{.}}</span></div>{{end}}
 <section aria-labelledby="gateways-h">
 <div class="section-head"><h2 id="gateways-h">Gateways <span class="count tone-neutral">{{len $d.Rows}}</span></h2></div>
 <div class="card"><table class="list" data-cards>
   <caption class="sr-only">Gateways</caption>
-  <thead><tr><th scope="col">Host</th><th scope="col">Kinds</th><th scope="col">Sessions</th><th scope="col">Memory</th><th scope="col">CPU cores</th><th scope="col">Gateway</th><th scope="col">Last contact</th><th scope="col">State</th><th scope="col" class="right"><span class="sr-only">Actions</span></th></tr></thead>
-  <tbody>{{range $d.Rows}}<tr{{if or .Down .Other}} class="row-warn"{{end}}>
-    <td data-label="Host">{{if .Known}}<a href="/{{.Name}}/sessions">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{with .Address}}<br><span class="muted small mono">{{.}}</span>{{end}}{{if and .Nix (not .Self)}}<br><span class="tag">Managed by Nix</span>{{end}}</td>
+  <thead><tr><th scope="col">Host</th><th scope="col">Kinds</th><th scope="col">Sessions</th><th scope="col">Memory</th><th scope="col">CPU</th><th scope="col">Gateway</th><th scope="col">State</th><th scope="col" class="right"><span class="sr-only">Actions</span></th></tr></thead>
+  <tbody>{{range $d.Rows}}<tr>
+    <td data-label="Host"><span class="mono">{{if .Known}}<a href="/{{.Name}}/sessions">{{.Name}}</a>{{else}}{{.Name}}{{end}}</span>{{with .Address}}<br><span class="muted small mono">{{.}}</span>{{end}}{{if and .Nix (not .Self)}}<br><span class="tag">Managed by Nix</span>{{end}}</td>
     <td class="w-list" data-label="Kinds">{{with .Info.Kinds}}{{join . ", "}}{{else}}-{{end}}</td>
     <td data-label="Sessions">{{if .Known}}{{.Info.Live}} of {{.Info.Max}}{{if .Info.Parked}}, {{.Info.Parked}} parked{{end}}{{else}}-{{end}}</td>
-    <td class="nowrap" data-label="Memory">{{if .Known}}{{size .Info.Memory}}{{if .Info.Budget}} of {{size .Info.Budget}}{{end}}{{else}}-{{end}}</td>
+    <td data-label="Memory">{{if .Known}}<span class="nowrap">{{size .Info.Memory}}</span>{{if .Info.Budget}} <span class="nowrap">of {{size .Info.Budget}}</span>{{end}}{{else}}-{{end}}</td>
     <td class="nowrap" data-label="CPU">{{if .Known}}{{printf "%.1f" .Info.CPU}} of {{.Info.Cores}}{{else}}-{{end}}</td>
     <td data-label="Gateway" class="mono">{{or .Info.Version "-"}}</td>
-    <td data-label="Last contact">{{if .Self}}This portal{{else if .Known}}<time datetime="{{iso .Contact}}" title="{{when .Contact}}">{{ago .Contact $v.Now}}</time>{{else}}Never{{end}}</td>
-    <td data-label="State">{{template "hoststate" .}}
-      {{- if and .Info.Ready (not .Info.Draining) (not .Down)}}{{with .Info.Ready.Failed}}<br><span class="status tone-warn"><span aria-hidden="true">⚠</span> Not ready</span> <span class="muted small">{{join . ", "}}</span>{{end}}
-      {{- with .Info.Ready.Warned}}<br><span class="status tone-warn"><span aria-hidden="true">⚠</span> Warning</span> <span class="muted small">{{join . ", "}}</span>{{end}}{{end}}</td>
+    <td data-label="State">{{template "hoststate" .}}<br><span class="muted small">{{if .Self}}This portal{{else if .Known}}seen <time datetime="{{iso .Contact}}" title="{{when .Contact}}">{{ago .Contact $v.Now}}</time>{{else}}never seen{{end}}</span>
+      {{- if and .Info.Ready (not .Info.Draining) (not .Down)}}{{with .Info.Ready.Failed}}<br><span class="status tone-warn">{{template "mark" "⚠"}} Not ready</span> <span class="muted small">{{join . ", "}}</span>{{end}}
+      {{- with .Info.Ready.Warned}}<br><span class="status tone-warn">{{template "mark" "⚠"}} Warning</span> <span class="muted small">{{join . ", "}}</span>{{end}}{{end}}</td>
     <td data-label="Actions" class="right">{{if and .Known (not .Down) (not .Other)}}<a class="btn" href="/{{.Name}}/drain">Drain…</a>{{end}}</td>
   </tr>{{end}}</tbody>
-  <tfoot><tr><td colspan="9" class="muted">Gateways answer every {{$d.Every}}. Drain stops new sessions on one host and ends live ones with a WIP push.</td></tr></tfoot>
 </table></div>
 </section>
 {{$runners := false}}{{range $d.Rows}}{{if .Info.Runners}}{{$runners = true}}{{end}}{{end}}
@@ -27,8 +25,8 @@
 <div class="section-head"><h2 id="runners-h">Remote runners</h2></div>
 <div class="card"><table class="list" data-cards>
   <caption class="sr-only">Remote runners</caption>
-  <thead><tr><th scope="col">Runner</th><th scope="col">Gateway</th><th scope="col">Kinds</th><th scope="col">Sessions</th><th scope="col">Memory</th><th scope="col">CPU cores</th><th scope="col">Version</th><th scope="col">State</th></tr></thead>
-  <tbody>{{range $d.Rows}}{{$host := .Name}}{{range .Info.Runners}}<tr{{if not .Connected}} class="row-warn"{{end}}>
+  <thead><tr><th scope="col">Runner</th><th scope="col">Gateway</th><th scope="col">Kinds</th><th scope="col">Sessions</th><th scope="col">Memory</th><th scope="col">CPU</th><th scope="col">Version</th><th scope="col">State</th></tr></thead>
+  <tbody>{{range $d.Rows}}{{$host := .Name}}{{range .Info.Runners}}<tr>
     <td data-label="Runner" class="mono"><strong>{{.Name}}</strong></td>
     <td data-label="Gateway" class="mono">{{$host}}</td>
     <td data-label="Kinds">{{join .Kinds ", "}}</td>
@@ -37,28 +35,27 @@
     <td data-label="CPU">{{printf "%.1f" .CPU}}</td>
     <td data-label="Version" class="mono">{{or .Version "-"}}</td>
     <td data-label="State">{{if .Connected}}<span class="badge tone-ok"><span aria-hidden="true">●</span> Connected</span><br><span class="muted small">since <time datetime="{{iso .Since}}" title="{{when .Since}}">{{ago .Since $v.Now}}</time></span>
-      {{else if .Refused}}<span class="badge tone-danger"><span aria-hidden="true">⚠</span> Refused</span><br><span class="muted small">{{.Refused}}</span>
-      {{else}}<span class="badge tone-warn"><span aria-hidden="true">⚠</span> Not connected</span>{{end}}</td>
+      {{else if .Refused}}<span class="badge tone-danger">{{template "mark" "⚠"}} Refused</span><br><span class="muted small">{{.Refused}}</span>
+      {{else}}<span class="badge tone-warn">{{template "mark" "⚠"}} Not connected</span>{{end}}</td>
   </tr>{{end}}{{end}}</tbody>
-  <tfoot><tr><td colspan="8" class="muted">A remote runner runs the kinds of a gateway on another host. It dials the gateway. They come from <code>runners.remote</code> in the gateway's Nix config.</td></tr></tfoot>
 </table></div>
 </section>{{end}}
 {{$added := false}}{{range $d.Rows}}{{if not .Nix}}{{$added = true}}{{end}}{{end}}
 {{if $added}}<section aria-labelledby="added-h">
 <div class="section-head"><h2 id="added-h">Added in the portal</h2></div>
 {{range $d.Rows}}{{if not .Nix}}{{$id := printf "host-%s" .Name}}
-<div class="card form">
+<div class="card form narrow">
   <h3>{{.Name}}</h3>
-  <form method="post" action="/hosts/{{.Name}}">{{template "csrf" $v.CSRF}}
+  <form class="stack" method="post" action="/hosts/{{.Name}}">{{template "csrf" $v.CSRF}}
     <div class="field"><label for="{{$id}}-url">Address of {{.Name}}</label>
       <input type="url" id="{{$id}}-url" name="url" required value="{{if eq $d.Form.Host .Name}}{{$d.Form.URL}}{{else}}{{.URL}}{{end}}" autocomplete="off"></div>
     <div class="field"><label for="{{$id}}-token">Token file of {{.Name}}</label>
-      <input type="text" id="{{$id}}-token" name="tokenFile" required pattern="[a-z0-9_\-][a-z0-9._\-]{0,63}" maxlength="64" value="{{if eq $d.Form.Host .Name}}{{$d.Form.TokenFile}}{{else}}{{.TokenFile}}{{end}}" autocomplete="off" aria-describedby="{{$id}}-token-hint">
-      <p class="hint" id="{{$id}}-token-hint">A file in <code>{{$d.TokenDir}}</code> on the hub. The hub reads it again each time it calls the host.</p></div>
+      <input type="text" id="{{$id}}-token" name="tokenFile" pattern="[a-z0-9_\-][a-z0-9._\-]{0,63}" maxlength="64" value="{{if eq $d.Form.Host .Name}}{{$d.Form.TokenFile}}{{end}}" placeholder="{{.TokenFile}}" autocomplete="off" aria-describedby="{{$id}}-token-hint">
+      <p class="hint" id="{{$id}}-token-hint">A file in <code>{{$d.TokenDir}}</code> on the hub. Type the name again when you change the address: the hub sends the token there.</p></div>
     <div class="form-actions"><button class="btn" type="submit">Save {{.Name}}</button></div>
   </form>
   <div class="danger-zone">
-    <div><strong>Remove</strong><p>The hub stops reading this host. Its gateway and sessions go on running. Type <code>{{.Name}}</code> to confirm.</p></div>
+    <div><strong>Remove</strong><p>Its gateway and sessions go on running. Type <code>{{.Name}}</code> to confirm.</p></div>
     <form method="post" action="/hosts/{{.Name}}/remove">{{template "csrf" $v.CSRF}}
       <label><span class="sr-only">Host name of {{.Name}}</span><input type="text" name="confirm" required autocomplete="off" placeholder="{{.Name}}"></label>
       <button class="btn danger" type="submit">Remove {{.Name}}…</button></form>
@@ -68,7 +65,7 @@
 </section>{{end}}
 <section aria-labelledby="add-h">
 <div class="section-head"><h2 id="add-h">Add a host</h2></div>
-<form class="card form" method="post" action="/hosts">{{template "csrf" .CSRF}}
+<form class="card form narrow" method="post" action="/hosts">{{template "csrf" .CSRF}}
   <div class="field"><label for="host-name">Name</label>
     <input type="text" id="host-name" name="name" required pattern="[a-z0-9][a-z0-9\-]{0,62}" maxlength="63" value="{{if not $d.Form.Host}}{{$d.Form.Name}}{{end}}" autocomplete="off" aria-describedby="host-name-hint">
     <p class="hint" id="host-name-hint">The peer's <code>portal.host</code>. Lower case, a-z 0-9 and -.</p></div>
@@ -77,9 +74,8 @@
     <p class="hint" id="host-url-hint">The peer's portal listener, http or https, with no path.</p></div>
   <div class="field"><label for="host-token">Token file</label>
     <input type="text" id="host-token" name="tokenFile" required pattern="[a-z0-9_\-][a-z0-9._\-]{0,63}" maxlength="64" value="{{if not $d.Form.Host}}{{$d.Form.TokenFile}}{{end}}" autocomplete="off" aria-describedby="host-token-hint">
-    <p class="hint" id="host-token-hint">The name of a file in <code>{{$d.TokenDir}}</code> on the hub. Put the token of the peer's <code>hubTokenFile</code> in it first, with mode 0600. Use a-z, 0-9, -, _ and ., and no dot first.</p></div>
+    <p class="hint" id="host-token-hint">A file in <code>{{$d.TokenDir}}</code> on the hub, with mode 0600. It holds the token of the peer's <code>hubTokenFile</code>.</p></div>
   <div class="form-actions"><button class="btn primary" type="submit">Add host</button></div>
 </form>
 </section>
-<p class="muted small">This portal: {{.Host}} (hub), gateway {{$d.Version}}. It reads each peer every {{$d.Every}}, and waits longer after a peer does not answer. Each peer checks the hub's token. An unreachable host shows its last known values, and its actions are off. An older gateway shows only the pages it has.</p>
 {{end}}

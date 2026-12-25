@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -317,5 +318,18 @@ func TestWithoutAMetricsStoreTheNavHasNoEndpointsLink(t *testing.T) {
 
 	if strings.Contains(overview, `href="/endpoints"`) {
 		t.Error("no metrics store, no Endpoints link")
+	}
+}
+
+func TestAViewerWhoLeavesDoesNotSpoilTheEndpointsOfTheNext(t *testing.T) {
+	t.Parallel()
+	e := endpointsOf(t, sample(`"target":"fetch"`, "1"))
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	e.portal.endpoints(gone)
+
+	if read := e.portal.endpoints(t.Context()); read.Err != "" || len(read.List) != 1 {
+		t.Errorf("the next viewer got %+v, want the one endpoint", read)
 	}
 }

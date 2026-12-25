@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/remote"
 	"github.com/Altirix/switchboard/internal/state"
 )
 
@@ -41,14 +42,24 @@ func (s *Session) PrivateDir() string { return privateDir(s.ProjectDir(), s.id) 
 func privateDir(projectDir, id string) string { return filepath.Join(projectDir, "private", id) }
 
 // removeSession deletes the session's directory, then its records and its private directory. A crash between the
-// steps leaves a private directory with no session directory, and Recover deletes it.
+// steps leaves a private directory with no session directory, and Recover deletes it. A session's directory that
+// cannot go keeps the rest.
 func (s *Server) removeSession(projectDir, id string) error {
-	err := os.RemoveAll(filepath.Join(projectDir, "sessions", id))
-	if err == nil {
-		err = s.opt.State.Update(s.base, func(tx *state.Tx) error {
-			return errors.Join(sessionRecords.Delete(tx, id), parkedSessions.Delete(tx, id))
-		})
+	dir := filepath.Join(projectDir, "sessions", id)
+	err := os.RemoveAll(dir)
+	if err != nil && s.cfg.Runner != nil {
+		// The runner was away when the session ended, so the units' folders may be closed to the gateway still.
+		if c, cerr := s.runners.client(LocalRunner); cerr == nil {
+			s.endOn(c, remote.EndRequest{Session: id, Remove: true, Open: filepath.Base(projectDir)})
+			err = os.RemoveAll(dir)
+		}
 	}
+	if err != nil {
+		return err
+	}
+	err = s.opt.State.Update(s.base, func(tx *state.Tx) error {
+		return errors.Join(sessionRecords.Delete(tx, id), parkedSessions.Delete(tx, id))
+	})
 	return errors.Join(err, os.RemoveAll(privateDir(projectDir, id)))
 }
 
@@ -137,6 +148,7 @@ func (s *Server) recoverOne(dir string) (bool, error) {
 	}
 	sess := newSession(s, p, rec.ID, rec.Client, rec.Version, nil)
 	sess.created, sess.workdir, sess.prepared = rec.Created, rec.Workdir, true
+	sess.orphan.Store(sess.LocksEnforced())
 	// An endpoint that the config no longer has leaves the project's own: the end path starts no server.
 	if ep, ok := p.kind.endpoints[rec.Endpoint]; ok {
 		sess.endpoint = ep

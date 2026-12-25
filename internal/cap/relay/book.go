@@ -88,9 +88,6 @@ type ProjectState struct {
 	Refused int `json:"refused,omitempty"`
 }
 
-// OK reports whether the last sync reached the remote and no push failed since the last one that did.
-func (r ProjectState) OK() bool { return r.SyncError == "" && r.Refused == 0 }
-
 // Push is the relay's last report on a branch: it reached the remote, or the gate or the remote refused it.
 type Push struct {
 	// Pushed is true when Commit reached the remote, false when it was refused.

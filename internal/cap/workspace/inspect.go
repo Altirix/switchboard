@@ -53,8 +53,8 @@ func Inspect(ctx context.Context, s *gateway.Session) (d Details, ok bool, err e
 			}
 		}
 	}
-	// Each changed file is one line: a name with a newline is quoted.
-	status, err := g.Run(ctx, work, "status", "--porcelain=v1", "--untracked-files=all")
+	// Each changed file is one line: a name with a newline is quoted. git must not look into a submodule: see commit.
+	status, err := g.Run(ctx, work, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=all")
 	d.Changed = strings.Count(status, "\n")
 	return d, true, err
 }

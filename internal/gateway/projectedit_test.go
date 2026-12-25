@@ -3,11 +3,13 @@ package gateway
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Altirix/switchboard/internal/state"
@@ -419,5 +421,27 @@ func TestAnAddedProjectHasItsAddTime(t *testing.T) {
 	}
 	if after := mustNew(t, e.cfg, Options{}).project("app"); !after.Added.Equal(e.clock.Now()) {
 		t.Errorf("after a restart Added = %s", after.Added)
+	}
+}
+
+func TestEditsAtOneTimeLeaveTheStoreAsTheGatewayShowsTheProject(t *testing.T) {
+	t.Parallel()
+	// Arrange
+	e := projectEnv(t)
+	e.addProject(Project{Name: "app", Kind: "code"})
+
+	// Act: an edit that comes second is refused, or saved second.
+	var wg sync.WaitGroup
+	for i := range 50 {
+		wg.Go(func() {
+			_, _, _ = e.srv.UpdateProject(t.Context(), "app", ProjectChange{Protected: &[]string{fmt.Sprintf("release-%d", i)}})
+		})
+	}
+	wg.Wait()
+
+	// Assert
+	stored, _, err := projectDocs.Read(t.Context(), e.srv.State(), "app")
+	if shown := e.srv.project("app"); err != nil || !slices.Equal(stored.Protected, shown.Protected) {
+		t.Errorf("the store has %v, the gateway %v; %v", stored.Protected, shown.Protected, err)
 	}
 }

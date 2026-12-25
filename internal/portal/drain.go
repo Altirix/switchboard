@@ -79,7 +79,7 @@ func (p *Portal) apiDrainDo(on bool) http.HandlerFunc {
 func (p *Portal) drainPage(w http.ResponseWriter, r *http.Request) {
 	project, err := p.drainTarget(r)
 	if err != nil {
-		p.render(w, r, http.StatusNotFound, "notfound", "Not found", "projects", "That project does not exist.")
+		p.missing(w, r, http.StatusNotFound, "projects", "That project does not exist.")
 		return
 	}
 	title := "Drain"
@@ -93,7 +93,7 @@ func (p *Portal) drainPage(w http.ResponseWriter, r *http.Request) {
 func (p *Portal) drainForm(w http.ResponseWriter, r *http.Request) {
 	project, err := p.drainTarget(r)
 	if err != nil {
-		p.render(w, r, http.StatusNotFound, "notfound", "Not found", "projects", "That project does not exist.")
+		p.missing(w, r, http.StatusNotFound, "projects", "That project does not exist.")
 		return
 	}
 	back := p.link("/drain")

@@ -53,7 +53,7 @@ func TestAKindWithoutTheRunnerHasNoMemoryToSet(t *testing.T) {
 
 	// Assert
 	for _, body := range []string{created, details} {
-		contains(t, body, `aria-describedby="caps-hint" disabled>`, "without the runner, so it sets no memory per session.")
+		contains(t, body, `aria-describedby="caps-hint" disabled>`, "Memory per session needs the runner.")
 	}
 	if strings.Contains(details, "<dt>Memory per session</dt>") {
 		t.Error("a project with no runner shows a memory per session")

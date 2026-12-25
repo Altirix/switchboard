@@ -51,7 +51,7 @@ switchboard gateway -config /etc/switchboard/gateway.json
 
 The gateway writes JSON log lines to standard error. SIGTERM or SIGINT ends every session, then the process.
 
-At start, the gateway runs the server of each kind once. It also runs each endpoint's own server, see section 3.2. It reads the server's capabilities and tools, then stops it. This is the probe. When a probe fails, the gateway does not start.
+At start, the gateway runs the server of each kind once. It also runs each endpoint's own server, see section 3.2. It reads the server's capabilities and tools, then stops it. This is the probe. When a probe fails, the gateway does not start. With a runner, the gateway starts first, and probes the kinds of the runner each time it connects. See section 16.1.
 
 ### 2.1 Check a config
 
@@ -108,8 +108,9 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `listen` | Required | The address of the MCP listener |
 | `trustedProxies` | None | The addresses or CIDR prefixes of the edge in front of the MCP listener. From them, `X-MCP-Client` names the client. See section 12.1. |
 | `maxSessionsPerClient` | None | The live sessions that one client, named by the edge, can hold in all projects. See section 12.1. |
-| `sessionsPerClientBy` | `client` | `client` or `user`. With `user`, `maxSessionsPerClient` counts the sessions of a user that the edge verified, in all scopes. See section 10.4. |
+| `sessionsPerClientBy` | `client` | `client` or `user`. With `user`, `maxSessionsPerClient` counts the sessions of a token's user, in all scopes. See section 10.4. |
 | `scopes` | `optional` | `optional` or `required`. With `required`, each request needs a scope from the edge that holds its project. See section 10.4. |
+| `callLog` | `full` | `full`, `no-arguments` or `off`. What the log holds of each tool call. See section 12.4. |
 | `stateDir` | Required | An absolute path. It holds projects, caches and session directories. |
 | `allowedOrigins` | None | Browser origins that may call the gateway. A request without an `Origin` header is always allowed. |
 | `maxBody` | 4 MiB | The largest request body, in bytes |
@@ -127,16 +128,20 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `portal.trustedProxies` | Required | The addresses or CIDR prefixes of the edge |
 | `portal.host` | `local` | The name of this gateway in the portal's paths. It cannot be `api`, `static`, `hosts` or `endpoints`, because the portal uses these paths. |
 | `portal.mcpBase` | None | The address that agents use for this gateway. The portal shows `<mcpBase>/<project>/mcp`. |
+| `portal.publicNames` | None | The host names that browsers use for the portal at the edge, such as `["portal.example"]`. The portal also answers to the name in `mcpBase`, to `localhost` and to an IP address. See section 10. |
 | `portal.signOutURL` | None | The edge's sign-out address |
 | `portal.hub.address` | None | On a peer: the hub's IP address. See section 10.1. |
 | `portal.hub.tokenFile` | None | On a peer: an absolute path. The file holds the hub's token, at least 16 characters. |
 | `portal.peers.<host>.url` | None | On the hub: the address of a peer's portal, such as `http://192.0.2.14:8102`. The name is the peer's `portal.host`. |
 | `portal.peers.<host>.tokenFile` | None | On the hub: an absolute path. The file holds the token that the peer expects. |
 | `portal.peers.<host>.prefix` | `/<host>` | On the hub: the path of the peer's MCP addresses at the edge, such as `/lab`. The scope check uses it, not the peer's `mcpBase`. |
+| `portal.peers.<host>.kinds.<kind>` | None | On the hub: what a kind of the peer reads and holds, with `web`, `data` and `pushes`. The rule of scopes uses it, not the peer's report. See section 10.4. |
 | `portal.hostTokenDir` | `<stateDir>/host-tokens` | On the hub: an absolute path outside the Nix store. It holds a token file for each host that the Hosts page adds. See section 10.1. |
 | `portal.profiles.<name>` | None | On the hub: a server outside Switchboard that a scope's key may also open. It has `description`, `paths`, `web` and `data`. See section 10.4. |
 | `portal.keyHeader` | `Authorization` | On the hub: the header of the edge's check that carries the scope key. With `Authorization`, the value is `Bearer <key>`. |
-| `portal.identity.tokenFile` | None | On the hub: an absolute path outside the Nix store. The edge's token check sends this secret in `X-Switchboard-Identity`. With it, the check takes a verified user in place of a key. See section 10.4. |
+| `portal.identity.issuer` | Required with `identity` | On the hub: the issuer of the OAuth access tokens, exactly as the provider writes it. With `identity`, the check takes a token in place of a key. See section 10.4. |
+| `portal.identity.audience` | Required with `identity` | On the hub: the OAuth client that a token must be for |
+| `portal.identity.introspectionUrl` | Required with `identity` | On the hub: the provider's token introspection endpoint (RFC 7662). It must be `https`, or `http` on a loopback address. |
 | `portal.identity.scope` | `sb` | On the hub: the OAuth scope that a token must hold. A token can also hold one `sb:<name>` to ask for a scope. |
 | `portal.viewWeb` | None. The NixOS module sets noVNC. | On the hub: an absolute folder with the display files for the sessions of peers. See section 10.3. |
 | `portal.endpoints.metricsUrl` | None | The address of the metrics store's HTTP API. Without it, there is no Endpoints page. See section 10.2. |
@@ -308,7 +313,7 @@ The sockets are in `<stateDir>/sock/<session>`. A socket path can have at most 1
 
 Some programs find each other only through `/tmp`. For example, an X client finds the X server at `/tmp/.X11-unix/X<n>`. A headed browser and its Xvnc display need the same `/tmp`. With `"sharedTmp": true`, the units of one session share one `/tmp`:
 
-- The gateway makes `<stateDir>/sock/<session>/tmp` with mode `1770`, for the gateway's group.
+- The runner makes `<stateDir>/sock/<session>/tmp` with mode `1770`, for the units' group.
 - The runner binds it at `/tmp` and `/var/tmp` in the server's unit and in each sidecar's unit.
 - The units of other sessions do not see it.
 - The folder goes when the session ends.
@@ -372,6 +377,8 @@ The gateway adds these variables to the kind's `env`:
 | `SWITCHBOARD_HOME` | The home directory |
 | `SWITCHBOARD_SAMPLES` | The project's samples folder. Its files are read-only. |
 | `SWITCHBOARD_ENDPOINT` | The session's endpoint. A session at `/<project>/mcp` does not get it. See section 3.2. |
+
+A variable in the kind's own `env` wins over the gateway's variable of the same name.
 
 ### 6.1 Scratch
 
@@ -457,6 +464,7 @@ To stop a server, the gateway closes its input and waits for `stopGrace`. Then i
 | -32008 | The replies of the POST passed 16 MiB, so this request did not run |
 | -32009 | The client has `maxSessionsPerClient` sessions |
 | -32010 | The kind's remote runner is not connected, or its probe has not finished. Try again later. Also each call of a session while its runner is away (section 16.2). |
+| -32011 | The scope does not hold the project (section 10.4), or the request has no scope and needs one. The HTTP status is 403. |
 
 ## 9. Samples
 
@@ -546,6 +554,7 @@ The portal is the owner's web page. [portal.md](portal.md) gives its design. The
 | Rule | Detail |
 |---|---|
 | The edge | The portal answers only requests from `portal.trustedProxies`. Other requests get HTTP 403. |
+| The host name | The portal answers only to its own names: `portal.publicNames`, the name in `portal.mcpBase`, `localhost` and an IP address. Another name gets HTTP 421. Thus a site that points its own name at the portal cannot act as it. The edge must pass the browser's `Host` header on. The edge's check and a request with the hub's token need no name. |
 | The user | The edge sends the signed-in user in `X-Forwarded-User`. A request without it gets HTTP 401. |
 | Changes from the API | A change needs the `X-Portal-Request: 1` header. Its `Origin` or `Referer` must name the portal's host. |
 | Changes from a page | A form sends a token for the user. Its `Origin` or `Referer` must name the portal's host. |
@@ -632,7 +641,7 @@ openssl rand -hex 32 > /var/lib/switchboard-host-tokens/tools
 | A bad file | The add or the change is refused with the reason. A file that goes bad later shows "Token file" and the reason on the Hosts page and the overview. The hub then does not call the host. |
 | The name | The peer's `portal.host`. Not the name of a Nix peer, not this host's own, and not `api`, `static`, `hosts` or `endpoints`. |
 | The address | `http` or `https` with a host, and no user, path or query. `portal.peers` has the same rule. |
-| Change | A new address, a new token file, or both. An empty field keeps the old value. The token file must be good, also the old one. |
+| Change | A new address, a new token file, or both. An empty field keeps the old value. But a new address needs the token file named again, because the hub sends its token there. The token file must be good, also the old one. |
 | Nix peers | They show "Managed by Nix" and have no forms. Their tokens come from `portal.peers.<host>.tokenFile`, as before. A saved host with the name of a later Nix peer is left out, with a warning in the log. |
 
 The API is `GET` and `POST /api/v1/hosts`, then `PUT` and `DELETE /api/v1/hosts/<host>`. The body of `POST` is `{"name", "url", "tokenFile"}`, and of `PUT` is `{"url", "tokenFile"}`. `GET` gives the token file of each host that the portal added. The audit records `host.create`, `host.replace` and `host.remove`. A replace names what changed, `new url` or `new token file`.
@@ -686,7 +695,7 @@ A view shows the display of a kind's servers, such as a browser that an agent dr
 | `view.url` | `vnc` needs `url` or `sidecar` | The `http` or `https` address of the display page, such as noVNC. Its path and query can hold `{session}` and `{project}`. |
 | `view.sidecar` | `vnc` needs `url` or `sidecar` | The name of the kind's sidecar that serves the display's WebSocket. Do not set it with `url`. |
 | `view.web` | Required with `sidecar` | The absolute path of the folder of the display's page and files, such as noVNC's |
-| `view.path` | `vnc.html?autoconnect=1&resize=remote&path={display}/websockify` | The display page in `view.web`. Only with `sidecar`. |
+| `view.path` | `vnc.html?autoconnect=1&resize=remote&path={display}/websockify` | The display page in `view.web`, an `.html` file. Only with `sidecar`. |
 | `view.command` | Required for `render` | An absolute path, then the arguments. They can hold `{src}`, `{out}` and `{commit}`. |
 | `view.env` | None | The whole environment of the render command |
 | `view.version` | None | The versions of the render tools. A new version or command makes new renders. |
@@ -727,13 +736,15 @@ In NixOS, set `view.web = "${pkgs.novnc}/share/webapps/novnc"`. The gateway chec
 websockify --unix-listen=<socket> --unix-listen-mode=0660 --unix-target=<Xvnc socket>
 ```
 
-websockify needs no `--web`, because the portal serves the files. Its socket mode is 0600 by default. Set 0660, so that the gateway's group can connect.
+websockify needs no `--web`, because the portal serves the files. Its socket mode is 0600 by default. Set 0660, so that the gateway can connect through the units' group.
 
 The portal serves the folder `/<host>/views/<kind>/<session>/display/` of each session:
 
 - `display/websockify` is the WebSocket. The portal passes it on to the socket of that session. A request to this path without `Upgrade: websocket` is not found.
-- Each other path is a file of `view.web`. A folder or a missing file is not found. The portal serves only `GET` and `HEAD`.
-- The page of the session embeds `view.path` in that folder. In `view.path`, `{display}` is the portal's path of the folder, without the first slash. noVNC needs it to find its WebSocket.
+- An `.html` page of `view.web` is one document: the portal puts its scripts, styles, images and sounds in it. No other file of `view.web` has an address. The portal serves only `GET` and `HEAD`.
+- One file can have 1 MiB, and all files of a page 8 MiB. A page with a missing or larger file gives HTTP 500, and the log names the problem.
+- The page loads nothing while it runs. Thus noVNC shows its texts in English, reads no `defaults.json` and does not remember its settings.
+- The page of the session embeds `view.path` in that folder. In `view.path`, `{display}` is the portal's path of the folder, without the first slash. noVNC needs an address there, but the portal picks the WebSocket of the session itself.
 
 The portal trusts only the bytes of the WebSocket from the sidecar. The server of a session runs as the same user as its sidecar, and both can write the socket folder. So the server can replace the sidecar's socket. A page from that socket would run as the portal's site, with the owner's sign-in. Thus the portal never shows a page or a header from the sidecar. The portal also protects the display like its own pages:
 
@@ -742,7 +753,8 @@ The portal trusts only the bytes of the WebSocket from the sidecar. The server o
 - A WebSocket must have the `Origin` header of the portal's own site.
 - The portal removes the owner's headers and cookies from the request. It removes the sidecar's cookies from the response.
 - When the sidecar does not switch to the WebSocket, the portal gives "Bad Gateway" with its own text.
-- The portal sets its own Content-Security-Policy on the files. Only the portal's pages can frame them. A page of `view.web` can run its own inline scripts, by their hashes, and no other inline script.
+- The page reads the bytes of a session that can be hostile. So it runs in a sandbox with an origin of its own. It cannot reach the portal's pages, its API or the sign-in. Its Content-Security-Policy lets it run its own scripts and connect to nothing. Only the portal's pages can frame it.
+- The portal's page around the display holds the WebSocket. It passes the bytes on and does not read them.
 
 On the hub, the display of a peer's session has the same paths under `/<peer>/`. The hub serves its page and files
 from its own `view.web`, never from the peer: a peer must not run its own script on the portal's site (docs/design.md,
@@ -750,7 +762,7 @@ section 12.7). The hub uses `portal.viewWeb`, else the `view.web` of its first k
 sets `portal.viewWeb` to the files of noVNC. Only the WebSocket goes on to the peer. Without a folder, a peer's
 display page says what to set.
 
-With the runner, the sidecar runs as the servers' user, in the group of the gateway. Without the runner, the sidecar runs as the gateway's user. When the sidecar does not answer, the WebSocket gets "Bad Gateway".
+With the runner, the sidecar runs as the servers' user, in the group of the units. Without the runner, the sidecar runs as the gateway's user. When the sidecar does not answer, the WebSocket gets "Bad Gateway".
 
 #### Render views
 
@@ -796,6 +808,25 @@ kind has `web` set reads the web as a `web` profile does (0.8). Thus the rule co
 | A project whose kind uses the `relay` capability | An agent could push untrusted web content to git |
 | A project whose kind has `data` set | An agent could send private data to the web |
 
+A peer runs hostile samples, so the hub does not take these facts from it. The hub's own config says what each kind of a peer reads and holds:
+
+```json
+"peers": {
+  "tools": {
+    "url": "http://192.0.2.14:8102",
+    "tokenFile": "/run/secrets/portal-peer-tools",
+    "kinds": {"browser": {"web": true}, "notes": {"data": true}, "firmware": {"pushes": true}, "calc": {}}
+  }
+}
+```
+
+| A kind of a peer | In the rule |
+|---|---|
+| In `portal.peers.<host>.kinds` | Has what the hub's config says. `{}` means none of the three. |
+| Not there, such as each kind of a host from the Hosts page | Can be in a scope alone, or with projects and profiles that the rule is not about. It cannot be with web reading, private data, git, or another such kind. |
+
+The peer still names its projects and the kind of each one.
+
 The portal refuses such a scope and says why. A config change can break the rule for a scope that exists. Then the check opens none of the scope's profiles, but still its projects. When its projects alone break the rule, as after a kind becomes `web`, the check opens nothing of the scope. The scope's page and the overview show the problem. A profile that left the config is not opened either.
 
 #### The edge's check
@@ -806,14 +837,15 @@ For each agent request, the edge asks the hub with a subrequest. It sends the ke
 |---|---|
 | Path | `/_scope/check` on the hub's portal listener. Only `portal.trustedProxies` may call it. It needs no signed-in user. |
 | Key | In `portal.keyHeader`. A `Bearer ` in front is taken away. |
+| Token | With `portal.identity`: an OAuth access token in `Authorization`, as `Bearer <token>`. A key wins over a token. |
 | Path of the request | `X-Original-URI`, such as nginx's `$request_uri`. A query is ignored. |
 
 | Answer | When |
 |---|---|
 | 200, with `X-Switchboard-Scope: <name>` | The scope opens the path: `<prefix>/<project>/` and below for each project, or a path of a granted profile. Thus a project's endpoints (`<prefix>/<project>/<endpoint>/mcp`, section 3.2) open with it. |
 | 401 | No key, or a key that the hub does not know. The answer is the same for each path, so it does not tell whether a project exists. |
-| 403 | A good key on a path that its scope does not open. A path with a `.` or `..` part, `//`, a backslash, a NUL or a bad escape is refused too. |
-| 429 | More than 200 failed checks at once, then more than 20 each second. A good key is never limited. |
+| 403 | A good key on a path that its scope does not open. A path with a `.` or `..` part, a `//` or a bad escape is refused too. So is a backslash, a NUL or a `#`. |
+| 429 | More than 200 failed checks at once, then more than 20 each second. A good key is never limited. A token that was good in the last hour is not either. During a flood, a new token can get 429 before the hub asks the provider. The client then tries again. nginx turns 429 into 500. |
 
 The prefix of the hub's own host is the path of its `portal.mcpBase`, or `/<host>` without one. The prefix of a peer comes from the hub's config: `portal.peers.<host>.prefix`, or `/<host>`. A host added on the Hosts page has `/<host>`. The hub does not use the `mcpBase` that a peer reports. A peer runs hostile samples, and could claim any path behind the edge. The hub also does not trust a peer's project names alone. Some paths are held by another host's project, or by the fixed start of a profile's path. A peer's project does not open such a path, and a path that holds one. The hub's own projects and profiles win. The check finds the scope by a map read of the key's SHA-256. It starts no session and writes no file.
 
@@ -822,12 +854,15 @@ The check is on the portal listener. The edge can already reach it, and the scop
 An nginx example. It caches each answer for 30 seconds, by key and path. Thus a new key or a removed scope stops the old key within 30 seconds.
 
 ```nginx
-proxy_cache_path /var/cache/nginx/scope keys_zone=scope:1m max_size=10m inactive=1m;
+proxy_cache_path /run/nginx/scope keys_zone=scope:1m max_size=10m inactive=1m;
 
 location /lab/ {
     auth_request /_scope;
     auth_request_set $scope $upstream_http_x_switchboard_scope;
+    auth_request_set $sb_user $upstream_http_x_switchboard_user;
     proxy_set_header X-Switchboard-Scope $scope;
+    proxy_set_header X-Switchboard-User $sb_user;
+    proxy_set_header Authorization "";
     proxy_pass http://192.0.2.10:8411/;
 }
 
@@ -845,51 +880,60 @@ location = /_scope {
 
 Set the edge's own `proxy_set_header X-Switchboard-Scope` on each MCP location, so that an agent cannot send its own.
 Do the same for `X-Switchboard-User`. The check sends it empty for a key, so the edge replaces an agent's own copy.
+Without it, an agent with a key can name any user in the audit. It can also fill another user's session limit.
+This one path serves keys and OAuth tokens. It needs no secret.
 
-```nginx
-location /lab/ {
-    auth_request /_scope;
-    auth_request_set $scope $upstream_http_x_switchboard_scope;
-    auth_request_set $sb_user $upstream_http_x_switchboard_user;
-    proxy_set_header X-Switchboard-Scope $scope;
-    proxy_set_header X-Switchboard-User $sb_user;
-    proxy_pass http://192.0.2.10:8411/;
+| Part of the example | Why |
+|---|---|
+| `proxy_set_header Authorization ""` | A key or a token can open projects of other hosts too. Without this line, each peer and each server of a profile gets it, and a peer runs hostile samples. The gateway does not need it. |
+| `proxy_cache_key` | It must hold each header that the check reads. With another `portal.keyHeader`, such as `X-Key`, add `$http_x_key` to it and clear `X-Key` on each MCP location. Else a request with no key gets the cached answer of a good key. |
+| `proxy_cache_path` | nginx writes the cache key, with the key or the token in it, to the cache files in clear text. Use a folder in memory, such as one below `/run`, that only nginx can read. |
+
+#### An OAuth token in place of a key
+
+The hub can check an OAuth access token itself (0.9). Then one short-lived token opens a scope, and the audit names
+the user. Keys still work for clients without OAuth. The edge passes the token on in `Authorization`, as it does a key.
+
+```json
+"identity": {
+  "issuer": "https://idp.example/oauth2/openid/switchboard",
+  "audience": "switchboard",
+  "introspectionUrl": "https://idp.example/oauth2/token/introspect"
 }
 ```
 
-In the `/_scope` location, also clear the identity headers. Then an agent cannot send them to the check:
-
-```nginx
-    proxy_set_header X-Switchboard-Identity "";
-    proxy_set_header X-Switchboard-User "";
-    proxy_set_header X-Switchboard-Grant "";
-```
-
-#### A user in place of a key (0.8)
-
-The edge can verify an OAuth token, and send the token's user to the check. Then one short-lived token opens a
-scope, and the audit names the user. Keys still work for clients without OAuth.
+This example is for a Kanidm client with the name `switchboard`. The hub asks the provider about each token, with token
+introspection (RFC 7662). So it holds no key of the provider, and the format of the token does not matter. A provider
+can sign its tokens or encrypt them.
 
 | Part | Detail |
 |---|---|
+| Network | The hub must reach the introspection address. On a host with no egress, allow this one address. |
+| Made-up tokens | They count as failed checks before the hub asks. So a flood gives the provider at most 200 questions at once, then 20 each second. |
+| No client secret | The hub sends the token only. Kanidm answers that. A provider that asks for a client secret does not work. |
+| What the hub checks | The provider says that the token is active. The issuer, the audience and the expiry are right. |
 | Identity provider | Grants one OAuth scope, `sb` by default, to the group of Switchboard users. One scope map is enough: a new Switchboard scope needs no change there. |
-| Scope users | The owner lists the users of each scope in the portal: `users` in the API. A user is the token's subject (`sub`). |
+| Scope users | The owner lists the users of each scope in the portal: `users` in the API. A user is the token's subject (`sub`). In Kanidm, this is the UUID of the account. |
 | Key off | `oauthOnly` on a scope refuses its key. Only its users open it. A scope with `oauthOnly` needs at least one user. |
-| The edge | Verifies the token. It sends the secret of `portal.identity.tokenFile` in `X-Switchboard-Identity`. It sends the subject in `X-Switchboard-User`, and the token's scopes in `X-Switchboard-Grant`. |
-| Access tokens | Make them live for minutes. A user that the owner removes keeps access until the token expires. |
+| A session that ends early | When the owner ends a sign-in at Kanidm, its token stops too. With the edge's cache, it stops within the cache time. |
 
-The check reads `X-Switchboard-User` and `X-Switchboard-Grant` only with the right secret. Without it, it reads the key
-as before. Thus an edge path that passes an agent's headers on cannot let the agent name a user.
+The check reads no user from a header, so an agent cannot name one.
 
 | Answer | When |
 |---|---|
-| 200, with `X-Switchboard-Scope` and `X-Switchboard-User` | The grant holds `sb`, and a scope of the user opens the path. With one `sb:<name>` in the grant, only that scope can open it. Of several scopes, the first by name wins. |
-| 401, with `WWW-Authenticate: Bearer scope="sb"` | No valid user, a user header that comes twice, or a grant without `sb`. A key of an `oauthOnly` scope gets 401 too. |
-| 403 | No scope of the user opens the path, or the grant names more than one `sb:<name>`. |
+| 200, with `X-Switchboard-Scope` and `X-Switchboard-User` | The token holds `sb`, and a scope of its user opens the path. With one `sb:<name>` in the token, only that scope can open it. Of several scopes, the first by name wins. |
+| 401, with `WWW-Authenticate: Bearer scope="sb"` | The token is not valid, is for another client, or does not hold `sb`. A key of an `oauthOnly` scope gets 401 too. |
+| 403 | No scope of the user opens the path, or the token names more than one `sb:<name>`. |
+| 403 | The token names no `sb:<name>`, and the user's scopes together mix web reading with data or git. |
+| 503 | The provider gave no answer in 5 seconds, or an answer that the hub cannot read. The gateway's log has the reason. nginx turns it into 500. Keys still work. |
 
-Each request has one scope only. So the rule of scopes holds for each request, also for a user of several scopes.
+Each request has one scope only. But a token that names no scope reaches each scope of its user, one for each request.
+So one agent could read the web with one request and reach your data with the next. Thus the rule of scopes also
+holds for all the scopes of a user together. When they break it, the token must name one scope with `sb:<name>`.
+Give the provider a scope map for each such `sb:<name>`, or give the agent a key.
 
-agentgateway can do the check with its HTTP `extAuthz` policy. Check that your version has these fields:
+An edge with agentgateway in front of the servers can ask the same check, with its HTTP `extAuthz` policy. Check that
+your version has these fields:
 
 ```yaml
 extAuthz:
@@ -899,23 +943,21 @@ extAuthz:
       path: '"/_scope/check"'
       addRequestHeaders:
         x-original-uri: request.path
-        x-switchboard-identity: '"<the secret>"'
-        x-switchboard-user: jwt.sub
-        x-switchboard-grant: jwt.scope
       includeResponseHeaders:
       - x-switchboard-scope
       - x-switchboard-user
+requestHeaderModifier:
+  remove:
+  - authorization
 ```
 
-By default the HTTP protocol sends only `Authorization` to the check. Thus an agent's own identity headers do not
-reach it. The check sets `X-Switchboard-Scope` and `X-Switchboard-User` on each 200, the user also when it is empty.
-`includeResponseHeaders` then replaces an agent's own copies. Do not remove these headers with
-`requestHeaderModifier`: agentgateway 1.8.1 removes them after `extAuthz`, so the scope from the check goes too, and
-the gateway refuses each request.
-`make extauthz` runs this setup with agentgateway 1.8.1, a signed token and a stub upstream. CI runs it for each pull
-request.
-Without HTTP `extAuthz`, let agentgateway verify the token. Then it passes the request to an internal nginx
-location. That location sends the identity headers and does the `auth_request` above.
+By default the HTTP protocol sends only `Authorization` to the check, which is what the check needs. The check sets
+`X-Switchboard-Scope` and `X-Switchboard-User` on each 200, the user also when it is empty.
+`includeResponseHeaders` then replaces an agent's own copies. agentgateway 1.8.1 runs `requestHeaderModifier` after
+`extAuthz`. So it can remove `Authorization`, which else reaches each server with the key or the token in it. Do not
+remove the two `X-Switchboard` headers with it: the scope from the check goes too, and the gateway refuses each request.
+`make extauthz` runs this setup with agentgateway 1.8.1, a stub identity provider and a stub upstream. CI runs it for
+each pull request.
 
 #### The gateway's own check
 
@@ -925,12 +967,12 @@ Each gateway checks again, in case the edge is wrong. The hub sends each gateway
 |---|---|
 | `X-Switchboard-Scope` from `trustedProxies`, for a scope that holds the project | The session's client is `scope:<name>`. It counts for `maxSessionsPerClient`, and the audit names the actor `scope:<name>`. |
 | `X-Switchboard-User` with a scope, from `trustedProxies` | The audit names the user in `user`, beside the actor. With `sessionsPerClientBy` `user`, the user's sessions count together for `maxSessionsPerClient`. Without a scope, the gateway ignores it. |
-| `X-Switchboard-Scope` from `trustedProxies`, for a scope without the project, at its address or an endpoint | HTTP 403 with code -32010 |
+| `X-Switchboard-Scope` from `trustedProxies`, for a scope without the project, at its address or an endpoint | HTTP 403 with code -32011 |
 | No `X-Switchboard-Scope` from `trustedProxies`, with `scopes` `optional` | As without scopes |
-| Any request from another address, when `trustedProxies` is set | HTTP 403 with code -32010, also with `scopes` `optional` |
-| No `X-Switchboard-Scope`, with `scopes` `required` | HTTP 403 with code -32010 |
+| Any request from another address, when `trustedProxies` is set | HTTP 403 with code -32011, also with `scopes` `optional` |
+| No `X-Switchboard-Scope`, with `scopes` `required` | HTTP 403 with code -32011 |
 | `X-Switchboard-Scope` from another address, when `trustedProxies` is empty | Ignored, as `X-MCP-Client` is |
-| A request for a session with another scope, or with none | HTTP 403 with code -32010 |
+| A request for a session with another scope, or with none | HTTP 403 with code -32011 |
 
 When a scope no longer holds a project, its sessions of that project end with the reason `scope changed`. A removed project leaves its scopes on its gateway at once.
 
@@ -955,6 +997,7 @@ not only Kanidm. The client then reaches the edge with the token, as in section 
 | `-browser` | `false` | Sign in in a browser, also when the provider has the device grant |
 | `-listen` | `127.0.0.1:8765` | The loopback address of the browser sign-in's redirect. Register `http://127.0.0.1:8765/callback` at the provider. |
 
+The sign-in follows no redirect of the provider, and prints the provider's text with each control character as `?`.
 The tokens stay in `$XDG_CONFIG_HOME/switchboard/auth/<profile>.json`, or under `~/.config`. The folder has mode 0700
 and each file 0600. The provider must accept a public client: one without a secret.
 
@@ -969,11 +1012,12 @@ On a machine without a browser, the device grant is the simplest. Without it, fo
 as with `ssh -L 8765:127.0.0.1:8765 <host>`. Then open the address that `login` prints on your own machine.
 
 The proxy listens on a loopback address only, because it adds your token to each request. It removes the client's own
-`Authorization`, cookies and identity headers. A refresh that the provider refuses ends in 401: run `login` again.
+`Authorization`, cookies, scope header and user header. A refresh that the provider refuses ends in 401: run `login` again.
 
 Other users of the machine can reach a loopback address too. So can a web page, through DNS rebinding. So the path must
 start with the profile's secret, and the `Host` must be a loopback name. Else it
-answers 404 or 421. The secret is in the profile file, which only you can read. A new `login` keeps it. Give the
+answers 404 or 421. A path with a `.` or `..` part gets 400. Thus a client cannot reach other paths of the edge
+with your token. The secret is in the profile file, which only you can read. A new `login` keeps it. Give the
 address with the secret to your client only.
 
 ## 11. Units
@@ -1063,6 +1107,8 @@ The state is in the state store (section 13). These limits apply:
 | Text of a request or a note | 4000 characters |
 | Patch | 64 KiB |
 | Open requests in a project | 500 |
+| Open requests of one session | 50 |
+| Resolved requests that a project keeps | The last 100. The audit log keeps the outcome of each one that the owner resolved. |
 | Files of one shared unit | 2000, and 64 MiB in all |
 
 The reducer of records is the `records` capability. See section 11.5.
@@ -1140,7 +1186,9 @@ With the runner, a server cannot write the units that its session does not hold.
 
 A path that a held unit also covers stays open. The runner refuses a path outside the session's work folder. It does not bind a link, because systemd follows it. A path that is not there is not locked.
 
-Without the runner, the server runs as the gateway's user, and only the first and third layers apply.
+A save needs the server to stand still. git looks at each file, and then opens it by its name. A server could swap in a link in between, and git would read a file of the gateway's user. So the runner freezes the session's units while git reads the files, with `systemctl freeze`. The save fails when they do not freeze. No unit of the session starts in that time.
+
+Without the runner, the server runs as the gateway's user. Only the first and third layers apply, and a save does not stop the server.
 
 ### 11.5 Records
 
@@ -1295,6 +1343,37 @@ Each remote runner runs at least one kind. While a runner is away, a new session
 
 The hub's Hosts page shows "Not ready" and the failed checks for each host that is not ready. It shows "Warning" and the failed warnings, such as `relay`. A host that drains shows "Draining" only. `GET /api/v1/host` gives the result in `ready`, with the reasons. A gateway older than 0.5 gives no `ready`.
 
+### 12.4 The call log
+
+The gateway writes one line to its log for each `tools/call`, when the call ends. The journal keeps the line after the session is gone. The session's page in the portal shows only the last 50 calls of a live session.
+
+| Field | Value |
+|---|---|
+| `msg` | `tool call` |
+| `actor` | `scope:<name>` or `client:<name>`, as in the audit |
+| `user` | The user of an OAuth token, or empty |
+| `project`, `endpoint`, `session` | Where the call ran. `session` is the handle, which does not open the session. |
+| `tool` | The name of the tool, also of the gateway's own tools |
+| `result` | `ok`, `error` when the tool gave an error, or `failed` when the call gave a JSON-RPC error |
+| `detail` | The message of a failed call |
+| `seconds`, `size` | The time of the call, and the size of its result in bytes |
+| `arguments` | The first 2 KiB of the arguments. A character that is not printable, such as a line break, is a space. |
+| `argumentsSize` | The size of the whole arguments, in bytes. Above 2048, the line does not have all of them. |
+
+Read the calls of today with their arguments:
+
+```bash
+journalctl -u switchboard-gateway --since today -o cat | jq 'select(.msg == "tool call")'
+```
+
+The line never holds the result of a tool. Arguments can hold file text, shell commands and secrets that an agent typed. The log keeps them as long as the journal does, and so does each place that the journal goes to. Set `callLog` to `no-arguments` to leave them out, or to `off` for no lines.
+
+Limits of the call log:
+
+- A call that still runs when the gateway crashes has no line.
+- Only calls through the gateway have a line. A program that an agent starts in its session can do more than the calls show.
+- Root on the gateway's host can write false lines. Send the journal to another host to keep the lines that are already written.
+
 ## 13. Crash recovery
 
 The gateway keeps its state in one SQLite database, `<stateDir>/state.db`, in WAL mode. It holds the projects, the session records, the parked sessions, the kind limits and the held scopes. It also holds the deploy keys, the relay's reports and the outbox of commands for the relay. The capabilities keep their state of each project there too: the claims, the shared units and the records. On the hub, it also holds the scopes and the hosts that the portal added. The file has mode 0600: it holds the hashes of the scope keys. When a project is removed, all its state goes in one transaction. A change that touches more than one of them is one transaction. A failed change leaves the store as it was. At start, the gateway moves each JSON file of an older version into the store once. Then it renames the file to `<name>.imported`. The file `projects.json` is the exception. The gateway reads it only into an empty store. It keeps the file as a readable copy of the projects. It writes the file again after each change.
@@ -1309,6 +1388,11 @@ Each session has a private directory, `<stateDir>/projects/<project>/private/<se
 | Has no record, a bad one, or its project is gone | Parked, with the reason `orphaned`. The directory stays for the owner. |
 | `workspace.json` names a branch that a session may not write | Parked, with the reason `orphaned`. The branch does not move. |
 | A private directory with no session directory | Deleted. It is left from a crash in the end path. |
+
+With the runner, an orphan's server can still run after the crash. The runner keeps it for its reconnect grace. So the end path first waits until the runner is back and has stopped the orphan's units. Only then does it save the work.
+
+- When the runner does not come back in 10 minutes, the session parks. Its directory stays.
+- When the gateway stops during the wait, the session stays an orphan. The next start runs its end path.
 
 A parked session keeps its directory for `parkedRetention`, a week by default, from when it ended. After a restart, that time still counts from the end in the store. A session that the gateway parks at start counts from the start. The session page in the portal shows when the time ends. Then the gateway deletes the session's directories, with the work in them. The audit log gets `session.discard`, with the actor `gateway`. To keep the work, push it by hand, or set `parkedRetention` to `0s`.
 
@@ -1358,7 +1442,7 @@ With `-check`, the runner checks the config and exits, as the gateway does (sect
   "shared": true,
   "tokenFile": "/run/credentials/switchboard-runner.service/token",
   "stateDir": "/var/lib/switchboard",
-  "group": "switchboard",
+  "group": "switchboard-units",
   "kinds": {
     "firmware": {
       "user": "switchboard-server", "memoryMax": "2G", "tasksMax": "512",
@@ -1377,7 +1461,7 @@ The fields are those of section 16, with these changes:
 | `name` | `local` | Only the shared runner has this name. The gateway's `runners.remote` cannot use it. |
 | `certSha256`, `caFile`, `insecure` | None | Not allowed. A unix socket has no TLS. |
 | `stateDir` | Required | The gateway's `stateDir` |
-| `group` | Required | The group of each server. Use the gateway's group. |
+| `group` | Required | The group of each server. Use a group of its own that the gateway's user is in, not the gateway's main group. |
 | `kinds.<name>.user` | Required | The user of this kind's servers. It cannot be root or the gateway's user. |
 | `kinds.<name>.cache`, `kinds.<name>.view` | None | The `command` and `env` of the cache's builder, and of a render view's builder. Only a shared runner has them. |
 
@@ -1424,7 +1508,7 @@ The runner then runs `systemd-run --pipe`. The server's standard input and outpu
 | `BindReadOnlyPaths` | The project's samples and cache, when the folders are there |
 | `ReadOnlyPaths` | The locked paths of the session, such as the units that it does not hold |
 | Hardening | `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `ProtectProc=invisible`, `PrivatePIDs`, no capabilities, and more |
-| `UMask` | `0007`. The gateway reads and changes the files through the group. |
+| `UMask` | `0007`. The gateway is in `group`, so it reads and changes the files. The gateway's own group is another one. |
 | `TimeoutStopSec` | The kind's stop grace |
 
 To stop a server, the gateway first closes the server's input. After the grace, it asks the runner for SIGTERM, then SIGKILL. The runner sends a signal only to a unit that it started.
@@ -1476,7 +1560,9 @@ At the slice's `MemoryMax`, the kernel first takes back cache. When that is not 
 
 - A killed server makes its session broken. Calls get error -32002. `workspace_restart` starts a new server in a new unit.
 - A killed sidecar stays stopped until the session's server starts again. Then it starts again too.
-- A killed build gives a `failed` cache entry. A killed probe stops the gateway's start (section 2).
+- A killed build gives a `failed` cache entry. The gateway runs a killed probe again.
+
+The kernel can also kill the runner. Its units then run on without it. The next run of the runner stops them before it connects, and the gateway saves the work of their sessions.
 
 The journal has the kernel's message and the name of the unit, such as with `journalctl -k -g oom`.
 
@@ -1559,14 +1645,14 @@ The runner dials the gateway, checks its certificate, and sends its name, its to
 
 The gateway writes each refusal to the audit, as `runner.connect` with the result `refused`. The runner tries again after 2 seconds.
 
-After the check, the connection carries HTTP/2, with the gateway as the client. The gateway then probes each kind of the runner. Until the first probe ends, an `initialize` for the kind gets HTTP 503 and code -32010.
+After the check, the connection carries HTTP/2, with the gateway as the client. The gateway then probes each kind of the runner. Until the first probe ends, an `initialize` for the kind gets HTTP 503 and code -32010. A probe that fails runs again after 5 seconds. Each wait is twice the last one, up to 5 minutes.
 
 | Stream | Carries |
 |---|---|
 | `POST /v1/start` | A session's server, or a probe: the request's body is the standard input, the response's body the standard output |
 | `POST /v1/attach` | A session's server again, on a new connection after a drop |
 | `POST /v1/signal` | TERM or KILL to a unit that the runner started |
-| `POST /v1/end` | The end of a session's sidecars. At the end of the session, the runner also deletes its folders. |
+| `POST /v1/end` | The end of a session's sidecars. At the end of the session, the runner also deletes its folders. The runner of the gateway's host opens the session's folder to the gateway instead. |
 | `GET /v1/usage` | The memory and CPU of a unit, for the Resources page |
 | `POST /v1/logs` | The lines of a session's sidecars. The gateway writes them to its log. |
 | `POST /v1/view` | One connection to a sidecar's socket, such as a display's WebSocket. The request's body goes to the socket. The response's body is the socket's output. |

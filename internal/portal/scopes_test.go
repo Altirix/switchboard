@@ -656,6 +656,44 @@ func TestThePeersEdgePathComesFromTheHubsConfig(t *testing.T) {
 	checkIs(t, own, http.StatusOK)
 }
 
+func TestWhatAPeersKindReadsAndHoldsComesFromTheHubsConfig(t *testing.T) {
+	t.Parallel()
+	// Arrange: a kind of the hub's config, and one that the config does not name. The peer's config says that notes
+	// holds no data.
+	token := hubToken(t, "a-hub-token-of-enough-characters")
+	rea := newEnvWith(t, func(c *gateway.PortalListener) {
+		c.Host = "rea"
+		c.Hub = &gateway.PortalHub{Address: "127.0.0.1", TokenFile: token}
+	})
+	hub := newEnvWith(t, func(c *gateway.PortalListener) {
+		c.Peers = map[string]gateway.PortalPeer{"rea": {URL: rea.web.URL, TokenFile: token, Kinds: map[string]gateway.PeerKind{
+			"code": {Web: true}, "notes": {Data: true}, "browser": {},
+		}}}
+	})
+	rea.addProject("fw", "code")
+	rea.addProject("fw2", "re")
+	hub.portal.PollPeers(t.Context())
+	scope := func(name string, projects ...string) string {
+		var members []string
+		for _, p := range projects {
+			members = append(members, `{"host":"rea","project":"`+p+`"}`)
+		}
+		return `{"name":"` + name + `","members":[` + strings.Join(members, ",") + `]}`
+	}
+
+	// Act and assert
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/scopes", scope("clear", "fw", "browser"))
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/scopes", scope("alone", "fw2"))
+	for name, c := range map[string]struct{ body, want string }{
+		"web and data by the hub's config": {scope("s", "fw", "notes"), "project rea/notes holds your data"},
+		"a kind the config does not name":  {scope("s", "fw", "fw2"), "set portal.peers.rea.kinds.re"},
+	} {
+		if status, body := hub.api(http.MethodPost, "/api/v1/scopes", c.body); status != http.StatusBadRequest || !strings.Contains(body, c.want) {
+			t.Errorf("%s = %d %s, want 400 with %q", name, status, body, c.want)
+		}
+	}
+}
+
 func TestAProjectAddedThroughTheHubsFormShowsItsKey(t *testing.T) {
 	t.Parallel()
 	token := hubToken(t, "a-hub-token-of-enough-characters")
@@ -799,7 +837,7 @@ func TestAChangeThePeerRefusesLeavesTheScopes(t *testing.T) {
 // peerForm posts a form to a peer's page through the hub, with the hub's form token.
 func (e *env) peerForm(path string, values url.Values) reply {
 	e.t.Helper()
-	values.Set("csrf", e.portal.token(e.user))
+	values.Set("csrf", e.portal.peerToken(e.user, e.portal.peerOf(path)))
 	return e.do(http.MethodPost, path, strings.NewReader(values.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Origin": e.web.URL})
 }
 
@@ -903,27 +941,19 @@ func TestABrokenScopesFileStopsThePortal(t *testing.T) {
 	}
 }
 
-// identitySecret is the token of the edge's identity check in the identity tests.
-const identitySecret = "edge-identity-secret-0123456789"
-
-// identityEnv is newEnv with the edge's identity check on.
+// identityEnv is newEnv with an identity provider, whose token "alices" belongs to alice.
 func identityEnv(t *testing.T) *env {
 	t.Helper()
-	file := filepath.Join(t.TempDir(), "identity")
-	if err := os.WriteFile(file, []byte(identitySecret+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return newEnvWith(t, func(c *gateway.PortalListener) { c.Identity = &gateway.PortalIdentity{TokenFile: file, Scope: "sb"} })
-}
-
-// checkUser asks the edge's check about a user that the edge verified.
-func (e *env) checkUser(secret, user, grant, path string) reply {
-	e.t.Helper()
-	saved := e.user
-	e.user = ""
-	defer func() { e.user = saved }()
-	return e.do(http.MethodGet, authz.CheckPath, nil, map[string]string{
-		authz.HeaderOriginalURI: path, authz.HeaderIdentity: secret, gateway.HeaderAgentUser: user, authz.HeaderGrant: grant,
+	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.PostFormValue("token") != "alices" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"active":true,"iss":"https://idp.example","aud":"switchboard","sub":"alice","scope":"openid sb"}`))
+	}))
+	t.Cleanup(idp.Close)
+	return newEnvWith(t, func(c *gateway.PortalListener) {
+		c.Identity = &gateway.PortalIdentity{Issuer: "https://idp.example", Audience: "switchboard", IntrospectionURL: idp.URL, Scope: "sb"}
 	})
 }
 
@@ -932,10 +962,10 @@ func TestTheOwnerGivesAScopeItsUsersAndTheCheckOpensItForThem(t *testing.T) {
 	e := identityEnv(t)
 	key := e.newProject("app", "code").Scope.Key
 
-	before := e.checkUser(identitySecret, "alice", "sb", "/lab/app/mcp")
+	before := e.check("alices", "/lab/app/mcp")
 	e.apiTo(http.StatusOK, http.MethodPatch, "/api/v1/scopes/app", `{"users":["alice"],"oauthOnly":true}`)
-	after := e.checkUser(identitySecret, "alice", "sb", "/lab/app/mcp")
-	spoofed := e.checkUser("wrong-secret-0123456789", "alice", "sb", "/lab/app/mcp")
+	after := e.check("alices", "/lab/app/mcp")
+	spoofed := e.check("mallorys", "/lab/app/mcp")
 
 	checkIs(t, before, http.StatusForbidden)
 	checkIs(t, after, http.StatusOK)

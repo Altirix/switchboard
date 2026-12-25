@@ -2,7 +2,7 @@
 {{if $d.Project}}{{$what = "project"}}{{$action = printf "/%s/projects/%s/drain" .Host $d.Project}}<p class="back"><a href="/{{.Host}}/projects/{{$d.Project}}">← {{$d.Project}}</a></p>{{end}}
 <div class="page-head">
   <div><h1>Drain {{$what}} {{$name}}</h1>
-  <p class="sub">Do this before a reset. No new session {{if $d.Project}}of this project {{end}}starts, and each live session ends with a WIP push.</p></div>
+  <p class="sub">No new session {{if $d.Project}}of this project {{end}}starts, and each live session ends with a WIP push.</p></div>
 </div>
 {{if $d.HostDrains}}<div class="banner tone-warn" role="status"><strong>The host drains.</strong> <span>No session of any project starts. <a href="/{{.Host}}/drain">Resume the host</a> to let this project start again.</span></div>{{end}}
 {{if $d.Safe}}<div class="banner tone-ok" role="status"><strong>Safe to reset.</strong> <span>All work is pushed. No session is live or parked.</span></div>
@@ -11,7 +11,7 @@
 <div class="card"><table class="list" data-cards>
   <caption class="sr-only">Sessions that the drain ends</caption>
   <thead><tr><th scope="col">Project</th><th scope="col">Client</th><th scope="col">Branch</th><th scope="col">State</th></tr></thead>
-  <tbody>{{range $d.Sessions}}{{$st := state . $v.Now}}<tr{{if eq $st.Key "parked"}} class="row-warn"{{end}}>
+  <tbody>{{range $d.Sessions}}{{$st := state . $v.Now}}<tr>
     <td data-label="Project">{{.Project}}{{with .Endpoint}} <span class="muted small" title="Endpoint">/ {{.}}</span>{{end}}</td>
     <td data-label="Client">{{.Client}}</td>
     <td data-label="Branch" class="mono clip"><a href="/{{$v.Host}}/sessions/{{.Session}}">{{or .Branch .Session}}</a></td>
@@ -21,9 +21,9 @@
 {{else}}
 {{template "empty" (dict "Title" "No sessions." "Text" (printf "Nothing is live or parked on this %s." $what))}}
 {{end}}
-<div class="danger-zone">
+{{if not (and $d.Draining $d.HostDrains)}}<div class="card"><div class="danger-zone">
 {{if and $d.Draining (not $d.HostDrains)}}
-  <div><strong>Resume</strong><p>Lets new sessions start again.</p></div>
+  <div><strong>Resume</strong></div>
   <form method="post" action="{{$action}}">{{template "csrf" .CSRF}}<input type="hidden" name="action" value="resume"><button class="btn" type="submit">Resume</button></form>
 {{else if not $d.Draining}}
   <div><strong>Drain</strong><p>Type <code>{{$name}}</code> to confirm.</p></div>
@@ -32,5 +32,5 @@
     <button class="btn danger" type="submit">Drain {{$what}}</button>
   </form>
 {{end}}
-</div>
+</div></div>{{end}}
 {{end}}

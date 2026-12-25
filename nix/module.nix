@@ -53,10 +53,6 @@ let
     (lib.optionalAttrs (portalSettings ? hub) {
       portal.hub.tokenFile = credential gatewayUnit "hub-token";
     })
-    # The secret of the edge's token check, on the hub (docs/gateway.md, section 10.4).
-    (lib.optionalAttrs (cfg.gateway.identityTokenFile != null) {
-      portal.identity.tokenFile = credential gatewayUnit "identity-token";
-    })
     # The hub reads the token files of the hosts that the owner adds in the portal from this folder.
     (lib.optionalAttrs (portalSettings != { }) {
       portal.hostTokenDir = cfg.gateway.hostTokenDir;
@@ -136,14 +132,74 @@ let
       ]
     )
   );
+  # The group of the local runner's units, and the user of its kinds that cannot reach the local network.
+  unitGroup = "switchboard-units";
+  webUser = "switchboard-web";
+  # The kinds that the local runner runs. A remote runner runs the others.
+  localKinds = removeAttrs (cfg.gateway.settings.kinds or { }) remoteKinds;
+  runnerKind = name: cfg.runner.kinds.${name} or { };
+  # A kind that reads the web cannot reach the local network, unless runner.kinds.<name>.lan says so. It runs as a
+  # user of its own, as the firewall knows a unit by its user.
+  noLan = name: k: !((runnerKind name).lan or (!(k.web or false)));
+  userOf = name: k: (runnerKind name).user or (if noLan name k then webUser else cfg.runner.user);
+  noLanKinds = lib.filterAttrs noLan localKinds;
+  noLanUsers = lib.unique (lib.mapAttrsToList userOf noLanKinds);
+  lanUsers = lib.mapAttrsToList userOf (removeAttrs localKinds (lib.attrNames noLanKinds));
   # The users of the local runner's units.
-  localUnitUsers = lib.unique (
-    [ cfg.runner.user ]
-    ++ lib.concatMap (k: lib.optional (k ? user) k.user) (lib.attrValues cfg.runner.kinds)
-  );
-  localRule =
-    users:
-    "meta skuid { ${lib.concatStringsSep ", " users} } tcp dport { ${lib.concatStringsSep ", " gatewayPorts} } reject";
+  localUnitUsers = lib.unique ([ cfg.runner.user ] ++ lib.mapAttrsToList userOf localKinds);
+  isV6 = lib.hasInfix ":";
+  localNetworks4 = lib.filter (n: !isV6 n) cfg.runner.localNetworks;
+  localNetworks6 = lib.filter isV6 cfg.runner.localNetworks;
+  # The ports of this host that a kind with no LAN cannot reach. A server and its own helpers may speak on a port
+  # that the kernel chose, which is above these.
+  fixedPorts = "0-32767";
+  skuid = users: "meta skuid { ${lib.concatStringsSep ", " users} }";
+  localRules =
+    lib.optional (
+      gatewayPorts != [ ]
+    ) "${skuid localUnitUsers} tcp dport { ${lib.concatStringsSep ", " gatewayPorts} } reject"
+    ++ lib.optionals (noLanUsers != [ ]) (
+      # The host's DNS server is often on the local network.
+      [ "${skuid noLanUsers} meta l4proto { tcp, udp } th dport 53 accept" ]
+      ++ lib.optional (
+        localNetworks4 != [ ]
+      ) "${skuid noLanUsers} ip daddr { ${lib.concatStringsSep ", " localNetworks4} } reject"
+      ++ lib.optional (
+        localNetworks6 != [ ]
+      ) "${skuid noLanUsers} ip6 daddr { ${lib.concatStringsSep ", " localNetworks6} } reject"
+      ++ [
+        "${skuid noLanUsers} fib daddr type local meta l4proto { tcp, udp } th dport ${fixedPorts} reject"
+      ]
+    );
+  # The same rules for iptables, for one user.
+  iptablesRules =
+    let
+      rule = tool: user: match: target: ''
+        ${tool} -A switchboard-units -m owner --uid-owner ${user} ${match} -j ${target}
+      '';
+      each = f: lib.concatMapStrings f;
+      protocols = [
+        "tcp"
+        "udp"
+      ];
+    in
+    each (
+      u: each (port: rule "ip46tables" u "-p tcp --dport ${port}" "REJECT") gatewayPorts
+    ) localUnitUsers
+    + each (
+      u:
+      each (p: rule "ip46tables" u "-p ${p} --dport 53" "RETURN") protocols
+      + each (n: rule "iptables" u "-d ${n}" "REJECT") localNetworks4
+      + lib.optionalString config.networking.enableIPv6 (
+        each (n: rule "ip6tables" u "-d ${n}" "REJECT") localNetworks6
+      )
+      + each (
+        p:
+        rule "ip46tables" u "-p ${p} --dport ${
+          lib.replaceStrings [ "-" ] [ ":" ] fixedPorts
+        } -m addrtype --dst-type LOCAL" "REJECT"
+      ) protocols
+    ) noLanUsers;
   localFirewall = cfg.runner.enable && cfg.runner.firewall;
   # The kinds that a remote runner runs. The local runner does not start them.
   remoteKinds = lib.concatMap (r: r.kinds or [ ]) (lib.attrValues (runnersSettings.remote or { }));
@@ -154,12 +210,12 @@ let
     shared = true;
     tokenFile = credential runnerUnit "token";
     inherit (cfg.gateway.settings) stateDir;
-    group = "switchboard";
+    group = unitGroup;
     systemdRun = "${config.systemd.package}/bin/systemd-run";
     systemctl = "${config.systemd.package}/bin/systemctl";
     kinds = lib.mapAttrs (
-      name: k: { user = cfg.runner.user; } // (cfg.runner.kinds.${name} or { }) // runnerCommands k
-    ) (removeAttrs (cfg.gateway.settings.kinds or { }) remoteKinds);
+      name: k: { user = userOf name k; } // removeAttrs (runnerKind name) [ "lan" ] // runnerCommands k
+    ) localKinds;
   };
   # The remote runner's config (docs/nixos.md, section 4.1): its gateway, its token and CA as credentials, and each
   # kind with its own command, user and limits. The gateway sends no command.
@@ -200,6 +256,34 @@ let
       CPUQuota = cfg.runner.slice.cpuQuota;
     };
   };
+
+  # The gateway's own group stays the gateway's: the units have the group switchboard-units. The gateway's process
+  # makes files in its own group, so an ACL on the folder of the projects gives the units' group what the mode gives
+  # a group. Each new file and folder below gets it too. The setgid bit cannot do this: a copy of a folder with it
+  # fails in a unit, as RestrictSUIDSGID refuses the bit. The first start gives the ACL to the files that are there,
+  # and to the top folder last, so a start that was cut off begins again. It runs as root, before any unit runs.
+  shareProjects = pkgs.writeShellScript "switchboard-share-projects" ''
+    set -eu
+    PATH=${
+      lib.makeBinPath [
+        pkgs.acl
+        pkgs.coreutils
+        pkgs.findutils
+        pkgs.gnugrep
+      ]
+    }
+    projects=${lib.escapeShellArg "${cfg.gateway.settings.stateDir}/projects"}
+    if getfacl -cp "$projects" 2>/dev/null | grep -qx 'default:group:${unitGroup}:rwx'; then
+      exit 0
+    fi
+    [ -d "$projects" ] || install -d -m 0750 -o switchboard -g switchboard "$projects"
+    # -n keeps the mask, so the units' group gets no more than the mode gives a group.
+    share=(setfacl -P -n -m g:${unitGroup}:rwX,d:u::rwx,d:g::rwx,d:g:${unitGroup}:rwx,d:m::rwx,d:o::---)
+    if ! find "$projects" -mindepth 1 -maxdepth 1 -type d -exec "''${share[@]}" -R {} + || ! "''${share[@]}" "$projects"; then
+      echo "the file system of $projects must support POSIX ACLs (docs/nixos.md, section 4)" >&2
+      exit 1
+    fi
+  '';
 
   # A build step that checks a config file with `-check`, so a bad config fails the build of the system, not the
   # start of the service. It runs in the build sandbox, so it checks the config only: the service checks the host
@@ -268,7 +352,8 @@ in
       description = ''
         The presets of kinds (docs/design.md, section 14d). `presets.browser { server = [ ... ]; }` gives a browser
         kind with a live view of each session: `kind` for the gateway's own runner, `gateway` and `runner` for a
-        remote runner. `presets.display` is the display helper that it uses.
+        remote runner. `presets.display` is the display helper that it uses. `presets.reverseEngineering` and
+        `presets.eda` give `kind` for a server such as REA or KiCad's (docs/nixos.md, sections 4.3 and 4.4).
       '';
     };
 
@@ -304,17 +389,6 @@ in
         example = "/run/secrets/switchboard-relay";
         description = ''
           A file outside the Nix store with the relay's shared secret. Set it when `settings.relay.listen` is set.
-        '';
-      };
-
-      identityTokenFile = lib.mkOption {
-        type = lib.types.nullOr lib.types.str;
-        default = null;
-        example = "/run/secrets/switchboard-identity";
-        description = ''
-          On the hub: a file outside the Nix store with the secret that the edge's token check sends in
-          `X-Switchboard-Identity`. With it, the scope check takes a user that the edge verified in place of a key
-          (docs/gateway.md, section 10.4). `settings.portal.identity.scope` sets the OAuth scope, `sb` by default.
         '';
       };
 
@@ -458,7 +532,10 @@ in
       user = lib.mkOption {
         type = lib.types.str;
         default = "switchboard-server";
-        description = "The user of each server. The module makes it, in the group switchboard.";
+        description = ''
+          The user of each server, unless its kind has a user of its own. The module makes it, in the group
+          switchboard-units.
+        '';
       };
 
       kinds = lib.mkOption {
@@ -469,6 +546,16 @@ in
                 type = lib.types.nullOr lib.types.str;
                 default = null;
                 description = "The user of this kind's servers, instead of `runner.user`. You make it.";
+              };
+              lan = lib.mkOption {
+                type = lib.types.nullOr lib.types.bool;
+                default = null;
+                example = true;
+                description = ''
+                  Whether this kind's servers may reach the local network: `runner.localNetworks`, and the services of
+                  this host. The default is false for a kind with `web`, and true for the others. A kind that may not
+                  runs as the user switchboard-web, unless it sets `user`. The rule needs `runner.firewall`.
+                '';
               };
               memoryMax = lib.mkOption {
                 type = lib.types.nullOr lib.types.str;
@@ -520,13 +607,35 @@ in
         };
       };
 
+      localNetworks = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [
+          "0.0.0.0/8"
+          "10.0.0.0/8"
+          "100.64.0.0/10"
+          "169.254.0.0/16"
+          "172.16.0.0/12"
+          "192.168.0.0/16"
+          "224.0.0.0/3"
+          "fc00::/7"
+          "fe80::/10"
+          "ff00::/8"
+        ];
+        description = ''
+          The networks that a kind with no LAN cannot reach (`runner.kinds.<name>.lan`): the private, link-local and
+          multicast ranges. When your local network has public addresses, such as an IPv6 prefix of your provider, set
+          the whole list with your network added.
+        '';
+      };
+
       firewall = lib.mkOption {
         type = lib.types.bool;
         default = true;
         description = ''
           Refuse each TCP connection of the units' users to the gateway's ports on this host: `listen`, and
           `portal.listen`, `relay.listen` and `runners.listen` when they are set. The gateway trusts the edge by its
-          address, often 127.0.0.1, so a session's server must not reach these ports. With nftables the module adds a
+          address, often 127.0.0.1, so a session's server must not reach these ports. It also keeps the kinds with no
+          LAN from the local network (`runner.kinds.<name>.lan`). With nftables the module adds a
           table of its own; else it adds iptables rules to the NixOS firewall. With neither, the build fails until
           you set this to false.
         '';
@@ -662,12 +771,6 @@ in
           message = "services.switchboard.gateway.relaySecretFile must not be in the Nix store.";
         }
         {
-          assertion =
-            cfg.gateway.identityTokenFile == null
-            || !lib.hasPrefix builtins.storeDir cfg.gateway.identityTokenFile;
-          message = "services.switchboard.gateway.identityTokenFile must not be in the Nix store.";
-        }
-        {
           assertion = (portalSettings ? hub) == (cfg.gateway.hubTokenFile != null);
           message = "services.switchboard.gateway: set hubTokenFile when, and only when, settings.portal.hub is set.";
         }
@@ -746,6 +849,12 @@ in
             ExecStart = "${lib.getExe cfg.package} gateway -config ${gatewayConfig}";
             User = "switchboard";
             Group = "switchboard";
+            # The servers' files are in the group of the units.
+            SupplementaryGroups = lib.optional cfg.runner.enable unitGroup;
+            ExecStartPre = lib.optional cfg.runner.enable "+${shareProjects}";
+            # The first start sets the ACL of each file of the projects. On a slow disk that can take more than the 90
+            # seconds that systemd gives a start by default.
+            TimeoutStartSec = lib.mkIf cfg.runner.enable "infinity";
             StateDirectory =
               lib.optional (cfg.gateway.settings.stateDir == "/var/lib/switchboard") "switchboard"
               ++ lib.optional (
@@ -757,16 +866,11 @@ in
               "-${cfg.gateway.settings.stateDir}"
             ]
             ++ lib.optional (portalSettings != { }) "-${cfg.gateway.hostTokenDir}";
-            # With the runner, the session folders are shared with the servers' group.
-            UMask = if cfg.runner.enable then "0007" else "0077";
             # The folder of the runner's socket.
             RuntimeDirectory = lib.mkIf cfg.runner.enable gatewayUnit;
             RuntimeDirectoryMode = "0700";
             LoadCredential =
               lib.optional (cfg.gateway.relaySecretFile != null) "relay-secret:${cfg.gateway.relaySecretFile}"
-              ++ lib.optional (
-                cfg.gateway.identityTokenFile != null
-              ) "identity-token:${cfg.gateway.identityTokenFile}"
               ++ lib.optional cfg.runner.enable "runner-local-token:${runnerTokenFile}"
               ++ lib.mapAttrsToList (name: file: "${name}:${file}") (
                 hubTokens // peerTokens // runnerTokens // runnersCert
@@ -786,10 +890,16 @@ in
         }
         {
           assertion = lib.all (u: u != "root" && u != "switchboard") (
-            [ cfg.runner.user ]
-            ++ lib.concatMap (k: lib.optional (k ? user) k.user) (lib.attrValues cfg.runner.kinds)
+            localUnitUsers ++ lib.catAttrs "user" (lib.attrValues cfg.runner.kinds)
           );
           message = "services.switchboard.runner: no kind may run as root or as the gateway's user switchboard.";
+        }
+        {
+          assertion = lib.intersectLists noLanUsers ([ cfg.runner.user ] ++ lanUsers) == [ ];
+          message = ''
+            services.switchboard.runner: a kind that may not reach the local network needs a user that no other kind
+            has, as the firewall knows a unit by its user. Leave its `user` out, or give it one of its own.
+          '';
         }
         {
           assertion =
@@ -802,6 +912,17 @@ in
         }
       ];
 
+      # A setting with a wrong name does nothing. With `lan = false`, the owner would trust a rule that is not there.
+      warnings =
+        let
+          unknown = lib.attrNames (removeAttrs cfg.runner.kinds (lib.attrNames localKinds));
+        in
+        lib.optional (unknown != [ ]) ''
+          services.switchboard.runner.kinds has no effect for: ${lib.concatStringsSep ", " unknown}. The runner of this
+          host runs no kind with that name. Check the name in gateway.settings.kinds, and set a kind of a remote
+          runner in runner.remote.kinds on its host.
+        '';
+
       system.checks = lib.optional cfg.checkConfig (checkConfig "runner" runnerConfig);
 
       # The gateway trusts the edge by its address, often 127.0.0.1. A session's server runs on this host in the
@@ -813,15 +934,21 @@ in
           content = ''
             chain output {
               type filter hook output priority 0; policy accept;
-              ${localRule localUnitUsers}
+              ${lib.concatStringsSep "\n    " localRules}
             }
           '';
         };
         # nft finds each user by its name when it checks the rules at build time. The build sandbox has no such users,
         # so the check sees the user nobody in their place. The host loads the rule with the real users.
-        preCheckRuleset = ''
-          sed -i 's|${localRule localUnitUsers}|${localRule [ "nobody" ]}|' ruleset.conf
-        '';
+        preCheckRuleset =
+          lib.concatMapStrings
+            (users: ''
+              sed -i 's|${skuid users}|${skuid [ "nobody" ]}|' ruleset.conf
+            '')
+            [
+              localUnitUsers
+              noLanUsers
+            ];
       };
       networking.firewall =
         lib.mkIf (localFirewall && !config.networking.nftables.enable && config.networking.firewall.enable)
@@ -831,12 +958,7 @@ in
               ip46tables -F switchboard-units 2>/dev/null || true
               ip46tables -X switchboard-units 2>/dev/null || true
               ip46tables -N switchboard-units
-              ${lib.concatMapStrings (
-                u:
-                lib.concatMapStrings (port: ''
-                  ip46tables -A switchboard-units -p tcp --dport ${port} -m owner --uid-owner ${u} -j REJECT
-                '') gatewayPorts
-              ) localUnitUsers}
+              ${iptablesRules}
               ip46tables -A OUTPUT -j switchboard-units
             '';
             extraStopCommands = ''
@@ -846,10 +968,13 @@ in
             '';
           };
 
-      users.users.${cfg.runner.user} = {
-        isSystemUser = true;
-        group = "switchboard";
-      };
+      users.users =
+        lib.genAttrs ([ cfg.runner.user ] ++ lib.optional (lib.elem webUser noLanUsers) webUser)
+          (_: {
+            isSystemUser = true;
+            group = unitGroup;
+          });
+      users.groups.${unitGroup} = { };
 
       systemd = {
         slices.switchboard = slice;
@@ -875,7 +1000,8 @@ in
 
         # The runner runs as root, so it can start units as another user. It dials the gateway's socket, opens no port,
         # and sets each unit's user, limits and mounts from this config (docs/design.md, section 6.5). It starts after
-        # the gateway, so it stops after it: the gateway stops its sessions through the runner first.
+        # the gateway, as the gateway's start makes the state folder and the socket. So it stops first, and stops its
+        # units. The gateway then runs the end path of each session.
         services.${runnerUnit} = {
           description = "Switchboard runner";
           wantedBy = [ "multi-user.target" ];

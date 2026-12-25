@@ -159,6 +159,10 @@ with subtest("a save reaches the remote through the relay"):
     assert "Saved" in call(sid, "workspace_save", {"message": "add a"})
     machine.wait_until_succeeds("git --git-dir=/srv/remote.git rev-parse --verify agent/vm", timeout=60)
     assert remote_file("agent/vm", "a.txt") == "one"
+    # The gateway made this file. With the runner, the server is another user, and writes it through its group.
+    call(sid, "write", {"path": "README", "content": "changed"})
+    call(sid, "workspace_save", {"message": "change README"})
+    machine.wait_until_succeeds("git --git-dir=/srv/remote.git show agent/vm:README | grep -qx changed", timeout=60)
 
 with subtest("the server reaches its sidecar"):
     assert call(sid, "dial", {}) == ("switchboard-server" if RUNNER else "switchboard"), call(sid, "dial", {})
@@ -178,6 +182,20 @@ if RUNNER:
         machine.succeed(f"systemctl is-active switchboard-{handle(sid).lower()}.service")
         machine.succeed(f"systemctl is-active switchboard-sidecar-{handle(sid).lower()}-engine.service")
 
+    with subtest("the runner: the units' group is not the gateway's, and opens only the files of the projects"):
+        for unit in [f"switchboard-{handle(sid).lower()}", f"switchboard-sidecar-{handle(sid).lower()}-engine"]:
+            got = machine.succeed(f"systemctl show -p Group --value {unit}.service").strip()
+            assert got == "switchboard-units", (unit, got)
+        assert machine.succeed("id -Gn switchboard-server").split() == ["switchboard-units"]
+        work = f"/var/lib/switchboard/projects/app/sessions/{handle(sid)}/work"
+        assert "group:switchboard-units:rw" in machine.succeed(f"getfacl -cp {work}/README")
+        # The runner makes the folders sock and probe for the units.
+        got = machine.succeed(
+            "cd /var/lib/switchboard && find . \\( -path ./projects -o -path ./sock -o -path ./probe \\) -prune "
+            "-o -type f -perm /060 -print"
+        ).strip()
+        assert got == "", got
+
     with subtest("the runner: each unit has its own processes, so it cannot open another unit's /proc/<pid>/root"):
         seen = json.loads(call(sid, "look", {"path": "/proc"}))
         pids = sorted(int(n) for n in seen["names"] if n.isdigit())
@@ -194,7 +212,7 @@ if RUNNER:
             "import socket; s = socket.socket(socket.AF_UNIX)\n"
             "try: s.connect('/run/switchboard-gateway/runner.sock'); print('open')\nexcept PermissionError: print('denied')"
         )
-        unit_user = "setpriv --reuid=switchboard-server --regid=switchboard --clear-groups"
+        unit_user = "setpriv --reuid=switchboard-server --regid=switchboard-units --clear-groups"
         got = machine.succeed(f"{unit_user} {PYTHON} -c \"{probe}\"").strip()
         assert got == "denied", f"a server's user reached the runner socket: {got}"
         machine.fail("test -e /run/switchboard-runner/runner.sock")
@@ -254,6 +272,10 @@ with subtest("a crash: the restarted gateway pushes the orphan's work"):
     machine.wait_until_succeeds("systemctl is-active switchboard-gateway.service", timeout=60)
     machine.wait_until_succeeds("git --git-dir=/srv/remote.git show agent/vm:b.txt", timeout=120)
     machine.wait_until_succeeds("test ! -e /var/lib/switchboard/projects/app/sessions/" + handle(sid), timeout=60)
+    # A new session of a kind on the runner gets HTTP 503 until the restarted gateway has probed the kind.
+    machine.wait_until_succeeds(
+        f"curl -sf -H 'X-Forwarded-User: owner' {PORTAL}/api/v1/kinds | jq -e '.[] | select(.name == \"code\") | .tools > 0'", timeout=60
+    )
 
 with subtest("a drain ends live sessions with a push, then the host is safe to reset"):
     sid = open_session("agent/drain")
@@ -273,3 +295,52 @@ with subtest("the audit log has the owner's actions and the sessions"):
     audit = portal("GET", "/api/v1/audit")
     for action in ["project.create", "scope.create", "session.start", "session.end", "drain", "drain.resume"]:
         assert f'"action":"{action}"' in audit, action
+
+if RUNNER:
+    with subtest("the runner: a save reads the files that a server closed to its group, and the session's folder goes"):
+        sid = open_session("agent/closed")
+        folder = f"/var/lib/switchboard/projects/app/sessions/{handle(sid)}"
+        call(sid, "write", {"path": "first/a.txt", "content": "one", "private": True})
+        assert machine.succeed(f"stat -c %a {folder}/work/first").strip() == "700"
+        assert "Saved" in call(sid, "workspace_save", {"message": "add a closed folder"})
+        # The end path saves the second one, and deletes them both.
+        call(sid, "write", {"path": "second/b.txt", "content": "two", "private": True})
+        machine.succeed(f"curl -sf -X DELETE -H 'Mcp-Session-Id: {sid}' {MCP}")
+        machine.wait_until_succeeds(f"test ! -e {folder}", timeout=60)
+        machine.wait_until_succeeds("git --git-dir=/srv/remote.git show agent/closed:second/b.txt", timeout=60)
+        assert remote_file("agent/closed", "first/a.txt") == "one"
+
+    with subtest("the runner: after a kill, its next run stops the units that it left"):
+        sid = open_session("agent/killed")
+        call(sid, "write", {"path": "d.txt", "content": "four"})
+        sidecar = f"switchboard-sidecar-{handle(sid).lower()}-engine.service"
+        first = machine.succeed(f"systemctl show -p InvocationID --value {sidecar}").strip()
+        assert first, sidecar
+        machine.succeed("systemctl kill -s KILL switchboard-runner.service")
+        machine.succeed(f"systemctl is-active {sidecar}")
+        machine.wait_until_succeeds(
+            f"test \"$(systemctl show -p InvocationID --value {sidecar})\" != {first}", timeout=60
+        )
+        machine.wait_until_succeeds("journalctl -u switchboard-runner.service | grep -q 'an earlier run of the runner left'")
+        machine.wait_until_succeeds(f"curl -sf {READY}", timeout=60)
+        # The session's folder is still there: the end path saves its work.
+        machine.succeed(f"curl -s -o /dev/null -X DELETE -H 'Mcp-Session-Id: {sid}' {MCP}")
+        machine.wait_until_succeeds("git --git-dir=/srv/remote.git show agent/killed:d.txt", timeout=60)
+        assert "wrote" in call(open_session("agent/after"), "write", {"path": "e.txt", "content": "five"})
+
+    with subtest("an upgrade: the first start shares the files of an older version, and no more than their modes give"):
+        projects = "/var/lib/switchboard/projects"
+        machine.succeed("systemctl stop switchboard-gateway.service")
+        # Version 0.8.1 left no ACL.
+        machine.succeed(
+            f"setfacl -Rb {projects}",
+            f"install -d -m 0770 -o switchboard -g switchboard {projects}/app/old",
+            f"install -m 0660 -o switchboard -g switchboard /dev/null {projects}/app/old/shared",
+            f"install -m 0600 -o switchboard -g switchboard /dev/null {projects}/app/old/private",
+        )
+        machine.succeed("systemctl start switchboard-gateway.service")
+        assert "default:group:switchboard-units:rwx" in machine.succeed(f"getfacl -cp {projects}")
+        shared = machine.succeed(f"getfacl -cpE {projects}/app/old/shared").splitlines()
+        assert "group:switchboard-units:rw-" in shared and "mask::rw-" in shared, shared
+        private = machine.succeed(f"getfacl -cpE {projects}/app/old/private").splitlines()
+        assert "mask::---" in private, private

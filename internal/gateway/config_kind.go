@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -25,8 +24,11 @@ type Kind struct {
 	Workspace string `json:"workspace,omitempty"`
 	// Projects is true when projects of this kind are added as data. When false, the kind is one endpoint, at
 	// /<kind>/mcp.
-	Projects bool          `json:"projects,omitempty"`
-	Server   ServerCommand `json:"server"`
+	Projects bool `json:"projects,omitempty"`
+	// Server is how to start the kind's server. Its command, arguments and env values may hold {session}, {project},
+	// {workspace}, {home} and {sidecar.<name>.socket}. Env is the whole environment of the server, with the
+	// SWITCHBOARD_ variables.
+	Server runner.Command `json:"server"`
 	// Tools, when set, filter the tools of the server that a client of the project's own endpoint sees and calls.
 	Tools *ToolFilter `json:"tools,omitempty"`
 	// Endpoints are more MCP addresses of each project, by name, each with its own server or tools
@@ -54,7 +56,7 @@ type Kind struct {
 	Records *RecordsConfig `json:"records,omitempty"`
 	// Sidecars are more processes for each session, by name. They start before the server and stop after it
 	// (docs/design.md, section 14c). They need the sidecars capability.
-	Sidecars map[string]SidecarConfig `json:"sidecars,omitempty"`
+	Sidecars map[string]runner.Sidecar `json:"sidecars,omitempty"`
 	// SharedTmp gives a session's server and sidecars one private /tmp, such as for an X display and a browser. It
 	// needs the sidecars capability and the runner. Without it, each unit has a /tmp of its own.
 	SharedTmp bool `json:"sharedTmp,omitempty"`
@@ -74,51 +76,8 @@ type Kind struct {
 	runs string
 }
 
-// SidecarConfig is how to start one sidecar. Its command, arguments and env values may hold the templates of
-// ServerCommand, and {sidecar.<name>.socket} of each sidecar.
-type SidecarConfig struct {
-	// Command is the sidecar's absolute path, then its arguments.
-	Command []string `json:"command"`
-	// Env is the whole environment of the sidecar.
-	Env map[string]string `json:"env,omitempty"`
-	// Ready is "socket" (the default): the server starts when the sidecar takes a connection on its socket. With
-	// "start", the server starts as soon as the sidecar has started.
-	Ready string `json:"ready,omitempty"`
-	// StartTimeout bounds the wait for the socket. The default is 60 s.
-	StartTimeout conf.Duration `json:"startTimeout,omitempty"`
-}
-
-// DefaultSidecarStartTimeout is the default SidecarConfig.StartTimeout.
-const DefaultSidecarStartTimeout = 60 * time.Second
-
-// maxSocketPath is the longest path of a unix socket on Linux, without its final zero byte.
-const maxSocketPath = 107
-
 // sessionIDLen is the length of the longest handle: a session id of 0.6 and older, which a recovered session keeps.
 const sessionIDLen = 26
-
-// SocketDir is the folder of a session's sidecar sockets. It is short, because a socket's path must fit in
-// maxSocketPath: a session's own folder holds the project's name and can be too long.
-func SocketDir(stateDir, session string) string { return runner.SocketDir(stateDir, session) }
-
-// SidecarSocket is the path of the socket of a session's sidecar.
-func SidecarSocket(stateDir, session, name string) string {
-	return socketPath(SocketDir(stateDir, session), name)
-}
-
-// socketPath is the path of a sidecar's socket in dir.
-func socketPath(dir, name string) string { return filepath.Join(dir, name+".sock") }
-
-var sidecarName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
-
-// ServerCommand is how to start a kind's server. Command, its arguments and env values may hold the templates {session},
-// {project}, {workspace} and {home}.
-type ServerCommand struct {
-	// Command is the server's absolute path, then its arguments.
-	Command []string `json:"command"`
-	// Env is the whole environment of the server. The gateway adds the SWITCHBOARD_ variables.
-	Env map[string]string `json:"env,omitempty"`
-}
 
 // capabilityNeeds lists what each capability needs (docs/design.md, section 3). The ones that this version does
 // not have are not in the list.
@@ -220,7 +179,7 @@ func (v *ViewConfig) complete(k *Kind) error {
 			return errors.New("a render view has no url, sidecar, web or path")
 		case k.Workspace != "git":
 			return errors.New("a render view needs workspace git: it renders a project's commits")
-		case len(v.Command) == 0 || !filepath.IsAbs(v.Command[0]):
+		case !runner.AbsCommand(v.Command):
 			return errors.New("view.command must start with an absolute path")
 		case v.Timeout < 0 || v.MaxBytes < 0:
 			return errors.New("view.timeout and view.maxBytes must not be below zero")
@@ -298,10 +257,7 @@ func (c *Config) completeKind(name string, k *Kind) error {
 			return err
 		}
 	}
-	if err := k.complete(name); err != nil {
-		return err
-	}
-	if err := k.checkSocketPaths(c.StateDir); err != nil {
+	if err := k.complete(name, c.StateDir); err != nil {
 		return err
 	}
 	// A reserve above the budget can never be admitted, and each try would evict idle sessions for nothing.
@@ -322,14 +278,14 @@ func (c *Config) completeKind(name string, k *Kind) error {
 	return nil
 }
 
-func (k *Kind) complete(name string) error {
+func (k *Kind) complete(name, stateDir string) error {
 	if !names.Valid(name) {
 		return fmt.Errorf("name %q: use 1 to 63 of a-z, 0-9 and -, starting with a letter or digit", name)
 	}
-	if k.runner == "" && (len(k.Server.Command) == 0 || !filepath.IsAbs(k.Server.Command[0])) {
+	if k.runner == "" && !runner.AbsCommand(k.Server.Command) {
 		return errors.New("server.command must start with an absolute path")
 	}
-	if err := k.checkCapabilities(); err != nil {
+	if err := k.checkCapabilities(stateDir); err != nil {
 		return err
 	}
 	if err := k.completeEndpoints(); err != nil {
@@ -369,7 +325,7 @@ func (k *Kind) checkNotNegative() error {
 }
 
 // checkCapabilities checks what each capability needs, and sets the default workspace.
-func (k *Kind) checkCapabilities() error {
+func (k *Kind) checkCapabilities(stateDir string) error {
 	for _, c := range k.Capabilities {
 		needs, ok := capabilityNeeds[c]
 		if !ok {
@@ -402,51 +358,21 @@ func (k *Kind) checkCapabilities() error {
 	if k.Workspace == "git" && !k.Projects {
 		return errors.New("workspace git needs projects: a repository belongs to a project")
 	}
-	if err := k.completeSidecars(); err != nil {
+	if err := k.completeSidecars(stateDir); err != nil {
 		return err
 	}
 	return k.completeSections()
 }
 
 // completeSidecars checks the sidecars against the capability, and sets their defaults.
-func (k *Kind) completeSidecars() error {
+func (k *Kind) completeSidecars(stateDir string) error {
 	switch {
 	case k.Has("sidecars") && len(k.Sidecars) == 0 && k.runner == "":
 		return errors.New("capability sidecars needs at least one sidecar")
 	case !k.Has("sidecars") && len(k.Sidecars) > 0:
 		return errors.New("sidecars is set, but the sidecars capability is not")
 	}
-	for name, sc := range k.Sidecars {
-		if !sidecarName.MatchString(name) {
-			return fmt.Errorf("sidecar %q: use 1 to 32 of a-z, 0-9 and -, starting with a letter or digit", name)
-		}
-		if len(sc.Command) == 0 || !filepath.IsAbs(sc.Command[0]) {
-			return fmt.Errorf("sidecar %s: command must start with an absolute path", name)
-		}
-		switch sc.Ready {
-		case "":
-			sc.Ready = "socket"
-		case "socket", "start":
-		default:
-			return fmt.Errorf("sidecar %s: ready %q: use socket or start", name, sc.Ready)
-		}
-		if sc.StartTimeout < 0 {
-			return fmt.Errorf("sidecar %s: startTimeout %s is below zero", name, sc.StartTimeout)
-		}
-		setDefault(&sc.StartTimeout, DefaultSidecarStartTimeout)
-		k.Sidecars[name] = sc
-	}
-	return nil
-}
-
-// checkSocketPaths refuses a state folder so long that a sidecar's socket path would not fit.
-func (k *Kind) checkSocketPaths(stateDir string) error {
-	for name := range k.Sidecars {
-		if p := socketPath(SocketDir(stateDir, strings.Repeat("x", sessionIDLen)), name); len(p) > maxSocketPath {
-			return fmt.Errorf("sidecar %s: its socket path %s is longer than %d bytes: use a shorter stateDir", name, p, maxSocketPath)
-		}
-	}
-	return nil
+	return runner.CompleteSidecars(k.Sidecars, stateDir, strings.Repeat("x", sessionIDLen))
 }
 
 // completeSections checks the section of each capability that has one: it is set only with the capability, and the

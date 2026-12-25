@@ -214,19 +214,38 @@ func savedHosts(t *testing.T, e *env) string {
 	return string(b)
 }
 
-func TestReplacingAHostWithoutATokenFileKeepsIt(t *testing.T) {
+func TestANewAddressNeedsTheTokenFileAgain(t *testing.T) {
 	t.Parallel()
 	hub := newEnv(t)
-	_, oldReads := fakePeer(t, reaToken)
 	newBase, newReads := fakePeer(t, reaToken)
 	putToken(t, hub, "rea", reaToken)
 	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
 
-	hub.apiTo(http.StatusOK, http.MethodPut, "/api/v1/hosts/rea", hostJSON(t, HostChange{URL: newBase}))
+	status, reply := hub.api(http.MethodPut, "/api/v1/hosts/rea", hostJSON(t, HostChange{URL: newBase}))
 	hub.portal.PollPeers(t.Context())
+	if status != http.StatusBadRequest || !strings.Contains(reply, "a new address needs the token file too") || len(newReads) != 0 {
+		t.Errorf("a new address alone = %d %s, %d reads of it: want 400 and no token sent there", status, reply, len(newReads))
+	}
 
-	if len(newReads) != 1 || len(oldReads) != 0 {
-		t.Errorf("reads with the kept token file: new address %d, old address %d", len(newReads), len(oldReads))
+	hub.apiTo(http.StatusOK, http.MethodPut, "/api/v1/hosts/rea", hostJSON(t, HostChange{URL: newBase, TokenFile: "rea"}))
+	hub.portal.PollPeers(t.Context())
+	if len(newReads) != 1 {
+		t.Errorf("a new address with its token file: %d reads, want 1", len(newReads))
+	}
+}
+
+func TestTheReplaceFormDoesNotFillInTheTokenFile(t *testing.T) {
+	t.Parallel()
+	hub := newEnv(t)
+	putToken(t, hub, "rea", reaToken)
+	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
+
+	page := hub.get("/hosts", http.StatusOK)
+	hub.formTo("/hosts?msg=host-replaced", "/hosts/rea", url.Values{"url": {"http://192.0.2.14:8102"}, "tokenFile": {""}})
+
+	contains(t, page, `value="" placeholder="rea"`)
+	if got := hostNames(t, hub)["rea"].TokenFile; got != "rea" {
+		t.Errorf("token file after a save of the same address = %q, want rea", got)
 	}
 }
 
@@ -571,7 +590,7 @@ func TestHostChangesAreAudited(t *testing.T) {
 	putToken(t, hub, "rea-new", otherToken)
 
 	hub.apiTo(http.StatusCreated, http.MethodPost, "/api/v1/hosts", hostJSON(t, HostChange{Name: "rea", URL: "http://192.0.2.14:8102", TokenFile: "rea"}))
-	hub.apiTo(http.StatusOK, http.MethodPut, "/api/v1/hosts/rea", hostJSON(t, HostChange{URL: "http://192.0.2.15:8102"}))
+	hub.apiTo(http.StatusOK, http.MethodPut, "/api/v1/hosts/rea", hostJSON(t, HostChange{URL: "http://192.0.2.15:8102", TokenFile: "rea"}))
 	hub.apiTo(http.StatusOK, http.MethodPut, "/api/v1/hosts/rea", hostJSON(t, HostChange{TokenFile: "rea-new"}))
 	hub.apiTo(http.StatusNoContent, http.MethodDelete, "/api/v1/hosts/rea", "")
 

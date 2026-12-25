@@ -205,7 +205,7 @@ func TestRelayAPIReports(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	refused, err := e.srv.WaitEvent(ctx, 0, func(ev Event) bool { return ev.Type == EventPushRefused })
+	refused, err := e.srv.WaitEvent(ctx, 0, func(ev Event) bool { return ev.Type == relayapi.ReportRefused })
 	if err != nil || len(refused.Detail) != 4000 || refused.Branch != "agent/x" || refused.Project != "app" {
 		t.Errorf("refused event = %+v, %v", refused, err)
 	}

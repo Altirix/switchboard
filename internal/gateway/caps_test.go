@@ -43,7 +43,7 @@ func (f *fakeCap) seen() []string {
 
 func (f *fakeCap) Open(s *Session, q url.Values) error {
 	f.record("open " + q.Get("x"))
-	s.SetValue("fake", q.Get("x"))
+	s.Value("fake", func() any { return q.Get("x") })
 	return f.openErr
 }
 
@@ -74,7 +74,9 @@ func (f *fakeCap) Recover(s *Session) error {
 
 func (f *fakeCap) Tools() []Tool { return f.tools }
 
-func (f *fakeCap) Status(s *Session) any { return map[string]any{"x": s.Value("fake")} }
+func (f *fakeCap) Status(s *Session) any {
+	return map[string]any{"x": s.Value("fake", func() any { return nil })}
+}
 
 func (f *fakeCap) CheckCall(_ context.Context, _ *Session, tool string, _ json.RawMessage) error {
 	f.record("check " + tool)
@@ -206,6 +208,34 @@ func TestEndStepFailureParks(t *testing.T) {
 	}
 }
 
+// heldCap holds the lock of a session from its Release on, so the end path stops before the final state.
+type heldCap struct{ *fakeCap }
+
+func (heldCap) Release(s *Session) { s.mu.Lock() }
+
+func TestAParkedSessionHasItsReasonBeforeItsFinalState(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *Config, o *Options) {
+		editKind(c, func(k *Kind) { k.Capabilities = []string{"workspace"} })
+		o.Capabilities = workspaceFactory(heldCap{&fakeCap{endErr: errors.New("push failed")}}, nil)
+	})
+	sid := e.open()
+	e.tool(sid, "whoami")
+	s := e.srv.session(sid)
+
+	s.endLater("idle")
+
+	defer s.mu.Unlock()
+	waitFor(t, "the session to leave the list", func() bool { return e.srv.session(sid) == nil })
+	info, err := e.srv.SessionByID(sid)
+	if err != nil || info.State != StateParked || info.Reason != "idle" {
+		t.Fatalf("session = %+v, %v, want it parked with the reason idle", info, err)
+	}
+	if s.state != StateEnding {
+		t.Fatalf("state = %s, want ending", s.state)
+	}
+}
+
 func TestKindErrors(t *testing.T) {
 	t.Parallel()
 	base := testConfig(t)
@@ -220,5 +250,37 @@ func TestKindErrors(t *testing.T) {
 		if _, err := New(base, opt); err == nil {
 			t.Errorf("%s: New must fail", name)
 		}
+	}
+}
+
+// slowEnder is a capability whose end step says that it runs, then waits for release, as a slow push does.
+type slowEnder struct{ running, release chan struct{} }
+
+func (slowEnder) Name() string { return "workspace" }
+
+func (e slowEnder) End(context.Context, *Session, string) error {
+	close(e.running)
+	<-e.release
+	return nil
+}
+
+func TestShutdownWaitsForTheEndStepsThatTheReaperStarted(t *testing.T) {
+	t.Parallel()
+	c := slowEnder{running: make(chan struct{}), release: make(chan struct{})}
+	e := newEnv(t, func(cfg *Config, o *Options) {
+		editKind(cfg, func(k *Kind) { k.Capabilities, k.Workspace = []string{"workspace"}, "scratch" })
+		o.Capabilities = workspaceFactory(c, nil)
+	})
+	sid := e.open()
+	e.tool(sid, "whoami")
+	e.clock.Add(DefaultIdleTimeout + time.Second)
+	go e.srv.Reap()
+	<-c.running
+	time.AfterFunc(50*time.Millisecond, func() { close(c.release) })
+
+	e.srv.Shutdown()
+
+	if e.srv.session(sid) != nil {
+		t.Error("Shutdown returned while the session's end step ran")
 	}
 }

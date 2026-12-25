@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/build"
 	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
 	"github.com/Altirix/switchboard/internal/gateway"
 )
@@ -85,7 +86,7 @@ func TestUserEdges(t *testing.T) {
 		"": http.StatusUnauthorized, "a b": http.StatusOK, "a\x1fb": http.StatusUnauthorized, "a\x7fb": http.StatusUnauthorized, "a~b": http.StatusOK,
 	} {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/kinds", nil)
-		r.RemoteAddr = "127.0.0.1:5000"
+		r.RemoteAddr, r.Host = "127.0.0.1:5000", "localhost"
 		r.Header.Set(HeaderUser, user)
 		w := httptest.NewRecorder()
 		e.portal.ServeHTTP(w, r)
@@ -146,7 +147,7 @@ func TestUnits(t *testing.T) {
 	sid := e.mcp.Open("hw", "")
 	e.mcp.OK("hw", sid, "claim_unit", `{"unit":"sample:fw.bin"}`)
 	body := e.get("/local/units?project=hw", http.StatusOK)
-	contains(t, body, "2 units.", "sample:fw.bin", "notes/c3bf47ea/", "Held", "Free", "Tester Bot ("+short(sid)+")", "Break claim")
+	contains(t, body, "2 units", "sample:fw.bin", "notes/c3bf47ea/", "Held", "Free", "Tester Bot ("+short(sid)+")", "Break claim")
 	if got := e.get("/api/v1/projects/hw/units", http.StatusOK); !strings.Contains(got, `"state":"held"`) || !strings.Contains(got, `"kind":"sample"`) {
 		t.Errorf("API units = %s", got)
 	}
@@ -204,7 +205,7 @@ func TestLead(t *testing.T) {
 	}
 	e.formTo("/local/sessions/"+sid+"?msg=lead-set", "/local/sessions/"+sid+"/lead", nil)
 	contains(t, e.get("/local/sessions/"+sid, http.StatusOK), "Stop being lead", "</span> Lead</span>")
-	contains(t, e.get("/local/units?project=hw", http.StatusOK), "Lead: <a href=\"/local/sessions/"+sid+"\">")
+	contains(t, e.get("/local/units?project=hw", http.StatusOK), "lead <a href=\"/local/sessions/"+sid+"\">")
 	if got := e.mcp.Status("hw", sid, "units"); got["lead"] != true {
 		t.Errorf("status = %v", got)
 	}
@@ -299,7 +300,7 @@ func TestCache(t *testing.T) {
 	e.portal.opt.Cache.Wait()
 	var got cachecap.Entry
 	_, body := e.api(http.MethodGet, path+"/cache", "")
-	if err := json.Unmarshal([]byte(body), &got); err != nil || got.State != cachecap.StateReady || got.Files != 1 {
+	if err := json.Unmarshal([]byte(body), &got); err != nil || got.State != build.StateReady || got.Files != 1 {
 		t.Fatalf("entry = %s, %v", body, err)
 	}
 	x, err := e.portal.store.Get("fw", "a.bin")

@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/remote"
 	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/runnertest"
@@ -80,7 +81,7 @@ func (e *remoteEnv) runnerConfig(t *testing.T) remote.Config {
 	writeFile(t, tokenFile, runnerToken)
 	return remote.Config{
 		Gateway: "http://" + e.ln.Addr().String(), Name: "web", TokenFile: tokenFile, Insecure: true,
-		StateDir: filepath.Join(dir, "state"), Group: "switchboard", ReconnectGrace: remote.Duration(time.Minute),
+		StateDir: filepath.Join(dir, "state"), Group: "switchboard", ReconnectGrace: conf.Duration(time.Minute),
 		SystemdRun: runnertest.Link(t, fake, "systemd-run"), Systemctl: runnertest.Link(t, fake, "systemctl"),
 		Kinds: map[string]remote.Kind{"p": {User: "p-user", MemoryMax: "1G", Server: remote.Command{
 			Command: []string{os.Args[0]}, Env: map[string]string{testmcp.EnvVar: testmcp.ModeServe},
@@ -280,7 +281,7 @@ func TestRunnerWhoseSidecarsDoNotMatchTheViewIsRefused(t *testing.T) {
 	e := newRemoteEnv(t, `{"capabilities":["sidecars","view"],"view":{"type":"vnc","sidecar":"display","web":`+quote(t.TempDir())+`}}`)
 	rc := e.runnerConfig(t)
 	k := rc.Kinds["p"]
-	k.Sidecars = map[string]remote.Sidecar{"audio": {Command: []string{os.Args[0]}, Ready: "start"}}
+	k.Sidecars = map[string]runner.Sidecar{"audio": {Command: []string{os.Args[0]}, Ready: "start"}}
 	rc.Kinds["p"] = k
 
 	startRunner(t, rc)
@@ -295,7 +296,7 @@ func TestRunnerWithSidecarsForAKindWithoutTheCapabilityIsRefused(t *testing.T) {
 	e := newRemoteEnv(t, remoteKind)
 	rc := e.runnerConfig(t)
 	k := rc.Kinds["p"]
-	k.Sidecars = map[string]remote.Sidecar{"audio": {Command: []string{os.Args[0]}, Ready: "start"}}
+	k.Sidecars = map[string]runner.Sidecar{"audio": {Command: []string{os.Args[0]}, Ready: "start"}}
 	rc.Kinds["p"] = k
 
 	startRunner(t, rc)
@@ -310,7 +311,7 @@ func TestRemoteSidecarLinesReachTheGatewaysLog(t *testing.T) {
 	e := newRemoteEnv(t, `{"capabilities":["sidecars"],"stopGrace":"5s"}`)
 	rc := e.runnerConfig(t)
 	k := rc.Kinds["p"]
-	k.Sidecars = map[string]remote.Sidecar{"engine": {
+	k.Sidecars = map[string]runner.Sidecar{"engine": {
 		Command: []string{os.Args[0]},
 		Env:     map[string]string{testmcp.EnvVar: testmcp.ModeSidecar, testmcp.SocketVar: "{sidecar.engine.socket}"},
 	}}
@@ -514,7 +515,7 @@ func (e *remoteEnv) startRunnerThrough(t *testing.T, grace time.Duration) (*cutL
 	l := newCutLink(t, e.ln.Addr().String())
 	rc := e.runnerConfig(t)
 	rc.Gateway = "http://" + l.ln.Addr().String()
-	rc.ReconnectGrace = remote.Duration(grace)
+	rc.ReconnectGrace = conf.Duration(grace)
 	_ = startRunner(t, rc)
 	return l, rc
 }
@@ -638,6 +639,28 @@ func TestDialSidecarRefusesANameThatLeavesTheSessionsSockets(t *testing.T) {
 	}
 }
 
+// A unit of the session can write in the folder of the sockets, so a link there must not lead to another socket.
+func TestDialSidecarDoesNotFollowALink(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, nil)
+	sid := e.open()
+	sockets := filepath.Join(e.cfg.StateDir, "sock", sid)
+	must(t, os.MkdirAll(sockets, 0o700))
+	other := filepath.Join(e.cfg.StateDir, "sock", "other.sock")
+	var lc net.ListenConfig
+	l, err := lc.Listen(t.Context(), "unix", other)
+	must(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	must(t, os.Symlink(other, runner.SocketPath(sockets, "display")))
+
+	c, err := e.srv.DialSidecar(t.Context(), sid, "display")
+
+	if err == nil {
+		_ = c.Close()
+		t.Fatal("DialSidecar followed a link to another socket")
+	}
+}
+
 func TestDialSidecarOfARemoteSessionWhoseRunnerIsAwayIsRefused(t *testing.T) {
 	t.Parallel()
 	e := newRemoteEnv(t, remoteKind)
@@ -694,4 +717,40 @@ func TestRunnerInfoCountsTheCPUOfItsSessionsBetweenSamples(t *testing.T) {
 	if got := e.srv.Runners()[0].CPU; got != 0.5 {
 		t.Fatalf("runner CPU = %v cores, want 0.5 (one second of CPU over two seconds)", got)
 	}
+}
+
+func TestASessionThatEndsWhileItsRunnerIsAwayEndsOnTheRunnerToo(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, `{"stopGrace":"100ms"}`)
+	l, rc := e.startRunnerThrough(t, time.Minute)
+	sid := e.openWhenReady(t)
+	e.tool(sid, "whoami")
+	l.cut()
+	waitFor(t, "the runner to go", func() bool { return !e.srv.Runners()[0].Connected })
+
+	e.srv.session(sid).end("test")
+	l.mend()
+
+	waitFor(t, "the runner's session folder to go", func() bool {
+		_, err := os.Stat(filepath.Join(rc.StateDir, "sessions", sid))
+		return os.IsNotExist(err)
+	})
+}
+
+func TestAFailedProbeOnARunnerRunsAgain(t *testing.T) {
+	t.Parallel()
+	e := newRemoteEnv(t, remoteKind)
+	e.srv.probeRetry = 10 * time.Millisecond
+	rc := e.runnerConfig(t)
+	// The server is a link to a program that is not there until the first probe has failed.
+	program := filepath.Join(t.TempDir(), "server")
+	k := rc.Kinds["p"]
+	k.Server.Command = []string{program}
+	rc.Kinds["p"] = k
+	startRunner(t, rc)
+	waitFor(t, "a probe to fail twice", func() bool { return strings.Count(e.log.String(), "level=ERROR msg=probe") >= 2 })
+
+	must(t, os.Symlink(os.Args[0], program))
+
+	e.openWhenReady(t)
 }

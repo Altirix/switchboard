@@ -114,6 +114,9 @@ type peer struct {
 	// takes it from its own config, never from the mcpBase that the peer reports: a peer runs hostile samples, and
 	// could else claim any path behind the edge for the scopes that hold its projects.
 	prefix string
+	// kinds are what the hub's config says of the peer's kinds: portal.peers.<name>.kinds. A host added in the portal
+	// has none.
+	kinds map[string]gateway.PeerKind
 
 	mu      sync.Mutex
 	info    HostInfo
@@ -146,6 +149,7 @@ func (p *Portal) hubOf(ctx context.Context, cfg *gateway.PortalListener) error {
 			return err
 		}
 		peers[name] = p.newPeer(name, c.URL, "", token)
+		peers[name].kinds = c.Kinds
 		if c.Prefix != "" {
 			peers[name].prefix = c.Prefix
 		}
@@ -199,7 +203,7 @@ func (p *Portal) passToPeer(w http.ResponseWriter, r *http.Request, pe *peer) {
 			fmt.Sprintf("The hub cannot call host %s. Fix its token file on the hub: %s.", pe.name, problemText(err)))
 		return
 	}
-	pe.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), peerTokenKey{}, token)))
+	pe.proxy.ServeHTTP(finalAnswer{w}, r.WithContext(context.WithValue(r.Context(), peerTokenKey{}, token)))
 }
 
 // peers gives the hub's peers now. The map never changes: a change of the hosts makes a new one.
@@ -230,12 +234,12 @@ func (p *Portal) hostsOf() []string {
 
 // toPeer passes a request on to a peer, with the hub's token and the hub's hosts. The owner's name stays in its
 // header, which ServeHTTP checked. The Host header stays the edge's, so that the peer's check of the Origin passes.
-// The edge's cookies, such as its sign-in, stay on the hub: a peer needs none, and one that runs hostile samples
-// must not get the owner's sign-in.
+// The edge's other headers, such as the cookie of its sign-in, stay on the hub: a peer needs none, and one that runs
+// hostile samples must not get the owner's sign-in.
 func (p *Portal) toPeer(pe *peer, r *httputil.ProxyRequest) {
 	r.SetURL(pe.base)
 	r.Out.Host = r.In.Host
-	r.Out.Header.Del("Cookie")
+	r.Out.Header = onlyHeaders(r.Out.Header, toPeerHeaders)
 	token, _ := r.In.Context().Value(peerTokenKey{}).([]byte)
 	r.Out.Header.Set("Authorization", "Bearer "+string(token))
 	r.Out.Header.Set(HeaderHub, p.cfg.Host)
@@ -341,8 +345,8 @@ func (p *Portal) poll(ctx context.Context, pe *peer) {
 		return
 	}
 	asked := p.opt.Now()
-	info, err := p.readPeer(ctx, pe, token)
-	if err != nil {
+	var info HostInfo
+	if err := p.callPeerWith(ctx, pe, token, hubUser, http.MethodGet, "/api/v1/host", nil, &info, http.StatusOK); err != nil {
 		pe.failed(p.opt.Now(), err)
 		return
 	}
@@ -353,12 +357,6 @@ func (p *Portal) poll(ctx context.Context, pe *peer) {
 		p.pruneHost(ctx, pe.name, info.Projects, asked)
 		p.sendHeld(ctx, pe, token)
 	}
-}
-
-func (p *Portal) readPeer(ctx context.Context, pe *peer, token []byte) (HostInfo, error) {
-	var info HostInfo
-	err := p.callPeerWith(ctx, pe, token, hubUser, http.MethodGet, "/api/v1/host", nil, &info, http.StatusOK)
-	return info, err
 }
 
 // due reports whether the peer should be read now.
@@ -398,8 +396,8 @@ func (p *Portal) hostInfo(ctx context.Context) HostInfo {
 	for _, k := range info.KindDetails {
 		info.Kinds = append(info.Kinds, k.Name)
 	}
-	for _, pr := range p.srv.Projects() {
-		info.Max += pr.MaxSessions
+	for _, hp := range info.Projects {
+		info.Max += hp.Max
 	}
 	for _, u := range p.srv.Use() {
 		info.Memory += u.Memory
@@ -411,7 +409,7 @@ func (p *Portal) hostInfo(ctx context.Context) HostInfo {
 
 func (p *Portal) versionInfo() VersionInfo {
 	caps := map[string]bool{}
-	for _, k := range p.srv.Kinds() {
+	for _, k := range p.kinds {
 		for _, c := range k.Capabilities {
 			caps[c] = true
 		}
@@ -495,12 +493,9 @@ func semver(v string) ([]int, bool) {
 }
 
 // hostNeeds are the overview's items for the peers: one that does not answer, and one with parked sessions.
-func (p *Portal) hostNeeds(ctx context.Context) []need {
-	if len(p.peers()) == 0 {
-		return nil
-	}
+func hostNeeds(rows []hostRow) []need {
 	var needs []need
-	for _, row := range p.hostRows(ctx) {
+	for _, row := range rows {
 		switch {
 		case row.Self:
 		case row.BadToken:
@@ -545,16 +540,6 @@ type refusedAnswerError struct{ why string }
 
 func (e refusedAnswerError) Error() string { return e.why }
 
-// peerHeaders are the headers of a peer's answer that the hub passes on. The hub sets the security headers itself,
-// and a peer sets no cookie, CORS, cache clearing, reporting or service worker scope on the portal's origin.
-var peerHeaders = []string{
-	"Accept-Ranges", "Cache-Control", "Content-Disposition", "Content-Encoding", "Content-Length", "Content-Range",
-	"Content-Type", "Date", "ETag", "Last-Modified", "Location", "Retry-After", "Vary", "X-Accel-Buffering",
-}
-
-// socketHeaders are the headers of a peer's switch to a display's WebSocket that the hub passes on.
-var socketHeaders = []string{"Connection", "Date", "Sec-WebSocket-Accept", "Sec-WebSocket-Extensions", "Sec-WebSocket-Protocol", "Upgrade"}
-
 // inertCSP is the policy of each answer of a peer that is not a page: a document of it, such as an SVG opened on its
 // own, runs no script, loads nothing and has an origin of its own.
 const inertCSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'; sandbox"
@@ -573,12 +558,7 @@ func (p *Portal) fromPeer(pe *peer, resp *http.Response) error {
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		keep = socketHeaders
 	}
-	h := make(http.Header, len(keep)+4)
-	for _, k := range keep {
-		if v := resp.Header.Values(k); len(v) > 0 {
-			h[k] = v
-		}
-	}
+	h := onlyHeaders(resp.Header, keep)
 	resp.Header = h
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		return nil
@@ -606,7 +586,7 @@ func (p *Portal) fromPeer(pe *peer, resp *http.Response) error {
 		return refusedAnswerError{"an answer of no valid type"}
 	case media == pageType:
 		h.Set("Content-Security-Policy", pageCSP(p.peerFrames(pe)))
-		return p.renderPeerPage(resp)
+		return p.renderPeerPage(pe, resp)
 	case !inertTypes[media]:
 		return refusedAnswerError{"an answer of the type " + media}
 	}
@@ -633,19 +613,9 @@ func (p *Portal) peerFrames(pe *peer) []string {
 	kinds := pe.info.KindDetails
 	pe.mu.Unlock()
 	for _, k := range kinds {
-		v := k.View
-		if v == nil || v.Type != gateway.ViewVNC {
-			continue
+		if o := viewOrigin(k.View); o == selfOrigin || safeOrigin.MatchString(o) {
+			frames = append(frames, o)
 		}
-		o := "'self'"
-		if v.Sidecar == "" {
-			u, err := url.Parse(v.SessionURL("p", "s"))
-			if err != nil || !safeOrigin.MatchString(u.Scheme+"://"+u.Host) {
-				continue
-			}
-			o = u.Scheme + "://" + u.Host
-		}
-		frames = append(frames, o)
 	}
 	slices.Sort(frames)
 	return slices.Compact(frames)

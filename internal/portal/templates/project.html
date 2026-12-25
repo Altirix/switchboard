@@ -6,7 +6,8 @@
 </div>
 {{with $d.Problem}}<div class="banner tone-danger" role="alert"><strong>The project was not changed.</strong> <span>{{.}}</span></div>{{end}}
 
-<div class="two">
+<div class="cols">
+<div class="stack">
 <section aria-labelledby="mcp-h">
   <div class="section-head"><h2 id="mcp-h">MCP address</h2><button class="btn" type="button" data-copy="{{$d.MCP}}">Copy</button></div>
   <div class="card"><dl class="kv">
@@ -15,29 +16,6 @@
     {{end}}    <div><dt>Branch</dt><dd>Add <code>?branch=agent/&lt;name&gt;</code> to start on a branch of your choice.</dd></div>
   </dl></div>
 </section>
-<section aria-labelledby="project-h">
-  <div class="section-head"><h2 id="project-h">Project</h2></div>
-  <div class="card"><dl class="kv">
-    <div><dt>Repository</dt><dd class="mono">{{or $p.Repo "None"}}</dd></div>
-    <div><dt>Base branch</dt><dd class="mono">{{$p.BaseBranch}}</dd></div>
-    <div><dt>Protected</dt><dd class="mono">{{with $p.Protected}}{{join . ", "}}{{else}}Only the base branch{{end}}</dd></div>
-    <div><dt>Sessions</dt><dd>{{len $d.Sessions}} of {{$p.MaxSessions}}</dd></div>
-    <div><dt>Scopes</dt><dd class="mono">{{with $d.Scopes}}{{range $i, $s := .}}{{if $i}}, {{end}}{{if $v.Hub}}<a href="/scopes/{{$s}}">{{$s}}</a>{{else}}{{$s}}{{end}}{{end}}{{else}}None{{end}}</dd></div>
-    <div><dt>Capabilities</dt><dd>{{join $d.Kind.Capabilities ", "}}</dd></div>
-    {{with $d.Kind.Limits}}<div><dt>Memory per session</dt><dd>{{with bytes $p.MemoryMax}}{{.}}{{else}}{{or .Applied.MemoryText "No limit"}}, the kind's{{end}}</dd></div>{{end}}
-  </dl></div>
-</section>
-</div>
-
-{{if $d.Quota}}<section aria-labelledby="quota-h">
-  <div class="section-head"><h2 id="quota-h">Samples quota</h2><a href="/{{.Host}}/samples?project={{$p.Name}}">Samples</a></div>
-  <div class="card quota">
-    <p class="muted small">Used</p>
-    <p class="quota-value">{{size $d.Used}} of {{size $d.Quota}}</p>
-    <meter min="0" max="100" value="{{percent $d.Used $d.Quota}}" aria-label="Samples quota used"></meter>
-    <p class="muted small">{{$d.Files}} {{if eq $d.Files 1}}file{{else}}files{{end}}.</p>
-  </div>
-</section>{{end}}
 
 {{if $d.Editable}}<section aria-labelledby="edit-h">
 <div class="section-head"><h2 id="edit-h">Change the project</h2></div>
@@ -45,12 +23,12 @@
   {{template "csrf" .CSRF}}
   <div class="field"><label for="repo">Repository</label>
     <input type="text" id="repo" name="repo" value="{{$d.Edit.Repo}}" placeholder="git@github.com:owner/repo.git" autocomplete="off" aria-describedby="repo-hint">
-    <p class="hint" id="repo-hint">A new repository or base branch needs a project with no live or parked session. A new repository starts a new cache. The old cache stays in the project's folder.</p></div>
+    <p class="hint" id="repo-hint">A new repository or base branch needs a project with no live or parked session. A new repository starts a new cache.</p></div>
   <div class="field"><label for="base">Base branch</label><input type="text" id="base" name="baseBranch" value="{{$d.Edit.BaseBranch}}" autocomplete="off"></div>
   {{template "caps" (dict "P" $d.Edit "Kinds" $d.Kinds "Mem" $d.Mem)}}
   <div class="field"><label for="protected">Protected branches</label>
     <input type="text" id="protected" name="protected" value="{{join $d.Edit.Protected ", "}}" autocomplete="off" aria-describedby="protected-hint">
-    <p class="hint" id="protected-hint">No session may push these. The base branch is always protected. A change applies to the next push.</p></div>
+    <p class="hint" id="protected-hint">The base branch is always protected.</p></div>
   <div class="form-actions"><button class="btn primary" type="submit">Save</button></div>
 </form>
 </section>{{end}}
@@ -62,7 +40,7 @@
   {{if .PublicKey}}<div class="card"><dl class="kv">
     <div><dt>Public key</dt><dd class="mono wrap">{{.PublicKey}}</dd></div>
     <div><dt>Fingerprint</dt><dd class="mono wrap">{{.Fingerprint}}</dd></div>
-    <div><dt>Add it</dt><dd>Add this key to the repository's deploy keys, with write access. GitHub's default is read only.{{with $d.KeysPage}} <a href="{{.}}" rel="noopener noreferrer" target="_blank">Open the deploy keys page ↗</a>{{end}}</dd></div>
+    <div><dt>Add it</dt><dd>Add this key to the repository's deploy keys, with write access.{{with $d.KeysPage}} <a href="{{.}}" rel="noopener noreferrer" target="_blank">Open the deploy keys page ↗</a>{{end}}</dd></div>
     <div><dt>Access</dt><dd>{{with .Check}}{{if eq .Result "ok"}}<span class="status tone-ok">OK</span>{{else if eq .Result "read_only"}}<span class="status tone-warn">Read only</span>{{else if eq .Result "refused"}}<span class="status tone-danger">Refused</span>{{else}}<span class="status tone-neutral">Waiting for the relay</span>{{end}}
       <span class="muted small">{{if .Done.IsZero}}asked <time datetime="{{iso .Requested}}">{{when .Requested}}</time>{{else}}checked <time datetime="{{iso .Done}}">{{when .Done}}</time>{{end}}</span>
       {{with .Detail}}<div class="mono wrap small">{{.}}</div>{{end}}{{else}}Not checked yet.{{end}}</dd></div>
@@ -70,29 +48,58 @@
       <p>The relay deleted the old key and made this one <time datetime="{{iso .Done}}">{{when .Done}}</time>. Replace the deploy key on the git host with this key, with write access. Until then the relay cannot reach the remote.</p>
       {{else if eq .Result "failed"}}<span class="status tone-danger">Failed</span> {{.Detail}}{{else}}<span class="status tone-neutral">Waiting for the relay</span> <span class="muted small">asked <time datetime="{{iso .Requested}}">{{when .Requested}}</time></span>{{end}}</dd></div>{{end}}
   </dl></div>
-  {{else}}{{template "empty" (dict "Title" "No key yet." "Text" "The relay makes a key for each project. Reload when it has run.")}}{{end}}
+  {{else}}{{template "empty" (dict "Title" "No key yet." "Text" "Reload when the relay has run.")}}{{end}}
 </section>{{end}}
 
-<section aria-labelledby="recent-h">
-  <div class="section-head"><h2 id="recent-h">Recent</h2><a href="/{{.Host}}/audit?project={{$p.Name}}">Audit</a></div>
-  {{if $d.Recent}}
-  <div class="card"><table class="list" data-cards><caption class="sr-only">The last ten audit entries of the project</caption><tbody>
-  {{range $d.Recent}}<tr><td class="mono muted"><time datetime="{{iso .Time}}" title="{{when .Time}}">{{clock .Time}}</time></td><td>{{.Actor}} {{.Action}}{{with .Target}} {{.}}{{end}}{{if ne .Result "ok"}}: {{.Result}}{{end}}</td></tr>{{end}}
-  </tbody></table></div>
-  {{else}}{{template "empty" (dict "Title" "Nothing yet.")}}{{end}}
-</section>
-
+<section aria-labelledby="removal-h">
+<div class="section-head"><h2 id="removal-h">Key and removal</h2></div>
+<div class="card">
 {{if $d.Key}}<div class="danger-zone">
-  <div><strong>New deploy key</strong><p>The relay deletes the deploy key and makes a new one. The old key stops working at once. You must then replace the deploy key on the git host. Type <code>{{$p.Name}}</code> to confirm.</p></div>
+  <div><strong>New deploy key</strong><p>The old key stops working at once. You must then replace the deploy key on the git host. Type <code>{{$p.Name}}</code> to confirm.</p></div>
   <form method="post" action="/{{.Host}}/projects/{{$p.Name}}/deploy-key/rotate">{{template "csrf" .CSRF}}
     <label><span class="sr-only">Name of the project, for a new key</span><input type="text" name="confirm" required autocomplete="off" placeholder="{{$p.Name}}"></label>
     <button class="btn danger" type="submit">New key…</button></form>
 </div>{{end}}
 
 <div class="danger-zone">
-  <div><strong>Remove</strong><p>Removes the project from the gateway. Its folder, cache and samples stay in the state folder. A project with sessions cannot be removed. Type <code>{{$p.Name}}</code> to confirm.</p></div>
+  <div><strong>Remove</strong><p>Its folder, cache and samples stay in the state folder. A project with sessions cannot be removed. Type <code>{{$p.Name}}</code> to confirm.</p></div>
   <form method="post" action="/{{.Host}}/projects/{{$p.Name}}/remove">{{template "csrf" .CSRF}}
     <label><span class="sr-only">Project name</span><input type="text" name="confirm" required autocomplete="off" placeholder="{{$p.Name}}"></label>
     <button class="btn danger" type="submit">Remove…</button></form>
+</div>
+</div>
+</section>
+</div>
+
+<div class="stack facts">
+<section aria-labelledby="project-h">
+  <div class="section-head"><h2 id="project-h">Project</h2></div>
+  <dl class="kv">
+    <div><dt>Repository</dt><dd class="mono">{{or $p.Repo "None"}}</dd></div>
+    <div><dt>Base branch</dt><dd class="mono">{{$p.BaseBranch}}</dd></div>
+    <div><dt>Protected</dt><dd class="mono">{{with $p.Protected}}{{join . ", "}}{{else}}Only the base branch{{end}}</dd></div>
+    <div><dt>Sessions</dt><dd>{{len $d.Sessions}} of {{$p.MaxSessions}}</dd></div>
+    <div><dt>Scopes</dt><dd class="mono">{{with $d.Scopes}}{{range $i, $s := .}}{{if $i}}, {{end}}{{if $v.Hub}}<a href="/scopes/{{$s}}">{{$s}}</a>{{else}}{{$s}}{{end}}{{end}}{{else}}None{{end}}</dd></div>
+    <div><dt>Capabilities</dt><dd>{{join $d.Kind.Capabilities ", "}}</dd></div>
+    {{with $d.Kind.Limits}}<div><dt>Memory per session</dt><dd>{{with bytes $p.MemoryMax}}{{.}}{{else}}{{or .Applied.MemoryText "No limit"}}, the kind's{{end}}</dd></div>{{end}}
+  </dl>
+</section>
+
+{{if $d.Quota}}<section aria-labelledby="quota-h">
+  <div class="section-head"><h2 id="quota-h">Samples quota</h2><a href="/{{.Host}}/samples?project={{$p.Name}}">Samples</a></div>
+  <div class="quota">
+    <p>{{size $d.Used}} of {{size $d.Quota}}</p>
+    <meter min="0" max="100" value="{{percent $d.Used $d.Quota}}" aria-label="Samples quota used"></meter>
+    <p class="muted small">{{$d.Files}} {{if eq $d.Files 1}}file{{else}}files{{end}}.</p>
+  </div>
+</section>{{end}}
+
+<section aria-labelledby="recent-h">
+  <div class="section-head"><h2 id="recent-h">Recent</h2><a href="/{{.Host}}/audit?project={{$p.Name}}">Audit</a></div>
+  {{if $d.Recent}}
+  {{template "feed" (dict "Entries" $d.Recent)}}
+  {{else}}{{template "empty" (dict "Title" "Nothing yet.")}}{{end}}
+</section>
+</div>
 </div>
 {{end}}

@@ -1,15 +1,16 @@
 {
-  "$comment": "Pairs every portal route with its board on the design canvas \"Switchboard portal mockup\". See design/README.md.",
+  "$comment": "Pairs every portal route with its board on the design canvas \"Switchboard portal redesign\". See design/README.md.",
   "screens": [
     {
       "id": "overview",
       "route": "/",
       "boards": {
-        "desktop": "Overview",
-        "phone": "Overview, phone",
+        "desktop": "Overview, light",
         "dark": "Overview, dark",
-        "reconnecting": "Overview, reconnecting",
-        "host down": "Overview, host down"
+        "phone": "Overview, phone",
+        "phone, dark": "Overview, phone, dark",
+        "host down": "Overview, one host down",
+        "empty": "Overview, a new install"
       },
       "elements": [
         {"role": "heading", "level": 1, "name": "Overview"},
@@ -20,8 +21,7 @@
         {"role": "link", "name": "Endpoints"},
         {"role": "link", "name": "Scopes"},
         {"role": "heading", "level": 2, "name": "/^Needs you/i"},
-        {"text": "Sessions, all hosts"},
-        {"text": "Managed by Nix"},
+        {"role": "list", "name": "Legend"},
         {"role": "heading", "level": 2, "name": "/^Hosts$/i"},
         {"role": "heading", "level": 2, "name": "/^Projects$/i"},
         {"role": "columnheader", "name": "Project"},
@@ -35,10 +35,11 @@
       "id": "hosts",
       "route": "/hosts",
       "boards": {
-        "desktop": "Hosts",
-        "host down": "Hosts, one host down",
-        "not ready": "Hosts, not ready",
-        "remote runners": "Hosts, remote runners"
+        "desktop": "Hosts, light",
+        "dark": "Hosts, dark",
+        "phone": "Hosts, phone",
+        "phone, dark": "Hosts, phone, dark",
+        "host down": "Hosts, one host down"
       },
       "elements": [
         {"role": "heading", "level": 1, "name": "Hosts"},
@@ -48,20 +49,19 @@
         {"role": "columnheader", "name": "Sessions"},
         {"role": "columnheader", "name": "Memory"},
         {"role": "columnheader", "name": "Gateway"},
-        {"role": "columnheader", "name": "Last contact"},
         {"role": "columnheader", "name": "State"},
-        {"role": "columnheader", "name": "CPU cores"},
-        {"role": "link", "name": "Drain…"},
-        {"text": "/^This portal: /"}
+        {"role": "columnheader", "name": "CPU"},
+        {"role": "link", "name": "Drain…"}
       ]
     },
     {
       "id": "scopes",
       "route": "/scopes",
       "boards": {
-        "desktop": "Scopes",
-        "refused": "Scopes, refused",
-        "empty": "Scopes, empty"
+        "desktop": "Scopes, light",
+        "dark": "Scopes, dark",
+        "refused": "Scopes, a scope is refused",
+        "empty": "Scopes, none yet"
       },
       "elements": [
         {"role": "heading", "level": 1, "name": "Scopes"},
@@ -81,10 +81,10 @@
       "id": "scope-details",
       "route": "/scopes/<name>",
       "boards": {
-        "desktop": "Scope details",
-        "profiles closed": "Scope details, profiles closed",
-        "sign-in users": "Scope details, sign-in users",
-        "sign-in only without users": "Scope details, sign-in only without users"
+        "desktop": "Scope details, light",
+        "dark": "Scope details, dark",
+        "phone": "Scope details, phone",
+        "phone, dark": "Scope details, phone, dark"
       },
       "elements": [
         {"role": "link", "name": "← Scopes"},
@@ -107,12 +107,13 @@
       "id": "scope-key",
       "route": "POST /scopes and POST /scopes/<name>/rotate",
       "boards": {
-        "desktop": "Scope key"
+        "desktop": "Scope key, shown once, light",
+        "dark": "Scope key, shown once, dark"
       },
       "elements": [
         {"role": "heading", "level": 1, "name": "/^Key of scope /"},
         {"text": "Copy the key now."},
-        {"role": "heading", "level": 2, "name": "/^Key$/i"},
+        {"role": "heading", "level": 2, "name": "/^Use the key$/i"},
         {"role": "button", "name": "Copy"},
         {"text": "Header"},
         {"role": "link", "name": "/^Open scope /"}
@@ -122,8 +123,9 @@
       "id": "endpoints",
       "route": "/endpoints",
       "boards": {
-        "desktop": "Endpoints",
-        "error": "Endpoints, metrics down"
+        "desktop": "Endpoints, light",
+        "dark": "Endpoints, dark",
+        "error": "Endpoints, no metrics"
       },
       "elements": [
         {"role": "heading", "level": 1, "name": "Endpoints"},
@@ -144,10 +146,10 @@
       "id": "sessions",
       "route": "/sessions and /<host>/sessions",
       "boards": {
-        "desktop": "Sessions",
+        "desktop": "Sessions, light",
         "dark": "Sessions, dark",
-        "empty": "Sessions, empty",
-        "many": "Sessions, 140 sessions"
+        "phone": "Sessions, phone",
+        "phone, dark": "Sessions, phone, dark"
       },
       "elements": [
         {"role": "heading", "level": 1, "name": "Sessions"},
@@ -158,8 +160,7 @@
         {"role": "columnheader", "name": "State"},
         {"role": "columnheader", "name": "Idle"},
         {"role": "columnheader", "name": "Actions"},
-        {"role": "heading", "level": 2, "name": "/^All hosts/i"},
-        {"role": "columnheader", "name": "Host"},
+        {"role": "link", "name": "All hosts"},
         {"role": "columnheader", "name": "Unit"},
         {"role": "columnheader", "name": "Mem"}
       ]
@@ -168,8 +169,8 @@
       "id": "session-details",
       "route": "/<host>/sessions/<id>",
       "boards": {
-        "desktop": "Session details",
-        "endpoint": "Session details, endpoint"
+        "desktop": "Session details, light",
+        "dark": "Session details, dark"
       },
       "elements": [
         {"role": "link", "name": "← Sessions"},
@@ -192,8 +193,11 @@
       "id": "projects",
       "route": "/<host>/projects",
       "boards": {
-        "desktop": "Projects",
-        "drain": "Drain dialog"
+        "desktop": "Projects, light",
+        "dark": "Projects, dark",
+        "phone": "Projects, phone",
+        "phone, dark": "Projects, phone, dark",
+        "drain": "Drain a host"
       },
       "elements": [
         {"role": "heading", "level": 1, "name": "Projects"},
@@ -213,7 +217,8 @@
       "id": "project-details",
       "route": "/<host>/projects/<p>",
       "boards": {
-        "desktop": "Project details"
+        "desktop": "Project details, light",
+        "dark": "Project details, dark"
       },
       "elements": [
         {"role": "link", "name": "← Projects"},
@@ -233,8 +238,10 @@
       "id": "new-project",
       "route": "/<host>/projects/new",
       "boards": {
-        "desktop": "New project",
-        "dark": "New project, dark"
+        "desktop": "New project, light",
+        "dark": "New project, dark",
+        "phone": "New project, phone",
+        "phone, dark": "New project, phone, dark"
       },
       "elements": [
         {"role": "link", "name": "← Projects"},
@@ -254,7 +261,8 @@
       "id": "kinds",
       "route": "/<host>/kinds",
       "boards": {
-        "desktop": "Kinds"
+        "desktop": "Kinds, light",
+        "dark": "Kinds, dark"
       },
       "elements": [
         {"role": "heading", "level": 1, "name": "/^Kinds/"},
@@ -275,11 +283,12 @@
       "id": "units",
       "route": "/<host>/units",
       "boards": {
-        "desktop": "Units"
+        "desktop": "Units, light",
+        "dark": "Units, dark"
       },
       "elements": [
         {"role": "heading", "level": 1, "name": "/^Units · /"},
-        {"text": "/^\\d+ units\\. /"},
+        {"text": "/^\\d+ units?/"},
         {"role": "columnheader", "name": "Unit"},
         {"role": "columnheader", "name": "Kind"},
         {"role": "columnheader", "name": "Holder"},
@@ -292,10 +301,10 @@
       "id": "changes",
       "route": "/<host>/changes",
       "boards": {
-        "desktop": "Changes",
+        "desktop": "Changes, light",
         "dark": "Changes, dark",
-        "large": "Changes, large request",
-        "conflicts": "Changes, REA conflicts"
+        "conflicts": "Changes, conflicts, light",
+        "conflicts, dark": "Changes, conflicts, dark"
       },
       "elements": [
         {"role": "heading", "level": 1, "name": "/^Changes · /"},
@@ -316,7 +325,8 @@
       "id": "branches",
       "route": "/<host>/branches",
       "boards": {
-        "desktop": "Branches"
+        "desktop": "Branches, light",
+        "dark": "Branches, dark"
       },
       "elements": [
         {"role": "heading", "level": 1, "name": "/^Branches · /"},
@@ -333,7 +343,8 @@
       "id": "samples",
       "route": "/<host>/samples",
       "boards": {
-        "desktop": "Samples"
+        "desktop": "Samples, light",
+        "dark": "Samples, dark"
       },
       "elements": [
         {"role": "heading", "level": 1, "name": "/^Samples · /"},
@@ -350,7 +361,8 @@
       "id": "sample-details",
       "route": "/<host>/samples/<sha256>",
       "boards": {
-        "desktop": "Sample details"
+        "desktop": "Sample details, light",
+        "dark": "Sample details, dark"
       },
       "elements": [
         {"role": "link", "name": "← Samples"},
@@ -371,7 +383,8 @@
       "id": "evidence",
       "route": "/<host>/evidence",
       "boards": {
-        "desktop": "Evidence"
+        "desktop": "Evidence, light",
+        "dark": "Evidence, dark"
       },
       "elements": [
         {"role": "heading", "level": 1, "name": "/^Evidence/"},
@@ -384,7 +397,8 @@
       "id": "views",
       "route": "/<host>/views",
       "boards": {
-        "desktop": "Views"
+        "desktop": "Views, light",
+        "dark": "Views, dark"
       },
       "elements": [
         {"role": "heading", "level": 1, "name": "/^Views/"},
@@ -402,8 +416,8 @@
       "id": "browser-view",
       "route": "/<host>/views/<name> (vnc)",
       "boards": {
-        "desktop": "Browser view",
-        "phone": "Browser view, phone"
+        "desktop": "Browser view, light",
+        "dark": "Browser view, dark"
       },
       "elements": [
         {"role": "link", "name": "← Views"},
@@ -416,7 +430,8 @@
       "id": "render-view",
       "route": "/<host>/views/<name> (render)",
       "boards": {
-        "desktop": "Render view"
+        "desktop": "Render view, light",
+        "dark": "Render view, dark"
       },
       "elements": [
         {"role": "link", "name": "← Views"},
@@ -430,7 +445,8 @@
       "id": "resources",
       "route": "/<host>/resources",
       "boards": {
-        "desktop": "Resources"
+        "desktop": "Resources, light",
+        "dark": "Resources, dark"
       },
       "elements": [
         {"role": "heading", "level": 1, "name": "Resources"},
@@ -449,7 +465,8 @@
       "id": "audit",
       "route": "/<host>/audit",
       "boards": {
-        "desktop": "Audit"
+        "desktop": "Audit, light",
+        "dark": "Audit, dark"
       },
       "elements": [
         {"role": "heading", "level": 1, "name": "Audit"},
@@ -470,25 +487,11 @@
     {
       "route": "all",
       "state": "empty, loading, error for the screens without a state board",
-      "needs": "Covered by the UX rules in docs/portal.md section 10 and by the shared parts (empty state, banner); draw a board only when a screen's state differs from those rules"
+      "needs": "Covered by the UX rules in docs/portal.md section 10 and by the shared parts (empty state, banner); draw a board only when a screen's state differs from those rules. The other states that the first canvas had (reconnecting, not ready, many sessions, a session of an endpoint, sign-in users, a large request) are not drawn in this look"
     }
   ],
   "parts": {
-    "$comment": "Shared parts (portal.md PD24). Each is a board in the canvas row 'Shared parts' and maps to one Go template.",
-    "boards": [
-      "App header",
-      "Side nav",
-      "Page head",
-      "Data table",
-      "Stat tiles",
-      "Banner",
-      "Empty state",
-      "Key and value list",
-      "Diff view",
-      "Buttons",
-      "Section head",
-      "Form field",
-      "Scope choices"
-    ]
+    "$comment": "The nav rail is a part of its own on the canvas. The page boards show the other shared parts (portal.md PD24).",
+    "boards": ["Part: nav rail"]
   }
 }

@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,6 +35,8 @@ type Call struct {
 	// Args are the call's arguments, cut to maxArgs. They stay out of the JSON: the portal shows them only after
 	// the owner asks, and audits that (docs/portal.md, PD12).
 	Args string `json:"-"`
+	// ArgsSize is the size of the whole arguments, in bytes.
+	ArgsSize int `json:"-"`
 }
 
 // maxCalls is how many calls a session keeps.
@@ -91,10 +94,8 @@ func (s *Session) recordCall(c Call) {
 
 // appendCapped appends v, and drops the oldest entry when the slice holds limit entries.
 func appendCapped[T any](s []T, v T, limit int) []T {
-	if len(s) == limit {
-		s = slices.Delete(s, 0, 1)
-	}
-	return append(s, v)
+	s = append(s, v)
+	return s[max(0, len(s)-limit):] // The next growth of the slice drops the entries before it.
 }
 
 func (s *Session) info() SessionInfo {
@@ -221,21 +222,13 @@ func (s *Server) Kinds() []KindInfo {
 }
 
 // Live gives the number of live sessions of a project.
-func (s *Server) Live(project string) int {
-	n := 0
-	for _, sess := range s.all() {
-		if sess.project.Name == project {
-			n++
-		}
-	}
-	return n
-}
+func (s *Server) Live(project string) int { return s.Drained(project).Live }
 
 // AuditEntry is one line of the audit log (docs/design.md, section 12.4).
 type AuditEntry struct {
 	Time  time.Time `json:"ts"`
 	Actor string    `json:"actor"`
-	// User is the user that the edge verified for the actor, such as the subject of an OAuth token.
+	// User is the user of the actor's OAuth token, as the hub's check found it.
 	User    string `json:"user,omitempty"`
 	Project string `json:"project,omitempty"`
 	Session string `json:"session,omitempty"`
@@ -306,7 +299,11 @@ func (s *Server) AuditTail(n int, keep func(AuditEntry) bool) []AuditEntry {
 	return out
 }
 
-// loadAudit reads the newest entries of the audit file into memory.
+// maxAuditLine is the longest line that load reads. An entry holds texts of requests and errors, which can be longer.
+const maxAuditLine = 1 << 20
+
+// load reads the newest entries of the audit file into memory. A longer or a broken line stays in the file only: it
+// must not stop the start.
 func (a *auditLog) load() error {
 	f, err := os.Open(a.path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -316,13 +313,19 @@ func (a *auditLog) load() error {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	for sc.Scan() {
+	br := bufio.NewReaderSize(f, maxAuditLine)
+	for cut := false; ; {
+		line, more, err := br.ReadLine()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 		var e AuditEntry
-		if json.Unmarshal(sc.Bytes(), &e) == nil {
+		if !cut && !more && json.Unmarshal(line, &e) == nil {
 			a.entries = appendCapped(a.entries, e, maxAudit)
 		}
+		cut = more
 	}
-	return sc.Err()
 }

@@ -8,11 +8,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Altirix/switchboard/internal/child"
 	"github.com/Altirix/switchboard/internal/jsonrpc"
+	"github.com/Altirix/switchboard/internal/runner"
 	"github.com/Altirix/switchboard/internal/testcmd"
 )
 
@@ -117,7 +120,7 @@ func TestLogStreamKeepsASidecarLineOfControlCharacters(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, func(c *Config) {
 		k := c.Kinds["web"]
-		k.Sidecars = map[string]Sidecar{"noise": {
+		k.Sidecars = map[string]runner.Sidecar{"noise": {
 			Command: testcmd.Command(t, "exit", "0", strings.Repeat("\x01", maxSidecarLine)+"\nafter"),
 			Ready:   "start",
 		}}
@@ -152,5 +155,39 @@ func TestRunnersRefusalCannotForgeALogLine(t *testing.T) {
 
 	if err == nil || strings.ContainsAny(err.Error(), "\r\n") {
 		t.Fatalf("err = %q, want the refusal on one line", err)
+	}
+}
+
+// The unit of session "relay" would have the name of the relay's service. The runner must not take that name for a unit
+// of its own, or the gateway could stop the service through it.
+func TestASessionWhoseUnitWouldBeAServiceOfTheHostIsRefused(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	for _, id := range []string{"gateway", "Relay", "runner"} {
+		req := sessionReq("web")
+		req.Session = id
+
+		if _, err := r.start(req); err == nil || !strings.Contains(err.Error(), "is not valid") {
+			t.Errorf("session %s: err = %v", id, err)
+		}
+	}
+}
+
+// A unit can leave a link in a session's folder that the runner could not delete. The next session of that id must not
+// give the link's target to the units' group.
+func TestASessionsFolderThatIsALinkIsRefused(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	target := filepath.Join(r.cfg.StateDir, "private")
+	dir := filepath.Join(r.cfg.StateDir, "sessions", "S1")
+	must(t, errors.Join(os.MkdirAll(target, 0o700), os.MkdirAll(dir, 0o700)))
+	must(t, os.Symlink(target, filepath.Join(dir, "work")))
+
+	_, err := r.agent.newSession(sessionReq("web"))
+
+	fi, statErr := os.Stat(target)
+	must(t, statErr)
+	if err == nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("err = %v, the link's target has mode %v", err, fi.Mode().Perm())
 	}
 }

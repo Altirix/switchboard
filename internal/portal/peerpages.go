@@ -5,10 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
+	"net/url"
+	"path"
 	"reflect"
+	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/Altirix/switchboard/internal/guard"
 )
@@ -26,7 +31,8 @@ const (
 )
 
 // pageData is a page as data: what render would show, without the parts of the hub's own (the user, the form token
-// and the host switch).
+// and the host switch). The hub does not read Host, as it knows the peer's name, or Endpoints, as that page is the
+// hub's own.
 type pageData struct {
 	Status    int             `json:"status"`
 	Name      string          `json:"name"`
@@ -108,32 +114,52 @@ func decodePage(raw []byte) (pageData, any, error) {
 	return pd, data, nil
 }
 
-// pageHTML renders a peer's page with the hub's templates, as the hub's user sees it.
-func (p *Portal) pageHTML(r *http.Request, pd pageData, data any) ([]byte, error) {
+// pageHTML renders a page of the peer pe with the hub's templates, as the hub's user sees it. The host and the form
+// token of the page come from the hub, not from the peer.
+func (p *Portal) pageHTML(r *http.Request, pe *peer, pd pageData, data any) (*bytes.Buffer, error) {
 	if v := reflect.ValueOf(data); v.Kind() == reflect.Pointer {
 		data = v.Elem().Interface()
 	}
 	v := p.view(r, pd.Title, pd.Nav, data)
-	v.Host, v.Samples, v.Units, v.Changes, v.Branches = pd.Host, pd.Samples, pd.Units, pd.Changes, pd.Branches
-	v.Evidence, v.Views, v.Endpoints = pd.Evidence, pd.Views, pd.Endpoints
-	var buf bytes.Buffer
-	if err := p.pages.byName[pd.Name].ExecuteTemplate(&buf, "layout", v); err != nil {
+	v.Host, v.CSRF = pe.name, p.peerToken(v.User, pe)
+	v.Samples, v.Units, v.Changes, v.Branches = pd.Samples, pd.Units, pd.Changes, pd.Branches
+	v.Evidence, v.Views = pd.Evidence, pd.Views
+	page, err := p.html(pd.Name, v)
+	if err != nil {
 		return nil, refusedAnswerError{"page " + pd.Name + " that the hub cannot make: " + err.Error()}
 	}
-	return buf.Bytes(), nil
+	if at := awayFrom(pe.name, page.Bytes()); at != "" {
+		return nil, refusedAnswerError{"page " + pd.Name + " that acts on another host, at " + strconv.Quote(at)}
+	}
+	return page, nil
 }
 
-// writePage writes a page that the caller made, with the portal's headers of a page.
-func writePage(w http.ResponseWriter, status int, page []byte) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_, _ = w.Write(page)
+// actsRE matches the attributes of a page that send something or load a frame or an image. The templates escape a quote
+// in the data of a page, so the data cannot hold such an attribute.
+var actsRE = regexp.MustCompile(` (action|formaction|src|data-upload)="([^"]+)"`)
+
+// awayFrom gives the first address on a page of a peer that acts on something else than that peer, or "". The data of
+// the page is the peer's, so a name in it can hold "../" and lead a template's address to another host. A view's frame
+// may name another site: the Content-Security-Policy has the list of those.
+func awayFrom(peer string, page []byte) string {
+	_, main, _ := bytes.Cut(page, []byte("<main"))
+	for _, m := range actsRE.FindAllSubmatch(main, -1) {
+		addr := html.UnescapeString(string(m[2]))
+		// A browser reads a backslash as a slash, and "%2e" as a dot.
+		u, err := url.Parse(strings.ReplaceAll(addr, `\`, "/"))
+		if err == nil && string(m[1]) == "src" && u.Scheme != "" {
+			continue
+		}
+		if err != nil || u.Scheme != "" || u.Host != "" || !strings.HasPrefix(path.Clean(u.Path), "/"+peer+"/") {
+			return addr
+		}
+	}
+	return ""
 }
 
 // renderPeerPage renders a peer's page as data with the hub's templates, in place of the peer's answer. It reads at
 // most maxPage bytes.
-func (p *Portal) renderPeerPage(resp *http.Response) error {
+func (p *Portal) renderPeerPage(pe *peer, resp *http.Response) error {
 	raw, err := guard.ReadAll(resp.Body, maxPage)
 	_ = resp.Body.Close()
 	if errors.Is(err, guard.ErrTooLarge) {
@@ -146,15 +172,15 @@ func (p *Portal) renderPeerPage(resp *http.Response) error {
 	if err != nil {
 		return err
 	}
-	page, err := p.pageHTML(resp.Request, pd, data)
+	page, err := p.pageHTML(resp.Request, pe, pd, data)
 	if err != nil {
 		return err
 	}
 	resp.StatusCode, resp.Status = pd.Status, ""
 	resp.Header.Set("Content-Type", "text/html; charset=utf-8")
 	resp.Header.Set("Cache-Control", "no-store")
-	resp.Header.Set("Content-Length", strconv.Itoa(len(page)))
-	resp.ContentLength = int64(len(page))
-	resp.Body = io.NopCloser(bytes.NewReader(page))
+	resp.Header.Set("Content-Length", strconv.Itoa(page.Len()))
+	resp.ContentLength = int64(page.Len())
+	resp.Body = io.NopCloser(page)
 	return nil
 }

@@ -6,26 +6,46 @@
 }:
 
 let
-  # The config checks of a system with the module and the given services.switchboard. The system has other checks.
-  checksOf =
+  # The config of a system with the module and the given services.switchboard.
+  systemOf =
     switchboard:
-    builtins.filter (d: pkgs.lib.hasPrefix "switchboard-" d.name)
-      (pkgs.nixos {
-        imports = [ module ];
-        services.switchboard = switchboard;
-      }).config.system.checks;
+    (pkgs.nixos {
+      imports = [ module ];
+      services.switchboard = switchboard;
+    }).config;
+  # The config checks of such a system. The system has other checks.
+  isCheck = d: pkgs.lib.hasPrefix "switchboard-" d.name;
+  checksOf = switchboard: builtins.filter isCheck (systemOf switchboard).system.checks;
+
+  # The runner's settings of a kind that the gateway does not have: a wrong name must not go unseen.
+  misnamed = systemOf {
+    gateway = {
+      enable = true;
+      settings = {
+        listen = "127.0.0.1:8411";
+        kinds.browser.server.command = server;
+      };
+    };
+    runner = {
+      enable = true;
+      kinds = {
+        browser.memoryMax = "2G";
+        brwoser.lan = false;
+      };
+    };
+  };
+  named = builtins.filter (pkgs.lib.hasInfix "no effect for: brwoser.") misnamed.warnings;
 
   server = [ "${pkgs.coreutils}/bin/true" ];
+  presets = import ../presets.nix {
+    inherit pkgs;
+    inherit (pkgs) lib;
+  };
   # A browser kind from the preset, with a second endpoint.
-  browser =
-    (import ../presets.nix {
-      inherit pkgs;
-      inherit (pkgs) lib;
-    }).browser
-      {
-        inherit server;
-        endpoints.firefox = server;
-      };
+  browser = presets.browser {
+    inherit server;
+    endpoints.firefox = server;
+  };
 
   good = checksOf {
     gateway = {
@@ -34,16 +54,43 @@ let
       settings = {
         listen = "127.0.0.1:8411";
         relay.listen = "127.0.0.1:8412";
-        kinds.code = {
-          capabilities = [
-            "workspace"
-            "relay"
-          ];
-          workspace = "git";
-          projects = true;
-          server.command = server;
+        kinds = {
+          code = {
+            capabilities = [
+              "workspace"
+              "relay"
+            ];
+            workspace = "git";
+            projects = true;
+            server.command = server;
+          };
+          browser = browser.kind;
+          # The server alone, then the parts that vm-presets does not have.
+          re = (presets.reverseEngineering { inherit server; }).kind;
+          eda = (presets.eda { inherit server; }).kind;
+          re-full =
+            (presets.reverseEngineering {
+              inherit server;
+              endpoints.cli = server;
+              cache = {
+                command = server ++ [
+                  "{sample}"
+                  "{out}"
+                ];
+                version = "1";
+              };
+              records = [
+                {
+                  tool = "rename";
+                  record = "name";
+                  addr = "address";
+                  value = "name";
+                }
+              ];
+              # A part that the preset has no argument for: its capability comes with it.
+              extra.sidecars.helper.command = server;
+            }).kind;
         };
-        kinds.browser = browser.kind;
       };
     };
     runner = {
@@ -143,6 +190,7 @@ pkgs.runCommandLocal "switchboard-config-check"
     test ${toString (builtins.length goodRemote)} -eq 2
     test ${toString (builtins.length bad)} -eq 3
     test ${toString (builtins.length badRemote)} -eq 1
+    test ${toString (builtins.length named)} -eq 1
     log=$(for f in $failed; do cat "$f/testBuildFailure.log"; done)
     for problem in "listen is empty" "kind code: server.command" "kind code: memoryMax" \
       "gateway \"ftp://127.0.0.1\"" "sshCommand must name no key" \

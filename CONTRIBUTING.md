@@ -32,4 +32,5 @@ The [developer guide](docs/developer-guide.md) explains each check, the release,
 | Every read of outside input has a bound, and every child process gets an explicit environment | [Developer guide](docs/developer-guide.md), section 14 |
 | A secret is never an identifier, and nothing that leaves the host holds one | [Developer guide](docs/developer-guide.md), section 14 |
 | A bug is fixed at its shared cause, and a change that replaces code deletes the old path | [Developer guide](docs/developer-guide.md), section 14 |
+| A transaction does no slow work, and each fault of a review gets a rule or a test | [Developer guide](docs/developer-guide.md), section 14 |
 | Parallel work owns disjoint packages, and shared contracts change only by agreement | [Developer guide](docs/developer-guide.md), section 14 |

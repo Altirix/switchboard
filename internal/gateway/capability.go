@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"net/url"
 	"time"
 
@@ -27,9 +26,6 @@ type CapabilityEnv struct {
 	KindName string
 	Kind     Kind
 	Config   *Config
-	// State is the gateway's store. A capability keeps what must survive a restart in its own collections there.
-	State *state.Store
-	Log   *slog.Logger
 	// Builds runs a build on the runner of the gateway's host, or is nil without it.
 	Builds BuildRunner
 }

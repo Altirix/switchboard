@@ -104,19 +104,21 @@ func (a *Agent) build(w http.ResponseWriter, r *http.Request) {
 	var req BuildRequest
 	err := decodeBody(r, &req)
 	kind, k, ok := a.kindOf(req.Kind)
+	name, okName := projectName(req.Project)
+	id, okID := sessionID(req.ID)
 	switch {
 	case err != nil:
 	case !ok:
 		err = fmt.Errorf("kind %q is not in the runner's config", req.Kind)
-	case !ValidName(req.Project) || !sessionRE.MatchString(req.ID):
+	case !okName || !okID:
 		err = errors.New("a project and a build id are required")
 	}
 	if err != nil {
 		a.refuse(w, http.StatusBadRequest, err)
 		return
 	}
-	project := filepath.Join(a.cfg.StateDir, "projects", req.Project)
-	samples, work := filepath.Join(project, "samples"), runner.BuildDir(project, req.ID)
+	project := filepath.Join(a.cfg.StateDir, "projects", name)
+	samples, work := filepath.Join(project, "samples"), runner.BuildDir(project, id)
 	c, values, err := runner.BuilderCommand(req.Builder, k.Cache, k.View, samples, work, req.Vars)
 	if err == nil {
 		err = runner.RealDir(a.cfg.StateDir, work)
@@ -126,7 +128,7 @@ func (a *Agent) build(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	argv, env := runner.Expand(c.Command, c.Env, values, nil)
-	unit := runner.BuildUnit(req.ID)
+	unit := runner.BuildUnit(id)
 	// The build's output goes to the journal, through systemd-run's.
 	out := &lineWriter{emit: func(line string) { a.log.Info("unit stderr", "unit", logtext.Clean(unit), "line", logtext.Clean(line)) }}
 	u, _, err := a.startUnit(runner.UnitSpec{
@@ -137,7 +139,7 @@ func (a *Agent) build(w http.ResponseWriter, r *http.Request) {
 		a.refuse(w, http.StatusConflict, err)
 		return
 	}
-	stop := context.AfterFunc(r.Context(), func() { u.Signal(true) })
+	stop := context.AfterFunc(r.Context(), u.kill)
 	<-u.done
 	stop()
 	w.Header().Set("Content-Type", "application/json")

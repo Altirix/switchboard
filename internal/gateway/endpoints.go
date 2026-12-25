@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 
 	"github.com/Altirix/switchboard/internal/jsonrpc"
+	"github.com/Altirix/switchboard/internal/runner"
 )
 
 // This file is a kind's endpoints at run time: which server a session starts, and which of its tools a client sees
@@ -18,7 +19,7 @@ import (
 // "". A named one is at /<project>/<name>/mcp.
 type endpoint struct {
 	name   string
-	server ServerCommand
+	server runner.Command
 	tools  *ToolFilter
 	// own is true when the endpoint has a server of its own, so the probe runs it. Else it shares the probe of the
 	// project's own endpoint.

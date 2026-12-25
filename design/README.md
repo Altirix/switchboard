@@ -1,6 +1,6 @@
 # Design map
 
-The portal's look comes from the design canvas "Switchboard portal mockup". This folder ties the portal to it.
+The portal's look comes from the design canvas "Switchboard portal redesign". This folder ties the portal to it.
 The method is the same as in Balance's `design/` folder.
 
 | File | What it holds |
@@ -16,8 +16,8 @@ The method is the same as in Balance's `design/` folder.
 3. Notes and legends sit outside the boards, as notes on the canvas. A board shows only what the page shows.
 4. Card titles sit above their cards, not inside them.
 5. One accent colour marks what can be acted on and where you are. Status colours mark state only (portal.md PD22).
-6. Boards are built from the shared parts in the "Shared parts" row of the canvas, fed by data (PD24). A page adds its
-   own layout only where no part fits. The parts map one to one to Go templates.
+6. Boards are built from shared parts, fed by data (PD24). A page adds its own layout only where no part fits. The
+   parts and their styles are in one theme file, as in the portal.
 7. A state (empty, many, error, host down, dark, phone) is a prop of its page board (PD25). Its board on the canvas
    only sets that prop. Fix the page board, and every state follows.
 8. All colours come from one theme file with light and dark values (portal.md section 9).
@@ -27,15 +27,10 @@ The method is the same as in Balance's `design/` folder.
 | Check | Where it runs | Fails when |
 |---|---|---|
 | Every route has a board or a listed gap | `make design` (`ci/cmd/designmap`), in the `static` job | A route is in neither list, a listed route is gone, or a board has no picture. An element is not well formed. |
+| Colour tokens and contrast | `make design` (`ci/cmd/contrast`), in the `static` job | A token has no dark value, or text is below 4.5:1 in a theme. It reads the CSS, so it also covers a row under the pointer and a page that lost its connection. |
 | The page shows what its board shows | `make e2e`, spec `ci/e2e/tests/design-match.spec.ts` | An element of a board is missing on the page, or an element with a `drift` note now shows. A screen with a dark board is checked in light and in dark. |
 | Page and board side by side | The `e2e` job on pull requests | Never. It uploads one picture per screen as the `design-compare` artifact, for review. |
 | Accessibility | `make e2e`, spec `ci/e2e/tests/pages.spec.ts` | axe finds a WCAG 2.2 AA problem on a page, in light or in dark. |
-
-This check is still planned:
-
-| Check | Fails when |
-|---|---|
-| Colour tokens and contrast | A token has no dark value, or text is below 4.5:1 in a theme. |
 
 ## Elements and drift
 
@@ -62,7 +57,7 @@ route stays under `gaps`, with the board it needs.
 
 ## Refresh a board picture
 
-Export each board at its frame size: desktop 1440 wide, phone 390 by 844. Save it as `boards/<name>.png`. The name is
+Export each board at its frame size: desktop 1440 wide, phone 390 wide. Save it as `boards/<name>.png`. The name is
 the board's title in lower case, with spaces as `-` and no `:` or `,`. For example, "Sessions, 140 sessions" is
 `sessions-140-sessions.png`.
 
@@ -72,7 +67,7 @@ CI stays the final gate. While you work, these are quicker:
 
 | Command | Takes | What it gives |
 |---|---|---|
-| `make design` | A few seconds, no browser | The map check of the first table. |
+| `make design` | A few seconds, no browser | The map check and the colour check of the first table. |
 | `cd ci/e2e && npx playwright test --project design` | About 10 seconds | The element check of each screen, without the other browser checks. |
 | `make design-review` | About 30 seconds, or a minute more the first time on a new base | One review sheet per screen in `design-review/`. |
 
@@ -142,8 +137,8 @@ make design-review ARGS="compose sheet.json"
 
 The Go code of the comparison and the sheets is in `ci/designreview`, and its command in `ci/cmd/designreview`.
 The Go code compares the pictures, and numbers the areas. It then writes the sheets as JSON. The sheet page
-`ci/e2e/sheet.ts` draws them in Chromium and saves each one as a picture. The text of a sheet uses Inter, and
-JetBrains Mono for commits and paths. The font files are the portal's own, in `internal/portal/static/fonts`. A sheet
+`ci/e2e/sheet.ts` draws them in Chromium and saves each one as a picture. The text of a sheet uses Pragmasevka.
+The font files are the portal's own, in `internal/portal/static/fonts`. A sheet
 never uses a font of the system. Playwright only
 takes the pictures. The spec takes them with `DESIGN_SHOTS_DIR` (bare screenshots) and
 `DESIGN_THEMES=light,dark`. The portal follows the system setting (`prefers-color-scheme`) and has no theme switch. So

@@ -82,34 +82,21 @@ func (p *Portal) evidenceProject(name string) (gateway.Project, evidenceKind, er
 	return pr, ek, err
 }
 
-// evidenceSample finds a sample by its sha256, and by name when two have the same content. No sha256 gives the zero
-// sample, which is no sample.
-func (p *Portal) evidenceSample(project, sha, name string) (store.Sample, error) {
-	if sha == "" || !p.stores[p.kindOf(project)] {
+// evidenceSample is findSample. No sha256, or a project without samples, gives the zero sample, which is no sample.
+func (p *Portal) evidenceSample(pr gateway.Project, sha, name string) (store.Sample, error) {
+	if sha == "" || !p.kind(pr.Kind).Has("store") {
 		return store.Sample{}, nil
 	}
-	list, err := p.samplesOf(project)
-	if err != nil {
-		return store.Sample{}, err
-	}
-	i := slices.IndexFunc(list, func(x store.Sample) bool { return x.SHA256 == sha && (name == "" || x.Name == name) })
-	if i < 0 {
-		return store.Sample{}, store.ErrNotFound
-	}
-	return list[i], nil
+	x, _, err := p.findSample(pr.Name, sha, name)
+	return x, err
 }
 
 // evidenceLink gives the evidence page of a sample, or "" when its project keeps no evidence.
 func (p *Portal) evidenceLink(project string, x store.Sample) string {
-	if _, ok := p.evidence[p.kindOf(project)]; !ok {
+	if _, _, err := p.evidenceProject(project); err != nil {
 		return ""
 	}
 	return p.link("/evidence?project=" + url.QueryEscape(project) + "&sample=" + x.SHA256 + "&name=" + url.QueryEscape(x.Name))
-}
-
-func (p *Portal) kindOf(project string) string {
-	pr, _ := p.project(project)
-	return pr.Kind
 }
 
 // folders gives the records folder and every evidence folder of a sample. ok is false when a folder needs a sample
@@ -147,7 +134,7 @@ func (p *Portal) evidenceOf(ctx context.Context, name, sha, sampleName string) (
 	if err != nil {
 		return evidenceView{}, err
 	}
-	smp, err := p.evidenceSample(pr.Name, sha, sampleName)
+	smp, err := p.evidenceSample(pr, sha, sampleName)
 	if err != nil {
 		return evidenceView{}, err
 	}
@@ -170,7 +157,7 @@ func (p *Portal) evidenceOf(ctx context.Context, name, sha, sampleName string) (
 	q := url.Values{"sample": {sha}, "name": {sampleName}}
 	for i := range view.Files {
 		q.Set("path", view.Files[i].Path)
-		view.Files[i].Download = "/api/v1/projects/" + url.PathEscape(pr.Name) + "/evidence/file?" + q.Encode()
+		view.Files[i].Download = p.link("/api/v1/projects/" + url.PathEscape(pr.Name) + "/evidence/file?" + q.Encode())
 	}
 	if rec != "" {
 		err = p.readMerged(ctx, cache, &view)
@@ -285,17 +272,15 @@ func (p *Portal) evidencePage(w http.ResponseWriter, r *http.Request) {
 	if project != "" {
 		view, err := p.evidenceOf(r.Context(), project, sha, name)
 		if err != nil {
-			p.render(w, r, statusOf(err), "notfound", "Not found", "evidence", "That project or sample does not exist, or the project keeps no evidence.")
+			p.missing(w, r, statusOf(err), "evidence", "That project or sample does not exist, or the project keeps no evidence.")
 			return
 		}
 		q, kind := r.URL.Query().Get("q"), r.URL.Query().Get("kind")
 		data.Total, data.Kinds = len(view.Merged), recordKinds(view.Merged)
 		filterEvidence(&view, q, kind)
 		data.View, data.Q, data.Kind = &view, q, kind
-		data.JSON = "/api/v1/projects/" + url.PathEscape(project) + "/evidence?" + url.Values{"sample": {sha}, "name": {name}}.Encode()
-		if p.stores[p.kindOf(project)] {
-			data.Samples, _ = p.samplesOf(project)
-		}
+		data.JSON = p.link("/api/v1/projects/" + url.PathEscape(project) + "/evidence?" + url.Values{"sample": {sha}, "name": {name}}.Encode())
+		data.Samples, _ = p.samplesOf(project) // A kind may keep evidence and no samples.
 	}
 	p.render(w, r, http.StatusOK, "evidence", "Evidence", "evidence", data)
 }

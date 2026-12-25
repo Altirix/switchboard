@@ -20,9 +20,8 @@ import (
 // trustedProxies.
 const HeaderScope = "X-Switchboard-Scope"
 
-// HeaderAgentUser is the user that the edge verified for the request, such as the subject of an OAuth token. The
-// hub's check names it, and the gateway reads it only from trustedProxies with a scope. It records the user in the
-// audit, and can count sessions by user (Config.SessionsPerClientBy).
+// HeaderAgentUser is the user of the request's OAuth token. The hub's check names it, and the gateway reads it only
+// from trustedProxies with a scope. It records the user in the audit, and can count sessions by user (Config.SessionsPerClientBy).
 const HeaderAgentUser = "X-Switchboard-User"
 
 // The values of Config.Scopes.
@@ -49,7 +48,6 @@ const ScopePrefix = "scope:"
 // errScope is the refusal of a request whose scope does not hold the project.
 var errScope = errors.New("this project needs a scope from the edge that holds it")
 
-// scopeBook holds which scopes hold each project of this gateway, as the hub last sent it.
 // heldScopes holds the scopes that hold each project, by project name, as the hub last sent them.
 var heldScopes state.Coll[[]string] = state.ProjectScope + "held-scopes"
 
@@ -110,7 +108,6 @@ func (s *Server) SetHeldScopes(ctx context.Context, held map[string][]string) er
 	return nil
 }
 
-// holds reports whether a scope holds a project.
 // cleanHeld checks the names of held scopes, and sorts each list without repeats. A project with no scope is left
 // out.
 func cleanHeld(held map[string][]string) (map[string][]string, error) {

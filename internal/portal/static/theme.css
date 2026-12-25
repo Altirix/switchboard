@@ -1,31 +1,38 @@
 /* The portal's colour tokens (docs/portal.md, section 9). --s1 to --s8 are the chart series, in a fixed order. Light on :root, dark on .t-dark and the system setting.
+   --equip is the surface of the nav rail and the board, which stay dark in both themes: .equip has the dark values.
    portal.css uses only these. */
 :root {
-  --bg: #F6F7F9; --surface: #FFFFFF; --border: #E3E6EB; --rule: #EEF0F3; --text: #14171C; --muted: #5B6472;
-  --accent: #4338CA; --accent-soft: #ECEBFF; --accent-hover: #3127A8; --on-accent: #FFFFFF;
-  --ok: #1F7A4D; --warn: #B54708; --danger: #B42318; --conflict: #A11A8E;
-  --ok-soft: #E3F3EA; --warn-soft: #FDEBD8; --danger-soft: #FDE7E5; --conflict-soft: #FBE8F7; --neutral-soft: #EEF0F3;
-  --control: #CBD1D9; --diff-add: #14532D; --diff-del: #8A1C12;
+  --bg: #F4F4F2; --surface: #FFFFFF; --border: #DFDFDA; --rule: #ECECE8; --text: #171814; --muted: #5C5E56;
+  --accent: #475569; --accent-soft: #E8ECF1; --accent-hover: #334155; --on-accent: #FFFFFF;
+  --ok: #1F7A4D; --warn: #A84308; --danger: #B42318; --conflict: #A11A8E;
+  --ok-soft: #E1F2E8; --warn-soft: #FDEBD8; --danger-soft: #FDE7E5; --conflict-soft: #FBE8F7; --neutral-soft: #EBEBE7;
+  --control: #C4C5BD; --hover: #F8F8F6; --field: #EAEAE6; --field-line: #7D7F76; --diff-add: #14532D; --diff-del: #8A1C12;
+  --lift-1: 0 1px 2px #17181433, 0 1px 3px 1px #1718141A; --lift-2: 0 1px 2px #1718144D, 0 2px 6px 2px #17181426;
   --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
+  --equip: #171813; --equip-line: #2E3029;
   color-scheme: light;
 }
-.t-dark {
-  --bg: #0F1216; --surface: #171B21; --border: #2A3039; --rule: #20252D; --text: #E8EBEF; --muted: #9AA3B0;
-  --accent: #A5B4FC; --accent-soft: #262553; --accent-hover: #C7D2FE; --on-accent: #0F1216;
+.t-dark, .equip {
+  --bg: #131411; --surface: #1F211C; --border: #30322B; --rule: #2A2C26; --text: #ECEDE7; --muted: #A3A599;
+  --accent: #CBD5E1; --accent-soft: #2B313A; --accent-hover: #E2E8F0; --on-accent: #131411;
   --ok: #5CC491; --warn: #F2A45C; --danger: #FF8A80; --conflict: #F29AE0;
-  --ok-soft: #16301F; --warn-soft: #3A2A17; --danger-soft: #3A1E1D; --conflict-soft: #3A1C35; --neutral-soft: #20252D;
-  --control: #3B4350; --diff-add: #8FDDB4; --diff-del: #FF8A80;
+  --ok-soft: #16301F; --warn-soft: #3A2A17; --danger-soft: #3A1E1D; --conflict-soft: #3A1C35; --neutral-soft: #2A2C26;
+  --control: #44473D; --hover: #25271F; --field: #2A2C26; --field-line: #8B8E82; --diff-add: #8FDDB4; --diff-del: #FF8A80;
+  --lift-1: 0 1px 2px #00000099, 0 1px 3px 1px #00000066; --lift-2: 0 1px 2px #000000B3, 0 2px 6px 2px #00000080;
   --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
   color-scheme: dark;
 }
+.t-dark { --equip: #0B0C09; --equip-line: #262822; }
 @media (prefers-color-scheme: dark) {
   :root:not(.t-light) {
-    --bg: #0F1216; --surface: #171B21; --border: #2A3039; --rule: #20252D; --text: #E8EBEF; --muted: #9AA3B0;
-    --accent: #A5B4FC; --accent-soft: #262553; --accent-hover: #C7D2FE; --on-accent: #0F1216;
+    --bg: #131411; --surface: #1F211C; --border: #30322B; --rule: #2A2C26; --text: #ECEDE7; --muted: #A3A599;
+    --accent: #CBD5E1; --accent-soft: #2B313A; --accent-hover: #E2E8F0; --on-accent: #131411;
     --ok: #5CC491; --warn: #F2A45C; --danger: #FF8A80; --conflict: #F29AE0;
-    --ok-soft: #16301F; --warn-soft: #3A2A17; --danger-soft: #3A1E1D; --conflict-soft: #3A1C35; --neutral-soft: #20252D;
-    --control: #3B4350; --diff-add: #8FDDB4; --diff-del: #FF8A80;
+    --ok-soft: #16301F; --warn-soft: #3A2A17; --danger-soft: #3A1E1D; --conflict-soft: #3A1C35; --neutral-soft: #2A2C26;
+    --control: #44473D; --hover: #25271F; --field: #2A2C26; --field-line: #8B8E82; --diff-add: #8FDDB4; --diff-del: #FF8A80;
+    --lift-1: 0 1px 2px #00000099, 0 1px 3px 1px #00000066; --lift-2: 0 1px 2px #000000B3, 0 2px 6px 2px #00000080;
     --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
+    --equip: #0B0C09; --equip-line: #262822;
     color-scheme: dark;
   }
 }

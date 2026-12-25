@@ -70,22 +70,20 @@ func (s *Session) request(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 	case "tools/call":
 		start := s.srv.opt.Now()
 		reply := s.call(ctx, m)
-		s.recordCall(callOf(m, reply, start, s.srv.opt.Now()))
+		c := callOf(m, reply, start, s.srv.opt.Now())
+		s.recordCall(c)
+		s.logCall(c)
 		return s.withNotices(reply)
 	}
-	return s.forward(ctx, m)
+	return s.forward(ctx, m, nil)
 }
 
-// callOf describes a tools/call and its reply for the portal.
+// callOf describes a tools/call and its reply for the portal and the call log.
 func callOf(m, reply jsonrpc.Message, start, end time.Time) Call {
-	var p struct {
-		Name string `json:"name"`
-	}
-	var args json.RawMessage
-	p.Name, args, _ = callParams(m.Params)
+	name, args, _ := callParams(m.Params)
 	c := Call{
-		Time: start.UTC(), Tool: bounded(p.Name, maxTool), Duration: end.Sub(start), Size: len(reply.Result), Result: "ok",
-		Args: bounded(string(args), maxArgs),
+		Time: start.UTC(), Tool: bounded(name, maxTool), Duration: end.Sub(start), Size: len(reply.Result), Result: "ok",
+		Args: bounded(string(args), maxArgs), ArgsSize: len(args),
 	}
 	if reply.Error != nil {
 		c.Result, c.Detail = "failed", bounded(reply.Error.Message, maxDetail)
@@ -128,8 +126,8 @@ func (s *Session) toChild(ctx context.Context, m jsonrpc.Message) {
 }
 
 // forward sends a request to the server, binding the session first when needed, and gives the response the
-// client's id.
-func (s *Session) forward(ctx context.Context, m jsonrpc.Message) jsonrpc.Message {
+// client's id. before, when set, runs between the bind and the request, inside the same time limit and cancellation.
+func (s *Session) forward(ctx context.Context, m jsonrpc.Message, before func(context.Context, *child.Process)) jsonrpc.Message {
 	ctx, stop := context.WithTimeout(ctx, time.Duration(s.project.kind.CallTimeout))
 	defer stop()
 	ctx, cancel := context.WithCancelCause(ctx)
@@ -161,6 +159,9 @@ func (s *Session) forward(ctx context.Context, m jsonrpc.Message) jsonrpc.Messag
 			return jsonrpc.NewError(m.ID, CodeRunnerAway, err.Error())
 		}
 		return jsonrpc.NewError(m.ID, CodeServerStart, "the server did not start: "+err.Error())
+	}
+	if before != nil {
+		before(ctx, proc)
 	}
 	childID, ch, err := proc.Begin(ctx, m.Method, m.Params)
 	if err != nil {
