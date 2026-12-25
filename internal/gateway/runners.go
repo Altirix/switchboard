@@ -228,6 +228,9 @@ func (r *remoteRunners) connected(ctx context.Context, h remote.Hello, c *remote
 	for id, srv := range servers {
 		if err := srv.Reattach(ctx, c); err != nil {
 			r.srv.opt.Log.Warn("the runner did not give the server back", "runner", h.Name, "session", id, "error", err.Error())
+			if sess := r.srv.session(id); sess != nil && sess.LocksEnforced() {
+				sess.endLost(ctx, c)
+			}
 			srv.Lose()
 		}
 	}
@@ -471,13 +474,18 @@ func (s *Session) startRemote(ctx context.Context, spec child.Spec) (*child.Proc
 	if s.srv.runners.ownServer(k.runs, k.name, s.endpoint.name) {
 		req.Endpoint = s.endpoint.name
 	}
+	// A start that fails may leave a unit on the runner.
+	s.units.unsure.Store(true)
 	if k.Has("sidecars") {
+		s.units.sidecars.Store(true)
 		s.followSidecars(ctx, c, req)
 	}
 	srv, err := c.Start(ctx, req, spec)
 	if err != nil {
 		return nil, err
 	}
+	s.units.server.Store(srv)
+	s.units.unsure.Store(false)
 	s.srv.runners.keep(k.runs, s.id, srv)
 	return srv.Process, nil
 }
@@ -489,7 +497,7 @@ func (s *Session) followSidecars(ctx context.Context, c *remote.Client, req remo
 	if s.following.Swap(true) {
 		return
 	}
-	lines, err := c.Logs(context.WithoutCancel(ctx), req)
+	lines, ended, err := c.Logs(context.WithoutCancel(ctx), req)
 	if err != nil {
 		s.following.Store(false)
 		s.Log().Warn("cannot follow the sidecars", "error", err.Error())
@@ -498,6 +506,9 @@ func (s *Session) followSidecars(ctx context.Context, c *remote.Client, req remo
 	go func() {
 		for l := range lines {
 			s.Log().Info("sidecar", "sidecar", l.Sidecar, "line", logtext.Clean(l.Line))
+		}
+		if ended() {
+			s.units.sidecars.Store(false)
 		}
 		s.following.Store(false)
 	}()

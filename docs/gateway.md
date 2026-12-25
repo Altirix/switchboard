@@ -1357,7 +1357,9 @@ Each session has a private directory, `<stateDir>/projects/<project>/private/<se
 | `workspace.json` names a branch that a session may not write | Parked, with the reason `orphaned`. The branch does not move. |
 | A private directory with no session directory | Deleted. It is left from a crash in the end path. |
 
-With the runner, an orphan's server can still run after the crash. The runner keeps it for its reconnect grace. So the end path first waits until the runner is back and has stopped the orphan's units. Only then does it save the work.
+With the runner, a session's server can still run after a crash of the gateway. The runner keeps it for its reconnect grace. So the end path first waits until the runner is back and has stopped the session's units. Only then does it save the work.
+
+The same wait applies when the runner itself was killed or lost its connection. It does not apply after a normal stop of the runner. That runner has said that its units ended, so the gateway saves without it.
 
 - When the runner does not come back in 10 minutes, the session parks. Its directory stays.
 - When the gateway stops during the wait, the session stays an orphan. The next start runs its end path.
@@ -1530,7 +1532,7 @@ At the slice's `MemoryMax`, the kernel first takes back cache. When that is not 
 - A killed sidecar stays stopped until the session's server starts again. Then it starts again too.
 - A killed build gives a `failed` cache entry. The gateway runs a killed probe again.
 
-The kernel can also kill the runner. Its units then run on without it. The next run of the runner stops them before it connects, and the gateway saves the work of their sessions.
+The kernel can also kill the runner. Its units then run on without it. The next run of the runner stops them before it connects. A session that ends in the meantime waits for that before its save (section 13).
 
 The journal has the kernel's message and the name of the unit, such as with `journalctl -k -g oom`.
 

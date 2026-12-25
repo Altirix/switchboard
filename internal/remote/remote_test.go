@@ -281,7 +281,7 @@ func TestSidecarLinesReachTheGatewaysLogStream(t *testing.T) {
 	whoami(t, p)
 	p.Stop(wait)
 	must(t, r.client.End(ctx(t), EndRequest{Session: "S1", Remove: true}))
-	lines, err := r.client.Logs(ctx(t), sessionReq("web"))
+	lines, _, err := r.client.Logs(ctx(t), sessionReq("web"))
 	must(t, err)
 
 	p, err = r.start(sessionReq("web"))
@@ -329,7 +329,7 @@ func TestLogsOfAProbeAreRefused(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, nil)
 
-	_, err := r.client.Logs(ctx(t), StartRequest{Kind: "web", Probe: true})
+	_, _, err := r.client.Logs(ctx(t), StartRequest{Kind: "web", Probe: true})
 
 	if err == nil || !strings.Contains(err.Error(), "no log stream") {
 		t.Fatalf("err = %v", err)

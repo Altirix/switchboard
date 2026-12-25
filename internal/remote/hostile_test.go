@@ -126,7 +126,7 @@ func TestLogStreamKeepsASidecarLineOfControlCharacters(t *testing.T) {
 		}}
 		c.Kinds["web"] = k
 	})
-	lines, err := r.client.Logs(ctx(t), sessionReq("web"))
+	lines, _, err := r.client.Logs(ctx(t), sessionReq("web"))
 	must(t, err)
 	_, err = r.start(sessionReq("web"))
 	must(t, err)
