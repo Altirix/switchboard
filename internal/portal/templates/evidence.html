@@ -1,7 +1,7 @@
 {{define "content"}}{{$v := .}}{{$d := .Data}}
 <div class="page-head">
   <div><h1>Evidence{{with $d.Project}} · {{.}}{{end}}</h1>
-  <p class="sub">{{with $d.View}}{{if .Commit}}Read from {{.Branch}} at <span class="mono" title="{{.Commit}}">{{short .Commit}}</span>. Sessions write their own files. The lead's merge writes merged.jsonl.{{else if not .NeedSample}}The project's cache has no {{.Branch}} branch yet.{{end}}{{else}}No project keeps evidence.{{end}}</p></div>
+  <p class="sub">{{with $d.View}}{{if .Commit}}Read from {{.Branch}} at <span class="mono" title="{{.Commit}}">{{short .Commit}}</span>{{else if not .NeedSample}}The project's cache has no {{.Branch}} branch yet.{{end}}{{end}}</p></div>
   {{with $d.View}}{{if not .NeedSample}}<div class="actions"><a class="btn" href="{{$d.JSON}}" download>Download JSON</a></div>{{end}}{{end}}
 </div>
 {{if $d.Projects}}
@@ -13,7 +13,7 @@
 </div>{{end}}
 {{with $d.View}}{{$e := .}}
 {{if .NeedSample}}
-{{template "empty" (dict "Title" "Pick a sample." "Text" "This project keeps a folder of evidence for each sample.")}}
+{{template "empty" (dict "Title" "Pick a sample.")}}
 {{else}}
 {{if .Conflicts}}<div class="banner tone-warn" role="status"><strong>{{.Conflicts}} record conflicts in {{.Records}}.</strong> <a href="/{{$v.Host}}/units?project={{$d.Project}}">Pick a winner on the Units page</a></div>{{end}}
 <form class="filter-bar start" method="get" action="/{{$v.Host}}/evidence" aria-label="Filter the evidence">
@@ -37,10 +37,10 @@
       <td data-label="Unit" class="mono">{{with .Unit}}{{.}}{{else}}-{{end}}</td>
     </tr>{{end}}</tbody>
   </table></div>
-  {{else}}{{template "empty" (dict "Title" "No merged records." "Text" "The lead writes them with reduce_records, then saves.")}}{{end}}
+  {{else}}{{template "empty" (dict "Title" "No merged records.")}}{{end}}
 </section>{{end}}
 <section aria-labelledby="files-h">
-  <div class="section-head"><h2 id="files-h">Files per session</h2><span class="muted small">Each session writes its own file. merged.jsonl is the lead's merge.</span></div>
+  <div class="section-head"><h2 id="files-h">Files per session</h2></div>
   {{if .Files}}<div class="card"><table class="list" data-cards>
     <caption class="sr-only">Evidence files</caption>
     <thead><tr><th scope="col">Path</th><th scope="col" class="right">Size</th><th scope="col" class="right">Download</th></tr></thead>
@@ -50,7 +50,7 @@
       <td data-label="Download" class="right"><a href="{{.Download}}">Download</a></td>
     </tr>{{end}}</tbody>
   </table></div>
-  {{else}}{{template "empty" (dict "Title" "No evidence files." "Text" "Sessions save evidence to their branch. It shows here once merged into the base branch.")}}{{end}}
+  {{else}}{{template "empty" (dict "Title" "No evidence files." "Text" "They show here once merged into the base branch.")}}{{end}}
 </section>
 {{end}}{{end}}
 {{else}}

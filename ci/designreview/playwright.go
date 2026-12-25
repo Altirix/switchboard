@@ -43,20 +43,20 @@ func Playwright(port string, boardDirs []string, log io.Writer) Shooter {
 	}
 }
 
-// Fonts are the font files of the sheets: Inter for the text, and JetBrains Mono for commits and paths.
+// Fonts are the font files of the sheets: the two weights of the portal's font.
 type Fonts struct {
-	Sans string `json:"sans"`
-	Mono string `json:"mono"`
+	Regular string `json:"regular"`
+	Bold    string `json:"bold"`
 }
 
-// FindFonts gives the font files of the sheets: the portal's own fonts, in internal/portal/static/fonts of the
+// FindFonts gives the font files of the sheets: the portal's own, in internal/portal/static/fonts of the
 // checkout root. The sheets never use a font of the system.
 func FindFonts(root string) (Fonts, error) {
 	dir := filepath.Join(root, "internal", "portal", "static", "fonts")
-	f := Fonts{Sans: filepath.Join(dir, "inter.woff2"), Mono: filepath.Join(dir, "jetbrains-mono.woff2")}
-	for _, path := range []string{f.Sans, f.Mono} {
+	f := Fonts{Regular: filepath.Join(dir, "pragmasevka-regular.woff2"), Bold: filepath.Join(dir, "pragmasevka-bold.woff2")}
+	for _, path := range []string{f.Regular, f.Bold} {
 		if !exists(path) {
-			return Fonts{}, fmt.Errorf("no font file %s: the sheets use only the portal's fonts", path)
+			return Fonts{}, fmt.Errorf("no font file %s: the sheets use only the portal's font", path)
 		}
 	}
 	return f, nil

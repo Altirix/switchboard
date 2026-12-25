@@ -96,6 +96,15 @@ linters:
         - pattern: ^exec\.Command(Context)?$
           pkg: ^os/exec$
           msg: Start a process with guard.Command or guard.Detached, which give it an explicit environment.
+        # docs/developer-guide.md, section 14: a sidecar's socket is in a folder that a session can write.
+        - pattern: ^net\.(Dial(Timeout|Unix)?|Dialer\.(Dial|DialContext|DialUnix))$
+          msg: Connect to a sidecar with sidecar.Dial, which follows no link. Another new connection needs an exclusion below.
+        # docs/developer-guide.md, section 14: a proxy passes only the headers that a list names.
+        - pattern: ^httputil\.(ReverseProxy|NewSingleHostReverseProxy)$
+          msg: A new proxy needs a list of the headers that pass, as in internal/portal/proxyheaders.go, and an exclusion below.
+        # docs/developer-guide.md, section 14: the runner is root, and a unit can swap a folder for a link.
+        - pattern: ^os\.(Chmod|Chown|Lchown|Create|OpenFile|Rename|Symlink|WriteFile)$
+          msg: The runner changes files through an os.Root of its state folder.
     depguard:
       rules:
         # Pure packages: no I/O, no clock, no randomness, no network. The caller does the I/O and passes data in.
@@ -142,6 +151,21 @@ linters:
       - path: (_test\.go|internal/testmcp/|internal/mcptest/|ci/cmd/portaldemo/)
         linters: [forbidigo]
         text: guard\.(ReadAll|Command)
+      # The rule on os.Root is for the runner, which is root. Its tests make their own files.
+      - path-except: internal/(remote|runner)/
+        linters: [forbidigo]
+        text: os\.Root of its state folder
+      - path: (_test\.go|internal/remote/remotetest/)
+        linters: [forbidigo]
+        text: os\.Root of its state folder
+      # sidecar.Dial itself, the runner's link to its gateway, and the test servers.
+      - path: (_test\.go|internal/testmcp/|internal/sidecar/sidecar\.go|internal/remote/agent\.go)
+        linters: [forbidigo]
+        text: sidecar\.Dial
+      # The proxies to a peer, to a display and of switchboard auth, and the stub edges of tests.
+      - path: (_test\.go|internal/(portal/(hub|display)|signin/proxy)\.go)
+        linters: [forbidigo]
+        text: list of the headers
       # The MCP listener writes JSON-RPC as application/json with nosniff, which a browser does not render as HTML.
       # gosec's taint search stops at a depth limit, so it reports this write in some runs and not in others.
       - path: internal/gateway/server\.go

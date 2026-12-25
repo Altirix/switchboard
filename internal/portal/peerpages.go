@@ -5,10 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
+	"net/url"
+	"path"
 	"reflect"
+	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/Altirix/switchboard/internal/guard"
 )
@@ -123,7 +128,33 @@ func (p *Portal) pageHTML(r *http.Request, pe *peer, pd pageData, data any) (*by
 	if err != nil {
 		return nil, refusedAnswerError{"page " + pd.Name + " that the hub cannot make: " + err.Error()}
 	}
+	if at := awayFrom(pe.name, page.Bytes()); at != "" {
+		return nil, refusedAnswerError{"page " + pd.Name + " that acts on another host, at " + strconv.Quote(at)}
+	}
 	return page, nil
+}
+
+// actsRE matches the attributes of a page that send something or load a frame or an image. The templates escape a quote
+// in the data of a page, so the data cannot hold such an attribute.
+var actsRE = regexp.MustCompile(` (action|formaction|src|data-upload)="([^"]+)"`)
+
+// awayFrom gives the first address on a page of a peer that acts on something else than that peer, or "". The data of
+// the page is the peer's, so a name in it can hold "../" and lead a template's address to another host. A view's frame
+// may name another site: the Content-Security-Policy has the list of those.
+func awayFrom(peer string, page []byte) string {
+	_, main, _ := bytes.Cut(page, []byte("<main"))
+	for _, m := range actsRE.FindAllSubmatch(main, -1) {
+		addr := html.UnescapeString(string(m[2]))
+		// A browser reads a backslash as a slash, and "%2e" as a dot.
+		u, err := url.Parse(strings.ReplaceAll(addr, `\`, "/"))
+		if err == nil && string(m[1]) == "src" && u.Scheme != "" {
+			continue
+		}
+		if err != nil || u.Scheme != "" || u.Host != "" || !strings.HasPrefix(path.Clean(u.Path), "/"+peer+"/") {
+			return addr
+		}
+	}
+	return ""
 }
 
 // renderPeerPage renders a peer's page as data with the hub's templates, in place of the peer's answer. It reads at

@@ -142,8 +142,8 @@ make design-review ARGS="compose sheet.json"
 
 The Go code of the comparison and the sheets is in `ci/designreview`, and its command in `ci/cmd/designreview`.
 The Go code compares the pictures, and numbers the areas. It then writes the sheets as JSON. The sheet page
-`ci/e2e/sheet.ts` draws them in Chromium and saves each one as a picture. The text of a sheet uses Inter, and
-JetBrains Mono for commits and paths. The font files are the portal's own, in `internal/portal/static/fonts`. A sheet
+`ci/e2e/sheet.ts` draws them in Chromium and saves each one as a picture. The text of a sheet uses Pragmasevka.
+The font files are the portal's own, in `internal/portal/static/fonts`. A sheet
 never uses a font of the system. Playwright only
 takes the pictures. The spec takes them with `DESIGN_SHOTS_DIR` (bare screenshots) and
 `DESIGN_THEMES=light,dark`. The portal follows the system setting (`prefers-color-scheme`) and has no theme switch. So

@@ -51,8 +51,7 @@
         {"role": "columnheader", "name": "Gateway"},
         {"role": "columnheader", "name": "State"},
         {"role": "columnheader", "name": "CPU"},
-        {"role": "link", "name": "Drain…"},
-        {"text": "/^This portal: /"}
+        {"role": "link", "name": "Drain…"}
       ]
     },
     {
@@ -289,7 +288,7 @@
       },
       "elements": [
         {"role": "heading", "level": 1, "name": "/^Units · /"},
-        {"text": "/^\\d+ units\\. /"},
+        {"text": "/^\\d+ units?/"},
         {"role": "columnheader", "name": "Unit"},
         {"role": "columnheader", "name": "Kind"},
         {"role": "columnheader", "name": "Holder"},

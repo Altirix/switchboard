@@ -58,7 +58,7 @@
   <div class="section-head"><h2 id="notices-h">Notices <span class="count tone-{{if $s.Notices}}warn{{else}}neutral{{end}}">{{len $s.Notices}}</span></h2></div>
   {{if $s.Notices}}
   <ul class="notices">{{range $s.Notices}}<li>{{template "badge" (dict "Tone" "warn" "Mark" "⚠" "Word" "Notice")}} <span>{{.}}</span></li>{{end}}</ul>
-  {{else}}{{template "empty" (dict "Title" "No notices wait." "Text" "The agent gets a notice with its next call.")}}{{end}}
+  {{else}}{{template "empty" (dict "Title" "No notices wait.")}}{{end}}
 </section>
 
 <section aria-labelledby="work-h">

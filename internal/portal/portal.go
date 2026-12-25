@@ -219,6 +219,7 @@ func (p *Portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Refused: "+err.Error(), status)
 			return
 		}
+		r = whole(r)
 	}
 	p.secure(w.Header())
 	p.mux.ServeHTTP(w, r)
@@ -316,11 +317,15 @@ func (p *Portal) servePeer(w http.ResponseWriter, r *http.Request, u string, pe 
 	}
 	if _, pattern := p.peerMux.Handler(r); pattern != "" {
 		p.secure(w.Header())
-		p.peerMux.ServeHTTP(w, r)
+		p.peerMux.ServeHTTP(w, whole(r))
 		return
 	}
 	p.passToPeer(w, r, pe)
 }
+
+// whole gives a request for a change that goes on when the owner closes the page. A change can have more than one step,
+// such as a removed project and then its scopes, and the owner's browser must not stop it between two of them.
+func whole(r *http.Request) *http.Request { return r.WithContext(context.WithoutCancel(r.Context())) }
 
 // checkPeerChange is checkChange for a change of a peer's page or API through the hub. It checks the request as if
 // it were for this portal's own path, then gives the peer the form that it read.

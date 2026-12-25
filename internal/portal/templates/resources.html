@@ -1,13 +1,13 @@
 {{define "content"}}{{$v := .}}{{$d := .Data}}{{$r := $d.V}}{{$c := $d.Chart}}
 <div class="page-head">
   <div><h1>Resources</h1>
-  <p class="sub">What the servers of the live sessions use, sampled each minute. The gateway keeps 24 hours in memory.</p></div>
+  </div>
 </div>
 <div class="tiles">
   <div class="tile"><p class="tile-label">Memory used</p><p class="tile-value">{{size $r.Memory}}</p>
     {{if $r.Budget}}<meter min="0" max="100" value="{{percent $r.Memory $r.Budget}}" aria-label="{{size $r.Memory}} used of a {{size $r.Budget}} budget"></meter><p class="muted small">Of a {{size $r.Budget}} budget</p>{{else}}<p class="muted small">No memory budget is set</p>{{end}}</div>
   <div class="tile"><p class="tile-label">Memory reserved</p><p class="tile-value">{{size $r.Reserved}}</p>
-    {{if $r.Budget}}<meter min="0" max="100" value="{{percent $r.Reserved $r.Budget}}" aria-label="{{size $r.Reserved}} reserved of {{size $r.Budget}}"></meter><p class="muted small">A new session waits or evicts past {{size $r.Budget}}</p>{{else}}<p class="muted small">By memoryReserve of each kind</p>{{end}}</div>
+    {{if $r.Budget}}<meter min="0" max="100" value="{{percent $r.Reserved $r.Budget}}" aria-label="{{size $r.Reserved}} reserved of {{size $r.Budget}}"></meter><p class="muted small">Of a {{size $r.Budget}} budget</p>{{else}}<p class="muted small">By memoryReserve of each kind</p>{{end}}</div>
   <div class="tile"><p class="tile-label">CPU now</p><p class="tile-value">{{cores $r.CPU}}</p><p class="muted small">Cores, over the last minute</p></div>
   <div class="tile"><p class="tile-label">Evictions</p><p class="tile-value">{{len $d.Evictions}}</p>
     <p class="muted small">{{with $d.Evictions}}Last 24 h, the last at <time datetime="{{iso (index . 0).Time}}" title="{{when (index . 0).Time}}">{{clock (index . 0).Time}}</time>{{else}}None in the last 24 h{{end}}</p></div>
@@ -35,9 +35,9 @@
       {{range $c.Columns}}<rect class="hover" x="{{.X}}" y="{{$c.Top}}" width="{{.W}}" height="{{$c.PlotH}}"><title>{{.Title}}</title></rect>{{end}}
     </svg>
   </div>
-  <p class="muted small">▾ marks an eviction or a drain. Hover the chart for the values at a time.</p>
+  <p class="muted small">▾ eviction or drain</p>
   {{else}}
-  {{template "empty" (dict "Title" "No samples yet." "Text" "The gateway samples each minute. Reload in a minute.")}}
+  {{template "empty" (dict "Title" "No samples yet." "Text" "Reload in a minute.")}}
   {{end}}
 </section>
 

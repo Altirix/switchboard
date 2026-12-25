@@ -4,7 +4,7 @@
 //
 //   node --experimental-strip-types sheet.ts <job.json>
 //
-// The text uses only the font files of the job (Inter, and JetBrains Mono for commits and paths), never a font of the
+// The text uses only the font files of the job (the two weights of the portal font), never a font of the
 // system: the page fails when a font does not load.
 import { readFileSync } from 'node:fs';
 import { chromium, type Page } from '@playwright/test';
@@ -38,14 +38,14 @@ interface Sheet {
 
 interface Job {
   look: { panelWidth: number; scale: number; highlight: string };
-  fonts: { sans: string; mono: string };
+  fonts: { regular: string; bold: string };
   sheets: Sheet[];
 }
 
 const esc = (text: string) =>
   text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);
 
-/** Text with its commits and paths set in the mono font. */
+/** Text with its commits and paths set as code. */
 const words = (text: string) =>
   esc(text).replace(/(\b[0-9a-f]{7,40}\b|[^\s()]*\/[^\s()]*)/g, '<code>$1</code>');
 
@@ -67,10 +67,10 @@ function html(job: Job, sheet: Sheet): string {
   });
   const title = sheet.title === undefined ? '' : `<h1>${words(sheet.title)}</h1>`;
   return `<!doctype html><meta charset="utf-8"><style>
-    @font-face { font-family: "Sheet Sans"; src: url(${dataURL(job.fonts.sans, 'font/woff2')}) format("woff2"); font-weight: 100 900; }
-    @font-face { font-family: "Sheet Mono"; src: url(${dataURL(job.fonts.mono, 'font/woff2')}) format("woff2"); font-weight: 100 900; }
-    body { margin: 0; padding: 16px 20px; background: #f1f0ec; font: 14px "Sheet Sans"; color: #222; width: max-content; }
-    code { font-family: "Sheet Mono"; font-size: 0.92em; }
+    @font-face { font-family: Sheet; src: url(${dataURL(job.fonts.regular, 'font/woff2')}) format("woff2"); font-weight: 400; }
+    @font-face { font-family: Sheet; src: url(${dataURL(job.fonts.bold, 'font/woff2')}) format("woff2"); font-weight: 700; }
+    body { margin: 0; padding: 16px 20px; background: #f1f0ec; font: 14px "Sheet"; color: #222; width: max-content; }
+    code { font: inherit; background: #e2e0d9; }
     h1 { font-size: 20px; margin: 0 0 4px; }
     h2 { font-size: 16px; margin: 18px 0 2px; }
     .legend { margin: 0 0 8px; color: #555; }
@@ -78,8 +78,8 @@ function html(job: Job, sheet: Sheet): string {
     .changed { margin: 2px 0 8px; max-width: ${panelWidth * 3}px; }
     .panels { display: flex; gap: 24px; align-items: flex-start; }
     figure { margin: 0; }
-    figcaption { display: inline-block; margin-bottom: 6px; padding: 3px 10px; border-radius: 999px; background: #26252b; color: #fff; font-weight: 600; }
-    figcaption code { font-weight: 500; }
+    figcaption { display: inline-block; margin-bottom: 6px; padding: 3px 10px; border-radius: 999px; background: #26252b; color: #fff; font-weight: 700; }
+    figcaption code { font-weight: 400; background: none; }
     .shot { position: relative; width: max-content; line-height: 0; box-shadow: 0 0 0 1px #d8d6d0; }
     .shot canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
     .missing { height: 160px; display: grid; place-items: center; border: 2px dashed #bbb; color: #777; text-align: center; }
@@ -107,7 +107,7 @@ function drawOutlines(args: { rows: Row[]; highlight: string }): void {
         ctx.lineWidth = 3;
         ctx.strokeRect(x, y, w, h);
         // The number sits above the box, or inside it at the top edge of the picture.
-        ctx.font = 'bold 12px "Sheet Sans"';
+        ctx.font = 'bold 12px "Sheet"';
         const label = String(o.n);
         const tw = ctx.measureText(label).width + 6;
         const ty = y < 16 ? y : y - 16;
@@ -123,8 +123,8 @@ function drawOutlines(args: { rows: Row[]; highlight: string }): void {
 async function render(page: Page, job: Job, sheet: Sheet): Promise<void> {
   await page.setContent(html(job, sheet), { waitUntil: 'load' });
   const loaded = await page.evaluate(async () => {
-    const faces = ['14px "Sheet Sans"', '14px "Sheet Mono"'];
-    // A face loads when the page uses it, so load both: a sheet can have no commit or path.
+    const faces = ['14px "Sheet"', 'bold 14px "Sheet"'];
+    // A face loads when the page uses it, so load both: a sheet can have no bold text.
     await Promise.all(faces.map((f) => document.fonts.load(f)));
     return faces.every((f) => document.fonts.check(f));
   });

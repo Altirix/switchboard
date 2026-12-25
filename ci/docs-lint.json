@@ -6,5 +6,11 @@
   "banned": [
     {"text": "—", "reason": "no em dashes: use a colon, a comma or two sentences"},
     {"text": "–", "reason": "no en dashes: write 'to' for a range"}
+  ],
+  "_examplesDoc": "A code block that has the text of holds must have each text of needs. Owners copy the examples of an edge.",
+  "examples": [
+    {"holds": "auth_request /", "needs": ["proxy_set_header X-Switchboard-Scope $", "proxy_set_header X-Switchboard-User $", "proxy_set_header Authorization \"\";"], "reason": "an agent could name its own scope or user, or a server could get the key"},
+    {"holds": "proxy_cache_key", "needs": ["$http_authorization", "$request_uri", "keys_zone", "proxy_cache_path /run/"], "reason": "a request without a key could get the answer of a good key, or the key could stay on the disk"},
+    {"holds": "extAuthz:", "needs": ["- x-switchboard-scope", "- x-switchboard-user", "remove:\n  - authorization"], "reason": "an agent could name its own scope or user, or a server could get the key"}
   ]
 }

@@ -1,7 +1,6 @@
 {{define "content"}}{{$v := .}}{{$d := .Data}}{{$r := $d.Read}}
 <div class="page-head"><div>
   <h1>Endpoints</h1>
-  <p class="sub">Every MCP endpoint that the probe checks, down first. Read-only.</p>
 </div><span class="tag">From the metrics store</span></div>
 
 <form class="filter-bar start" method="get" action="/endpoints">
@@ -44,5 +43,5 @@
 {{template "empty" (dict "Title" "No endpoints." "Text" "The metrics store has no probe result that matches.")}}
 {{end}}
 </section>
-<p class="muted small">Data from the metrics store, read at <time datetime="{{iso $r.At}}">{{when $r.At}}</time>. The values are as fresh as the probe's last run. History and alerts stay in the dashboards.</p>
+<p class="muted small">Read at <time datetime="{{iso $r.At}}">{{when $r.At}}</time></p>
 {{end}}

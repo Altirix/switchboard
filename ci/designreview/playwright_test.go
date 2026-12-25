@@ -23,18 +23,18 @@ func touch(t *testing.T, root string, files ...string) {
 }
 
 const (
-	sans = "internal/portal/static/fonts/inter.woff2"
-	mono = "internal/portal/static/fonts/jetbrains-mono.woff2"
+	regular = "internal/portal/static/fonts/pragmasevka-regular.woff2"
+	bold    = "internal/portal/static/fonts/pragmasevka-bold.woff2"
 )
 
 func TestFindFontsTakesThePortalFonts(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	touch(t, root, sans, mono)
+	touch(t, root, regular, bold)
 
 	fonts, err := designreview.FindFonts(root)
 
-	want := designreview.Fonts{Sans: filepath.Join(root, sans), Mono: filepath.Join(root, mono)}
+	want := designreview.Fonts{Regular: filepath.Join(root, regular), Bold: filepath.Join(root, bold)}
 	if err != nil || fonts != want {
 		t.Fatalf("fonts %+v, err %v", fonts, err)
 	}
@@ -42,7 +42,7 @@ func TestFindFontsTakesThePortalFonts(t *testing.T) {
 
 func TestFindFontsNeedsBothFonts(t *testing.T) {
 	t.Parallel()
-	for name, files := range map[string][]string{"no mono": {sans}, "no sans": {mono}, "none": nil} {
+	for name, files := range map[string][]string{"no bold": {regular}, "no regular": {bold}, "none": nil} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()

@@ -23,7 +23,7 @@
 <div class="section-head"><h2 id="removal-h">Removal</h2></div>
 <div class="card">
 <div class="danger-zone">
-  <div><strong>Delete</strong><p>Removes the sample from this project. When no project uses its content, the file goes to the trash. Type <code>{{$x.Name}}</code> to confirm.</p></div>
+  <div><strong>Delete</strong><p>When no project uses its content, the file goes to the trash. Type <code>{{$x.Name}}</code> to confirm.</p></div>
   <form method="post" action="/{{.Host}}/samples/{{$x.SHA256}}/delete?project={{$d.Project}}&amp;name={{$x.Name}}">{{template "csrf" .CSRF}}
     <label><span class="sr-only">Sample name</span><input type="text" name="confirm" required autocomplete="off" placeholder="{{$x.Name}}"></label>
     <button class="btn danger" type="submit">Delete…</button></form>
