@@ -112,7 +112,7 @@ func (s *Server) Ready() Readiness {
 	checks := s.ready.results(s)
 	var warnings []Check
 	if s.usesRelay() {
-		warnings = append(warnings, s.checkRelay())
+		warnings = append(warnings, s.CheckRelay())
 	}
 	d := Check{Name: CheckDrain, OK: !locked(&s.mu, func() bool { return s.draining })}
 	if !d.OK {
@@ -255,8 +255,9 @@ func (s *Server) relayCall() (end func()) {
 	return note
 }
 
-// checkRelay passes when the relay's last call started or ended less than RelayStale ago.
-func (s *Server) checkRelay() Check {
+// CheckRelay passes when the relay's last call started or ended less than RelayStale ago. A project's page calls it
+// too, to say why a deploy key does not come.
+func (s *Server) CheckRelay() Check {
 	c := Check{Name: CheckRelay, OK: true}
 	seen := s.relaySeen.Load()
 	switch {

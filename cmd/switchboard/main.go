@@ -23,6 +23,7 @@ import (
 
 	cachecap "github.com/Altirix/switchboard/internal/cap/cache"
 	recordscap "github.com/Altirix/switchboard/internal/cap/records"
+	relaycap "github.com/Altirix/switchboard/internal/cap/relay"
 	sharedcap "github.com/Altirix/switchboard/internal/cap/shared"
 	unitscap "github.com/Altirix/switchboard/internal/cap/units"
 	"github.com/Altirix/switchboard/internal/gateway"
@@ -306,6 +307,9 @@ func portalOptions(cfg *gateway.Config, svc *services.Services, log *slog.Logger
 		}
 		if k.Has(recordscap.Name) {
 			opt.Records = svc.Records
+		}
+		if k.Has(relaycap.Name) {
+			opt.Relay = svc.Relay
 		}
 	}
 	return opt

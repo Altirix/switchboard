@@ -1409,6 +1409,8 @@ map[string]string
     }
   }
   KeysPage: string
+  KeyProblem: string
+  RelayProblem: string
 }
 
 ## page projects

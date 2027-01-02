@@ -167,15 +167,8 @@ func TestOnlyAProjectOfAKindWithProjectsHasTheEditForm(t *testing.T) {
 func relayEnv(t *testing.T) (*env, *httptest.Server) {
 	t.Helper()
 	e := newEnv(t)
-	if _, err := e.srv.AddProject(t.Context(), gateway.Project{Name: "fw", Kind: "flaky", Repo: "git@github.com:owner/fw.git"}); err != nil {
-		t.Fatal(err)
-	}
-	relayAPI, err := e.srv.NewRelayAPI()
-	if err != nil {
-		t.Fatal(err)
-	}
-	api := httptest.NewServer(relayAPI)
-	t.Cleanup(api.Close)
+	e.addRelayProject()
+	api := e.relayAPI()
 	e.relayReport(api, `{"type":"deploy_key","project":"fw","detail":"`+publicKey(t)+`"}`)
 	return e, api
 }
