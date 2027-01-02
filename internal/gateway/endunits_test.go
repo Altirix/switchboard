@@ -81,12 +81,17 @@ func openOnRunner(t *testing.T, sidecars bool, c Capability) *onRunner {
 		r = v.(*remotetest.Shared)
 	})
 	ctx, cut := context.WithCancel(t.Context())
-	o.stopRunner = r.Start(t, func(_ context.Context, l net.Listener) error { return o.srv.ServeLocalRunner(ctx, l) })
+	closed := make(chan struct{})
+	o.stopRunner = r.Start(t, func(_ context.Context, l net.Listener) error {
+		defer close(closed)
+		return o.srv.ServeLocalRunner(ctx, l)
+	})
 	waitFor(t, "the runner's probe", func() bool { return o.srv.kinds["p"].main().seen.Load() != nil })
 	o.sid = o.open()
 	o.tool(o.sid, "whoami")
 	o.cut = func() {
 		cut()
+		<-closed // The next listener can then take the socket's path.
 		o.waitAway(t)
 		if !unitRuns(o.save.fake, runner.SessionUnit(o.sid)) && !sidecars {
 			t.Fatal("the server did not outlive the connection")
@@ -283,5 +288,42 @@ func TestASessionThatItsRunnerLostIsSavedWhenThatRunnerStopsLater(t *testing.T) 
 
 	if len(o.save.saved) != 1 || <-o.save.saved {
 		t.Error("no save, or a unit of the session ran during it")
+	}
+}
+
+// breakingListener gives one connection, and cuts it as soon as it is open.
+type breakingListener struct {
+	net.Listener
+	cut func()
+}
+
+func (l breakingListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	l.cut()
+	return c, err
+}
+
+// A network that comes back can break again at once. The runner still has the server, so the session goes on.
+func TestASessionGoesOnWhenTheNewConnectionOfItsRunnerBreaksAtOnce(t *testing.T) {
+	t.Parallel()
+	o := openOnRunner(t, false, nil)
+	o.cut()
+	var lc net.ListenConfig
+	l, err := lc.Listen(t.Context(), "unix", o.cfg.Runner.Socket)
+	must(t, err)
+	ctx, cut := context.WithCancel(t.Context())
+	defer cut()
+	must(t, o.srv.ServeLocalRunner(ctx, breakingListener{l, cut}))
+	waitFor(t, "the connection that breaks", func() bool {
+		connects := o.srv.AuditTail(10, func(e AuditEntry) bool { return e.Action == "runner.connect" })
+		return len(connects) == 2 && !o.srv.Runners()[0].Connected
+	})
+
+	o.takeRunner(t, o.srv)
+
+	waitFor(t, "the runner", func() bool { return o.srv.Runners()[0].Connected })
+	o.tool(o.sid, "whoami")
+	if st := o.srv.session(o.sid).State(); st != StateBound {
+		t.Errorf("the session is %s", st)
 	}
 }
