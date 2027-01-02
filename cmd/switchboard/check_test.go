@@ -40,6 +40,11 @@ func TestCheckPassesAConfigWhoseHostIsNotReady(t *testing.T) {
 			"caFile": filepath.Join(absent, "ca.pem"), "stateDir": filepath.Join(absent, "state"), "group": "no-such-group-x",
 			"kinds": map[string]any{"web": map[string]any{"user": "no-such-user-x", "server": map[string]any{"command": []string{filepath.Join(absent, "server")}}}},
 		},
+		"edge": {
+			"listeners": map[string]any{"mcp": map[string]any{"address": "systemd"}}, "metrics": "127.0.0.1:15020",
+			"servers": map[string]any{"time": map[string]any{"url": "http://192.0.2.1:8090/mcp"}},
+			"paths":   map[string]any{"/time/mcp": map[string]any{"servers": []string{"time"}}},
+		},
 		"relay": {
 			"gateway": "http://192.0.2.1:8412", "secretFile": filepath.Join(absent, "relay-secret"),
 			"stateDir": filepath.Join(absent, "relay-state"), "deployKeys": true,
@@ -86,6 +91,13 @@ func TestCheckReportsEveryProblem(t *testing.T) {
 				"portal": map[string]any{"listen": "127.0.0.1:0"},
 			},
 			want: []string{"listen is empty", "kind alpha", "kind beta", "portal"},
+		},
+		"edge": {
+			cfg: map[string]any{
+				"listeners": map[string]any{"mcp": map[string]any{"address": "0.0.0.0:1"}},
+				"servers":   map[string]any{"time": map[string]any{"url": "ftp://192.0.2.1"}}, "paths": map[string]any{"/a": map[string]any{"servers": []string{"b"}}},
+			},
+			want: []string{"listener mcp", "server time", "path /a"},
 		},
 		"relay": {
 			cfg:  map[string]any{"gateway": "ftp://192.0.2.1", "secretFile": "relative", "stateDir": "/var/lib/switchboard-relay"},

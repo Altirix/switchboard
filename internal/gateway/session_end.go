@@ -68,7 +68,9 @@ func (s *Session) finishEnd(reason string, proc *child.Process, stream chan []by
 	s.bindLock.Lock()
 	s.bindLock.Unlock() //nolint:staticcheck // SA2001: the lock is a wait for bind, not a guard.
 	// The sidecars stop before the end steps, so the files that they write are complete in the WIP commit.
-	s.stopSidecars()
+	if !s.endUnits(s.srv.base) {
+		return
+	}
 	final := StateEnded
 	if err := errors.Join(park, s.runEnders(reason)); err != nil {
 		final = StateParked

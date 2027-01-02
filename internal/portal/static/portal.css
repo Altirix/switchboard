@@ -111,7 +111,7 @@ a.jack:hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 22%, transpa
 .jack.broken, .jack.down { background: var(--danger); border-color: var(--danger); color: var(--equip); }
 .jack.parked::after, .jack.broken::after, .jack.down::after { display: none; }
 /* A host that does not answer: its jacks are as the hub last read them. */
-.bay.lost .jacks { opacity: 0.5; }
+.bay.lost .jacks { opacity: 0.75; }
 .board .legend { grid-column: 1 / -1; margin: 0; padding: 12px 24px; font-size: 12px; color: var(--muted); box-shadow: 0 -1px 0 var(--equip-line); }
 .legend .jack { width: 16px; height: 16px; font-size: 10px; }
 .legend .jack::after { width: 4px; height: 4px; }
@@ -334,7 +334,9 @@ fieldset.field legend { font-weight: 400; padding: 0; margin-bottom: 6px; }
   .clip { max-width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
-.stale main { opacity: 0.6; }
+/* A page that lost its event stream turns pale: its text and its accent take the muted colour. An opacity would take
+   the small text under 4.5:1 (docs/portal.md, section 9). */
+.stale main, .stale main .equip { --text: var(--muted); --accent: var(--muted); color: var(--text); }
 
 /* Resources chart (docs/portal.md, section 6k). The series take --s1 to --s8 in order, never cycled. */
 .legend { display: flex; flex-wrap: wrap; gap: 4px 20px; list-style: none; margin: 8px 0; padding: 0; color: var(--text); }

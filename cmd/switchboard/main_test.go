@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,7 +84,8 @@ func writeRelayConfig(t *testing.T, relayListen, secretFile string) string {
 	t.Helper()
 	return writeJSON(t, map[string]any{
 		"listen": "127.0.0.1:0", "stateDir": t.TempDir(),
-		"relay": map[string]any{"listen": relayListen, "secretFile": secretFile},
+		"relay":  map[string]any{"listen": relayListen, "secretFile": secretFile},
+		"portal": map[string]any{"listen": "127.0.0.1:0", "trustedProxies": []string{"192.0.2.1"}},
 		"kinds": map[string]any{"code": map[string]any{
 			"capabilities": []string{"workspace", "relay"}, "workspace": "git", "projects": true,
 			"server": map[string]any{"command": []string{os.Args[0]}, "env": map[string]string{testmcp.EnvVar: testmcp.ModeServe}},
@@ -315,15 +317,47 @@ func TestPortalOptions(t *testing.T) {
 	cfg := gateway.Config{StateDir: t.TempDir(), Kinds: map[string]gateway.Kind{
 		"a": {Capabilities: []string{"units", "shared", "records"}},
 		"b": {Capabilities: []string{"store", "cache"}},
+		"d": {Capabilities: []string{"workspace", "relay"}},
 		"c": {},
 	}}
 	svc := services.New(&cfg, nil, nil)
 	opt := portalOptions(&cfg, svc, slog.New(slog.DiscardHandler))
-	if opt.Units == nil || opt.Cache == nil || opt.Changes == nil || opt.Records == nil {
+	if opt.Units == nil || opt.Cache == nil || opt.Changes == nil || opt.Records == nil || opt.Relay == nil {
 		t.Errorf("options = %+v", opt)
 	}
-	if opt := portalOptions(&gateway.Config{StateDir: t.TempDir()}, svc, nil); opt.Units != nil || opt.Records != nil {
+	if opt := portalOptions(&gateway.Config{StateDir: t.TempDir()}, svc, nil); opt.Units != nil || opt.Records != nil || opt.Relay != nil {
 		t.Errorf("options without kinds = %+v", opt)
+	}
+}
+
+func TestThePortalOfTheGatewayShowsTheDeployKeyPanel(t *testing.T) {
+	t.Parallel()
+	cfg, err := gateway.LoadConfig(writeRelayConfig(t, "127.0.0.1:0", writeSecret(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	srv, side, err := prepare(t.Context(), cfg, listeners{portal: ln}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srv.Shutdown)
+	if _, err := srv.AddProject(t.Context(), gateway.Project{Name: "fw", Kind: "code", Repo: "git@github.com:owner/fw.git"}); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1/local/projects/fw", nil)
+	req.RemoteAddr = "192.0.2.1:1"
+	req.Header.Set("X-Forwarded-User", "owner")
+	rec := httptest.NewRecorder()
+
+	side[ln].ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Deploy key") {
+		t.Errorf("the project page has no deploy key panel: %d %s", rec.Code, rec.Body)
 	}
 }
 

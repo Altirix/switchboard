@@ -18,6 +18,7 @@ import (
 
 	"github.com/Altirix/switchboard/internal/conf"
 	"github.com/Altirix/switchboard/internal/gate"
+	"github.com/Altirix/switchboard/internal/gittest"
 	"github.com/Altirix/switchboard/internal/gitx"
 	"github.com/Altirix/switchboard/internal/testcmd"
 	"github.com/Altirix/switchboard/internal/wire/relayapi"
@@ -89,8 +90,8 @@ func TestParseRawFindsTheGitlinks(t *testing.T) {
 	}
 }
 
-// changes gives every changed path, and each new link with its target. A long target is not read.
-func TestChangesReadsTheLinks(t *testing.T) {
+// update gives every changed path, and each new link with its target. A long target is not read.
+func TestUpdateReadsTheLinks(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	g := gitx.Git{}
@@ -119,15 +120,14 @@ func TestChangesReadsTheLinks(t *testing.T) {
 	if err := g.RunSteps(ctx, dir, append(steps, []string{"commit", "--quiet", "-m", "c"})...); err != nil {
 		t.Fatal(err)
 	}
-	empty, err := g.RunInput(ctx, dir, nil, strings.NewReader(""), "hash-object", "-t", "tree", "--stdin")
-	if err != nil {
-		t.Fatal(err)
-	}
 	r := &Relay{git: g}
-	branch, commits, err := r.changes(ctx, dir, strings.TrimSpace(empty), "HEAD", 10)
+	// The remote has no branch, so the change is against the empty tree.
+	head := gittest.Run(t, dir, "rev-parse", "HEAD")
+	u, _, err := r.update(ctx, dir, benchProject, "main", "agent/x", "", head)
 	if err != nil {
 		t.Fatal(err)
 	}
+	branch, commits := u.Change, u.Commits
 	if strings.Join(branch.Paths, ",") != "a.txt,edge,in,long,out" {
 		t.Errorf("paths = %v", branch.Paths)
 	}
@@ -142,9 +142,8 @@ func TestChangesReadsTheLinks(t *testing.T) {
 		t.Errorf("links = %+v", branch.Symlinks)
 	}
 	// The first commit is a root: its change is against the empty tree.
-	head, err := g.RevParse(ctx, dir, "HEAD")
-	if err != nil || len(commits) != 1 || !slices.Equal(commits[0].Symlinks, want) || commits[0].ID != head {
-		t.Errorf("commits = %+v, HEAD is %s (%v)", commits, head, err)
+	if len(commits) != 1 || !slices.Equal(commits[0].Symlinks, want) || commits[0].ID != head {
+		t.Errorf("commits = %+v, HEAD is %s", commits, head)
 	}
 	// One changed path is one entry of two fields.
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("b"), 0o600); err != nil {
@@ -153,11 +152,11 @@ func TestChangesReadsTheLinks(t *testing.T) {
 	if err := g.RunSteps(ctx, dir, []string{"add", "a.txt"}, []string{"commit", "--quiet", "-m", "d"}); err != nil {
 		t.Fatal(err)
 	}
-	if branch, _, err := r.changes(ctx, dir, "HEAD~1", "HEAD", 10); err != nil || !slices.Equal(branch.Paths, []string{"a.txt"}) || branch.Symlinks != nil {
-		t.Errorf("one change: %+v, %v", branch, err)
+	if u, _, err := r.update(ctx, dir, benchProject, "main", "agent/x", head, "HEAD"); err != nil || !slices.Equal(u.Paths, []string{"a.txt"}) || u.Symlinks != nil {
+		t.Errorf("one change: %+v, %v", u.Change, err)
 	}
-	if _, _, err := r.changes(ctx, dir, "HEAD", "nothing", 10); err == nil {
-		t.Error("a diff with a missing commit must fail")
+	if _, _, err := r.update(ctx, dir, benchProject, "main", "agent/x", head, "nothing"); err == nil {
+		t.Error("an update to a missing commit must fail")
 	}
 }
 

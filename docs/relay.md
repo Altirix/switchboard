@@ -19,6 +19,8 @@ The relay also syncs each project. It fetches the remote and pushes the base bra
 
 When the relay starts, or the gateway restarts, the relay looks at every session branch in each cache. It pushes each branch that the remote does not have. So no save is lost while the relay is down.
 
+A branch that you delete on the remote stays deleted. The relay keeps the last commit of each branch that the remote had, in its quarantine repository. It does not push that commit again. A new commit on the branch is new work, so it brings the branch back. The gateway's cache keeps the branch in each case.
+
 ## 2. Run it
 
 ```bash
@@ -53,6 +55,7 @@ switchboard relay -config /etc/switchboard/relay.json -check
 | `sshCommand` | None | The ssh command for the remotes. Without it, ssh remotes do not work. |
 | `sshCommands` | None | The ssh command of one project, for one deploy key for each repository |
 | `deployKeys` | `false` | The relay makes a deploy key for each project. See section 5. |
+| `baseBranches` | None | The base branch of one project for the `infra-path` rule. Without it, the relay uses the remote's default branch. See section 3. |
 | `syncEvery` | 5m | The time between two syncs of every project |
 | `maxCommits` | 1000 | The most new commits of one push. The relay refuses a push with more. |
 
@@ -81,6 +84,22 @@ The relay checks each push in this order. The first rule that fails refuses the 
 The relay applies the path and link rules to the change of the whole branch. It also applies them to the change of each new commit, against its parent. A commit that a later commit takes back is still in the history of the remote. A refusal of one commit starts with `commit <id>:`.
 
 A merge commit is checked on the paths that differ from every parent. A path that is the same as in one parent comes from that parent. The relay checks that parent too, or the remote already has it. So a merge of the base branch passes, but a merge that changes a path itself is checked.
+
+The relay also compares each path of the branch with the base branch, at the commit where the two parted. This tells the branch's own changes from the changes that a merge of the base brought:
+
+| After a merge of the base into a branch that the remote has | Result |
+|---|---|
+| The path is as in the base | It passes, also in `.github/` or in a unit that the branch does not hold. |
+| The base changed the path, and the merge kept another version | It counts as a change of the branch. Else its pull request would undo the base's change. |
+| You changed the path on the remote's branch, and the base did not | It passes while it stays as you made it. |
+
+For `infra-path`, the relay does not trust the base branch that the gateway names. It asks the remote for its default branch. When a project's `baseBranch` is another one, name it in `baseBranches` too:
+
+```json
+"baseBranches": {"firmware": "develop"}
+```
+
+Without this entry, the relay refuses the project's branches when the `.github/` of the two base branches differs. The refusal names both branches. An entry must not start with `agent/`, because sessions write those branches.
 
 The policy names the branch that the relay asks about. The gateway gives a policy for any valid branch under `agent/` that is not protected. The gateway, not the gate, keeps a session on its own branch. It gives one writer to each branch, and the cache takes only fast-forwards.
 
@@ -117,7 +136,7 @@ The relay reads the commands in order. After a failed request, it reads the outb
 
 A new session waits only for the `synced` report that answers its own `sync` command. An older report can come from a fetch that started before the remote moved. A `synced` report with `commit` reached the remote. One without `commit` failed, and its `detail` says why. The Projects page shows the time of the last good sync as Fetched. Its Relay column shows a failed sync, or the pushes that were refused since the last push of a branch. The gateway keeps this state and the last report on each branch in its store, so a restart keeps them. The gateway coalesces the requests of a project: the sessions that ask while one request waits share the next one.
 
-At its start, and every `syncEvery`, the relay also syncs every project. It also looks at every session branch of the cache.
+At its start, and every `syncEvery`, the relay also syncs every project. It also looks at every session branch of the cache. It reports a branch that you deleted on the remote as `branch_pushed`, because its commit did reach the remote.
 
 The cache refuses deletes and updates that are not fast-forwards, also from the relay.
 

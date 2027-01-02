@@ -151,8 +151,9 @@ The runner starts each session's server in a transient systemd unit of its own. 
 | `runner.enable` | `false` | Runs the `switchboard-runner` service as root. It dials a socket of the gateway. |
 | `runner.user` | `switchboard-server` | The user of each server. The module makes it, in the group `switchboard-units`. |
 | `runner.kinds.<name>.user` | `runner.user` | The user of this kind's servers. You make this user, in the group `switchboard-units`. It cannot be root or `switchboard`. |
-| `runner.kinds.<name>.lan` | `false` for a kind with `web`, else `true` | The kind's servers may reach the local network and the services of this host. See "Kinds that read the web" below. |
+| `runner.kinds.<name>.lan` | `false` for a kind with `web`, else `true` | The kind's servers may reach the local network, each port of this host, and any DNS server. See "Kinds that read the web" below. |
 | `runner.localNetworks` | The private, link-local and multicast ranges | The networks that a kind without `lan` cannot reach |
+| `runner.nameservers` | The local resolver of this host, else `networking.nameservers` | The DNS servers that a kind without `lan` may ask |
 | `runner.kinds.<name>.memoryMax` | None | The cap of `MemoryMax` of each unit of the kind. The owner can set a lower limit in the portal. |
 | `runner.kinds.<name>.tasksMax` | None | The cap of `TasksMax` of each unit of the kind. The owner can set a lower limit in the portal. |
 | `runner.slice.memoryMax` | `80%` | The `MemoryMax` of `switchboard.slice`, for all the runner's units together. `null` sets no limit. |
@@ -185,9 +186,12 @@ The file system of the state folder must support POSIX ACLs. ext4, XFS and Btrfs
 A browser opens pages that you do not trust. A hostile page could use it to attack the other machines of your network, such as the router. So a kind with `web = true` cannot reach these from the runner of the gateway's host:
 
 - The networks of `runner.localNetworks`
-- The ports of this host below 32768, on each of its addresses
+- Each port of this host, on each of its addresses
+- Each DNS server that is not in `runner.nameservers`
 
-It can still use the DNS server, and the higher ports of this host for its own helper processes. The firewall knows a unit by its user. So such a kind runs as the user `switchboard-web`, not as `runner.user`. When you set its `user`, no kind that may reach the local network can have the same user.
+So a server of such a kind cannot speak to its own helper processes on a port. Use pipes or a unix socket, as Playwright and the browser preset do. If the host gets its DNS servers from DHCP, set `runner.nameservers`. The build fails while the list is empty.
+
+The firewall knows a unit by its user. So such a kind runs as the user `switchboard-web`, not as `runner.user`. When you set its `user`, no kind that may reach the local network can have the same user.
 
 To allow a kind to reach the local network, set `lan`:
 
@@ -195,7 +199,7 @@ To allow a kind to reach the local network, set `lan`:
 services.switchboard.runner.kinds.playwright.lan = true;
 ```
 
-You can set `lan = false` for another kind too. The build warns when `runner.kinds` names a kind that this runner does not run, as the setting then does nothing. If your network has public addresses, such as an IPv6 prefix of your provider, add them to `runner.localNetworks`. The option replaces the default list, so give the whole list. The rule is a part of `runner.firewall`. A remote runner has no such rule: use the firewall of its host.
+You can set `lan = false` for another kind too. The build warns when `runner.kinds` names a kind that this runner does not run, as the setting then does nothing. If your network has public addresses, such as an IPv6 prefix of your provider, add them to `runner.localNetworks`. The option replaces the default list, so give the whole list. The rule is a part of `runner.firewall`. A remote runner has the same rules (section 4.1).
 
 With the runner, each sidecar also runs in a unit of its own, as the servers' user. See docs/gateway.md, section 15.
 
@@ -236,7 +240,6 @@ On the runner's host, set `runner.remote`. The kinds have their commands here, n
 
 ```nix
 {
-  networking.nftables.enable = true;
   services.switchboard.runner.remote = {
     enable = true;
     gateway = "https://gateway.example.internal:8403";
@@ -261,13 +264,16 @@ On the runner's host, set `runner.remote`. The kinds have their commands here, n
 | `runner.remote.insecure` | `false` | Plain TCP, for tests only |
 | `runner.remote.stateDir` | `/var/lib/switchboard-runner` | The sessions' folders and sockets |
 | `runner.remote.reconnectGrace` | `2m` | How long the sessions wait for the gateway when the connection drops |
-| `runner.remote.user` | `switchboard-server` | The user of each unit, unless a kind sets its own. The module makes it, in the group `switchboard-runner`. |
+| `runner.remote.user` | `switchboard-server` | The user of the kinds with `lan`, unless a kind sets its own. The module makes it, in the group `switchboard-runner`. |
 | `runner.remote.kinds.<name>` | None | `user`, `memoryMax`, `tasksMax`, `server`, `sidecars` and `sharedTmp`, as in gateway.md, section 16 |
-| `runner.remote.firewall` | `true` | With nftables, the units' users cannot connect to the gateway's port |
+| `runner.remote.kinds.<name>.lan` | `false` | The kind's servers may reach the local network, each port of this host, and any DNS server |
+| `runner.remote.firewall` | `true` | The units' users cannot connect to the gateway's port, and the kinds without `lan` cannot reach the local network. It needs nftables or the NixOS firewall. |
 
 The runner opens no port. It loads the token and the CA file as systemd credentials. Its units are in `switchboard.slice`, with the limits of `runner.slice`. The build checks the runner's config with `switchboard remote-runner -check`.
 
-The firewall rule needs `networking.nftables.enable`. Without it, the module gives a warning. The rule rejects each connection to the gateway's port from the users of the kinds. Thus a session's server cannot speak to the gateway in the runner's place.
+The firewall rejects each connection to the gateway's port from the users of the kinds. Thus a session's server cannot speak to the gateway in the runner's place. With nftables, the rules are in the table `switchboard-runner`. Else they are in a chain of the NixOS firewall with that name. With neither, the build fails until you set `runner.remote.firewall = false`.
+
+The runner's host does not know which kinds read the web: only the gateway's config says it. So no kind of a remote runner can reach the local network, unless you set its `lan`. The rules are those of "Kinds that read the web" in section 4, with the same `runner.localNetworks` and `runner.nameservers`. Such a kind runs as the user `switchboard-web`.
 
 ### 4.2 A browser kind from the preset
 
@@ -314,6 +320,79 @@ in
 
 Check the server's own arguments for headed mode.
 
+### 4.3 A reverse engineering kind from the preset
+
+`services.switchboard.presets.reverseEngineering` makes a kind for a server such as REA (docs/design.md, section 14d).
+Its result has only `kind`: a git workspace cannot run on a remote runner.
+
+| The preset sets | Value |
+|---|---|
+| Workspace | `git`, with projects and the relay. The gateway needs `relay.listen`. |
+| `store` | The owner uploads the samples, and each session reads them in the folder `SWITCHBOARD_SAMPLES` |
+| `data` | `true`, so a scope with it cannot read the web (gateway.md, section 10.4) |
+| `units` | One for each sample, with the folder `notes/<first 8 of its sha256>/` |
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `server` | Required | The server: an absolute path, then the arguments |
+| `endpoints` | None | More endpoints, by name, each with its own server command |
+| `env` | None | The servers' environment. The preset adds `HOME`. |
+| `claims`, `readOnly` | None | The tools whose argument a claim must cover, and the tools that change nothing (gateway.md, section 11) |
+| `records` | None | The tools whose calls become records in the sample's notes. It is `records.tools` of gateway.md, section 11.5. |
+| `cache` | None | How to build the analysis cache of a sample (gateway.md, section 9.1) |
+| `extra` | None | More values of the kind. They win over the preset's. |
+
+```nix
+services.switchboard.gateway.settings.kinds.rea =
+  (config.services.switchboard.presets.reverseEngineering {
+    server = [ "${rea}/bin/rea" "mcp" ];
+    env.GHIDRA_HEADLESS_MAXMEM = "2G";
+    extra.maxSessions = 4;
+  }).kind;
+```
+
+Without `claims` and `readOnly`, a session can call each tool of the server with no unit. It then calls `claim_unit`
+before it writes the notes of a sample. With `readOnly`, a tool in neither list needs a unit.
+
+A capability with a section of its own comes with that section. For example, `extra.sidecars` also turns on `sidecars`.
+A list in `extra` replaces the preset's list.
+
+### 4.4 An EDA kind from the preset
+
+`services.switchboard.presets.eda` makes a kind for a server such as KiCad's. Its result has only `kind`, too. It sets
+a `git` workspace, with projects and the relay. It also takes `server`, `endpoints`, `env`, `claims`, `readOnly` and
+`extra`, as in section 4.3.
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `engine` | None | The headless engine of each session, as a sidecar: `command`, and `env`, `ready` or `startTimeout`. Its socket is `{sidecar.engine.socket}`. |
+| `boards` | None | Patterns of the board files. Each board gives the unit `board:<file name without its ending>`, which covers the board's folder. |
+| `interfaces` | None | Patterns of the interface files. Each file is the shared unit `iface:<file name without its ending>`, which every board needs. |
+| `checks` | None | The server's tools that must pass before a unit is ready (gateway.md, section 11.3) |
+| `render` | None | How to draw the images of a commit: `command`, `env` and `version` (gateway.md, section 10.3) |
+
+```nix
+services.switchboard.gateway.settings.kinds.kicad =
+  (config.services.switchboard.presets.eda {
+    server = [ "${kicad-mcp}/bin/kicad-mcp" ];
+    env.KICAD_API_SOCKET = "ipc://{sidecar.engine.socket}";
+    claims = [ { tool = "file_write"; arg = "path"; kind = "path"; } ];
+    engine = {
+      command = [ "${kicad}/bin/kicad-cli" "api-server" "--socket" "{sidecar.engine.socket}" ];
+      startTimeout = "2m";
+    };
+    boards = [ "boards/*/*.kicad_pcb" ];
+    interfaces = [ "interfaces/*.json" ];
+  }).kind;
+```
+
+Rules for the files:
+
+1. Give each board a folder of its own. Two boards in one folder give units that overlap.
+2. Put each board and interface file in a folder. A file at the top of the repository gives no unit, so nothing guards
+   it.
+3. Give each board its own file name, and each interface too. Of two files with one name, only the first gives a unit.
+
 ## 5. Secrets
 
 The module writes each config to the Nix store. Every user of the host can read the Nix store, so put no secret in `settings`. The module loads each secret file as a systemd credential. The config then names the credential's path in `/run/credentials`. A secret file must not be in the Nix store: the module refuses it.
@@ -353,7 +432,7 @@ A relay that does not call is only a warning in the body. It does not give HTTP 
 
 ## 7. The VM test
 
-`nix flake check` runs `checks.<system>.vm`, `checks.<system>.vm-runner`, `checks.<system>.vm-remote` and `checks.<system>.vm-browser`. It also runs `checks.<system>.config-check`, with no VM. That check builds a system with a good config of each service, and one with a bad config. The bad config must fail the build, and the log must name each problem. One VM runs the gateway, the relay and a bare repository for the remote. In `vm-runner`, the runner starts each server.
+`nix flake check` runs `checks.<system>.vm`, `checks.<system>.vm-runner`, `checks.<system>.vm-remote`, `checks.<system>.vm-presets`, `checks.<system>.vm-edge` and `checks.<system>.vm-browser`. It also runs `checks.<system>.config-check`, with no VM. That check builds a system with a good config of each service, and one with a bad config. The bad config must fail the build, and the log must name each problem. One VM runs the gateway, the relay and a bare repository for the remote. In `vm-runner`, the runner starts each server.
 
 | Step | Check |
 |---|---|
@@ -378,6 +457,30 @@ A relay that does not call is only a warning in the body. It does not give HTTP 
 | 6 | The end of the session stops its units and deletes its folders on `remote` |
 | 7 | The audit names the runner of the session |
 
+`vm-presets` runs a kind of `presets.reverseEngineering` and one of `presets.eda`, with the relay and the local runner.
+Small servers stand in for REA and KiCad:
+
+| Step | Check |
+|---|---|
+| 1 | The portal API adds a project of each kind |
+| 2 | A session opens a sample and holds its unit. Another session cannot open it. A tool in no list needs a unit. |
+| 3 | A call of a mapped tool becomes a record in the sample's notes. A submit brings it to the remote. |
+| 4 | A session holds the board that it edits. Another session cannot edit it, but can edit the other board. |
+| 5 | A change request for an interface shows in the other session |
+| 6 | A submit runs the check through the engine, and the board reaches the remote |
+| 7 | The portal renders the commit |
+
+`vm-edge` has nginx and the edge on one machine, and two small MCP servers on two others:
+
+| Step | Check |
+|---|---|
+| 1 | A call goes through nginx and the edge to its server. No header of the client goes with it. |
+| 2 | A denied tool is not in the list, and a call to it is refused |
+| 3 | Only the group of a socket can connect |
+| 4 | The edge cannot reach a server that is not in `allowedAddresses` |
+| 5 | The journal and the metrics name the client and the tool |
+| 6 | A request to a stopped edge starts it. After a restart of the server, the next call works. |
+
 `vm-browser` runs a browser kind from `presets.browser`, with Playwright's MCP server and the local runner:
 
 | Step | Check |
@@ -390,3 +493,39 @@ A relay that does not call is only a warning in the body. It does not give HTTP 
 | 6 | Xvnc has no abstract X socket and no TCP port |
 
 The test needs KVM. On a host without KVM, it is very slow.
+
+## 8. The edge
+
+The edge serves MCP servers outside Switchboard, behind the reverse proxy ([edge.md](edge.md)). Run it on the host of the reverse proxy.
+
+```nix
+{
+  services.switchboard.edge = {
+    enable = true;
+    sockets.mcp.group = "nginx";
+    sockets.probe = {
+      group = "probe";
+      client = "probe";
+    };
+    allowedAddresses = [ "192.0.2.20" ];
+    settings = {
+      metrics = "127.0.0.1:15020";
+      servers.time.url = "http://192.0.2.20:8090/mcp";
+      paths."/time/mcp" = {
+        servers = [ "time" ];
+        requestsPerMinute = 120;
+      };
+    };
+  };
+}
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `edge.enable` | `false` | Runs the `switchboard-edge` service as a dynamic user |
+| `edge.settings` | None | The config of [edge.md](edge.md), section 2, as Nix, without `listeners` |
+| `edge.sockets.<name>.group` | Required | The group that can connect to `/run/switchboard-edge/<name>.sock` |
+| `edge.sockets.<name>.client` | `null` | The name of each caller of the socket. `null` takes it from `X-MCP-Client`. |
+| `edge.allowedAddresses` | `null` | The addresses that the edge may reach. `null` sets no limit. Add your DNS server when a `url` has a host name. |
+
+systemd holds the sockets. During a restart of the edge, new requests wait, and running calls get 30 seconds to end.

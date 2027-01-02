@@ -5,6 +5,7 @@
     {"name": "portal", "paths": ["./internal/portal"], "parts": 8},
     {"name": "cap-units", "paths": ["./internal/cap/units", "./internal/cap/shared"]},
     {"name": "relay", "paths": ["./internal/relay"]},
+    {"name": "edge", "paths": ["./internal/edge"]},
     {"name": "rest"}
   ]
 }

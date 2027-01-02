@@ -83,7 +83,9 @@ type Update struct {
 	Old, New string
 	// FastForward is true when New descends from Old. The caller asks git. It is not read when Old is zero.
 	FastForward bool
-	// Change is the change of the whole branch: from Old, or from where a new branch left its base, to New.
+	// Change is what the whole branch changes itself. For a new branch, it is the change from where the branch left its
+	// base. For a branch that the remote has, it is the change from Old, without the paths that a merge of the base
+	// brought, and with the paths where a merge left the base's own change out.
 	Change
 	// Commits lists every commit that the push brings, each with its own change. A path that a commit changes and a
 	// later commit changes back is not in the branch's change, but it is in the history that the remote gets.
@@ -194,8 +196,8 @@ func checkChange(p Policy, c Change) *Refusal {
 // policy, in lower case, as a remote on a case-insensitive file system reads them.
 var infraPaths = []string{".github/", ".gitlab-ci.yml", ".gitmodules"}
 
-// isInfra reports whether a path is in infraPaths. A file or a link in place of a folder counts too.
-func isInfra(path string) bool {
+// IsInfra reports whether a path is in infraPaths. A file or a link in place of a folder counts too.
+func IsInfra(path string) bool {
 	path = strings.ToLower(path)
 	return Covered(infraPaths, path) || slices.Contains(infraPaths, path+"/")
 }
@@ -225,7 +227,7 @@ func checkPaths(p Policy, u Change) *Refusal {
 		if !validPath(changed) {
 			return &Refusal{BadPath, fmt.Sprintf("%q is not a clean relative path", changed)}
 		}
-		if isInfra(changed) {
+		if IsInfra(changed) {
 			return &Refusal{InfraPath, fmt.Sprintf("%q is the repository's own machinery: no session may change it", changed)}
 		}
 		if id, ok := p.Shared[changed]; ok && id != "" && strings.EqualFold(id, u.IDs[changed]) {

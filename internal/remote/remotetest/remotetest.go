@@ -50,8 +50,8 @@ func New(tb testing.TB, stateDir string, kinds map[string]remote.Kind) *Shared {
 }
 
 // Start listens on the socket, serves it with serve, the gateway's ServeLocalRunner, and runs the runner until the
-// test ends.
-func (s *Shared) Start(tb testing.TB, serve func(context.Context, net.Listener) error) {
+// test ends. stop stops the runner earlier, as systemd does: the runner ends its sessions first.
+func (s *Shared) Start(tb testing.TB, serve func(context.Context, net.Listener) error) (stop func()) {
 	tb.Helper()
 	b, err := json.Marshal(s.Config)
 	if err != nil {
@@ -77,8 +77,9 @@ func (s *Shared) Start(tb testing.TB, serve func(context.Context, net.Listener) 
 		_ = serve(ctx, l)
 		close(served)
 	}()
+	runCtx, stopRunner := context.WithCancel(ctx)
 	go func() {
-		_ = a.Run(ctx)
+		_ = a.Run(runCtx)
 		close(ran)
 	}()
 	tb.Cleanup(func() {
@@ -86,6 +87,10 @@ func (s *Shared) Start(tb testing.TB, serve func(context.Context, net.Listener) 
 		<-ran
 		<-served
 	})
+	return func() {
+		stopRunner()
+		<-ran
+	}
 }
 
 // Wait waits until cond holds, such as until the gateway has the runner's kinds.

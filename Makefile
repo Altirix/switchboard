@@ -96,8 +96,9 @@ vuln: ## Known vulnerabilities in the code paths that run.
 docs: ## Writing rules of ci/docs-lint.json.
 	$(GO) run ./ci/cmd/docslint
 
-design: ## Every board in design/screens.json has its picture, and each element of a board is well formed.
+design: ## Each board of design/screens.json has its picture, and the portal's colours have a dark value and enough contrast.
 	$(GO) run ./ci/cmd/designmap
+	$(GO) run ./ci/cmd/contrast
 
 design-review: ## Review sheets of the design screens in design-review/: Before, After and Board (design/README.md).
 	$(GO) run ./ci/cmd/designreview $(ARGS)
@@ -191,7 +192,7 @@ badges: ## The README badge files from the last test and mutation runs, in cover
 	@$(GO) run ./ci/cmd/badges coverage/badges -coverage $(COVER) -mutation coverage/mutation.json \
 		-lighthouse ci/e2e/reports/lighthouse/manifest.json
 
-extauthz: ## The hub's scope check behind the pinned agentgateway, with a stub identity provider (docs/gateway.md, section 10.4).
+extauthz: ## The hub's scope check behind nginx (NGINX, or nginx on the PATH) and the pinned agentgateway (docs/gateway.md, section 10.4).
 	GO="$(GO)" AGENTGATEWAY_VERSION=$(AGENTGATEWAY_VERSION) AGENTGATEWAY_SHA256=$(AGENTGATEWAY_SHA256) ci/extauthz.sh
 
 fuzz: ## Every fuzz target, or FUZZ_TARGET only, for FUZZTIME.

@@ -1,7 +1,8 @@
 """A small MCP server for the VM tests. "write" writes a file in the work directory. With "private",
 only the user of the server may use the file and its folder. "look" gives the user, the
 working directory and the names in a folder, or null when the folder cannot be read. "dial" gives what the sidecar
-"engine" answers on its socket."""
+"engine" answers on its socket. "open" and "rename" are what a reverse engineering server has: a tool that reads a
+sample, and one that names an address."""
 
 import json
 import os
@@ -28,6 +29,20 @@ TOOLS = [
         "name": "dial",
         "description": "Give what the sidecar engine answers on its socket.",
         "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "open",
+        "description": "Give the text of a sample.",
+        "inputSchema": {"type": "object", "properties": {"sample": {"type": "string"}}, "required": ["sample"]},
+    },
+    {
+        "name": "rename",
+        "description": "Name an address.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"address": {"type": "string"}, "name": {"type": "string"}},
+            "required": ["address", "name"],
+        },
     },
 ]
 
@@ -73,6 +88,12 @@ def answer(msg):
         return {"content": [{"type": "text", "text": text}]}
     if method == "tools/call" and params.get("name") == "dial":
         return {"content": [{"type": "text", "text": dial()}]}
+    if method == "tools/call" and params.get("name") == "open":
+        path = os.path.join(os.environ["SWITCHBOARD_SAMPLES"], params["arguments"]["sample"])
+        with open(path, encoding="utf-8") as f:
+            return {"content": [{"type": "text", "text": f.read()}]}
+    if method == "tools/call" and params.get("name") == "rename":
+        return {"content": [{"type": "text", "text": "renamed " + params["arguments"]["address"]}]}
     if method == "ping":
         return {}
     return None

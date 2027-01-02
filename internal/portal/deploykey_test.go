@@ -12,6 +12,7 @@ import (
 
 	"github.com/Altirix/switchboard/internal/gateway"
 	"github.com/Altirix/switchboard/internal/sshkey"
+	"github.com/Altirix/switchboard/internal/state"
 )
 
 // relayReport sends a report as the relay does.
@@ -38,15 +39,8 @@ func htmlText(s string) string { return strings.ReplaceAll(s, "+", "&#43;") }
 func TestDeployKeyPanel(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	if _, err := e.srv.AddProject(t.Context(), gateway.Project{Name: "fw", Kind: "flaky", Repo: "git@github.com:owner/fw.git"}); err != nil {
-		t.Fatal(err)
-	}
-	relayAPI, err := e.srv.NewRelayAPI()
-	if err != nil {
-		t.Fatal(err)
-	}
-	api := httptest.NewServer(relayAPI)
-	t.Cleanup(api.Close)
+	e.addRelayProject()
+	api := e.relayAPI()
 	contains(t, e.get("/local/projects/fw", http.StatusOK), "Deploy key", "No key yet.")
 
 	_, pub, err := sshkey.Generate("switchboard-fw")
@@ -83,6 +77,57 @@ func TestDeployKeyPanel(t *testing.T) {
 	if strings.Contains(e.get("/local/projects/plain", http.StatusOK), "Deploy key") {
 		t.Error("a project without the relay has no key panel")
 	}
+}
+
+func TestAProjectPageSaysThatTheRelayDoesNotCall(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addRelayProject()
+	const warning = "The relay does not answer."
+	contains(t, e.get("/local/projects/fw", http.StatusOK), "Deploy key", warning, "the relay has not called since the start")
+
+	e.relayReport(e.relayAPI(), `{"type":"deploy_key","project":"fw","detail":"`+publicKey(t)+`"}`)
+
+	if strings.Contains(e.get("/local/projects/fw", http.StatusOK), warning) {
+		t.Error("the page warns of a relay that has just called")
+	}
+}
+
+func TestAProjectPageSaysThatTheDeployKeyCannotBeRead(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addRelayProject()
+	var broken state.Coll[string] = state.ProjectScope + "deploy-keys"
+	if err := e.srv.State().Update(t.Context(), func(tx *state.Tx) error { return broken.Put(tx, "fw", "not a key") }); err != nil {
+		t.Fatal(err)
+	}
+
+	page := e.get("/local/projects/fw", http.StatusOK)
+
+	contains(t, page, `id="key-h"`, "The deploy key cannot be read.")
+	if strings.Contains(page, "New deploy key") {
+		t.Error("the page offers a new key for one that it cannot read")
+	}
+}
+
+// addRelayProject adds the project fw, of the kind that uses the relay.
+func (e *env) addRelayProject() {
+	e.t.Helper()
+	if _, err := e.srv.AddProject(e.t.Context(), gateway.Project{Name: "fw", Kind: "flaky", Repo: "git@github.com:owner/fw.git"}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// relayAPI serves the API that the relay calls.
+func (e *env) relayAPI() *httptest.Server {
+	e.t.Helper()
+	h, err := e.srv.NewRelayAPI()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	api := httptest.NewServer(h)
+	e.t.Cleanup(api.Close)
+	return api
 }
 
 func TestGithubPath(t *testing.T) {

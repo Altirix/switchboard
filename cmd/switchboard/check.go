@@ -16,6 +16,7 @@ const (
 	// runnerHostChecks are the checks of a runner at start, and when it connects to the gateway.
 	runnerHostChecks = "the token file, the CA file, the state folder, the gateway's address and certificate, " +
 		"and the kinds that the gateway gives the runner"
+	edgeHostChecks = "the sockets, and each server at the first request that needs it"
 )
 
 // reportCheck writes the result of a config check, and gives the exit code: 0 for a valid config, 1 for a config

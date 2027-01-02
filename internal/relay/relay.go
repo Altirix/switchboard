@@ -51,6 +51,10 @@ type Config struct {
 	// DeployKeys makes an ed25519 deploy key for each project in <stateDir>/keys, and reports its public key to the
 	// gateway. A project's key then goes with sshCommand, unless sshCommands names the project.
 	DeployKeys bool `json:"deployKeys,omitempty"`
+	// BaseBranches names the base branch of a project for the check of the repository's own machinery, such as
+	// .github/. Without an entry it is the remote's default branch. The gateway also names a base branch, but this
+	// check does not trust it: a gateway could name a branch with a workflow that the base does not have.
+	BaseBranches map[string]string `json:"baseBranches,omitempty"`
 	// SyncEvery is the time between two syncs of every project. Zero means 5 minutes.
 	SyncEvery conf.Duration `json:"syncEvery,omitempty"`
 	// MaxCommits is the most new commits of one push. The gate checks each of them. Zero means
@@ -60,9 +64,9 @@ type Config struct {
 
 // LoadConfig reads and checks the config file.
 func LoadConfig(path string) (Config, error) {
-	b, err := os.ReadFile(path) //nolint:gosec // G304: the path comes from the command line of the service.
+	b, err := conf.ReadFile(path)
 	if err != nil {
-		return Config{}, fmt.Errorf("config: %w", err)
+		return Config{}, err
 	}
 	return ParseConfig(b)
 }
@@ -99,6 +103,11 @@ func (c *Config) check() error {
 	}
 	if c.MaxCommits < 0 {
 		problem("maxCommits must not be negative")
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.BaseBranches)) {
+		if b := c.BaseBranches[name]; !canBeBase(b) {
+			problem(fmt.Sprintf("baseBranches: %q of project %q is not a branch outside %s", b, name, gate.AgentPrefix))
+		}
 	}
 	if c.DeployKeys && strings.ContainsAny(c.StateDir, "'\n") {
 		problem("with deployKeys, stateDir must hold no quote and no new line")

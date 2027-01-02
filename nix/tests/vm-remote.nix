@@ -79,6 +79,7 @@ pkgs.testers.runNixOSTest {
           tokenFile = "/etc/switchboard-test/runner-web";
           caFile = "/etc/switchboard-test/ca.pem";
           kinds.web = {
+            lan = true;
             tasksMax = "512";
             server = {
               command = [

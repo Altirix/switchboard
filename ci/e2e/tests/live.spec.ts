@@ -1,7 +1,7 @@
 // The live mark of the portal: a page that lost its event stream for a while turns pale, and a page that has it
 // again does not (docs/portal.md, PD02).
 import { expect, type Page, test } from '@playwright/test';
-import { host, open } from './support';
+import { expectAccessible, host, open } from './support';
 
 /** The part of an event stream that the page uses. The test calls its handlers. */
 interface Stream {
@@ -48,4 +48,5 @@ test('a page without its event stream for ten seconds turns pale', async ({ page
   await page.clock.fastForward(5_000);
 
   await expect(page.locator('body')).toHaveClass(/stale/);
+  await expectAccessible(page, 'A page without its event stream');
 });

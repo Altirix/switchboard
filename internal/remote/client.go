@@ -182,12 +182,14 @@ func (c *Client) Usage(ctx context.Context, unit string) (child.Usage, error) {
 
 // Logs opens the stream of the lines of a session's sidecars, before its first start, so no line is lost. r names
 // the session, as for Start. The lines end when the session ends on the runner, the connection ends or ctx ends.
-// Range over them to the end: that closes the stream.
-func (c *Client) Logs(ctx context.Context, r StartRequest) (iter.Seq[SidecarLine], error) {
+// Range over them to the end: that closes the stream. ended then reports whether the runner ended the stream: the
+// session, with its sidecars, has ended there.
+func (c *Client) Logs(ctx context.Context, r StartRequest) (lines iter.Seq[SidecarLine], ended func() bool, err error) {
 	resp, err := c.call(ctx, http.MethodPost, PathLogs, r) //nolint:bodyclose // The iterator closes it.
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	whole := false
 	return func(yield func(SidecarLine) bool) {
 		defer func() { _ = resp.Body.Close() }()
 		sc := bufio.NewScanner(resp.Body)
@@ -198,7 +200,8 @@ func (c *Client) Logs(ctx context.Context, r StartRequest) (iter.Seq[SidecarLine
 				return
 			}
 		}
-	}, nil
+		whole = sc.Err() == nil
+	}, func() bool { return whole }, nil
 }
 
 // Start asks the runner to start a session's server, or a probe, and speaks to it as a child process. spec's
@@ -231,6 +234,14 @@ func (s *Server) Reattach(ctx context.Context, c *Client) error {
 // Lose ends the server's output: its runner is gone for good. The process is done then.
 func (s *Server) Lose() { s.io.lose() }
 
+// Ended reports whether the runner said that the server's unit has ended. A server that is done for another reason,
+// such as a lost runner, may still run.
+func (s *Server) Ended() bool {
+	s.io.mu.Lock()
+	defer s.io.mu.Unlock()
+	return s.io.ended
+}
+
 // stdio is a server's standard input and output on the gateway. They outlive one stream.
 type stdio struct {
 	req StartRequest
@@ -248,6 +259,8 @@ type stdio struct {
 	cancel context.CancelFunc
 	// changed is closed when the stream changes.
 	changed chan struct{}
+	// ended is set when the runner said that the unit has ended.
+	ended bool
 	// inputClosed is set when the child process closed its input, and gone when the runner is gone for good.
 	inputClosed, gone bool
 }
@@ -330,6 +343,9 @@ func (p *stdio) outLoop(body io.ReadCloser, mine *io.PipeWriter) {
 	switch {
 	case werr != nil:
 	case err == nil:
+		p.mu.Lock()
+		p.ended = true
+		p.mu.Unlock()
 		_ = p.outW.Close()
 	default:
 		p.detach(mine)

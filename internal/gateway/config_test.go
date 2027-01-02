@@ -403,6 +403,16 @@ func TestAPeersPrefixMustBeACleanPath(t *testing.T) {
 	}
 }
 
+func TestAnUnknownCallLogIsRefused(t *testing.T) {
+	t.Parallel()
+
+	_, err := ParseConfig([]byte(`{"listen":"x","stateDir":"/s","callLog":"all","kinds":{"p":{"server":{"command":["/bin/x"]}}}}`))
+
+	if err == nil || !strings.Contains(err.Error(), "callLog") {
+		t.Errorf("err = %v, want a refusal of callLog", err)
+	}
+}
+
 func TestAnUnknownClientCountIsRefused(t *testing.T) {
 	t.Parallel()
 

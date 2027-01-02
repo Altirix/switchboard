@@ -110,6 +110,7 @@ The config is one JSON file. The NixOS module writes it, see [nixos.md](nixos.md
 | `maxSessionsPerClient` | None | The live sessions that one client, named by the edge, can hold in all projects. See section 12.1. |
 | `sessionsPerClientBy` | `client` | `client` or `user`. With `user`, `maxSessionsPerClient` counts the sessions of a token's user, in all scopes. See section 10.4. |
 | `scopes` | `optional` | `optional` or `required`. With `required`, each request needs a scope from the edge that holds its project. See section 10.4. |
+| `callLog` | `full` | `full`, `no-arguments` or `off`. What the log holds of each tool call. See section 12.4. |
 | `stateDir` | Required | An absolute path. It holds projects, caches and session directories. |
 | `allowedOrigins` | None | Browser origins that may call the gateway. A request without an `Origin` header is always allowed. |
 | `maxBody` | 4 MiB | The largest request body, in bytes |
@@ -330,7 +331,7 @@ A project is user data, not setup. The gateway keeps projects in its store, `<st
 | `name` | Required | 1 to 63 of `a-z`, `0-9` and `-`. The MCP address is `/<name>/mcp`. |
 | `kind` | Required | A kind with `projects` set to true |
 | `repo` | None | The remote repository. A repo on the gateway's host must be an absolute path outside `stateDir`. |
-| `baseBranch` | `main` | New branches start from this branch |
+| `baseBranch` | `main` | New branches start from this branch. When it is not the remote's default branch, also set it in the relay's `baseBranches` ([relay.md](relay.md), section 3). |
 | `protected` | None | More branches that no session can write. The base branch is always protected. |
 | `maxSessions` | The kind's limit | It can lower the kind's limit, but not raise it |
 | `memoryMax` | The kind's limit | The memory of each unit of a session, in bytes. It can lower the kind's limit. It cannot be over the cap that Nix sets. It needs the runner. For a kind on a remote runner, the cap comes when the runner connects. A session then gets the lower of the two. |
@@ -844,49 +845,97 @@ For each agent request, the edge asks the hub with a subrequest. It sends the ke
 | 200, with `X-Switchboard-Scope: <name>` | The scope opens the path: `<prefix>/<project>/` and below for each project, or a path of a granted profile. Thus a project's endpoints (`<prefix>/<project>/<endpoint>/mcp`, section 3.2) open with it. |
 | 401 | No key, or a key that the hub does not know. The answer is the same for each path, so it does not tell whether a project exists. |
 | 403 | A good key on a path that its scope does not open. A path with a `.` or `..` part, a `//` or a bad escape is refused too. So is a backslash, a NUL or a `#`. |
-| 429 | More than 200 failed checks at once, then more than 20 each second. A good key is never limited. A token that was good in the last hour is not either. During a flood, a new token can get 429 before the hub asks the provider. The client then tries again. nginx turns 429 into 500. |
+| 429 | More than 200 failed checks at once, then more than 20 each second. A good key is never limited. A token that was good in the last hour is not either. During a flood, a new token can get 429 before the hub asks the provider. The client then tries again. |
 
 The prefix of the hub's own host is the path of its `portal.mcpBase`, or `/<host>` without one. The prefix of a peer comes from the hub's config: `portal.peers.<host>.prefix`, or `/<host>`. A host added on the Hosts page has `/<host>`. The hub does not use the `mcpBase` that a peer reports. A peer runs hostile samples, and could claim any path behind the edge. The hub also does not trust a peer's project names alone. Some paths are held by another host's project, or by the fixed start of a profile's path. A peer's project does not open such a path, and a path that holds one. The hub's own projects and profiles win. The check finds the scope by a map read of the key's SHA-256. It starts no session and writes no file.
 
 The check is on the portal listener. The edge can already reach it, and the scopes are on the hub. MCP traffic still goes to each host's own gateway.
 
-An nginx example. It caches each answer for 30 seconds, by key and path. Thus a new key or a removed scope stops the old key within 30 seconds.
+This is an nginx example. The first part goes in `http`, the second part in the `server` of the MCP site.
 
 ```nginx
-proxy_cache_path /run/nginx/scope keys_zone=scope:1m max_size=10m inactive=1m;
+map $sb_status $sb_challenge {
+    default "";
+    401     'Bearer scope="sb"';
+}
+```
 
+```nginx
 location /lab/ {
     auth_request /_scope;
-    auth_request_set $scope $upstream_http_x_switchboard_scope;
+    auth_request_set $sb_status $upstream_status;
+    auth_request_set $sb_scope $upstream_http_x_switchboard_scope;
     auth_request_set $sb_user $upstream_http_x_switchboard_user;
-    proxy_set_header X-Switchboard-Scope $scope;
+    error_page 403 = @refused;
+    error_page 500 = @check_failed;
+
+    proxy_set_header X-Switchboard-Scope $sb_scope;
     proxy_set_header X-Switchboard-User $sb_user;
     proxy_set_header Authorization "";
+    proxy_buffering off;
+    proxy_read_timeout 1h;
     proxy_pass http://192.0.2.10:8411/;
 }
 
 location = /_scope {
     internal;
     proxy_pass http://192.0.2.10:8413/_scope/check;
+    proxy_method GET;
     proxy_pass_request_body off;
-    proxy_set_header Content-Length "";
+    proxy_pass_request_headers off;
+    proxy_set_header Authorization $http_authorization;
     proxy_set_header X-Original-URI $request_uri;
-    proxy_cache scope;
-    proxy_cache_key "$http_authorization $request_uri";
-    proxy_cache_valid 200 401 403 30s;
+    proxy_intercept_errors on;
+    error_page 401 =418 /_none;
+}
+
+location = /_none {
+    internal;
+    return 418;
+}
+
+location @refused {
+    internal;
+    default_type application/json;
+    return 403 '{"error":"no scope of yours opens this path, or the token must name one scope"}';
+}
+
+location @check_failed {
+    internal;
+    default_type application/json;
+    add_header WWW-Authenticate $sb_challenge always;
+    if ($sb_status = 401) {
+        return 401 '{"error":"sign in"}';
+    }
+    if ($sb_status = 429) {
+        return 429 '{"error":"too many failed checks"}';
+    }
+    return 503 '{"error":"the check gave no answer"}';
 }
 ```
 
-Set the edge's own `proxy_set_header X-Switchboard-Scope` on each MCP location, so that an agent cannot send its own.
-Do the same for `X-Switchboard-User`. The check sends it empty for a key, so the edge replaces an agent's own copy.
-Without it, an agent with a key can name any user in the audit. It can also fill another user's session limit.
+Set `X-Switchboard-Scope` and `X-Switchboard-User` on each MCP location, so that an agent cannot send its own.
+The check sends the user empty for a key, and nginx then sends no user at all.
+Without this line, an agent with a key can name any user in the audit. It can also fill another user's session limit.
 This one path serves keys and OAuth tokens. It needs no secret.
 
 | Part of the example | Why |
 |---|---|
 | `proxy_set_header Authorization ""` | A key or a token can open projects of other hosts too. Without this line, each peer and each server of a profile gets it, and a peer runs hostile samples. The gateway does not need it. |
-| `proxy_cache_key` | It must hold each header that the check reads. With another `portal.keyHeader`, such as `X-Key`, add `$http_x_key` to it and clear `X-Key` on each MCP location. Else a request with no key gets the cached answer of a good key. |
-| `proxy_cache_path` | nginx writes the cache key, with the key or the token in it, to the cache files in clear text. Use a folder in memory, such as one below `/run`, that only nginx can read. |
+| `@check_failed` | `auth_request` knows only 2xx, 401 and 403. It turns each other answer into 500. This location gives the client the 401, 429 or 503 of the check again. A hub that is down gives 503. |
+| `error_page 401 =418 /_none` | Without it, nginx copies the `WWW-Authenticate` of the hub to the client. The client then gets two when the edge sets its own. |
+| `$sb_challenge` | The answer that starts a sign-in. An edge for OAuth clients adds `resource_metadata` with the address of its metadata here (RFC 9728). |
+| `@refused` | nginx does not pass on the hub's own text of a 403. This location gives a short one, in place of nginx's HTML page. |
+| `proxy_pass_request_headers off` | The check gets only the headers that it reads. With another `portal.keyHeader`, such as `X-Key`, send `X-Key $http_x_key` to the check too. Then clear `X-Key` on each MCP location. |
+| `proxy_buffering off` | The event streams of a session reach the client at once. |
+
+The example has no cache, so a new key or a removed scope stops the old key at once. The check reads only memory
+for a key. When you add a cache, its key must hold each header that the check reads, and the path. Else a request
+with no key gets the cached answer of a good key. nginx also writes that key, with the token in it, to its cache
+files in clear text. Use a folder in memory that only nginx can read.
+
+`make extauthz` runs this example with nginx, a stub identity provider and a stub upstream. It reads the example
+from this page. CI runs it for each pull request.
 
 #### An OAuth token in place of a key
 
@@ -924,7 +973,7 @@ The check reads no user from a header, so an agent cannot name one.
 | 401, with `WWW-Authenticate: Bearer scope="sb"` | The token is not valid, is for another client, or does not hold `sb`. A key of an `oauthOnly` scope gets 401 too. |
 | 403 | No scope of the user opens the path, or the token names more than one `sb:<name>`. |
 | 403 | The token names no `sb:<name>`, and the user's scopes together mix web reading with data or git. |
-| 503 | The provider gave no answer in 5 seconds, or an answer that the hub cannot read. The gateway's log has the reason. nginx turns it into 500. Keys still work. |
+| 503 | The provider gave no answer in 5 seconds, or an answer that the hub cannot read. The gateway's log has the reason. Keys still work. |
 
 Each request has one scope only. But a token that names no scope reaches each scope of its user, one for each request.
 So one agent could read the web with one request and reach your data with the next. Thus the rule of scopes also
@@ -955,8 +1004,7 @@ By default the HTTP protocol sends only `Authorization` to the check, which is w
 `includeResponseHeaders` then replaces an agent's own copies. agentgateway 1.8.1 runs `requestHeaderModifier` after
 `extAuthz`. So it can remove `Authorization`, which else reaches each server with the key or the token in it. Do not
 remove the two `X-Switchboard` headers with it: the scope from the check goes too, and the gateway refuses each request.
-`make extauthz` runs this setup with agentgateway 1.8.1, a stub identity provider and a stub upstream. CI runs it for
-each pull request.
+`make extauthz` runs this setup too, with agentgateway 1.8.1.
 
 #### The gateway's own check
 
@@ -1342,6 +1390,37 @@ Each remote runner runs at least one kind. While a runner is away, a new session
 
 The hub's Hosts page shows "Not ready" and the failed checks for each host that is not ready. It shows "Warning" and the failed warnings, such as `relay`. A host that drains shows "Draining" only. `GET /api/v1/host` gives the result in `ready`, with the reasons. A gateway older than 0.5 gives no `ready`.
 
+### 12.4 The call log
+
+The gateway writes one line to its log for each `tools/call`, when the call ends. The journal keeps the line after the session is gone. The session's page in the portal shows only the last 50 calls of a live session.
+
+| Field | Value |
+|---|---|
+| `msg` | `tool call` |
+| `actor` | `scope:<name>` or `client:<name>`, as in the audit |
+| `user` | The user of an OAuth token, or empty |
+| `project`, `endpoint`, `session` | Where the call ran. `session` is the handle, which does not open the session. |
+| `tool` | The name of the tool, also of the gateway's own tools |
+| `result` | `ok`, `error` when the tool gave an error, or `failed` when the call gave a JSON-RPC error |
+| `detail` | The message of a failed call |
+| `seconds`, `size` | The time of the call, and the size of its result in bytes |
+| `arguments` | The first 2 KiB of the arguments. A character that is not printable, such as a line break, is a space. |
+| `argumentsSize` | The size of the whole arguments, in bytes. Above 2048, the line does not have all of them. |
+
+Read the calls of today with their arguments:
+
+```bash
+journalctl -u switchboard-gateway --since today -o cat | jq 'select(.msg == "tool call")'
+```
+
+The line never holds the result of a tool. Arguments can hold file text, shell commands and secrets that an agent typed. The log keeps them as long as the journal does, and so does each place that the journal goes to. Set `callLog` to `no-arguments` to leave them out, or to `off` for no lines.
+
+Limits of the call log:
+
+- A call that still runs when the gateway crashes has no line.
+- Only calls through the gateway have a line. A program that an agent starts in its session can do more than the calls show.
+- Root on the gateway's host can write false lines. Send the journal to another host to keep the lines that are already written.
+
 ## 13. Crash recovery
 
 The gateway keeps its state in one SQLite database, `<stateDir>/state.db`, in WAL mode. It holds the projects, the session records, the parked sessions, the kind limits and the held scopes. It also holds the deploy keys, the relay's reports and the outbox of commands for the relay. The capabilities keep their state of each project there too: the claims, the shared units and the records. On the hub, it also holds the scopes and the hosts that the portal added. The file has mode 0600: it holds the hashes of the scope keys. When a project is removed, all its state goes in one transaction. A change that touches more than one of them is one transaction. A failed change leaves the store as it was. At start, the gateway moves each JSON file of an older version into the store once. Then it renames the file to `<name>.imported`. The file `projects.json` is the exception. The gateway reads it only into an empty store. It keeps the file as a readable copy of the projects. It writes the file again after each change.
@@ -1356,6 +1435,13 @@ Each session has a private directory, `<stateDir>/projects/<project>/private/<se
 | Has no record, a bad one, or its project is gone | Parked, with the reason `orphaned`. The directory stays for the owner. |
 | `workspace.json` names a branch that a session may not write | Parked, with the reason `orphaned`. The branch does not move. |
 | A private directory with no session directory | Deleted. It is left from a crash in the end path. |
+
+With the runner, a session's server can still run after a crash of the gateway. The runner keeps it for its reconnect grace. So the end path first waits until the runner is back and has stopped the session's units. Only then does it save the work.
+
+The same wait applies when the runner itself was killed or lost its connection. It does not apply after a normal stop of the runner. That runner has said that its units ended, so the gateway saves without it.
+
+- When the runner does not come back in 10 minutes, the session parks. Its directory stays.
+- When the gateway stops during the wait, the session stays an orphan. The next start runs its end path.
 
 A parked session keeps its directory for `parkedRetention`, a week by default, from when it ended. After a restart, that time still counts from the end in the store. A session that the gateway parks at start counts from the start. The session page in the portal shows when the time ends. Then the gateway deletes the session's directories, with the work in them. The audit log gets `session.discard`, with the actor `gateway`. To keep the work, push it by hand, or set `parkedRetention` to `0s`.
 
@@ -1525,7 +1611,7 @@ At the slice's `MemoryMax`, the kernel first takes back cache. When that is not 
 - A killed sidecar stays stopped until the session's server starts again. Then it starts again too.
 - A killed build gives a `failed` cache entry. The gateway runs a killed probe again.
 
-The kernel can also kill the runner. Its units then run on without it. The next run of the runner stops them before it connects, and the gateway saves the work of their sessions.
+The kernel can also kill the runner. Its units then run on without it. The next run of the runner stops them before it connects. A session that ends in the meantime waits for that before its save (section 13).
 
 The journal has the kernel's message and the name of the unit, such as with `journalctl -k -g oom`.
 

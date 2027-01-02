@@ -23,11 +23,19 @@ import (
 	"github.com/Altirix/switchboard/internal/wire/relayapi"
 )
 
-// Refs in the quarantine repository: the remote's branches, and the session branches as the gateway has them.
+// Refs in the quarantine repository: the remote's branches, the session branches as the gateway has them, and the
+// last commit of each session branch that the remote had.
 const (
 	upstreamRefs = "refs/upstream/"
 	sessionRefs  = "refs/sessions/"
+	pushedRefs   = "refs/pushed/"
 )
+
+// pushedRef is the ref of the last commit of a session branch that the remote had. It names the remote too: a project
+// with a new repo has pushed nothing there yet.
+func pushedRef(p relayapi.Project, branch string) string {
+	return pushedRefs + relayapi.RemoteID(p.Repo) + "/" + branch
+}
 
 // repo makes the project's quarantine repository when needed.
 func (r *Relay) repo(ctx context.Context, p relayapi.Project) (string, error) {
@@ -42,8 +50,14 @@ const remoteTimeout = time.Hour
 // remote runs git against the project's remote, with the project's ssh command: the options, then the remote, then
 // the refspecs. It refuses a repo that would make git read the relay's own state.
 func (r *Relay) remote(ctx context.Context, dir string, p relayapi.Project, opts []string, specs ...string) error {
+	_, err := r.remoteOut(ctx, dir, p, opts, specs...)
+	return err
+}
+
+// remoteOut is remote, and gives git's output.
+func (r *Relay) remoteOut(ctx context.Context, dir string, p relayapi.Project, opts []string, specs ...string) (string, error) {
 	if err := gitx.CheckRepo(p.Repo, r.cfg.StateDir); err != nil {
-		return err
+		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, cmp.Or(r.remoteWait, remoteTimeout))
 	defer cancel()
@@ -52,8 +66,7 @@ func (r *Relay) remote(ctx context.Context, dir string, p relayapi.Project, opts
 		args = append(args, "-c", "core.sshCommand="+ssh)
 	}
 	args = append(append(args, opts...), "--end-of-options", p.Repo)
-	_, err := r.git.Run(ctx, dir, append(args, specs...)...)
-	return err
+	return r.git.Run(ctx, dir, append(args, specs...)...)
 }
 
 // gatewayGit runs git against the gateway's git endpoint of the project. The secret goes in the environment, not on
@@ -129,7 +142,8 @@ func (r *Relay) sessionBranches(ctx context.Context, p relayapi.Project) ([]stri
 
 // push takes one session branch from the gateway to the remote (docs/design.md, section 8.4, steps 2 to 4). It gives
 // the commit, and a refusal or an error. A branch that the remote already has at that commit gives no refusal and
-// no error, so the gateway gets its report again. A branch name that no session may push is refused before git
+// no error, so the gateway gets its report again. So does a branch that the remote had at that commit and deleted
+// since: it is not pushed again until it has a new commit. A branch name that no session may push is refused before git
 // runs, with no commit.
 func (r *Relay) push(ctx context.Context, p relayapi.Project, branch string) (string, string, error) {
 	if !gate.ValidBranch(branch) || !strings.HasPrefix(branch, gate.AgentPrefix) {
@@ -139,24 +153,24 @@ func (r *Relay) push(ctx context.Context, p relayapi.Project, branch string) (st
 	if err != nil {
 		return "", "", err
 	}
-	// Every object that the fetch brings is checked: transfer.fsckObjects is on for every git command.
-	if _, err := r.gatewayGit(ctx, dir, p, "fetch", "--quiet", "--no-tags", "--end-of-options", r.cacheURL(p),
-		"+refs/heads/"+branch+":"+sessionRefs+branch); err != nil {
-		return "", "", err
-	}
-	commit, err := r.git.RevParse(ctx, dir, sessionRefs+branch)
+	commit, err := r.fetchSession(ctx, dir, p, branch)
 	if err != nil {
 		return "", "", err
 	}
 	if err := r.fetchRemote(ctx, dir, p); err != nil {
 		return commit, "", err
 	}
-	u, ids, err := r.update(ctx, dir, p, branch, commit)
+	old, done, err := r.remoteTip(ctx, dir, p, branch, commit)
+	if done || err != nil {
+		return commit, "", err
+	}
+	base, err := r.trustedBase(ctx, dir, p)
 	if err != nil {
 		return commit, "", err
 	}
-	if u.Old == commit {
-		return commit, "", nil
+	u, ids, err := r.update(ctx, dir, p, base, branch, old, commit)
+	if err != nil {
+		return commit, "", err
 	}
 	var pol gate.Policy
 	if err := r.getJSON(ctx, "/v1/policy?project="+url.QueryEscape(p.Name)+"&branch="+url.QueryEscape(branch), &pol); err != nil {
@@ -166,7 +180,7 @@ func (r *Relay) push(ctx context.Context, p relayapi.Project, branch string) (st
 		return commit, "", err
 	}
 	if refusal := gate.Check(pol, u); refusal != nil {
-		return commit, refusal.String(), nil
+		return commit, refusal.String() + baseHint(refusal, p, base), nil
 	}
 	if err := r.blobHashes(ctx, dir, pol, u.Blobs, ids); err != nil {
 		return commit, "", err
@@ -177,35 +191,122 @@ func (r *Relay) push(ctx context.Context, p relayapi.Project, branch string) (st
 	if err := r.remote(ctx, dir, p, []string{"push", "--quiet", "--no-verify"}, commit+":refs/heads/"+branch); err != nil {
 		return commit, "", err
 	}
-	_, err = r.git.Run(ctx, dir, "update-ref", upstreamRefs+branch, commit)
-	return commit, "", err
+	for _, ref := range []string{upstreamRefs + branch, pushedRef(p, branch)} {
+		if _, err := r.git.Run(ctx, dir, "update-ref", ref, commit); err != nil {
+			return commit, "", err
+		}
+	}
+	return commit, "", nil
 }
 
-// update describes the push of commit to branch for the gate: the remote's tip, whether it is a fast-forward, the
-// change of the branch, the change of each new commit, and the new blobs. It also gives the object id of each blob.
-func (r *Relay) update(ctx context.Context, dir string, p relayapi.Project, branch, commit string) (gate.Update, []string, error) {
+// fetchSession fetches a session branch from the gateway's cache and gives its commit. Every object that the fetch
+// brings is checked: transfer.fsckObjects is on for every git command.
+func (r *Relay) fetchSession(ctx context.Context, dir string, p relayapi.Project, branch string) (string, error) {
+	if _, err := r.gatewayGit(ctx, dir, p, "fetch", "--quiet", "--no-tags", "--end-of-options", r.cacheURL(p),
+		"+refs/heads/"+branch+":"+sessionRefs+branch); err != nil {
+		return "", err
+	}
+	return r.git.RevParse(ctx, dir, sessionRefs+branch)
+}
+
+// remoteTip gives the remote's commit of a session branch, or "" when the remote does not have the branch. done is
+// true when there is nothing to push: the remote has the branch at commit, or had it and deleted it since.
+func (r *Relay) remoteTip(ctx context.Context, dir string, p relayapi.Project, branch, commit string) (tip string, done bool, err error) {
+	tip, err = r.git.RevParse(ctx, dir, upstreamRefs+branch)
+	switch {
+	case err != nil:
+		return "", false, err
+	case tip == commit:
+		_, err = r.git.Run(ctx, dir, "update-ref", pushedRef(p, branch), commit)
+		return tip, true, err
+	case tip == "":
+		done, err = r.hadCommit(ctx, dir, p, branch, commit)
+	}
+	return tip, done, err
+}
+
+// hadCommit reports whether the remote had the branch at this commit or a later one before.
+func (r *Relay) hadCommit(ctx context.Context, dir string, p relayapi.Project, branch, commit string) (bool, error) {
+	last, err := r.git.RevParse(ctx, dir, pushedRef(p, branch))
+	if err != nil || last == "" {
+		return false, err
+	}
+	return r.git.IsAncestor(ctx, dir, commit, last)
+}
+
+// trustedBase names the base branch for the check of the repository's own machinery: the one of the config, else the
+// remote's default branch. It is "" when the remote names none that the relay can trust. The gateway has no say in it.
+func (r *Relay) trustedBase(ctx context.Context, dir string, p relayapi.Project) (string, error) {
+	if b, ok := r.cfg.BaseBranches[p.Name]; ok {
+		return b, nil
+	}
+	out, err := r.remoteOut(ctx, dir, p, []string{"ls-remote", "--symref"}, "HEAD")
+	if err != nil {
+		return "", err
+	}
+	return defaultBranch(out), nil
+}
+
+// defaultBranch reads the branch of HEAD from the output of git ls-remote --symref.
+func defaultBranch(out string) string {
+	for line := range strings.Lines(out) {
+		ref, name, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "\t")
+		if b, ok := strings.CutPrefix(ref, "ref: refs/heads/"); ok && name == "HEAD" && canBeBase(b) {
+			return b
+		}
+	}
+	return ""
+}
+
+// canBeBase reports whether a branch can be a trusted base: a valid name that no session may push.
+func canBeBase(branch string) bool {
+	return gate.ValidBranch(branch) && !strings.HasPrefix(branch, gate.AgentPrefix)
+}
+
+// baseHint says which branch the relay compared the repository's own machinery with, when that is not the project's
+// base branch.
+func baseHint(refusal *gate.Refusal, p relayapi.Project, base string) string {
+	if refusal.Reason != gate.InfraPath || base == p.BaseBranch {
+		return ""
+	}
+	return fmt.Sprintf(" (the relay compares it with branch %q, not with the project's base branch %q: see baseBranches in the relay's config)", base, p.BaseBranch)
+}
+
+// update describes the push of commit to branch for the gate: the remote's tip old, or "" for a new branch, whether
+// it is a fast-forward, the change of the branch, the change of each new commit, and the new blobs. It also gives the
+// object id of each blob. The repository's own machinery is compared with the branch trusted, every other path with
+// the project's base branch.
+func (r *Relay) update(ctx context.Context, dir string, p relayapi.Project, trusted, branch, old, commit string) (gate.Update, []string, error) {
 	u := gate.Update{
-		Ref: "refs/heads/" + branch, New: commit, Old: strings.Repeat("0", len(commit)),
+		Ref: "refs/heads/" + branch, New: commit, Old: cmp.Or(old, strings.Repeat("0", len(commit))),
 		MaxCommits: cmp.Or(r.cfg.MaxCommits, gate.DefaultMaxCommits),
 	}
-	old, err := r.git.RevParse(ctx, dir, upstreamRefs+branch)
-	if err != nil {
-		return u, nil, err
-	}
-	from := old
+	var err error
 	if old != "" {
-		u.Old = old
-		if old == commit {
-			return u, nil, nil
-		}
-		var err error
 		if u.FastForward, err = r.git.IsAncestor(ctx, dir, old, commit); err != nil {
 			return u, nil, err
 		}
-	} else if from, err = r.forkPoint(ctx, dir, p, commit); err != nil {
+	}
+	own, err := r.ownChange(ctx, dir, p.BaseBranch, old, commit)
+	if err != nil {
 		return u, nil, err
 	}
-	if u.Change, u.Commits, err = r.changes(ctx, dir, from, commit, u.MaxCommits); err != nil {
+	infra := own
+	if trusted != p.BaseBranch {
+		if infra, err = r.ownChange(ctx, dir, trusted, old, commit); err != nil {
+			return u, nil, err
+		}
+	}
+	addChange(&u.Change, own, func(path string) bool { return !gate.IsInfra(path) })
+	addChange(&u.Change, infra, gate.IsInfra)
+	if u.Commits, err = r.commits(ctx, dir, commit, u.MaxCommits); err != nil {
+		return u, nil, err
+	}
+	all := []*gate.Change{&u.Change}
+	for i := range u.Commits {
+		all = append(all, &u.Commits[i].Change)
+	}
+	if err := r.links(ctx, dir, all); err != nil {
 		return u, nil, err
 	}
 	var ids []string
@@ -213,22 +314,113 @@ func (r *Relay) update(ctx context.Context, dir string, p relayapi.Project, bran
 	return u, ids, err
 }
 
-// forkPoint is where a new branch left the base branch, or the empty tree when they share nothing.
-func (r *Relay) forkPoint(ctx context.Context, dir string, p relayapi.Project, commit string) (string, error) {
-	base, err := r.git.RevParse(ctx, dir, upstreamRefs+p.BaseBranch)
+// ownChange gives the paths that a branch changes itself, between the remote's tip old and commit. A merge of the
+// base branch also changes paths, but that content is the base's. So each path is compared on both sides, as the
+// branch has it and as the base had it where the branch left it:
+//
+//   - A path that the branch changes since old is the base's own change when it is now as in the base, and the base
+//     changed it since old. Any other one is the branch's.
+//   - A path that the branch leaves as it was in old is the branch's change when the base changed it since old, and
+//     the branch is not as the base: a merge left the base's change out.
+//
+// A new branch has no old. Its own change is every path that is not as in the base.
+func (r *Relay) ownChange(ctx context.Context, dir, baseBranch, old, commit string) (gate.Change, error) {
+	from, err := r.forkPoints(ctx, dir, baseBranch, commit)
 	if err != nil {
-		return "", err
+		return gate.Change{}, err
+	}
+	notAsBase, err := r.diff(ctx, dir, from, []string{commit})
+	if err != nil || old == "" {
+		return notAsBase, err
+	}
+	sinceOld, err := r.diff(ctx, dir, []string{old}, []string{commit})
+	if err != nil {
+		return gate.Change{}, err
+	}
+	oldFrom, err := r.forkPoints(ctx, dir, baseBranch, old)
+	if err != nil {
+		return gate.Change{}, err
+	}
+	var baseMoved gate.Change
+	if !slices.Equal(oldFrom, from) {
+		if baseMoved, err = r.diff(ctx, dir, oldFrom, from); err != nil {
+			return gate.Change{}, err
+		}
+	}
+	var own gate.Change
+	addChange(&own, sinceOld, func(path string) bool { return has(notAsBase, path) || !has(baseMoved, path) })
+	addChange(&own, notAsBase, func(path string) bool { return !has(sinceOld, path) && has(baseMoved, path) })
+	return own, nil
+}
+
+func has(c gate.Change, path string) bool {
+	_, ok := c.IDs[path]
+	return ok
+}
+
+// addChange adds the paths of from that keep accepts to c, without the ones that c has.
+func addChange(c *gate.Change, from gate.Change, keep func(path string) bool) {
+	added := map[string]bool{}
+	for _, path := range from.Paths {
+		if has(*c, path) || !keep(path) {
+			continue
+		}
+		if c.IDs == nil {
+			c.IDs = map[string]string{}
+		}
+		added[path], c.IDs[path] = true, from.IDs[path]
+		c.Paths = append(c.Paths, path)
+	}
+	for _, l := range from.Symlinks {
+		if added[l.Path] {
+			c.Symlinks = append(c.Symlinks, l)
+		}
+	}
+	for _, path := range from.Gitlinks {
+		if added[path] {
+			c.Gitlinks = append(c.Gitlinks, path)
+		}
+	}
+}
+
+// diff gives the paths that differ between any commit of from and any of to. Most often each is one commit: a branch
+// has more than one fork point only after merges in both directions. Then a path counts when it differs from one.
+func (r *Relay) diff(ctx context.Context, dir string, from, to []string) (gate.Change, error) {
+	var all gate.Change
+	for _, a := range from {
+		for _, b := range to {
+			out, err := r.git.Run(ctx, dir, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--end-of-options", a, b)
+			if err != nil {
+				return all, err
+			}
+			c, _, err := parseRaw(out)
+			if err != nil {
+				return all, err
+			}
+			addChange(&all, c, func(string) bool { return true })
+		}
+	}
+	return all, nil
+}
+
+// forkPoints gives where a commit left a branch of the remote, sorted, or the empty tree when they share nothing or
+// the remote has no such branch.
+func (r *Relay) forkPoints(ctx context.Context, dir, baseBranch, commit string) ([]string, error) {
+	base, err := r.git.RevParse(ctx, dir, upstreamRefs+baseBranch)
+	if err != nil {
+		return nil, err
 	}
 	if base != "" {
-		out, err := r.git.Run(ctx, dir, "merge-base", commit, base)
+		out, err := r.git.Run(ctx, dir, "merge-base", "--all", commit, base)
 		if err == nil {
-			return strings.TrimSpace(out), nil
+			return slices.Sorted(slices.Values(strings.Fields(out))), nil
 		}
 		if !gitx.IsExit(err, 1) {
-			return "", err
+			return nil, err
 		}
 	}
-	return r.emptyTree(ctx, dir)
+	empty, err := r.emptyTree(ctx, dir)
+	return []string{empty}, err
 }
 
 // emptyTree writes the empty tree and gives its id.
@@ -243,33 +435,18 @@ const (
 	gitlinkMode = "160000"
 )
 
-// changes gives the branch's change, between the commits from and to, and the change of each commit that to brings
-// and the remote does not have, oldest first. It reads at most limit+1 commits, in one git process. A merge's change
-// is git's combined diff: only the paths whose content differs from every parent.
-func (r *Relay) changes(ctx context.Context, dir, from, to string, limit int) (gate.Change, []gate.Commit, error) {
-	out, err := r.git.Run(ctx, dir, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--end-of-options", from, to)
-	if err != nil {
-		return gate.Change{}, nil, err
-	}
-	branch, _, err := parseRaw(out)
-	if err != nil {
-		return branch, nil, err
-	}
+// commits gives the change of each commit that to brings and the remote does not have, oldest first. It reads at most
+// limit+1 commits, in one git process. A merge's change is git's combined diff: only the paths whose content differs
+// from every parent. The links get their paths only.
+func (r *Relay) commits(ctx context.Context, dir, to string, limit int) ([]gate.Commit, error) {
 	// to is an object id from rev-parse, so it cannot be an option.
-	out, err = r.git.Run(ctx, dir, "log", "--raw", "-z", "--no-renames", "--no-abbrev", "-c", "--root", "--reverse",
+	out, err := r.git.Run(ctx, dir, "log", "--raw", "-z", "--no-renames", "--no-abbrev", "-c", "--root", "--reverse",
 		"--format=commit %H", "--max-count="+strconv.Itoa(limit+1), to, "--not", "--glob="+upstreamRefs+"*")
 	if err != nil {
-		return branch, nil, err
+		return nil, err
 	}
 	_, commits, err := parseRaw(out)
-	if err != nil {
-		return branch, nil, err
-	}
-	all := []*gate.Change{&branch}
-	for i := range commits {
-		all = append(all, &commits[i].Change)
-	}
-	return branch, commits, r.links(ctx, dir, all)
+	return commits, err
 }
 
 // parseRaw reads the raw output of git diff or git log with -z. Each entry is ":<old mode> <new mode> <old id>

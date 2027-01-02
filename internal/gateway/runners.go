@@ -39,8 +39,10 @@ type remoteRunners struct {
 type runnerState struct {
 	// client is the runner's connection, or nil when it is not connected.
 	client *remote.Client
-	hello  remote.Hello
-	since  time.Time
+	// back is closed when the runner connects next.
+	back  chan struct{}
+	hello remote.Hello
+	since time.Time
 	// refused is why the gateway refused the runner's last try, if it did.
 	refused string
 	// servers are the servers that run on the runner, by session. They outlive a broken connection.
@@ -74,7 +76,7 @@ func newRemoteRunners(s *Server) (*remoteRunners, error) {
 			return nil, fmt.Errorf("runner %s: %w", name, err)
 		}
 		r.tokens[name] = t
-		r.state[name] = &runnerState{servers: map[string]*remote.Server{}}
+		r.state[name] = &runnerState{servers: map[string]*remote.Server{}, back: make(chan struct{})}
 	}
 	if rc != nil && !rc.Insecure {
 		cert, err := tls.LoadX509KeyPair(rc.CertFile, rc.KeyFile)
@@ -189,7 +191,7 @@ var errUnknownRunner = errors.New("the runner's name is not in the gateway's con
 
 // refused records a runner that the gateway did not let in, in the audit.
 func (r *remoteRunners) refused(addr, name string, err error) {
-	name = bounded(logtext.Clean(name), maxClient)
+	name = logtext.Bound(logtext.Clean(name), maxClient)
 	r.srv.opt.Log.Warn("runner refused", "address", addr, "runner", name, "error", err.Error())
 	if !errors.Is(err, remote.ErrRefused) {
 		return // The connection broke before the runner said who it is.
@@ -209,6 +211,8 @@ func (r *remoteRunners) connected(ctx context.Context, h remote.Hello, c *remote
 	st := r.state[h.Name]
 	old := st.client
 	st.client, st.hello, st.since, st.refused = c, h, r.srv.opt.Now(), ""
+	close(st.back)
+	st.back = make(chan struct{})
 	if st.lost != nil {
 		st.lost.Stop()
 		st.lost = nil
@@ -220,10 +224,18 @@ func (r *remoteRunners) connected(ctx context.Context, h remote.Hello, c *remote
 		_ = old.Close()
 	}
 	r.srv.opt.Log.Info("runner connected", "runner", h.Name, "version", logtext.Clean(h.Version), "servers", len(servers))
-	r.srv.Audit(AuditEntry{Actor: "runner:" + h.Name, Action: "runner.connect", Detail: "version " + bounded(h.Version, maxClient)})
+	r.srv.Audit(AuditEntry{Actor: "runner:" + h.Name, Action: "runner.connect", Detail: "version " + logtext.Bound(h.Version, maxClient)})
 	for id, srv := range servers {
 		if err := srv.Reattach(ctx, c); err != nil {
+			if broke(ctx, c) {
+				// The runner has the server still. Its next connection takes it, or lose ends it after the grace.
+				r.srv.opt.Log.Warn("the runner's connection broke before it gave the server back", "runner", h.Name, "session", id)
+				continue
+			}
 			r.srv.opt.Log.Warn("the runner did not give the server back", "runner", h.Name, "session", id, "error", err.Error())
+			if sess := r.srv.session(id); sess != nil && sess.LocksEnforced() {
+				sess.endLost(ctx, c)
+			}
 			srv.Lose()
 		}
 	}
@@ -232,21 +244,36 @@ func (r *remoteRunners) connected(ctx context.Context, h remote.Hello, c *remote
 	}
 }
 
+// breakWait is how long a connection may take to show that it broke, after a request on it failed.
+const breakWait = time.Second
+
+// broke reports whether a request failed because its connection to the runner ended, and not by the runner's answer.
+func broke(ctx context.Context, c *remote.Client) bool {
+	select {
+	case <-c.Done():
+		return true
+	case <-ctx.Done(): // The gateway takes no more connections, and closes this one.
+		return true
+	case <-time.After(breakWait):
+		return false
+	}
+}
+
 // disconnected forgets the runner's connection, unless a newer one has replaced it. The calls of its sessions end
 // with a retryable error. When the runner does not come back within its grace, its sessions are parked.
 func (r *remoteRunners) disconnected(name string, c *remote.Client) {
 	r.mu.Lock()
 	st := r.state[name]
-	gone := st.client == c
+	gone, grace := st.client == c, st.hello.Grace
 	if gone {
 		st.client = nil
-		st.lost = time.AfterFunc(st.hello.Grace, func() { r.lose(name) })
+		st.lost = time.AfterFunc(grace, func() { r.lose(name) })
 	}
 	r.mu.Unlock()
 	if !gone {
 		return
 	}
-	r.srv.opt.Log.Warn("runner disconnected; its sessions wait for it", "runner", name, "grace", st.hello.Grace.String())
+	r.srv.opt.Log.Warn("runner disconnected; its sessions wait for it", "runner", name, "grace", grace.String())
 	for _, sess := range r.sessionsOf(name) {
 		sess.cancelCalls(errRunnerAway)
 	}
@@ -322,6 +349,23 @@ func (r *remoteRunners) client(name string) (*remote.Client, error) {
 		return st.client, nil
 	}
 	return nil, errRunnerAway
+}
+
+// await gives the connection of a runner of the config, and waits for it until ctx ends.
+func (r *remoteRunners) await(ctx context.Context, name string) (*remote.Client, error) {
+	for {
+		r.mu.Lock()
+		c, back := r.state[name].client, r.state[name].back
+		r.mu.Unlock()
+		if c != nil {
+			return c, nil
+		}
+		select {
+		case <-back:
+		case <-ctx.Done():
+			return nil, errRunnerAway
+		}
+	}
 }
 
 // capOf gives the cap of a remote kind's units, as its runner said when it last connected.
@@ -450,13 +494,18 @@ func (s *Session) startRemote(ctx context.Context, spec child.Spec) (*child.Proc
 	if s.srv.runners.ownServer(k.runs, k.name, s.endpoint.name) {
 		req.Endpoint = s.endpoint.name
 	}
+	// A start that fails may leave a unit on the runner.
+	s.units.unsure.Store(true)
 	if k.Has("sidecars") {
+		s.units.sidecars.Store(true)
 		s.followSidecars(ctx, c, req)
 	}
 	srv, err := c.Start(ctx, req, spec)
 	if err != nil {
 		return nil, err
 	}
+	s.units.server.Store(srv)
+	s.units.unsure.Store(false)
 	s.srv.runners.keep(k.runs, s.id, srv)
 	return srv.Process, nil
 }
@@ -468,7 +517,7 @@ func (s *Session) followSidecars(ctx context.Context, c *remote.Client, req remo
 	if s.following.Swap(true) {
 		return
 	}
-	lines, err := c.Logs(context.WithoutCancel(ctx), req)
+	lines, ended, err := c.Logs(context.WithoutCancel(ctx), req)
 	if err != nil {
 		s.following.Store(false)
 		s.Log().Warn("cannot follow the sidecars", "error", err.Error())
@@ -477,6 +526,9 @@ func (s *Session) followSidecars(ctx context.Context, c *remote.Client, req remo
 	go func() {
 		for l := range lines {
 			s.Log().Info("sidecar", "sidecar", l.Sidecar, "line", logtext.Clean(l.Line))
+		}
+		if ended() {
+			s.units.sidecars.Store(false)
 		}
 		s.following.Store(false)
 	}()

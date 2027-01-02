@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -97,9 +96,9 @@ type Command = runner.Command
 
 // LoadConfig reads and checks a config file. It does not read the token file: Run does.
 func LoadConfig(path string) (Config, error) {
-	b, err := os.ReadFile(path) //nolint:gosec // G304: the path comes from the command line of the service.
+	b, err := conf.ReadFile(path)
 	if err != nil {
-		return Config{}, fmt.Errorf("config: %w", err)
+		return Config{}, err
 	}
 	return ParseConfig(b)
 }
