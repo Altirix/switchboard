@@ -24,7 +24,7 @@ func BenchmarkUpdate(b *testing.B) {
 	r := &Relay{git: g}
 	ctx := context.Background()
 	for b.Loop() {
-		if _, _, err := r.update(ctx, dir, benchProject, "agent/x", ids[len(history)]); err != nil {
+		if _, _, err := r.update(ctx, dir, benchProject, "main", "agent/x", "", ids[len(history)]); err != nil {
 			b.Fatal(err)
 		}
 	}

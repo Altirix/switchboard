@@ -331,7 +331,7 @@ A project is user data, not setup. The gateway keeps projects in its store, `<st
 | `name` | Required | 1 to 63 of `a-z`, `0-9` and `-`. The MCP address is `/<name>/mcp`. |
 | `kind` | Required | A kind with `projects` set to true |
 | `repo` | None | The remote repository. A repo on the gateway's host must be an absolute path outside `stateDir`. |
-| `baseBranch` | `main` | New branches start from this branch |
+| `baseBranch` | `main` | New branches start from this branch. When it is not the remote's default branch, also set it in the relay's `baseBranches` ([relay.md](relay.md), section 3). |
 | `protected` | None | More branches that no session can write. The base branch is always protected. |
 | `maxSessions` | The kind's limit | It can lower the kind's limit, but not raise it |
 | `memoryMax` | The kind's limit | The memory of each unit of a session, in bytes. It can lower the kind's limit. It cannot be over the cap that Nix sets. It needs the runner. For a kind on a remote runner, the cap comes when the runner connects. A session then gets the lower of the two. |

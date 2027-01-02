@@ -421,6 +421,118 @@ func TestADivergedRemoteBranchIsRefused(t *testing.T) {
 	}
 }
 
+// deleteOnRemote deletes a branch of the remote, as the owner does on the git host.
+func (w *world) deleteOnRemote(branch string) {
+	w.t.Helper()
+	run(w.t, w.remote, "update-ref", "-d", "refs/heads/"+branch)
+}
+
+// The cache keeps a branch that the owner deleted on the remote, and the relay looks at each branch of the cache at
+// every sync. It does not push the branch back. A new commit is new work, so it brings the branch back.
+func TestABranchDeletedOnTheRemoteStaysDeletedUntilANewCommit(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	stop := w.startRelay()
+	sid := w.save("agent/done", "a.txt", "a")
+	w.waitPush("the push", sid, pushed)
+	stop()
+	w.deleteOnRemote("agent/done")
+	seq := w.srv.LastEvent()
+	w.startRelay() // It looks at every branch at its start, as at each sync.
+	w.waitReport(seq, "agent/done", relayapi.ReportPushed)
+	if tip := w.remoteTip("agent/done"); tip != "" {
+		t.Errorf("the relay pushed the deleted branch back: %s", tip)
+	}
+
+	w.mcp.OK("app", sid, "write", `{"path":"b.txt","content":"b"}`)
+	w.saved(sid, "more work")
+
+	head := w.head(sid)
+	w.waitFor("the new commit on the remote", func() bool { return w.remoteTip("agent/done") == head })
+}
+
+// waitReport waits for a report of the relay on a branch, after the event seq.
+func (w *world) waitReport(seq int64, branch, kind string) {
+	w.t.Helper()
+	ctx, cancel := context.WithTimeout(w.t.Context(), wait)
+	defer cancel()
+	if _, err := w.srv.WaitEvent(ctx, seq, func(e gateway.Event) bool { return e.Type == kind && e.Branch == branch }); err != nil {
+		w.t.Fatalf("no %s report on %s: %v\n%s", kind, branch, err, w.log.String())
+	}
+}
+
+// A new repo of a project with the name and the branch of an old one has not had the branch, so the relay pushes it.
+func TestABranchThatAnotherRemoteHadIsPushed(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	stop := w.startRelay()
+	sid := w.save("agent/moved", "a.txt", "a")
+	w.waitPush("the push", sid, pushed)
+	head := w.head(sid)
+	w.mcp.End("app", sid)
+	stop()
+	moved := w.remote + ".new"
+	run(t, w.seed, "clone", "--quiet", "--bare", "--single-branch", "--branch", "main", w.remote, moved)
+	if _, _, err := w.srv.UpdateProject(t.Context(), "app", gateway.ProjectChange{Repo: &moved}); err != nil {
+		t.Fatal(err)
+	}
+	w.remote = moved
+	cache := filepath.Join(w.state, "projects", "app", "cache.git")
+	if err := gitx.EnsureBare(t.Context(), git, cache); err != nil {
+		t.Fatal(err)
+	}
+	retired, err := filepath.Glob(filepath.Join(w.state, "projects", "app", "cache.git.replaced-*"))
+	if err != nil || len(retired) != 1 {
+		t.Fatalf("retired caches = %v, %v", retired, err)
+	}
+	// The owner brings the branch over by hand.
+	run(t, cache, "fetch", "--quiet", retired[0], "refs/heads/agent/moved:refs/heads/agent/moved")
+
+	w.startRelay()
+
+	w.waitFor("the branch on the new remote", func() bool { return w.remoteTip("agent/moved") == head })
+}
+
+// The relay reads the base branch for the machinery from the remote, or from its own config.
+func TestTheRelaysBaseBranch(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		config map[string]string
+		want   string
+	}{
+		"the remote's default branch": {nil, `(the relay compares it with branch "main", not with the project's base branch "develop"`},
+		"the relay's config":          {map[string]string{"dev": "develop"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			if err := os.MkdirAll(filepath.Join(w.seed, ".github"), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			w.commitToRemote("develop", ".github/ci.yml", "develop")
+			w.cfg.BaseBranches = tt.config
+			if _, err := w.srv.AddProject(t.Context(), gateway.Project{Name: "dev", Kind: "code", Repo: w.remote, BaseBranch: "develop"}); err != nil {
+				t.Fatal(err)
+			}
+			seq := w.srv.LastEvent()
+			w.startRelay()
+			sid := w.mcp.Open("dev", "?branch=agent/x")
+			w.mcp.OK("dev", sid, "write", `{"path":"a.txt","content":"a"}`)
+			w.mcp.OK("dev", sid, "workspace_save", `{"message":"a"}`)
+			ctx, cancel := context.WithTimeout(t.Context(), wait)
+			defer cancel()
+
+			ev, err := w.srv.WaitEvent(ctx, seq, func(e gateway.Event) bool {
+				return e.Branch == "agent/x" && e.Commit != "" && e.Type != gateway.EventBranchUpdated
+			})
+
+			if err != nil || (ev.Type == relayapi.ReportPushed) != (tt.want == "") || !strings.Contains(ev.Detail, tt.want) {
+				t.Errorf("report = %+v, %v", ev, err)
+			}
+		})
+	}
+}
+
 func TestARemoteThatRefusesThePush(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
