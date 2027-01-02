@@ -587,8 +587,10 @@ Pull relay details:
    (`GET /v1/commands?after=N`). The commands come from an outbox in the state store.
 2. The relay long-polls commands. On `push` it fetches `refs/heads/agent/*` into a quarantine repo on its own VM.
 3. It runs `git fsck`, the blob policy of 8.3, and a path check against the claim data from the API. The path
-   check applies to the branch and to each new commit.
+   check applies to the branch and to each new commit. What a merge of the base branch brings is not the branch's
+   change. For the repository's own machinery, the relay finds the base branch itself and does not ask the gateway.
 4. It pushes through the gate to GitHub. Its report acks the command and gives the commit id to the gateway.
+   It does not push a commit again after the owner deletes the branch on GitHub.
 5. It also pushes the project's default branch from GitHub into the REA cache, so new sessions start from current main.
 
 Router impact: one new inbound rule from the key-holding VM to the REA VM on one port. The current rule "REA opens
