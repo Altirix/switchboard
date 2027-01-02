@@ -363,22 +363,28 @@ func cases(ctx context.Context, edge, key string, rec *recorder) []string {
 // failed checks, or the hub is down. It stops the check.
 func noDecision(ctx context.Context, edge string, stopCheck func()) []string {
 	var fails []string
-	try := func(name, token string, want int) {
+	ask := func(token string) (int, error) {
 		status, _, err := get(ctx, edge+"/lab/app/mcp", map[string]string{"Authorization": "Bearer " + token})
+		return status, err
+	}
+	expect := func(name string, want, status int, err error) {
 		if err != nil || status != want {
 			fails = append(fails, fmt.Sprintf("%s: status %d, %v, want %d", name, status, err, want))
 		}
 	}
-	try("the provider is broken", "broken", http.StatusServiceUnavailable)
-	// The check allows 200 failed checks at once, and 20 more each second.
+	status, err := ask("broken")
+	expect("the provider is broken", http.StatusServiceUnavailable, status, err)
+	// The check allows 200 failed checks at once, and 20 more each second. So only the first refused request tells: 50 ms
+	// later, the check allows one more.
 	for range 2000 {
-		if status, _, err := get(ctx, edge+"/lab/app/mcp", nil); err != nil || status != http.StatusUnauthorized {
+		if status, err = ask("unknown"); err != nil || status != http.StatusUnauthorized {
 			break
 		}
 	}
-	try("too many failed checks", "unknown", http.StatusTooManyRequests)
+	expect("too many failed checks", http.StatusTooManyRequests, status, err)
 	stopCheck()
-	try("the hub is down", "alice", http.StatusServiceUnavailable)
+	status, err = ask("alice")
+	expect("the hub is down", http.StatusServiceUnavailable, status, err)
 	return fails
 }
 
