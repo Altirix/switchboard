@@ -477,9 +477,12 @@ type projectPage struct {
 	// without the store.
 	Used, Quota int64
 	Files       int
-	// Key is the deploy key, when the kind uses the relay. KeysPage adds it on GitHub.
-	Key      *relaycap.DeployKey
-	KeysPage string
+	// Key is the deploy key, when the kind uses the relay. KeysPage adds it on GitHub. KeyProblem says why Key is nil
+	// for such a kind, and RelayProblem why the relay does not answer.
+	Key          *relaycap.DeployKey
+	KeysPage     string
+	KeyProblem   string
+	RelayProblem string
 }
 
 // showProject shows a project's page. The edit form holds edit and mem, the memory per session as it was typed, and

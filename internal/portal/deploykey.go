@@ -85,13 +85,19 @@ func (p *Portal) askKeyForm(a keyAsk) http.HandlerFunc {
 	}
 }
 
-// keyData adds the deploy key panel's data to a project page, when the project's kind uses the relay.
+// keyData adds the deploy key panel's data to a project page, when the project's kind uses the relay. A key that
+// cannot be read, and a relay that does not call, show as problems in the panel.
 func (p *Portal) keyData(ctx context.Context, pr gateway.Project, data *projectPage) {
 	if !p.usesRelay(pr.Kind) {
 		return
 	}
+	if c := p.srv.CheckRelay(); !c.OK {
+		data.RelayProblem = c.Reason
+	}
 	k, err := p.opt.Relay.DeployKey(ctx, pr)
 	if err != nil {
+		p.opt.Log.Warn("cannot read a deploy key", "project", pr.Name, "error", err.Error())
+		data.KeyProblem = "The gateway's log has the reason."
 		return
 	}
 	data.Key = &k

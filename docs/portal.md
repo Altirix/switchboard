@@ -496,7 +496,7 @@ by 100. Export as JSON lines.
 | 2 | Name | Checked as typed: free, lower case, letters, digits and `-`. It becomes the address path. |
 | 3 | Repository | An SSH URL. Checked for form only until "Check access". |
 | 4 | Caps | Defaults from the kind. Can be lower than the kind's limits, never higher. Memory per session is off when the host starts sessions without the runner. A hint says the kind's limits. |
-| 5 | Deploy key | The public key from the relay, with copy, and a link built from the repo URL. It says "with write access". |
+| 5 | Deploy key | The public key from the relay, with copy, and a link built from the repo URL. It says "with write access". When the key cannot be read, or the relay does not call, the section stays and says so. |
 | 6 | Check access | Runs `git ls-remote` and a dry-run push of a test ref through the relay. States: Waiting, Read only (key added without write), OK, Refused (with the reason). |
 | 7 | MCP address | Shown when the check passes. The project is live from then. |
 

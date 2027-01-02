@@ -33,10 +33,15 @@
 </form>
 </section>{{end}}
 
+{{with $d.KeyProblem}}<section aria-labelledby="key-h">
+  <div class="section-head"><h2 id="key-h">Deploy key</h2></div>
+  <div class="banner tone-danger" role="alert"><strong>The deploy key cannot be read.</strong> <span>{{.}}</span></div>
+</section>{{end}}
 {{with $d.Key}}<section aria-labelledby="key-h">
   <div class="section-head"><h2 id="key-h">Deploy key</h2>
     {{if .PublicKey}}<div class="actions"><button class="btn" type="button" data-copy="{{.PublicKey}}">Copy</button>
       <form method="post" action="/{{$v.Host}}/projects/{{$p.Name}}/access-check">{{template "csrf" $v.CSRF}}<button class="btn primary" type="submit">Check access</button></form></div>{{end}}</div>
+  {{with $d.RelayProblem}}{{template "banner" (dict "Tone" "warn" "Title" "The relay does not answer." "Text" (printf "New keys and access checks wait for it: %s." .))}}{{end}}
   {{if .PublicKey}}<div class="card"><dl class="kv">
     <div><dt>Public key</dt><dd class="mono wrap">{{.PublicKey}}</dd></div>
     <div><dt>Fingerprint</dt><dd class="mono wrap">{{.Fingerprint}}</dd></div>
