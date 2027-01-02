@@ -227,6 +227,11 @@ func (r *remoteRunners) connected(ctx context.Context, h remote.Hello, c *remote
 	r.srv.Audit(AuditEntry{Actor: "runner:" + h.Name, Action: "runner.connect", Detail: "version " + logtext.Bound(h.Version, maxClient)})
 	for id, srv := range servers {
 		if err := srv.Reattach(ctx, c); err != nil {
+			if broke(ctx, c) {
+				// The runner has the server still. Its next connection takes it, or lose ends it after the grace.
+				r.srv.opt.Log.Warn("the runner's connection broke before it gave the server back", "runner", h.Name, "session", id)
+				continue
+			}
 			r.srv.opt.Log.Warn("the runner did not give the server back", "runner", h.Name, "session", id, "error", err.Error())
 			if sess := r.srv.session(id); sess != nil && sess.LocksEnforced() {
 				sess.endLost(ctx, c)
@@ -239,21 +244,36 @@ func (r *remoteRunners) connected(ctx context.Context, h remote.Hello, c *remote
 	}
 }
 
+// breakWait is how long a connection may take to show that it broke, after a request on it failed.
+const breakWait = time.Second
+
+// broke reports whether a request failed because its connection to the runner ended, and not by the runner's answer.
+func broke(ctx context.Context, c *remote.Client) bool {
+	select {
+	case <-c.Done():
+		return true
+	case <-ctx.Done(): // The gateway takes no more connections, and closes this one.
+		return true
+	case <-time.After(breakWait):
+		return false
+	}
+}
+
 // disconnected forgets the runner's connection, unless a newer one has replaced it. The calls of its sessions end
 // with a retryable error. When the runner does not come back within its grace, its sessions are parked.
 func (r *remoteRunners) disconnected(name string, c *remote.Client) {
 	r.mu.Lock()
 	st := r.state[name]
-	gone := st.client == c
+	gone, grace := st.client == c, st.hello.Grace
 	if gone {
 		st.client = nil
-		st.lost = time.AfterFunc(st.hello.Grace, func() { r.lose(name) })
+		st.lost = time.AfterFunc(grace, func() { r.lose(name) })
 	}
 	r.mu.Unlock()
 	if !gone {
 		return
 	}
-	r.srv.opt.Log.Warn("runner disconnected; its sessions wait for it", "runner", name, "grace", st.hello.Grace.String())
+	r.srv.opt.Log.Warn("runner disconnected; its sessions wait for it", "runner", name, "grace", grace.String())
 	for _, sess := range r.sessionsOf(name) {
 		sess.cancelCalls(errRunnerAway)
 	}
